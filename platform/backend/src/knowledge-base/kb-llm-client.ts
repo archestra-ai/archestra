@@ -17,6 +17,7 @@ import {
   OrganizationModel,
 } from "@/models";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
+import type { AzureIdentity, VertexAiSettings } from "@/types";
 import { resolveModelOutputBudget } from "@/utils/llm-resolution";
 import {
   getEmbeddingClientAcceptedImageMimeTypes,
@@ -40,6 +41,10 @@ export interface EmbeddingConfig {
    */
   apiKey: string | null;
   baseUrl: string | null;
+  /** Azure AI Foundry only: the identity a keyless connection signs in as. */
+  azureIdentity?: AzureIdentity | null;
+  /** Gemini on Vertex AI only: the connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
   model: EmbeddingModel;
   dimensions: number;
   provider: SupportedProvider;
@@ -63,7 +68,12 @@ type RerankerConfig = {
   provider: SupportedProvider;
 } & (
   | { kind: "llm"; llmModel: LLMModel; baseUrl: string | null }
-  | { kind: "native-rerank"; apiKey: string | null; baseUrl: string | null }
+  | {
+      kind: "native-rerank";
+      apiKey: string | null;
+      baseUrl: string | null;
+      azureIdentity?: AzureIdentity | null;
+    }
 );
 
 /** Resolved OCR transcription config: a vision-capable chat LLM. */
@@ -106,6 +116,8 @@ export async function resolveEmbeddingConfig(
   return {
     apiKey: resolved.apiKey,
     baseUrl: resolved.baseUrl,
+    azureIdentity: resolved.azureIdentity,
+    vertexAiSettings: resolved.vertexAiSettings,
     model: org.embeddingModel,
     /**
      * TODO: Temporary transition. Prefer per-model dimensions. Fall back to the deprecated org-level
@@ -210,6 +222,7 @@ export async function resolveOcrConfig(
       modelName: org.ocrModel,
       baseUrl: resolved.baseUrl,
       chatApiKeyId: org.ocrChatApiKeyId,
+      vertexAiSettings: resolved.vertexAiSettings,
     }),
     maxOutputTokens: (
       await resolveModelOutputBudget({
@@ -251,6 +264,8 @@ export async function resolveApiKeyFromChatApiKey(
   /** `null` when the provider is keyless (e.g. Ollama, Bedrock IAM). */
   apiKey: string | null;
   baseUrl: string | null;
+  azureIdentity: AzureIdentity | null;
+  vertexAiSettings: VertexAiSettings | null;
   provider: SupportedProvider;
 } | null> {
   const chatApiKey = await LlmProviderApiKeyModel.findById(chatApiKeyId);
@@ -278,6 +293,8 @@ export async function resolveApiKeyFromChatApiKey(
     return {
       apiKey: null,
       baseUrl,
+      azureIdentity: chatApiKey.azureIdentity,
+      vertexAiSettings: chatApiKey.vertexAiSettings,
       provider: chatApiKey.provider,
     };
   }
@@ -292,7 +309,13 @@ export async function resolveApiKeyFromChatApiKey(
   // long-lived refresh token. Skip it, like the per-user guard above.
   if (isSubscriptionCredential(apiKey)) return null;
 
-  return { apiKey, baseUrl, provider: chatApiKey.provider };
+  return {
+    apiKey,
+    baseUrl,
+    azureIdentity: chatApiKey.azureIdentity,
+    vertexAiSettings: chatApiKey.vertexAiSettings,
+    provider: chatApiKey.provider,
+  };
 }
 
 // ===== Internal helpers =====
@@ -327,6 +350,7 @@ async function resolveRerankerConfigForOrganization(
       kind: "native-rerank",
       apiKey: resolved.apiKey,
       baseUrl: resolved.baseUrl,
+      azureIdentity: resolved.azureIdentity,
       modelName,
       provider: resolved.provider,
     };
@@ -342,6 +366,7 @@ async function resolveRerankerConfigForOrganization(
       modelName,
       baseUrl: resolved.baseUrl,
       chatApiKeyId: org.rerankerChatApiKeyId,
+      vertexAiSettings: resolved.vertexAiSettings,
     }),
     modelName,
     provider: resolved.provider,

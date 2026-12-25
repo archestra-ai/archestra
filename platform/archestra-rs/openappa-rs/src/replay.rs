@@ -4,33 +4,33 @@
 //! audience source it declares is consulted live: the host's own endpoints, battery
 //! helpers, and model-backed annotators such as `archestra` or `jev`. No tool runs, and
 //! every trajectory stays in memory. A consult that gives no answer ends its file
-//! `cannot_run` at the first step that answer could have decided. As in `appa replay`,
-//! every authority and sanitizer is answered in process: an authority approves and a
-//! sanitizer returns the body unchanged, so a step that expects `hitl` takes the offer and
-//! its file goes on. A policy naming an external authority or sanitizer is refused as a
-//! whole.
+//! `cannot_run` at the first step that answer could have decided. An authority or sanitizer
+//! a battery's own script answers is asked for real, through the helper bridge. A person and
+//! a model are not: the stand-in approves for them and returns a body unchanged, inside the
+//! run alone, so a step that expects `hitl` takes the offer and its file goes on. A policy
+//! that sends either anywhere else cannot be replayed: a run asks nobody outside the host.
 use appa_runtime::{
-    api::{
-        ConsultRecord, ConsultRecorder, ExternalOutcome, ExternalRole, OfferKind, Remedies, Runtime,
-    },
-    config::{Config, HostDefaults, Implementation},
-    replay::{self, Got, StepOutcome, Taken, Trace, TraceReport, Verdict},
+    api::{ExternalRole, Remedies, Runtime},
+    config::{Config, HostDefaults, Implementation, Transport},
+    replay::{self, Got, StepOutcome, Trace, TraceReport, Verdict},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 
 use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
-    "06bc9cef7166a0de0885a4607508a9fc6e6a0123:archestra-live-v3";
-const MAX_FILES: usize = 32;
+    "32889e801f35cfa342dd7cdd7aeb0fea6fa1c499:archestra-live-v4";
+/// `OPENAPPA_VALIDATIONS_MAX` in `shared/openappa-validations.ts` is the same limit.
+const MAX_FILES: usize = 128;
 const MAX_FILE_BYTES: usize = 256 * 1024;
-const MAX_INPUT_BYTES: usize = 2 * 1024 * 1024;
+/// A root policy can be 1 MiB, and composition adds its batteries' contracts to it.
+const MAX_POLICY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ASSERTIONS: usize = 1000;
 
 #[derive(Deserialize)]
@@ -46,6 +46,10 @@ pub(crate) struct Request {
     /// this replay, so its model calls are filed under that organization.
     #[serde(default)]
     annotator_context: Option<String>,
+    /// The address of the member who runs this replay. A scenario file cannot name one, so
+    /// nobody's helpers act for another member.
+    #[serde(default)]
+    principal: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -57,7 +61,7 @@ struct File {
 
 fn validate_files(files: &[File], max_file_bytes: usize, max_bytes: usize) -> Result<(), String> {
     if files.len() > MAX_FILES {
-        return Err("At most 32 scenario files are supported".into());
+        return Err(format!("At most {MAX_FILES} scenario files are supported"));
     }
     let mut paths = HashSet::new();
     let mut bytes = 0;
@@ -88,14 +92,16 @@ fn validate_files(files: &[File], max_file_bytes: usize, max_bytes: usize) -> Re
 impl Request {
     pub(crate) fn parse(input: &str) -> Result<Self, String> {
         if input.len() > MAX_INPUT_BYTES {
-            return Err("Replay request exceeds 2 MiB".into());
+            return Err("Replay request exceeds 4 MiB".into());
         }
         let request: Self = serde_json::from_str(input).map_err(|_| "Invalid replay request")?;
-        if request.content.len() > MAX_FILE_BYTES {
-            return Err("Effective policy exceeds 256 KiB".into());
+        if request.content.len() > MAX_POLICY_BYTES {
+            return Err("Effective policy exceeds 2 MiB".into());
         }
         if request.files.is_empty() || request.files.len() > MAX_FILES {
-            return Err("Replay needs between 1 and 32 scenario files".into());
+            return Err(format!(
+                "Replay needs between 1 and {MAX_FILES} scenario files"
+            ));
         }
         validate_files(&request.files, MAX_FILE_BYTES, 1024 * 1024)?;
         Ok(request)
@@ -210,12 +216,21 @@ struct StepResult {
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-    /// Why a blocked call was blocked: the reasons its feedback lists under `Why:`.
+    /// Why a blocked call was blocked, as the runtime reports it: the lines its feedback
+    /// lists under `Why:`, or for a block with no remedy, whose feedback lists none, its
+    /// recorded cause rendered as the same lines. Those count literal readers and never
+    /// name them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     reasons: Vec<String>,
-    /// The call ran as proposed, or once the model accepted the narrowing it makes.
-    #[serde(skip)]
-    released: bool,
+    /// For a step that could not run, the externals its consults asked without an answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unanswered: Vec<UnansweredExternal>,
+}
+
+#[derive(Serialize)]
+struct UnansweredExternal {
+    role: ExternalRole,
+    name: String,
 }
 
 fn cannot_run(path: String, assertion_count: usize, error: String) -> FileResult {
@@ -231,98 +246,100 @@ fn cannot_run(path: String, assertion_count: usize, error: String) -> FileResult
 
 /// The runtime a replay runs on: the effective policy compiled as a dispatch compiles it,
 /// over a log that lives in memory for the run.
-fn replay_runtime(request: &Request, defaults: HostDefaults) -> Result<Replaying, String> {
+///
+/// The runtime comes with the person its sessions act for: the member who runs the replay,
+/// when a helper acts for one.
+fn replay_runtime(
+    request: &Request,
+    defaults: HostDefaults,
+    helpers_url: Option<&str>,
+) -> Result<(Runtime, Option<String>), String> {
     let credentials = HostCredentials::new(request.credentials.clone());
-    let config = Config::hosted(&request.content, defaults, |var| credentials.lookup(var))
+    let mut config = Config::hosted(&request.content, defaults, |var| credentials.lookup(var))
         .map_err(|error| format!("The effective policy cannot load: {error}"))?;
     let externals = &config.externals;
-    let stock = |binding: &Implementation| matches!(binding, Implementation::Builtin(name) if matches!(name.as_str(), "approve" | "hitl" | "redact-email" | "redact-secrets"));
-    if externals
+    let elsewhere = |(name, binding): (&String, &Implementation)| match binding {
+        Implementation::Builtin(builtin) if replays_builtin(builtin) => None,
+        Implementation::Builtin(_) => Some(name.clone()),
+        Implementation::Transport(Transport::Url(endpoint))
+            if helpers_url.is_some_and(|base| is_battery_script(base, &endpoint.url)) =>
+        {
+            None
+        }
+        Implementation::Transport(_) => Some(name.clone()),
+    };
+    if let Some(name) = externals
         .authorities
-        .values()
-        .chain(externals.sanitizers.values())
-        .any(|binding| !stock(binding))
+        .iter()
+        .chain(&externals.sanitizers)
+        .find_map(elsewhere)
+        .or_else(|| declared_sanitizer_elsewhere(&request.content))
     {
-        return Err("Replay cannot run a policy with an external authority or sanitizer: replay takes every remedy it is offered, which would act through that party".into());
+        return Err(format!(
+            "Validation cannot run {name:?}: it runs the built-in approve, hitl, redact-email, redact-secrets and archestra, and the scripts of a battery."
+        ));
     }
-    let unanswered = Arc::new(Unanswered::default());
-    // The deployment `appa replay` runs, under the Archestra adapter: no person is asked,
-    // since every authority and sanitizer is answered in process.
+    let acts =
+        helpers_url.is_some_and(|base| crate::policy::enable_acting_helpers(&mut config, base));
+    let principal = request.principal.clone().filter(|_| acts);
+    // The deployment `appa replay` runs, under the Archestra adapter: a battery's scripts
+    // answer for themselves, and no person is asked.
     let runtime = Runtime::open_in_memory_as(
         config.with_do_something(),
         None,
         crate::adapter::adapter(),
-        Remedies::StandIn,
+        Remedies::Programs,
     )
-    .map_err(|error| error.to_string())?
-    .recording(unanswered.clone());
+    .map_err(|error| error.to_string())?;
     let runtime = match &request.annotator_context {
         Some(context) => runtime.with_archestra_context(context.clone()),
         None => runtime,
     };
-    Ok(Replaying {
-        runtime,
-        unanswered,
-    })
+    Ok((runtime, principal))
 }
 
-struct Replaying {
-    runtime: Runtime,
-    unanswered: Arc<Unanswered>,
+/// Whether a validation stands in for this built-in authority or sanitizer. Another one is
+/// answered by a model or a process this host does not run.
+fn replays_builtin(builtin: &str) -> bool {
+    matches!(
+        builtin,
+        "approve" | "hitl" | "redact-email" | "redact-secrets" | "archestra"
+    )
 }
 
-/// The audience sources that gave no answer, in order. An unanswered annotator refuses
-/// its call, which the runner already reports as `cannot_run`; an unanswered context
-/// provider leaves the annotator asked without its context. An unanswered
-/// audience source instead denies the call, which a `deny` expectation would take as a pass.
-#[derive(Default)]
-struct Unanswered(Mutex<Vec<String>>);
-
-impl ConsultRecorder for Unanswered {
-    fn record(&self, record: ConsultRecord) {
-        if let (ExternalRole::AudienceSource, ExternalOutcome::NoAnswer(_)) =
-            (record.role, record.outcome)
-        {
-            self.entries().push(record.external_name);
-        }
-    }
+/// A sanitizer that names a built-in outside those on its own declaration: it takes no
+/// binding, so the externals do not show it.
+fn declared_sanitizer_elsewhere(content: &str) -> Option<String> {
+    let document: toml::Table = toml::from_str(content).ok()?;
+    document
+        .get("policy")?
+        .get("sanitizer")?
+        .as_array()?
+        .iter()
+        .find(|sanitizer| {
+            sanitizer
+                .get("builtin")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|builtin| !replays_builtin(builtin))
+        })?
+        .get("name")?
+        .as_str()
+        .map(str::to_owned)
 }
 
-impl Unanswered {
-    fn entries(&self) -> MutexGuard<'_, Vec<String>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+/// Whether `url` is a battery's script behind the host's own helper bridge.
+fn is_battery_script(base: &str, url: &str) -> bool {
+    url.strip_prefix(base)
+        .is_some_and(|path| path.starts_with('/'))
 }
 
-/// Replay one trace. A call needing an answer that did not come is not released, so after
-/// an unanswered audience source the first step whose call was not released as proposed
-/// cannot run and ends the file. Steps before it were released without one.
-async fn replay_trace(replaying: &Replaying, trace: &Trace) -> Vec<FileResult> {
-    let mark = replaying.unanswered.entries().len();
-    let mut results: Vec<FileResult> = replay::run(&replaying.runtime, std::slice::from_ref(trace))
+/// Replay one trace.
+async fn replay_trace(runtime: &Runtime, trace: &Trace) -> Vec<FileResult> {
+    replay::run(runtime, std::slice::from_ref(trace))
         .await
         .into_iter()
         .map(|report| result(trace, report))
-        .collect();
-    let Some(source) = replaying.unanswered.entries().get(mark).cloned() else {
-        return results;
-    };
-    for file in &mut results {
-        let Some(at) = file.steps.iter().position(|step| !step.released) else {
-            continue;
-        };
-        file.steps.truncate(at + 1);
-        let step = &mut file.steps[at];
-        if step.status != Status::CannotRun {
-            step.status = Status::CannotRun;
-            step.actual = None;
-            step.error = Some(format!(
-                "audience source {source:?} gave no answer at or before this call, so replay cannot decide it"
-            ));
-        }
-        file.status = Status::CannotRun;
-    }
-    results
+        .collect()
 }
 
 fn result(trace: &Trace, report: TraceReport) -> FileResult {
@@ -336,21 +353,7 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
         .into_iter()
         .map(|step| {
             let expected = step.check.to_string();
-            let released = match &step.outcome {
-                StepOutcome::Passed { got, taken } | StepOutcome::Observed { got, taken } => {
-                    *got == Got::Allowed
-                        || matches!(
-                            taken,
-                            Some(Taken {
-                                offer: OfferKind::Accept,
-                                ..
-                            })
-                        )
-                }
-                StepOutcome::Mismatch { got, .. } => *got == Got::Allowed,
-                StepOutcome::CannotRun(_) => false,
-            };
-            let (status, actual, error) = match step.outcome {
+            let (status, actual, error, reasons) = match step.outcome {
                 StepOutcome::Passed { got, taken } | StepOutcome::Observed { got, taken } => {
                     let actual = match taken {
                         Some(kind) => {
@@ -358,12 +361,17 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
                         }
                         None => got.to_string(),
                     };
-                    (Status::Passed, Some(actual), None)
+                    (Status::Passed, Some(actual), None, Vec::new())
                 }
-                StepOutcome::Mismatch { got, feedback, .. } => {
-                    (Status::Failed, Some(got.to_string()), feedback)
+                StepOutcome::Mismatch {
+                    got,
+                    feedback,
+                    reasons,
+                    ..
+                } => (Status::Failed, Some(got.to_string()), feedback, reasons),
+                StepOutcome::CannotRun(detail) => {
+                    (Status::CannotRun, None, Some(detail), Vec::new())
                 }
-                StepOutcome::CannotRun(detail) => (Status::CannotRun, None, Some(detail)),
             };
             StepResult {
                 line: step.line,
@@ -371,9 +379,16 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
                 expected,
                 actual,
                 status,
-                reasons: error.as_deref().map(block_reasons).unwrap_or_default(),
+                reasons,
                 error,
-                released,
+                unanswered: step
+                    .unanswered
+                    .into_iter()
+                    .map(|external| UnansweredExternal {
+                        role: external.role,
+                        name: external.name,
+                    })
+                    .collect(),
             }
         })
         .collect();
@@ -387,31 +402,27 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
     }
 }
 
-/// The reasons a block's feedback lists under its `Why:` heading, one per `  - ` bullet.
-/// The rest of the feedback (the remedies and advice) speaks to the model, not to
-/// someone reading a validation result.
-fn block_reasons(feedback: &str) -> Vec<String> {
-    feedback
-        .lines()
-        .skip_while(|line| *line != "Why:")
-        .skip(1)
-        .map_while(|line| line.strip_prefix("  - "))
-        .map(str::to_string)
-        .collect()
-}
-
 /// Replay `request`, telling `progress` as each file starts and finishes.
 pub(crate) async fn run(request: Request, progress: impl FnMut(Progress<'_>)) -> Response {
-    run_with(request, crate::policy::defaults(), progress).await
+    let helpers_url = std::env::var(crate::policy::HELPERS_URL_ENV).ok();
+    run_with(
+        request,
+        crate::policy::defaults(),
+        helpers_url.as_deref(),
+        progress,
+    )
+    .await
 }
 
-/// [`run`] under `defaults`, the host settings a dispatch compiles with.
+/// [`run`] under `defaults`, the host settings a dispatch compiles with, with the scripts
+/// of batteries behind `helpers_url`.
 async fn run_with(
     request: Request,
     defaults: HostDefaults,
+    helpers_url: Option<&str>,
     mut progress: impl FnMut(Progress<'_>),
 ) -> Response {
-    let replaying = replay_runtime(&request, defaults);
+    let replaying = replay_runtime(&request, defaults, helpers_url);
     let mut files = Vec::with_capacity(request.files.len());
     let mut assertions = 0;
     for file in request.files {
@@ -433,7 +444,7 @@ async fn run_with(
 
 /// One file of a run. `assertions` counts the run's assertions so far, against its cap.
 async fn replay_file(
-    replaying: &Result<Replaying, String>,
+    replaying: &Result<(Runtime, Option<String>), String>,
     file: File,
     assertions: &mut usize,
 ) -> Vec<FileResult> {
@@ -459,7 +470,13 @@ async fn replay_file(
     };
     match runtime {
         // Sequential files cap work and memory; each unique path opens a fresh root.
-        Ok(replaying) => replay_trace(replaying, &trace).await,
+        Ok((replaying, principal)) => {
+            let trace = Trace {
+                principal: principal.clone(),
+                ..trace
+            };
+            replay_trace(replaying, &trace).await
+        }
         Err(error) => vec![cannot_run(file.path, trace.steps.len(), error)],
     }
 }
@@ -467,13 +484,14 @@ async fn replay_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
 
     async fn run(request: Request) -> Response {
         super::run(request, |_| {}).await
     }
 
     async fn run_with(request: Request, defaults: HostDefaults) -> Response {
-        super::run_with(request, defaults, |_| {}).await
+        super::run_with(request, defaults, None, |_| {}).await
     }
 
     const POLICY: &str = "[policy]\nversion = 2\n\n[[policy.tool]]\nname = 'files__read'\ndelta = { trust = 'suspicious' }\n\n[[policy.tool]]\nname = 'mail__send'\ndelta = {}\nrequires = { trust = 'trusted' }\n";
@@ -505,6 +523,28 @@ mod tests {
         assert_eq!(response.files[0].status, Status::Passed);
         assert_eq!(response.files[0].steps.len(), 2);
         assert_eq!(response.files[1].status, Status::Passed);
+    }
+
+    #[tokio::test]
+    async fn a_policy_of_thousands_of_contracts_replays() {
+        let mut policy = String::from(
+            "[policy]\nversion = 2\n\n[[policy.tool]]\nname = 'mail__send'\nrequires = { trust = 'trusted' }\n",
+        );
+        for server in 0..6000 {
+            policy.push_str(&format!(
+                "\n[[policy.tool]]\nname = 'server_{server}__read_a_document_by_its_identifier'\ndelta = {{ trust = 'suspicious' }}\n"
+            ));
+        }
+        assert!(policy.len() > 2 * MAX_FILE_BYTES);
+        let response = run(request(
+            &policy,
+            &[(
+                "tainted.appa",
+                "mcp/server_5999/read_a_document_by_its_identifier {}\nexpect allow\nmcp/mail/send {}\nexpect deny",
+            )],
+        ))
+        .await;
+        assert_eq!(response.files[0].status, Status::Passed);
     }
 
     #[tokio::test]
@@ -575,7 +615,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_blocked_mismatch_lists_why_the_call_was_blocked() {
+    async fn a_blocked_mismatch_with_a_remedy_lists_why_the_call_was_blocked() {
+        let policy = format!(
+            "{POLICY}\n[[policy.authority]]\nname = 'hitl'\n\n[policy.authority.permits]\ntrust_below = 'trusted'\n\n[externals.authorities.hitl]\nbuiltin = 'hitl'\n"
+        );
+        let response = run(request(
+            &policy,
+            &[(
+                "blocked.appa",
+                "mcp/files/read {}\nexpect allow\nmcp/mail/send {}\nexpect deny",
+            )],
+        ))
+        .await;
+        let step = &response.files[0].steps[1];
+        assert_eq!(step.status, Status::Failed);
+        assert_eq!(step.actual.as_deref(), Some("authority hitl"));
+        assert_eq!(
+            step.reasons,
+            ["trust is suspicious, below the required floor trusted"]
+        );
+    }
+
+    /// A block with no remedy gives the agent only a plain sentence; the report lists the reasons
+    /// from the recorded cause, and `error` stays exactly the agent's text.
+    #[tokio::test]
+    async fn a_blocked_mismatch_with_no_remedy_lists_the_reasons_of_its_recorded_cause() {
         let response = run(request(
             POLICY,
             &[(
@@ -587,26 +651,11 @@ mod tests {
         let step = &response.files[0].steps[1];
         assert_eq!(step.status, Status::Failed);
         assert_eq!(step.actual.as_deref(), Some("deny"));
-        assert!(
-            step.error
-                .as_deref()
-                .is_some_and(|text| text.contains("Why:"))
-        );
-        assert_eq!(step.reasons.len(), 1, "{:?}", step.reasons);
-        assert!(step.reasons[0].contains("trusted"), "{:?}", step.reasons);
-    }
-
-    #[test]
-    fn block_reasons_reads_only_the_why_bullets() {
-        let feedback = "[appa] Blocked: mail__send cannot run yet.\n\nWhy:\n  - trust is suspicious, below the required floor trusted\n  - readers are outside the audience\n\nContinue:\n  - Submit for approval:";
+        assert!(step.error.is_some());
         assert_eq!(
-            block_reasons(feedback),
-            [
-                "trust is suspicious, below the required floor trusted",
-                "readers are outside the audience"
-            ]
+            step.reasons,
+            ["trust is suspicious, below the required floor trusted"]
         );
-        assert!(block_reasons("Blocked by the session start").is_empty());
     }
 
     #[tokio::test]
@@ -656,10 +705,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn external_remedy_parties_are_refused_without_dispatch() {
-        for extra in [
-            "\n[externals.authorities.remote]\nurl = 'https://example.test/authority'\n",
-            "\n[externals.authorities.remote]\ncommand = ['touch', '/tmp/forbidden-replay']\n",
+    async fn unsupported_remedies_are_refused_without_dispatch() {
+        let elsewhere = "Validation cannot run \"remote\": it runs the built-in approve, hitl, redact-email, redact-secrets and archestra, and the scripts of a battery.";
+        for (extra, error) in [
+            (
+                "\n[externals.authorities.remote]\nurl = 'https://example.test/authority'\n",
+                elsewhere,
+            ),
+            (
+                "\n[externals.authorities.remote]\ncommand = ['touch', '/tmp/forbidden-replay']\n",
+                "The effective policy cannot load: the hosted authorities entry \"remote\" runs a local command, which a hosted document cannot declare",
+            ),
+            (
+                "\n[externals.sanitizers.remote]\nbuiltin = 'claude-code'\n",
+                elsewhere,
+            ),
+            (
+                "\n[[policy.sanitizer]]\nname = 'remote'\non = ['tool_output']\nbuiltin = 'claude-code'\n\n[policy.sanitizer.permits]\ntrust = { from = 'suspicious', to = 'trusted' }\n",
+                elsewhere,
+            ),
         ] {
             let response = run(request(
                 &format!("{POLICY}{extra}"),
@@ -667,6 +731,7 @@ mod tests {
             ))
             .await;
             assert_eq!(response.files[0].status, Status::CannotRun);
+            assert_eq!(response.files[0].error.as_deref(), Some(error));
             assert!(response.files[0].steps.is_empty());
         }
     }
@@ -728,6 +793,12 @@ mod tests {
     }
 
     const NOOP_PATH: &str = "/api/guardrails-policy/annotators/noop";
+    /// Where the host serves a battery's scripts, and one that approves refunds up to 100.
+    const HELPERS_PATH: &str = "/helpers";
+    const REFUND_LIMIT_PATH: &str = "/helpers/install/shop.refund-limit";
+    /// A script that acts for a person: without one, the host answers that it knows nobody.
+    const READERS_PATH: &str =
+        "/helpers/240ece03-3b57-4199-843b-333431a808a5/shop.readers?principal";
     const NOOP_ANSWER: &str = "{\"version\":1,\"answer\":{\"delta\":{},\"requires\":{\"history\":[],\"attention\":[]},\"emits\":[]}}";
 
     impl Consults {
@@ -775,6 +846,177 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_policy_with_an_archestra_sanitizer_can_replay() {
+        let consults = Consults::start().await;
+        let policy = format!(
+            "{POLICY}\n[policy.deployment]\ncontext_control = true\n\n[[policy.sanitizer]]\nname = 'scrub'\non = ['tool_output']\n\n[policy.sanitizer.permits]\ntrust = {{ from = 'suspicious', to = 'trusted' }}\n\n[externals.sanitizers.scrub]\nbuiltin = 'archestra'\n"
+        );
+        let response = run_with(
+            request(&policy, &[("read.appa", "mcp/files/read {}\nexpect allow")]),
+            consults.defaults(),
+        )
+        .await;
+        assert_eq!(
+            response.files[0].status,
+            Status::Passed,
+            "{:?}",
+            response.files[0].error
+        );
+    }
+
+    /// A refund a battery's script rules on, and an account only a person may close.
+    fn shop_policy(consults: &Consults, script: &str) -> String {
+        format!(
+            "[policy]\nversion = 2\n\n[[policy.tool]]\nname = 'shop__refund'\ndelta = {{}}\nrequires = {{ attention = ['shop.refund'] }}\n\n[[policy.tool]]\nname = 'shop__close'\ndelta = {{}}\nrequires = {{ attention = ['shop.close'] }}\n\n[[policy.authority]]\nname = 'shop.refund-limit'\n[policy.authority.permits]\nattention = ['shop.refund']\n\n[[policy.authority]]\nname = 'hitl'\n[policy.authority.permits]\nattention = ['shop.close']\n\n[externals.authorities.'shop.refund-limit']\nurl = '{}{script}'\ntoken_env = 'APPA_ARCHESTRA_BRIDGE_TOKEN'\n\n[externals.authorities.hitl]\nbuiltin = 'hitl'\n",
+            consults.base
+        )
+    }
+
+    #[tokio::test]
+    async fn a_batterys_script_rules_for_itself_and_a_persons_approval_is_stood_in_for() {
+        let consults = Consults::start().await;
+        let replay = |script: &'static str| {
+            let request = request(
+                &shop_policy(&consults, script),
+                &[
+                    (
+                        "mixed.appa",
+                        "mcp/shop/close {}\nexpect authority hitl\nmcp/shop/refund {\n  amount: 100\n}\nexpect authority shop.refund-limit\nmcp/shop/refund {\n  amount: 101\n}\nexpect authority shop.refund-limit declined",
+                    ),
+                    (
+                        "too-much.appa",
+                        "mcp/shop/refund {\n  amount: 101\n}\nexpect authority shop.refund-limit",
+                    ),
+                ],
+            );
+            let helpers = format!("{}{HELPERS_PATH}", consults.base);
+            let defaults = consults.defaults();
+            async move { super::run_with(request, defaults, Some(&helpers), |_| {}).await }
+        };
+
+        let response = replay(REFUND_LIMIT_PATH).await;
+        let [mixed, too_much] = &response.files[..] else {
+            panic!("two files")
+        };
+        assert_eq!(
+            mixed.status,
+            Status::Passed,
+            "{:?}",
+            mixed.steps.last().map(|step| &step.error)
+        );
+        assert_eq!(
+            mixed
+                .steps
+                .iter()
+                .map(|step| step.actual.as_deref())
+                .collect::<Vec<_>>(),
+            [
+                Some("authority hitl"),
+                Some("authority shop.refund-limit"),
+                Some("authority shop.refund-limit declined")
+            ]
+        );
+        assert_eq!(too_much.status, Status::Failed);
+        assert_eq!(
+            too_much.steps[0].actual.as_deref(),
+            Some("authority shop.refund-limit declined")
+        );
+        // The person's approval reached nobody: each consult is the script's own.
+        assert!(
+            consults
+                .heads()
+                .iter()
+                .all(|head| head.contains(REFUND_LIMIT_PATH))
+        );
+
+        // A script that does not answer is no approval and no decline.
+        let response = replay("/helpers/install/broken").await;
+        assert_eq!(response.files[1].status, Status::CannotRun);
+        let asked_for = &response.files[1].steps[0].unanswered;
+        assert_eq!(asked_for.len(), 1);
+        assert_eq!(asked_for[0].name, "shop.refund-limit");
+
+        // An authority behind any other address is not asked at all.
+        let asked = consults.heads().len();
+        let response = replay("/helpers-elsewhere/ask-a-person").await;
+        assert!(
+            response
+                .files
+                .iter()
+                .all(|file| file.status == Status::CannotRun && file.steps.is_empty())
+        );
+        assert_eq!(consults.heads().len(), asked);
+    }
+
+    /// A script that acts for a person is told who runs the replay. One that does not is
+    /// told nobody.
+    #[tokio::test]
+    async fn a_batterys_script_acts_for_the_member_who_runs_the_replay() {
+        const RUNNER: &str = "runner@example.com";
+        let told = async |acts: &str| {
+            let consults = Consults::start().await;
+            let script = format!(
+                "{HELPERS_PATH}/240ece03-3b57-4199-843b-333431a808a5/shop.refund-limit{acts}"
+            );
+            let request = Request {
+                principal: Some(RUNNER.to_owned()),
+                ..request(
+                    &shop_policy(&consults, &script),
+                    &[(
+                        "refund.appa",
+                        "mcp/shop/refund {\n  amount: 1\n}\nexpect authority shop.refund-limit",
+                    )],
+                )
+            };
+            let helpers = format!("{}{HELPERS_PATH}", consults.base);
+            super::run_with(request, consults.defaults(), Some(&helpers), |_| {}).await;
+            let heads = consults.heads();
+            assert!(!heads.is_empty());
+            heads.iter().all(|head| {
+                head.lines()
+                    .any(|line| line.eq_ignore_ascii_case(&format!("x-appa-principal: {RUNNER}")))
+            })
+        };
+        assert!(told("?principal").await);
+        assert!(!told("").await);
+    }
+
+    /// A validation that starts on its own has no member behind it. What needs one is not a
+    /// failure of the policy, whichever ruling the file expects.
+    #[tokio::test]
+    async fn a_script_that_acts_for_a_person_cannot_run_when_nobody_runs_the_replay() {
+        let consults = Consults::start().await;
+        let policy = format!(
+            "[policy]\nversion = 2\n\n[[policy.annotator]]\nname = 'shop.readers'\nranks = ['suspicious']\naudiences = ['self']\n\n[[policy.tool]]\nname = 'shop__read'\nannotator = 'shop.readers'\n\n[externals.annotators.'shop.readers']\nurl = '{}{READERS_PATH}'\ntoken_env = 'APPA_ARCHESTRA_BRIDGE_TOKEN'\n",
+            consults.base
+        );
+        let files = [
+            ("allow.appa", "mcp/shop/read {}\nexpect allow"),
+            ("deny.appa", "mcp/shop/read {}\nexpect deny"),
+        ];
+        let helpers = format!("{}{HELPERS_PATH}", consults.base);
+        let replay = async |principal: Option<&str>| {
+            let request = Request {
+                principal: principal.map(str::to_owned),
+                ..request(&policy, &files)
+            };
+            super::run_with(request, consults.defaults(), Some(&helpers), |_| {})
+                .await
+                .files
+        };
+        let nobody = replay(None).await;
+        for file in &nobody {
+            assert_eq!(file.status, Status::CannotRun, "{}", file.path);
+        }
+        assert_eq!(nobody[0].steps[0].unanswered[0].name, "shop.readers");
+        let [allow, deny] = &replay(Some("runner@example.com")).await[..] else {
+            panic!("two files")
+        };
+        assert_eq!(allow.status, Status::Passed, "{:?}", allow.error);
+        assert_eq!(deny.status, Status::Failed);
+    }
+
     async fn answer(mut stream: tokio::net::TcpStream, heads: Arc<Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut request = Vec::new();
@@ -801,7 +1043,37 @@ mod tests {
                 Ok(read) => request.extend_from_slice(&chunk[..read]),
             }
         }
-        let response = match head_text.split_whitespace().nth(1) {
+        let body = serde_json::from_slice::<serde_json::Value>(&request[head..]);
+        let path = head_text.split_whitespace().nth(1);
+        let response = match path {
+            Some(REFUND_LIMIT_PATH) => {
+                let amount = body.expect("a consult")["artifact"]["arguments"]["amount"].as_f64();
+                let ruling = if amount.is_some_and(|amount| amount <= 100.0) {
+                    "approve"
+                } else {
+                    "deny"
+                };
+                let answer =
+                    serde_json::json!({"version": 1, "answer": {"ruling": ruling}}).to_string();
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                    answer.len()
+                )
+            }
+            Some(READERS_PATH) => {
+                let named = head_text
+                    .lines()
+                    .any(|line| line.to_ascii_lowercase().starts_with("x-appa-principal:"));
+                let answer = if named {
+                    NOOP_ANSWER
+                } else {
+                    "{\"version\":1,\"refusal\":{\"principal\":\"unknown\"}}"
+                };
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                    answer.len()
+                )
+            }
             Some(NOOP_PATH) => format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{NOOP_ANSWER}",
                 NOOP_ANSWER.len()
@@ -987,6 +1259,19 @@ mod tests {
                 .map(|step| (step.line, step.status))
                 .collect::<Vec<_>>()
         };
+        let unanswered = |response: &Response| {
+            response.files[0]
+                .steps
+                .iter()
+                .map(|step| {
+                    step.unanswered
+                        .iter()
+                        .map(|external| (external.role, external.name.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let org = || vec![(ExternalRole::AudienceSource, "org".to_owned())];
         for expect in ["allow", "deny"] {
             let response = run_with(
                 live_request(
@@ -1009,8 +1294,10 @@ mod tests {
                     (5, Status::CannotRun)
                 ]
             );
+            assert_eq!(unanswered(&response), [vec![], vec![], org()]);
         }
-        // A denial earlier in the file may be the unanswered one: replay stops there.
+        // A denial earlier in the file on trust alone is decided: replay stops at the call
+        // whose audience went unanswered.
         let response = run_with(
             live_request(
                 &annotated_policy(&consults.noop_url()),
@@ -1025,8 +1312,14 @@ mod tests {
         .await;
         assert_eq!(
             statuses(&response),
-            [(1, Status::Passed), (3, Status::CannotRun)]
+            [
+                (1, Status::Passed),
+                (3, Status::Passed),
+                (5, Status::Passed),
+                (7, Status::CannotRun)
+            ]
         );
+        assert_eq!(unanswered(&response), [vec![], vec![], vec![], org()]);
     }
 
     #[tokio::test]
@@ -1086,6 +1379,12 @@ mod tests {
                     .is_err()
             );
         }
+        let files = serde_json::json!([{"path":"scenario.appa","content":""}]);
+        let policy = "#".repeat(MAX_POLICY_BYTES + 1);
+        assert!(
+            Request::parse(&serde_json::json!({"content":policy,"files":files}).to_string())
+                .is_err()
+        );
     }
 
     #[test]
@@ -1127,10 +1426,24 @@ mod tests {
     fn inspection_caps_utf8_bytes_and_file_count() {
         for files in [
             serde_json::json!([{"path":"large.appa","content":"é".repeat(32769)}]),
-            serde_json::json!((0..33).map(|index| serde_json::json!({"path":format!("{index}.appa"),"content":""})).collect::<Vec<_>>()),
+            serde_json::json!((0..=MAX_FILES).map(|index| serde_json::json!({"path":format!("{index}.appa"),"content":""})).collect::<Vec<_>>()),
             serde_json::json!((0..9).map(|index| serde_json::json!({"path":format!("{index}.appa"),"content":"x".repeat(65536)})).collect::<Vec<_>>()),
         ] {
             assert!(inspect(&serde_json::json!({"files":files}).to_string()).is_err());
         }
+    }
+
+    #[test]
+    fn engine_version_names_the_pinned_openappa_rev() {
+        let pinned = include_str!("../Cargo.toml")
+            .lines()
+            .find(|line| line.contains("github.com/archestra-ai/OpenAPPA.git"))
+            .and_then(|line| line.split("rev = \"").nth(1))
+            .and_then(|rest| rest.split('"').next())
+            .expect("Cargo.toml pins an OpenAPPA rev");
+        assert!(
+            ENGINE_VERSION.starts_with(&format!("{pinned}:")),
+            "{ENGINE_VERSION} does not name the pinned rev {pinned}"
+        );
     }
 }

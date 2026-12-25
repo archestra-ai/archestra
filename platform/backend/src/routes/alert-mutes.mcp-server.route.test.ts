@@ -422,9 +422,8 @@ describe("MCP server alert mute routes", () => {
   });
 
   test("mute and unmute are gated on installation read in the endpoint permission map", async () => {
-    const { requiredEndpointPermissionsMap } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { requiredEndpointPermissionsMap } =
+      await import("@archestra/shared/access-control");
     expect(requiredEndpointPermissionsMap.muteMcpServerAlert).toEqual({
       mcpServerInstallation: ["read"],
     });

@@ -85,77 +85,82 @@ function MemberKeys({ onEdit }: { onEdit: () => void }) {
   );
 }
 
-it.each([
-  "creation",
-  "billing-team update",
-] as const)("refreshes cached capabilities after %s so member key actions become usable", async (operation) => {
-  let created = operation !== "creation";
-  let manageable = false;
-  server.use(
-    http.get(`${API}/api/llm-virtual-keys`, () =>
-      HttpResponse.json({
-        data: created
-          ? [{ id: KEY_ID, name: "Member key", keyType: "passthrough" }]
-          : [],
-        pagination: { total: created ? 1 : 0 },
-      }),
-    ),
-    http.get(`${API}/api/resource-permissions`, () =>
-      HttpResponse.json(
-        manageable
-          ? ["read", "update", "delete"].map((action) => ({
-              resource: "llmVirtualKey",
-              action,
-              scope: KEY_ID,
-            }))
-          : [],
+it.each(["creation", "billing-team update"] as const)(
+  "refreshes cached capabilities after %s so member key actions become usable",
+  async (operation) => {
+    let created = operation !== "creation";
+    let manageable = false;
+    server.use(
+      http.get(`${API}/api/llm-virtual-keys`, () =>
+        HttpResponse.json({
+          data: created
+            ? [{ id: KEY_ID, name: "Member key", keyType: "passthrough" }]
+            : [],
+          pagination: { total: created ? 1 : 0 },
+        }),
       ),
-    ),
-    http.post(`${API}/api/llm-virtual-keys`, () => {
-      created = true;
-      manageable = true;
-      return HttpResponse.json({ id: KEY_ID, name: "Member key" });
-    }),
-    http.patch(`${API}/api/llm-virtual-keys/:id`, () => {
-      manageable = true;
-      return HttpResponse.json({ id: KEY_ID, name: "Member key" });
-    }),
-  );
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  client.setQueryData(authQueryKeys.session(), {
-    user: { id: "lead" },
-    session: { id: "session" },
-  });
-  client.setQueryData(authQueryKeys.userPermissions(), {});
-  client.setQueryData(authQueryKeys.scopedCapabilities(), []);
-  const onEdit = vi.fn();
-  const user = userEvent.setup();
-  render(
-    <QueryClientProvider client={client}>
-      <MemberKeys onEdit={onEdit} />
-    </QueryClientProvider>,
-  );
-  if (operation !== "creation") {
+      http.get(`${API}/api/resource-permissions`, () =>
+        HttpResponse.json(
+          manageable
+            ? ["read", "update", "delete"].map((action) => ({
+                resource: "llmVirtualKey",
+                action,
+                scope: KEY_ID,
+              }))
+            : [],
+        ),
+      ),
+      http.post(`${API}/api/llm-virtual-keys`, () => {
+        created = true;
+        manageable = true;
+        return HttpResponse.json({ id: KEY_ID, name: "Member key" });
+      }),
+      http.patch(`${API}/api/llm-virtual-keys/:id`, () => {
+        manageable = true;
+        return HttpResponse.json({ id: KEY_ID, name: "Member key" });
+      }),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // With an organization: a session without one is re-checked at once, and
+    // with no session endpoint here that check clears it, which disables the
+    // capabilities query before the mutation can refresh it.
+    client.setQueryData(authQueryKeys.session(), {
+      user: { id: "lead" },
+      session: { id: "session", activeOrganizationId: "org" },
+    });
+    client.setQueryData(authQueryKeys.userPermissions(), {});
+    client.setQueryData(authQueryKeys.scopedCapabilities(), []);
+    const onEdit = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <MemberKeys onEdit={onEdit} />
+      </QueryClientProvider>,
+    );
+    if (operation !== "creation") {
+      expect(
+        await screen.findByRole("button", { name: "Edit Member key" }),
+      ).toHaveAttribute("aria-disabled", "true");
+    }
+    await user.click(
+      screen.getByRole("button", {
+        name:
+          operation === "creation"
+            ? "Create member key"
+            : "Change billing team",
+      }),
+    );
+    const edit = await screen.findByRole("button", { name: "Edit Member key" });
+    await waitFor(() =>
+      expect(edit).not.toHaveAttribute("aria-disabled", "true"),
+    );
     expect(
-      await screen.findByRole("button", { name: "Edit Member key" }),
-    ).toHaveAttribute("aria-disabled", "true");
-  }
-  await user.click(
-    screen.getByRole("button", {
-      name:
-        operation === "creation" ? "Create member key" : "Change billing team",
-    }),
-  );
-  const edit = await screen.findByRole("button", { name: "Edit Member key" });
-  await waitFor(() =>
-    expect(edit).not.toHaveAttribute("aria-disabled", "true"),
-  );
-  expect(
-    screen.getByRole("button", { name: "Delete Member key" }),
-  ).not.toHaveAttribute("aria-disabled", "true");
-  await user.click(edit);
-  expect(onEdit).toHaveBeenCalledOnce();
-  client.clear();
-});
+      screen.getByRole("button", { name: "Delete Member key" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    await user.click(edit);
+    expect(onEdit).toHaveBeenCalledOnce();
+    client.clear();
+  },
+);

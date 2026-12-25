@@ -15,17 +15,24 @@ import {
 } from "drizzle-zod";
 import { z } from "zod";
 import { schema } from "@/database/schema";
+import { AwsIamMcpAuthConfigSchema } from "./aws-iam-mcp-auth";
 import {
   CatalogTeamAccessLevelSchema,
   CatalogTeamInputSchema,
 } from "./catalog-team-level";
-import { EnterpriseManagedCredentialConfigSchema } from "./enterprise-managed-credentials";
+import { DesktopMcpConfigSchema } from "./desktop-mcp";
+import {
+  type EnterpriseManagedCredentialConfig,
+  EnterpriseManagedCredentialConfigResponseSchema,
+  EnterpriseManagedCredentialConfigSchema,
+} from "./enterprise-managed-credentials";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { McpServerHibernationModeSchema } from "./mcp-hibernation";
 import { McpServerAlertMuteSchema } from "./mcp-server-alert-mute";
 import { RetiredSharingFieldSchema } from "./visibility";
+import { WorkloadGrantMcpAuthConfigSchema } from "./workload-grant-mcp-auth";
 // SPDX-SnippetEnd
 
 export const InternalMcpCatalogServerTypeSchema = z.enum([
@@ -36,6 +43,9 @@ export const InternalMcpCatalogServerTypeSchema = z.enum([
   // real mcp_server exposing an `open` launch tool, but opts out of K8s deploy /
   // install / cascade / discovery. Served in-process via the owned-app builder.
   "app",
+  // An MCP server on a user's own computer. It has no URL and no deployment:
+  // calls go through a queue that the tunnel client on the device polls.
+  "desktop_mcp",
 ]);
 
 /**
@@ -120,6 +130,7 @@ const LocalConfigSelectSchema = z.object({
     )
     .optional(),
   imagePullPolicy: ImagePullPolicySchema.optional(),
+  runtimeTier: z.string().optional(),
 });
 
 const CatalogLabelSchema = z.object({
@@ -153,6 +164,14 @@ const INTERNAL_DISCOVERY_COLUMNS_OMIT = {
   skillsRefreshGeneration: true,
 } as const;
 
+// Synced separately via InternalMcpCatalogSharedEnvironmentModel.
+const SharedEnvironmentIdsInputSchema = z
+  .array(z.string().uuid())
+  .optional()
+  .describe(
+    "Additional environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Omit to leave the current set unchanged; pass [] to stop sharing. The Default environment and the server's own environment cannot be listed.",
+  );
+
 export const SelectInternalMcpCatalogSchema = createSelectSchema(
   schema.internalMcpCatalogTable,
 )
@@ -162,8 +181,12 @@ export const SelectInternalMcpCatalogSchema = createSelectSchema(
     authFields: z.array(AuthFieldSchema).nullable(),
     userConfig: z.record(z.string(), UserConfigFieldSchema).nullable(),
     oauthConfig: OAuthConfigSchema.nullable(),
-    enterpriseManagedConfig: EnterpriseManagedCredentialConfigSchema.nullable(),
+    enterpriseManagedConfig:
+      EnterpriseManagedCredentialConfigResponseSchema.nullable(),
+    awsIamConfig: AwsIamMcpAuthConfigSchema.nullable(),
+    workloadGrantConfig: WorkloadGrantMcpAuthConfigSchema.nullable(),
     localConfig: LocalConfigSelectSchema.nullable(),
+    desktopConfig: DesktopMcpConfigSchema.nullable(),
     clonedFrom: z.string().uuid().nullable(),
     // Serialized as a nullable string (not the enum) because the OpenAPI client
     // generator drops `null` from a `nullable` enum; the column keeps its
@@ -182,6 +205,9 @@ export const SelectInternalMcpCatalogSchema = createSelectSchema(
         }),
       )
       .default([]),
+    // The additional environments the server is shared with, loaded from the
+    // junction table. Never holds the home environment (`environmentId`).
+    sharedEnvironmentIds: z.array(z.string().uuid()),
     authorName: z.string().nullable().optional(),
     /** The author, in the shape shared by every major object. */
     createdBy: CreatedByNullableSchema.optional(),
@@ -232,13 +258,17 @@ const InsertInternalMcpCatalogSchemaBase = createInsertSchema(
     oauthConfig: OAuthConfigSchema.nullable().optional(),
     enterpriseManagedConfig:
       EnterpriseManagedCredentialConfigSchema.nullable().optional(),
+    awsIamConfig: AwsIamMcpAuthConfigSchema.nullable().optional(),
+    workloadGrantConfig: WorkloadGrantMcpAuthConfigSchema.nullable().optional(),
     localConfig: LocalConfigSchema.nullable().optional(),
+    desktopConfig: DesktopMcpConfigSchema.nullable().optional(),
     clonedFrom: z.string().uuid().nullable().optional(),
     // Labels are synced separately via McpCatalogLabelModel
     labels: z.array(CatalogLabelSchema).optional(),
     // Teams for team scope (synced separately). A bare id keeps whatever level
     // is already stored for that team; an object sets it explicitly.
     teams: z.array(CatalogTeamInputSchema).optional(),
+    sharedEnvironmentIds: SharedEnvironmentIdsInputSchema,
   })
   .omit({
     createdAt: true,
@@ -252,6 +282,8 @@ const InsertInternalMcpCatalogSchemaBase = createInsertSchema(
     // InternalMcpCatalogModel.create / the startup adopt pass, never
     // accepted from input.
     deploymentName: true,
+    // Allocated by services/mcp-tool-names.ts, never accepted from input.
+    toolPrefix: true,
     ...PRESET_COLUMNS_OMIT,
     ...CATALOG_ITEM_APPROVAL_COLUMNS_OMIT,
     ...INTERNAL_DISCOVERY_COLUMNS_OMIT,
@@ -303,9 +335,13 @@ const UpdateInternalMcpCatalogSchemaBase = createUpdateSchema(
     oauthConfig: OAuthConfigSchema.nullable().optional(),
     enterpriseManagedConfig:
       EnterpriseManagedCredentialConfigSchema.nullable().optional(),
+    awsIamConfig: AwsIamMcpAuthConfigSchema.nullable().optional(),
+    workloadGrantConfig: WorkloadGrantMcpAuthConfigSchema.nullable().optional(),
     localConfig: LocalConfigSchema.nullable().optional(),
+    desktopConfig: DesktopMcpConfigSchema.nullable().optional(),
     // Labels are synced separately via McpCatalogLabelModel
     labels: z.array(CatalogLabelSchema).optional(),
+    sharedEnvironmentIds: SharedEnvironmentIdsInputSchema,
   })
   .omit({
     id: true,
@@ -324,6 +360,8 @@ const UpdateInternalMcpCatalogSchemaBase = createUpdateSchema(
     multitenant: true,
     // Frozen at creation/adopt time — renames must never touch it
     deploymentName: true,
+    // Allocated by services/mcp-tool-names.ts, never accepted from input.
+    toolPrefix: true,
     // Clone lineage is locked after creation
     clonedFrom: true,
     ...PRESET_COLUMNS_OMIT,
@@ -358,9 +396,15 @@ export type OAuthConfig = z.infer<typeof OAuthConfigSchema>;
 // Export LocalConfig type for reuse in database schema
 export type LocalConfig = z.infer<typeof LocalConfigSelectSchema>;
 
-export type InternalMcpCatalog = z.infer<typeof SelectInternalMcpCatalogSchema>;
-export type ListInternalMcpCatalog = z.infer<
-  typeof ListInternalMcpCatalogSchema
+/**
+ * A catalog item as the backend holds it: unlike the API response, its
+ * `enterpriseManagedConfig` may carry the exchange client's secrets.
+ */
+export type InternalMcpCatalog = WithEnterpriseManagedSecrets<
+  z.infer<typeof SelectInternalMcpCatalogSchema>
+>;
+export type ListInternalMcpCatalog = WithEnterpriseManagedSecrets<
+  z.infer<typeof ListInternalMcpCatalogSchema>
 >;
 export type InsertInternalMcpCatalog = z.infer<
   typeof InsertInternalMcpCatalogSchema
@@ -397,16 +441,133 @@ function validateInternalMcpCatalog(
   value: {
     serverType?: InternalMcpCatalogServerType;
     enterpriseManagedConfig?: unknown;
+    oauthConfig?: unknown;
+    awsIamConfig?: unknown;
+    workloadGrantConfig?: unknown;
     localConfig?: {
       transportType?: "stdio" | "streamable-http";
       environment?: Array<{ key: string }>;
     } | null;
     userConfig?: Record<string, UserConfigField> | null;
+    desktopConfig?: unknown;
   },
   ctx: z.RefinementCtx,
 ): void {
   validateEnterpriseManagedTransportConfig(value, ctx);
+  validateAwsIamConfig(value, ctx);
+  validateWorkloadGrantConfig(value, ctx);
   validateHeaderMappedUserConfig(value.userConfig, ctx);
+  validateDesktopConfigServerType(value, ctx);
+}
+
+/**
+ * Why an item's AWS IAM sign-in conflicts with the rest of its settings, or
+ * null. AWS IAM signs requests to a remote server and is the server's one
+ * sign-in: OAuth or an enterprise-managed credential would set another
+ * Authorization header on the same request. Updates check the item they
+ * would leave behind, since a partial update names only what changes.
+ */
+export function awsIamConfigConflict(value: {
+  serverType?: InternalMcpCatalogServerType | null;
+  enterpriseManagedConfig?: unknown;
+  oauthConfig?: unknown;
+  awsIamConfig?: unknown;
+  workloadGrantConfig?: unknown;
+}): string | null {
+  if (!value.awsIamConfig) return null;
+  if (value.serverType && value.serverType !== "remote") {
+    return "AWS IAM sign-in is only for remote MCP servers.";
+  }
+  if (value.oauthConfig || value.enterpriseManagedConfig) {
+    return "AWS IAM sign-in replaces OAuth and enterprise-managed credentials; remove them first.";
+  }
+  return null;
+}
+
+/**
+ * Why an item's Workload Authorization Grant sign-in conflicts with the rest
+ * of its settings, or null. Like AWS IAM sign-in it is a remote server's one
+ * sign-in, as the calling agent: any other would set another Authorization
+ * header on the same request.
+ */
+export function workloadGrantConfigConflict(
+  value: Parameters<typeof awsIamConfigConflict>[0],
+): string | null {
+  if (!value.workloadGrantConfig) return null;
+  if (value.serverType && value.serverType !== "remote") {
+    return "Workload Authorization Grant sign-in is only for remote MCP servers.";
+  }
+  if (
+    value.oauthConfig ||
+    value.enterpriseManagedConfig ||
+    value.awsIamConfig
+  ) {
+    return "Workload Authorization Grant sign-in replaces OAuth, enterprise-managed credentials and AWS IAM sign-in; remove them first.";
+  }
+  return null;
+}
+
+/**
+ * Settings an update leaves an item with: each submitted field replaces the
+ * stored one, and fields left out keep theirs.
+ */
+export function mergedAwsIamSettings(params: {
+  update: Partial<Record<AwsIamSettingField, unknown>>;
+  current: Partial<Record<AwsIamSettingField, unknown>>;
+}): Parameters<typeof awsIamConfigConflict>[0] {
+  const pick = (field: AwsIamSettingField) =>
+    params.update[field] !== undefined
+      ? params.update[field]
+      : params.current[field];
+  return {
+    serverType: pick("serverType") as InternalMcpCatalogServerType | null,
+    enterpriseManagedConfig: pick("enterpriseManagedConfig"),
+    oauthConfig: pick("oauthConfig"),
+    awsIamConfig: pick("awsIamConfig"),
+    workloadGrantConfig: pick("workloadGrantConfig"),
+  };
+}
+
+type AwsIamSettingField =
+  | "serverType"
+  | "enterpriseManagedConfig"
+  | "oauthConfig"
+  | "awsIamConfig"
+  | "workloadGrantConfig";
+
+function validateAwsIamConfig(
+  value: Parameters<typeof awsIamConfigConflict>[0],
+  ctx: z.RefinementCtx,
+): void {
+  const conflict = awsIamConfigConflict(value);
+  if (conflict) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["awsIamConfig"],
+      message: conflict,
+    });
+  }
+}
+
+/**
+ * Only a desktop MCP catalog item has a command for devices. A partial update
+ * that does not name the server type is checked against the stored item by
+ * the service.
+ */
+function validateDesktopConfigServerType(
+  value: {
+    serverType?: InternalMcpCatalogServerType;
+    desktopConfig?: unknown;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (!value.desktopConfig || !value.serverType) return;
+  if (value.serverType === "desktop_mcp") return;
+  ctx.addIssue({
+    code: z.ZodIssueCode.custom,
+    path: ["desktopConfig"],
+    message: "Only a desktop MCP server has a command for devices.",
+  });
 }
 
 function validateHeaderMappedUserConfig(
@@ -460,5 +621,23 @@ function validateHeaderMappedUserConfig(
           "Sensitive header-mapped userConfig fields cannot carry a plaintext default. Supply the value via the per-install Secret bag (installation scope) instead.",
       });
     }
+  }
+}
+
+type WithEnterpriseManagedSecrets<T> = Omit<T, "enterpriseManagedConfig"> & {
+  enterpriseManagedConfig: EnterpriseManagedCredentialConfig | null;
+};
+
+function validateWorkloadGrantConfig(
+  value: Parameters<typeof workloadGrantConfigConflict>[0],
+  ctx: z.RefinementCtx,
+): void {
+  const conflict = workloadGrantConfigConflict(value);
+  if (conflict) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["workloadGrantConfig"],
+      message: conflict,
+    });
   }
 }

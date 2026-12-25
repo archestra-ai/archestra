@@ -2,8 +2,9 @@
 title: Helm
 description: Install, verify, scale, and upgrade Archestra on Kubernetes
 order: 1
-lastUpdated: 2026-11-04
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Install Archestra's web and worker pods, database, and workload permissions with the Helm chart. You need a Kubernetes cluster, Helm 3 or later, and `kubectl` access. Check [Production](/docs/admin/deployment/production) before exposing a shared instance.
 
@@ -28,9 +29,9 @@ Keep deployment-specific settings in `values.yaml` so upgrades use the same conf
 1. Choose an exact version from [GitHub Releases](https://github.com/archestra-ai/archestra/releases) and download its chart defaults. Tags ending in `-rc.N` are release candidates:
 
    ```bash
-   export ARCHESTRA_VERSION="1.5.0-rc.27" # x-release-please-version
+   export ARCHESTRA_VERSION="1.6.0-rc.9" # x-release-please-version
    helm show values \
-     oci://europe-west1-docker.pkg.dev/friendly-path-465518-r6/archestra-public/helm-charts/archestra-platform \
+     oci://ghcr.io/archestra-ai/helm-charts/archestra-platform \
      --version "$ARCHESTRA_VERSION" > values.yaml
    ```
 
@@ -39,13 +40,15 @@ Keep deployment-specific settings in `values.yaml` so upgrades use the same conf
 
    ```bash
    helm upgrade archestra-platform \
-     oci://europe-west1-docker.pkg.dev/friendly-path-465518-r6/archestra-public/helm-charts/archestra-platform \
+     oci://ghcr.io/archestra-ai/helm-charts/archestra-platform \
      --version "$ARCHESTRA_VERSION" \
      --install --namespace archestra --create-namespace \
      --values values.yaml --wait
    ```
 
 The chart generates and preserves authentication and credential-encryption keys. Back them up with your database. To supply existing keys, set `archestra.authSecret.existingSecretName`; the default key names are `auth-secret`, `session-secret`, `secrets-encryption-secret`, and `offer-signing-secret`.
+
+If a tool renders the chart with `helm template`, such as Argo CD, set `archestra.authSecret.existingSecretName`. Those tools cannot read the generated Secret, so every sync would replace the keys and leave stored credentials unreadable.
 
 To use different key names, configure them explicitly. Environment-variable-safe names also let you load the same Secret through `archestra.envFrom` on clusters that reject hyphens in environment variable names:
 
@@ -81,14 +84,14 @@ On EKS Auto Mode, check that workload DNS lookups succeed after deployment. If n
 
 ### Verify the Installation
 
-Confirm the rollout completes, then forward the service ports for a local check before configuring ingress:
+Confirm the rollout completes, then forward the service port for a local check before configuring ingress:
 
 ```bash
 kubectl --namespace archestra rollout status deployment/archestra-platform
-kubectl --namespace archestra port-forward svc/archestra-platform 9000:9000 3000:3000
+kubectl --namespace archestra port-forward svc/archestra-platform 3000:3000
 ```
 
-Open <http://localhost:3000> and [connect a client](/docs/get-started/connect). Send a model request and find it in **Logs → LLM Proxy**. The backend readiness endpoint, <http://localhost:9000/ready>, returns HTTP 503 until the API is ready.
+Open <http://localhost:3000> and [connect a client](/docs/get-started/connect). Send a model request and find it in **Logs → LLM Proxy**. The readiness endpoint, <http://localhost:3000/ready>, returns HTTP 503 until the API is ready.
 
 ## Scale Web and Worker Pods
 
@@ -118,12 +121,24 @@ Update `archestra.imageTag` in your values file too: an old values file or `--re
 
 ### Let Active Requests Finish
 
-Set `archestra.shutdown.requestDrainSeconds` above the longest request you want to preserve after shutdown starts. For example, `200` gives a request with 180 seconds remaining room to finish. Keep `archestra.terminationGracePeriodSeconds: null` to derive matching web and worker pod limits. See [shutdown settings](/docs/admin/deployment/configuration#shutdown) for cleanup budgets and environment overrides.
+When a web pod is told to stop, two things happen in order:
 
-During shutdown, readiness returns 503 and new work is rejected. Admitted LLM and MCP calls can finish within the drain budget, including their persistence work; MCP replies and cancellations for active calls remain available. Notification streams close after active calls settle. At the deadline, remaining HTTP connections close and unfinished work may be interrupted.
+1. **It keeps serving** for `archestra.shutdown.preStopSeconds` (default `30`), while load balancers stop routing to it.
+2. **It drains** for `archestra.shutdown.requestDrainSeconds` (default `60`). New requests are refused, and LLM and MCP calls already in progress can finish. At the deadline, whatever is left is cut off.
 
-Reconnect notification streams to a live replica. An interrupted tool call can already have performed its side effect: retry only when the tool supports idempotency or after reconciling its result. The drain setting does not extend provider, MCP upstream or client timeouts; raise those separately when needed.
+Tune the two settings to your deployment:
+
+- Clients see `Server is shutting down` during a rollout: raise `preStopSeconds`.
+- Long requests get cut off: set `requestDrainSeconds` above your longest request.
+
+Leave `archestra.terminationGracePeriodSeconds: null` and the chart sizes the pod limit for both. An explicit value must cover both. See [shutdown settings](/docs/admin/deployment/configuration#shutdown) for the full budget.
+
+Draining does not extend provider, MCP upstream or client timeouts. A tool call cut off at the deadline may already have had its effect, so retry it only if the tool is idempotent or you have checked the result.
 
 For Docker, set the same [shutdown environment variables](/docs/admin/deployment/configuration#shutdown) and allow at least `max(drain, worker timeout) + cleanup + 40` seconds in `docker stop --time` or Compose's `stop_grace_period`.
 
-New companion and agent runtime images are published at `ghcr.io/archestra-ai`. The main platform image remains at `archestra/platform` on Docker Hub. If you mirror images internally, import the release’s companion images from GHCR and preserve your Helm registry overrides. Existing releases remain at their original addresses.
+New companion and agent runtime images are published at `ghcr.io/archestra-ai`. The main platform image remains at `archestra/platform` on Docker Hub; the chart runs its `<version>-slim` tag. If you mirror images internally, mirror that tag, import the release’s companion images from GHCR, and preserve your Helm registry overrides. Existing releases remain at their original addresses.
+
+## Uninstall
+
+`helm uninstall` keeps the bundled database's disk. To start fresh, delete it too, as in [Bundled Database](/docs/admin/deployment/database#bundled-database).

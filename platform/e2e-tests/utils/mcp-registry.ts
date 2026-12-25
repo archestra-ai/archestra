@@ -1,8 +1,4 @@
-import {
-  E2eTestId,
-  getManageCredentialsAddToTeamOptionTestId,
-  getManageCredentialsButtonTestId,
-} from "@archestra/shared";
+import { E2eTestId, getManageCredentialsButtonTestId } from "@archestra/shared";
 import type { Page } from "@playwright/test";
 import { UI_BASE_URL } from "../consts";
 import { expect, goToPage } from "../fixtures";
@@ -293,8 +289,21 @@ export async function addSharedLocalConnection(params: {
     .getByRole("dialog")
     .filter({ visible: true })
     .last();
+  // With the organization also on offer, pick the team owner first.
+  const teamOwnerCard = serviceAccountDialog.getByTestId(
+    E2eTestId.ManageCredentialsAddToTeamOption,
+  );
+  if (await teamOwnerCard.isVisible()) await teamOwnerCard.click();
   await serviceAccountDialog
-    .getByTestId(getManageCredentialsAddToTeamOptionTestId(params.teamName))
+    .getByRole("combobox", { name: "Team" })
+    .click({ timeout: params.timeoutMs ?? 15_000 });
+  await params.page
+    .getByRole("combobox", { name: "Search teams" })
+    .fill(params.teamName);
+  await params.page
+    .getByRole("option", {
+      name: new RegExp(`^${escapeRegExp(params.teamName)}`),
+    })
     .click({ timeout: params.timeoutMs ?? 15_000 });
   await serviceAccountDialog
     .getByTestId(E2eTestId.AddServiceAccountConfirmButton)
@@ -396,4 +405,8 @@ async function waitForInstalledCardActions(
       { timeout: 60_000, intervals: [500, 1000, 2000] },
     )
     .toBe(true);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

@@ -195,226 +195,225 @@ const PROVIDER_CASES = [
   },
 ];
 
-describe.each(
-  PROVIDER_CASES,
-)("POST /api/chat $caseName reasoning_content round-trip (#4951)", ({
-  provider,
-  externalId,
-  modelId,
-}) => {
-  const server = useMswServer();
+describe.each(PROVIDER_CASES)(
+  "POST /api/chat $caseName reasoning_content round-trip (#4951)",
+  ({ provider, externalId, modelId }) => {
+    const server = useMswServer();
 
-  let app: FastifyInstanceWithZod;
-  let user: User;
-  let organizationId: string;
-  let conversationId: string;
-  let upstreamRequests: Array<{
-    messages: Array<{ role: string; reasoning_content?: string }>;
-  }>;
+    let app: FastifyInstanceWithZod;
+    let user: User;
+    let organizationId: string;
+    let conversationId: string;
+    let upstreamRequests: Array<{
+      messages: Array<{ role: string; reasoning_content?: string }>;
+    }>;
 
-  beforeEach(
-    async ({
-      makeAgent,
-      makeConversation,
-      makeOrganization,
-      makeUser,
-      makeMember,
-    }) => {
+    beforeEach(
+      async ({
+        makeAgent,
+        makeConversation,
+        makeOrganization,
+        makeUser,
+        makeMember,
+      }) => {
+        upstreamRequests = [];
+
+        user = await makeUser();
+        const organization = await makeOrganization({ name: "Test Org" });
+        organizationId = organization.id;
+        await makeMember(user.id, organizationId);
+
+        const agent = await makeAgent({
+          organizationId,
+          name: "DeepSeek Agent",
+          systemPrompt: "You are a helpful assistant with tools.",
+        });
+
+        const model = await ModelModel.create({
+          externalId,
+          provider,
+          modelId,
+          supportsToolCalling: true,
+          contextLength: 128000,
+          outputLength: 8192,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+        });
+
+        const conversation = await makeConversation(agent.id, {
+          userId: user.id,
+          organizationId,
+          modelId: model.id,
+        });
+        conversationId = conversation.id;
+
+        // Real openai-compatible model — the exact client the fix wires up —
+        // pointed straight at the mock upstream (the in-process proxy hop is
+        // covered by the provider matrix).
+        const llmModel = createOpenAICompatible({
+          name: provider,
+          apiKey: "test-key",
+          baseURL: UPSTREAM_BASE_URL,
+          includeUsage: true,
+        }).chatModel(modelId);
+
+        mockCreateLLMModelForAgent.mockResolvedValue({
+          model: llmModel,
+          provider,
+          apiKeySource: "org",
+          anthropicNativeEndpoint: false,
+        });
+
+        mockGetChatMcpTools.mockResolvedValue({
+          read_file: tool({
+            description: "Read a file from disk",
+            inputSchema: jsonSchema({
+              type: "object",
+              properties: { path: { type: "string" } },
+              required: ["path"],
+            }),
+            execute: async () => "hello",
+          }),
+        });
+        mockGetChatMcpToolUiResourceUris.mockResolvedValue({});
+
+        server.use(
+          http.post(UPSTREAM_URL, async ({ request }) => {
+            const body = (await request.json()) as {
+              messages: Array<{ role: string; reasoning_content?: string }>;
+            };
+            upstreamRequests.push(body);
+
+            if (!everyToolCallTurnHasReasoning(body.messages)) {
+              return HttpResponse.json(
+                {
+                  error: {
+                    message: DEEPSEEK_REASONING_400,
+                    type: "invalid_request_error",
+                    code: "invalid_request_error",
+                  },
+                },
+                { status: 400 },
+              );
+            }
+
+            const hasToolResult = body.messages.some((m) => m.role === "tool");
+            return sse(hasToolResult ? FINAL_CHUNKS : TOOL_CALL_CHUNKS);
+          }),
+        );
+
+        app = createFastifyInstance();
+        app.addHook("onRequest", async (request) => {
+          (request as typeof request & { user: User }).user = user;
+          (
+            request as typeof request & { organizationId: string }
+          ).organizationId = organizationId;
+        });
+
+        const { default: chatRoutes } = await import("./routes");
+        await app.register(chatRoutes);
+      },
+    );
+
+    afterEach(async () => {
+      await app.close();
+    });
+
+    function userMessage(text: string) {
+      return {
+        id: crypto.randomUUID(),
+        role: "user",
+        parts: [{ type: "text", text }],
+      };
+    }
+
+    // useChat resends the whole conversation each turn, so `history` (the reloaded
+    // UIMessages) is prepended to the new user message — not just the new one.
+    async function sendMessages(messages: unknown[]) {
+      return app.inject({
+        method: "POST",
+        url: "/api/chat",
+        payload: { id: conversationId, trigger: "submit-message", messages },
+      });
+    }
+
+    test("passes reasoning_content back on the tool-call follow-up turn", async () => {
+      const response = await sendMessages([userMessage("Read /tmp/a.txt")]);
+
+      expect(response.statusCode).toBe(200);
+      // The turn completed end to end: tool call executed, model answered.
+      expect(response.body).toContain(FINAL_TEXT);
+      // No upstream call was rejected — the reasoning rule was satisfied.
+      expect(response.body).not.toContain(DEEPSEEK_REASONING_400);
+
+      // The follow-up upstream call (after the tool result) carried the
+      // assistant's reasoning_content verbatim on the tool-call message. This is
+      // the exact field the strict openai client dropped before the fix.
+      expect(upstreamRequests.length).toBeGreaterThanOrEqual(2);
+      const followUp = upstreamRequests.at(-1);
+      const toolCallTurn = followUp?.messages.find(
+        (m) => m.role === "assistant" && m.reasoning_content !== undefined,
+      );
+      expect(toolCallTurn?.reasoning_content).toBe(RESPONSE_REASONING);
+    });
+
+    test("streams the reasoning to the client", async () => {
+      const response = await sendMessages([userMessage("Read /tmp/a.txt")]);
+
+      expect(response.statusCode).toBe(200);
+      // The thinking block reaches the UI stream (reasoning parts), not just the
+      // wire — before the fix the strict client also dropped it from responses.
+      expect(response.body).toContain("reasoning");
+      expect(response.body).toContain(RESPONSE_REASONING);
+      // The streamed reasoning above already appears on the FIRST upstream
+      // response (before the tool-call follow-up), so guard the whole turn too:
+      // it must run through the follow-up round-trip to completion, not 400.
+      // Otherwise a broken follow-up would leave this test green.
+      expect(response.body).toContain(FINAL_TEXT);
+      expect(response.body).not.toContain(DEEPSEEK_REASONING_400);
+    });
+
+    test("keeps reasoning_content across conversation turns from persisted history", async () => {
+      const first = await sendMessages([userMessage("Read /tmp/a.txt")]);
+      expect(first.statusCode).toBe(200);
+      expect(first.body).toContain(FINAL_TEXT);
+
+      // Wait until the first turn's assistant message (with its reasoning) is
+      // persisted, so the second turn can reload it from the DB.
+      await expect
+        .poll(
+          async () =>
+            (await MessageModel.findByConversation(conversationId)).length,
+        )
+        .toBeGreaterThanOrEqual(2);
+
+      // The next turn is driven exactly as the frontend drives it: the reloaded
+      // conversation (persisted UIMessages) plus the new user message. The prior
+      // assistant turn's reasoning part must survive reload → convertToModelMessages
+      // → the provider request, or the strict upstream 400s this turn's first call.
+      const history = (
+        await MessageModel.findByConversation(conversationId)
+      ).map((message) => message.content);
       upstreamRequests = [];
 
-      user = await makeUser();
-      const organization = await makeOrganization({ name: "Test Org" });
-      organizationId = organization.id;
-      await makeMember(user.id, organizationId);
+      const second = await sendMessages([
+        ...history,
+        userMessage("Thanks, anything else in it?"),
+      ]);
 
-      const agent = await makeAgent({
-        organizationId,
-        name: "DeepSeek Agent",
-        systemPrompt: "You are a helpful assistant with tools.",
-      });
+      expect(second.statusCode).toBe(200);
+      expect(second.body).not.toContain(DEEPSEEK_REASONING_400);
 
-      const model = await ModelModel.create({
-        externalId,
-        provider,
-        modelId,
-        supportsToolCalling: true,
-        contextLength: 128000,
-        outputLength: 8192,
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-      });
-
-      const conversation = await makeConversation(agent.id, {
-        userId: user.id,
-        organizationId,
-        modelId: model.id,
-      });
-      conversationId = conversation.id;
-
-      // Real openai-compatible model — the exact client the fix wires up —
-      // pointed straight at the mock upstream (the in-process proxy hop is
-      // covered by the provider matrix).
-      const llmModel = createOpenAICompatible({
-        name: provider,
-        apiKey: "test-key",
-        baseURL: UPSTREAM_BASE_URL,
-        includeUsage: true,
-      }).chatModel(modelId);
-
-      mockCreateLLMModelForAgent.mockResolvedValue({
-        model: llmModel,
-        provider,
-        apiKeySource: "org",
-        anthropicNativeEndpoint: false,
-      });
-
-      mockGetChatMcpTools.mockResolvedValue({
-        read_file: tool({
-          description: "Read a file from disk",
-          inputSchema: jsonSchema({
-            type: "object",
-            properties: { path: { type: "string" } },
-            required: ["path"],
-          }),
-          execute: async () => "hello",
-        }),
-      });
-      mockGetChatMcpToolUiResourceUris.mockResolvedValue({});
-
-      server.use(
-        http.post(UPSTREAM_URL, async ({ request }) => {
-          const body = (await request.json()) as {
-            messages: Array<{ role: string; reasoning_content?: string }>;
-          };
-          upstreamRequests.push(body);
-
-          if (!everyToolCallTurnHasReasoning(body.messages)) {
-            return HttpResponse.json(
-              {
-                error: {
-                  message: DEEPSEEK_REASONING_400,
-                  type: "invalid_request_error",
-                  code: "invalid_request_error",
-                },
-              },
-              { status: 400 },
-            );
-          }
-
-          const hasToolResult = body.messages.some((m) => m.role === "tool");
-          return sse(hasToolResult ? FINAL_CHUNKS : TOOL_CALL_CHUNKS);
-        }),
+      // The reloaded history carried the tool-call turn's reasoning_content.
+      const firstCall = upstreamRequests[0];
+      const historicalToolCallTurn = firstCall?.messages.find(
+        (m) =>
+          m.role === "assistant" &&
+          (m as { tool_calls?: unknown[] }).tool_calls !== undefined,
       );
-
-      app = createFastifyInstance();
-      app.addHook("onRequest", async (request) => {
-        (request as typeof request & { user: User }).user = user;
-        (
-          request as typeof request & { organizationId: string }
-        ).organizationId = organizationId;
-      });
-
-      const { default: chatRoutes } = await import("./routes");
-      await app.register(chatRoutes);
-    },
-  );
-
-  afterEach(async () => {
-    await app.close();
-  });
-
-  function userMessage(text: string) {
-    return {
-      id: crypto.randomUUID(),
-      role: "user",
-      parts: [{ type: "text", text }],
-    };
-  }
-
-  // useChat resends the whole conversation each turn, so `history` (the reloaded
-  // UIMessages) is prepended to the new user message — not just the new one.
-  async function sendMessages(messages: unknown[]) {
-    return app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: { id: conversationId, trigger: "submit-message", messages },
+      expect(historicalToolCallTurn?.reasoning_content).toBe(
+        RESPONSE_REASONING,
+      );
     });
-  }
-
-  test("passes reasoning_content back on the tool-call follow-up turn", async () => {
-    const response = await sendMessages([userMessage("Read /tmp/a.txt")]);
-
-    expect(response.statusCode).toBe(200);
-    // The turn completed end to end: tool call executed, model answered.
-    expect(response.body).toContain(FINAL_TEXT);
-    // No upstream call was rejected — the reasoning rule was satisfied.
-    expect(response.body).not.toContain(DEEPSEEK_REASONING_400);
-
-    // The follow-up upstream call (after the tool result) carried the
-    // assistant's reasoning_content verbatim on the tool-call message. This is
-    // the exact field the strict openai client dropped before the fix.
-    expect(upstreamRequests.length).toBeGreaterThanOrEqual(2);
-    const followUp = upstreamRequests.at(-1);
-    const toolCallTurn = followUp?.messages.find(
-      (m) => m.role === "assistant" && m.reasoning_content !== undefined,
-    );
-    expect(toolCallTurn?.reasoning_content).toBe(RESPONSE_REASONING);
-  });
-
-  test("streams the reasoning to the client", async () => {
-    const response = await sendMessages([userMessage("Read /tmp/a.txt")]);
-
-    expect(response.statusCode).toBe(200);
-    // The thinking block reaches the UI stream (reasoning parts), not just the
-    // wire — before the fix the strict client also dropped it from responses.
-    expect(response.body).toContain("reasoning");
-    expect(response.body).toContain(RESPONSE_REASONING);
-    // The streamed reasoning above already appears on the FIRST upstream
-    // response (before the tool-call follow-up), so guard the whole turn too:
-    // it must run through the follow-up round-trip to completion, not 400.
-    // Otherwise a broken follow-up would leave this test green.
-    expect(response.body).toContain(FINAL_TEXT);
-    expect(response.body).not.toContain(DEEPSEEK_REASONING_400);
-  });
-
-  test("keeps reasoning_content across conversation turns from persisted history", async () => {
-    const first = await sendMessages([userMessage("Read /tmp/a.txt")]);
-    expect(first.statusCode).toBe(200);
-    expect(first.body).toContain(FINAL_TEXT);
-
-    // Wait until the first turn's assistant message (with its reasoning) is
-    // persisted, so the second turn can reload it from the DB.
-    await expect
-      .poll(
-        async () =>
-          (await MessageModel.findByConversation(conversationId)).length,
-      )
-      .toBeGreaterThanOrEqual(2);
-
-    // The next turn is driven exactly as the frontend drives it: the reloaded
-    // conversation (persisted UIMessages) plus the new user message. The prior
-    // assistant turn's reasoning part must survive reload → convertToModelMessages
-    // → the provider request, or the strict upstream 400s this turn's first call.
-    const history = (await MessageModel.findByConversation(conversationId)).map(
-      (message) => message.content,
-    );
-    upstreamRequests = [];
-
-    const second = await sendMessages([
-      ...history,
-      userMessage("Thanks, anything else in it?"),
-    ]);
-
-    expect(second.statusCode).toBe(200);
-    expect(second.body).not.toContain(DEEPSEEK_REASONING_400);
-
-    // The reloaded history carried the tool-call turn's reasoning_content.
-    const firstCall = upstreamRequests[0];
-    const historicalToolCallTurn = firstCall?.messages.find(
-      (m) =>
-        m.role === "assistant" &&
-        (m as { tool_calls?: unknown[] }).tool_calls !== undefined,
-    );
-    expect(historicalToolCallTurn?.reasoning_content).toBe(RESPONSE_REASONING);
-  });
-});
+  },
+);

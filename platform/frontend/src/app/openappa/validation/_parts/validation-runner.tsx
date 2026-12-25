@@ -1,7 +1,6 @@
 "use client";
 
 import type { OpenAppaValidationProgressMessage } from "@archestra/shared";
-import { useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -11,6 +10,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { useRouter } from "@/lib/navigation";
 import type { PolicyTestRun } from "@/lib/openappa-policy-tests.query";
 import websocketService from "@/lib/websocket/websocket";
 import { validationName } from "../../_parts/validation-run-history";

@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useFeature } from "@/lib/config/config.query";
+import { useRouter } from "@/lib/navigation";
 import { ConversationSearchProvider } from "./conversation-search-provider";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query");
 // The app never becomes interactive here, so only a shortcut can mount it.
 vi.mock("@/lib/app-interactive", () => ({

@@ -22,7 +22,7 @@ describe("AgentRunState", () => {
       />,
     );
 
-    expect(screen.getByText("Details")).toBeVisible();
+    expect(screen.getByText("Failed")).toBeVisible();
     await user.click(
       screen.getByRole("button", { name: "View failed details" }),
     );
@@ -34,6 +34,23 @@ describe("AgentRunState", () => {
       /"kind": "Status"[\s\S]*"code": 403/,
     );
     expect(screen.getByRole("button", { name: /^copy$/i })).toBeEnabled();
+  });
+
+  it("can render the failure chip without nesting a details button", () => {
+    render(
+      <AgentRunState
+        state="TASK_STATE_FAILED"
+        statusReason="Synthetic failure details"
+        detailsInteractive={false}
+        compact
+      />,
+    );
+
+    expect(screen.getByText("Failed")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "View failed details" }),
+    ).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("renders a non-interactive failure chip when no details were recorded", () => {
@@ -74,9 +91,35 @@ describe("AgentRunState", () => {
     );
 
     expect(
-      screen.getByRole("img", { name: "Running · Needs your input" }),
+      screen.getByRole("img", { name: "Running · Waiting for input" }),
     ).toBeVisible();
-    expect(screen.queryByText("Needs your input")).not.toBeInTheDocument();
+    expect(screen.queryByText("Waiting for input")).not.toBeInTheDocument();
+  });
+
+  it("renders waiting for input in blue and sign-in warnings in amber", () => {
+    const { rerender } = render(
+      <AgentRunState
+        state="TASK_STATE_INPUT_REQUIRED"
+        attentionState="input_required"
+        endedAt={null}
+      />,
+    );
+    expect(screen.getByText("Waiting for input").parentElement).toHaveClass(
+      "text-blue-700",
+    );
+    // One status: the plain "Running" label is for screen readers only.
+    expect(screen.getByText("Running")).toHaveClass("sr-only");
+
+    rerender(
+      <AgentRunState
+        state="TASK_STATE_AUTH_REQUIRED"
+        attentionState="auth_required"
+        endedAt={null}
+      />,
+    );
+    expect(screen.getByText("Needs sign-in").parentElement).toHaveClass(
+      "text-amber-700",
+    );
   });
 
   it("reports a completed turn as an active session while it still calls the model", () => {

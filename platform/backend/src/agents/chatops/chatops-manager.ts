@@ -12,16 +12,23 @@ import {
 import type { UIMessageChunk } from "ai";
 import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { A2AManager, type A2ASystemParams } from "@/agents/a2a/a2a-manager";
+import {
+  type GeneratedImage,
+  GeneratedImageSink,
+  type SavedFileRef,
+} from "@/agents/generated-images";
 import { watchTaskCompletion } from "@/agents/task-completion-watcher";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
-import { agentCredentialSetupUrl } from "@/archestra-mcp-server/helpers";
+import { credentialsNeededMessage } from "@/archestra-mcp-server/helpers";
 import { resolveRunToolTarget } from "@/archestra-mcp-server/run-tool-target";
 import {
   actorFromUserId,
   isServiceAccountUserId,
+  personUserId,
   serviceAccountUserId,
 } from "@/auth/service-account-user-id";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
+import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import config from "@/config";
 import logger from "@/logging";
 import {
@@ -46,6 +53,7 @@ import ChatOpsUserAdmissionModel from "@/models/chatops-user-admission";
 import JiraChatOpsEventModel from "@/models/jira-chatops-event";
 import JiraChatOpsIdentityModel from "@/models/jira-chatops-identity";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { productAnalytics } from "@/observability/product-analytics";
 import { RouteCategory } from "@/observability/tracing";
 import {
   attachHitlReviews,
@@ -61,6 +69,8 @@ import {
 } from "@/services/agent-runtime/start-task";
 import { getHiddenMessagingChannels } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { fileStore } from "@/skills-sandbox/file-store";
+import { taskQueueService } from "@/task-queue";
 import type {
   AgentRunCompletionTarget,
   ChatOpsApprovalDecision,
@@ -69,8 +79,8 @@ import type {
   ChatOpsProvider,
   ChatOpsProviderType,
   ChatOpsReplyStream,
+  ChatOpsRunFile,
   ChatReplyOptions,
-  DiscoveredChannel,
   IncomingChatMessage,
   SkippedAttachment,
 } from "@/types";
@@ -106,8 +116,13 @@ import {
   getThreadMuteMarker,
   invalidateChannelAnswerAll,
 } from "./channel-activation";
+import { canAskChatOpsQuestions } from "./chatops-question";
 import { compactChatOpsResponse } from "./chatops-response";
-import { chatOpsRunRegistry, wasRunSuperseded } from "./chatops-run-registry";
+import {
+  type ChatOpsSupersededRun,
+  chatOpsRunRegistry,
+  wasRunSuperseded,
+} from "./chatops-run-registry";
 import {
   CHATOPS_ATTACHMENT_LIMITS,
   CHATOPS_CHANNEL_DISCOVERY,
@@ -115,13 +130,22 @@ import {
   CHATOPS_CONTEXT_COMPACTED_NOTICE,
   CHATOPS_MESSAGE_RETENTION,
   CHATOPS_NO_REPLY_SENTINEL,
+  CHATOPS_FOLLOW_UP_DEBOUNCE_MS,
+  CHATOPS_MAX_RUN_FILE_BYTES,
+  CHATOPS_MAX_RUN_FILES,
   CHATOPS_SESSION_RESET_REPLY,
   CHATOPS_SESSION_ROLLOVER_HINT,
+  CHATOPS_SUPERSEDED_RUN_SETTLE_TIMEOUT_MS,
   JIRA_THREAD_MUTE_HINT,
   SLACK_DEFAULT_CONNECTION_MODE,
+  SLACK_RUNTIME_RUN_HINT,
   SLACK_THREAD_MUTE_HINT,
   THREAD_MUTE_HINT,
 } from "./constants";
+import {
+  isOvertakenByFollowUp,
+  recordFollowUpSequence,
+} from "./follow-up-marker";
 import { parseJiraApprovalCommand } from "./jira-message";
 import JiraProvider from "./jira-provider";
 import { isMsTeamsConfigured } from "./ms-teams-config";
@@ -132,6 +156,10 @@ import {
   startRuntimeAcknowledgement,
 } from "./runtime-reply-anchor";
 import SlackProvider from "./slack-provider";
+import {
+  parseSlackRichReplyFallback,
+  SLACK_RICH_REPLY_INSTRUCTIONS,
+} from "./slack-rich-reply";
 import TelegramProvider from "./telegram-provider";
 import {
   buildAgentFooter,
@@ -204,6 +232,54 @@ export class ChatOpsManager {
     if (!slackConfig) return null;
     const provider = new SlackProvider(slackConfig, { pinnedAgentId });
     return provider.isConfigured() ? provider : null;
+  }
+
+  /**
+   * How each provider serves an agent's own channels: a factory building it
+   * outbound-only from the saved configuration for one agent, or null with
+   * the reason it has none. Keyed by every provider type, so a new provider
+   * does not compile until it is listed here.
+   */
+  private readonly agentChannelSources: Record<
+    ChatOpsProviderType,
+    ((agentId: string) => Promise<ChatOpsProvider | null>) | null
+  > = {
+    // The agent's own bot, in the channels it was added to.
+    slack: (agentId) => this.getSlackRuntimeNoticeProvider(agentId),
+    // The agent's own Jira bot, on its projects' issues.
+    jira: async (agentId) => {
+      const jiraConfig = await ChatOpsConfigModel.getJiraConfig();
+      const bot = jiraConfig?.enabled
+        ? jiraConfig.bots.find((bot) => bot.enabled && bot.agentId === agentId)
+        : undefined;
+      return jiraConfig && bot ? new JiraProvider(jiraConfig, bot) : null;
+    },
+    // The deployment's one bot, in groups assigned to the agent.
+    telegram: async () => {
+      const telegramConfig = config.chatops.telegramEnabled
+        ? await ChatOpsConfigModel.getTelegramConfig()
+        : null;
+      return telegramConfig ? new TelegramProvider(telegramConfig) : null;
+    },
+    // Not yet: a new channel post needs the team's regional service URL,
+    // which only an incoming message carries.
+    "ms-teams": null,
+  };
+
+  /** The providers an agent reads and posts through unprompted. */
+  async getAgentChannelProviders(agentId: string): Promise<ChatOpsProvider[]> {
+    const hidden = await getHiddenMessagingChannels();
+    const providers = await Promise.all(
+      Object.entries(this.agentChannelSources).map(([type, source]) =>
+        source && !hidden.has(type as ChatOpsProviderType)
+          ? source(agentId)
+          : null,
+      ),
+    );
+    return providers.filter(
+      (provider): provider is ChatOpsProvider =>
+        provider !== null && provider.isConfigured(),
+    );
   }
 
   getTelegramProvider(): TelegramProvider | null {
@@ -357,16 +433,20 @@ export class ChatOpsManager {
     const binding = await ChatOpsChannelBindingModel.findById(params.bindingId);
     if (!binding) {
       if (params.progress)
-        throw new Error("The run's Slack binding no longer exists.");
+        throw new Error("The run's messaging binding no longer exists.");
       logger.warn(
         { bindingId: params.bindingId },
         "[ChatOps] notifyBindingThread: binding no longer exists",
       );
       return false;
     }
-    if (params.progress && binding.provider !== "slack") {
+    if (
+      params.progress &&
+      binding.provider !== "slack" &&
+      binding.provider !== "ms-teams"
+    ) {
       throw new Error(
-        "Progress updates are only supported for Slack runtime runs.",
+        "Progress updates are only supported for Slack and MS Teams runtime runs.",
       );
     }
     if (binding.provider === "jira") await this.reloadJiraProviders();
@@ -376,7 +456,7 @@ export class ChatOpsManager {
     );
     if (!provider?.isConfigured()) {
       if (params.progress)
-        throw new Error("The run's Slack provider is not configured.");
+        throw new Error("The run's messaging provider is not configured.");
       logger.warn(
         { bindingId: params.bindingId, provider: binding.provider },
         "[ChatOps] notifyBindingThread: provider not configured",
@@ -393,7 +473,11 @@ export class ChatOpsManager {
       await assertRuntimeAcknowledgementSettled(params.taskId);
     const metadata = {
       conversationReference: params.conversationReference,
-      placeholderActivityId: params.placeholderActivityId,
+      // A progress update is a message of its own: the placeholder stays for
+      // the final answer to replace (or is removed below, in MS Teams).
+      ...(!params.progress && {
+        placeholderActivityId: params.placeholderActivityId,
+      }),
       ...(binding.provider === "jira" && {
         jiraCommentId: params.conversationReference?.jiraCommentId,
         jiraCommentUpdated: params.conversationReference?.jiraCommentUpdated,
@@ -458,7 +542,7 @@ export class ChatOpsManager {
           conversationReference: params.conversationReference,
         });
         if (params.progress && !messageId) {
-          throw new Error("Slack did not confirm the progress update.");
+          throw new Error("The provider did not confirm the progress update.");
         }
         return messageId;
       };
@@ -473,6 +557,21 @@ export class ChatOpsManager {
         });
       } else {
         await send(true);
+      }
+      // MS Teams' "Thinking..." placeholder would otherwise stay above the
+      // updates and take the final answer there; once it is gone the answer
+      // posts below them. A later update finds it already gone.
+      if (
+        params.progress &&
+        binding.provider === "ms-teams" &&
+        params.placeholderActivityId
+      ) {
+        await provider
+          .clearTypingStatus?.(binding.channelId, params.threadId, {
+            conversationReference: params.conversationReference,
+            placeholderActivityId: params.placeholderActivityId,
+          })
+          .catch(() => {});
       }
       return true;
     } finally {
@@ -513,6 +612,10 @@ export class ChatOpsManager {
     allWorkspaceIds?: string[];
   }): Promise<void> {
     const { provider, context, workspaceId } = params;
+    if (provider.providerId === "slack") {
+      await this.discoverSlackChannels(context);
+      return;
+    }
 
     // TTL check using distributed (PostgreSQL-backed) cache — shared across pods
     const cacheKey =
@@ -520,13 +623,7 @@ export class ChatOpsManager {
     if (await cacheManager.get(cacheKey)) return;
 
     try {
-      // Every Slack connection shares the channel table, so a channel only one
-      // pinned bot belongs to must count as active, or the stale sweep below
-      // deletes its binding.
-      const channels =
-        provider.providerId === "slack"
-          ? await this.discoverAllSlackChannels(context)
-          : await provider.discoverChannels(context);
+      const channels = await provider.discoverChannels(context);
       if (!channels?.length) {
         logger.debug(
           { workspaceId },
@@ -578,6 +675,166 @@ export class ChatOpsManager {
       logger.warn(
         { error: error instanceof Error ? error.message : String(error) },
         "[ChatOps] Failed to discover channels",
+      );
+    }
+  }
+
+  /**
+   * All configured Slack bots share one complete snapshot and admission lease.
+   * Slack I/O happens outside the lock; the final owner check and reconciliation
+   * share one short transaction, so an expired worker cannot publish stale data.
+   */
+  async discoverSlackChannels(context: unknown): Promise<void> {
+    if (this.stopping) return;
+    const providers = this.getSlackProviders().filter((provider) =>
+      provider.isConfigured(),
+    );
+    if (!providers.length) return;
+    const scope =
+      `${CacheKey.ChannelDiscoveryLease}-slack-all` as AllowedCacheKey;
+    const freshnessKey =
+      `${CacheKey.ChannelDiscovery}-slack-all` as AllowedCacheKey;
+    const owner = randomUUID();
+    const configuration = JSON.stringify(
+      providers
+        .map((provider) => [provider.getWorkspaceId(), provider.getBotUserId()])
+        .sort(),
+    );
+    const isCurrent = () =>
+      !this.stopping &&
+      providers.length ===
+        this.getSlackProviders().filter((provider) => provider.isConfigured())
+          .length &&
+      providers.every((provider) =>
+        this.getSlackProviders().includes(provider),
+      );
+    try {
+      const admitted = await cacheManager.withLock(scope, async (cache, tx) => {
+        if (!(await this.hasCurrentSlackDiscoveryConfig(tx))) return false;
+        if (
+          (await cache.get(scope)) ||
+          (await cache.get(freshnessKey)) === configuration
+        )
+          return false;
+        // Discovery bounds each scan to two minutes plus one request timeout.
+        // A crashed process cannot retain admission indefinitely.
+        await cache.set(scope, { owner }, 3 * 60_000);
+        return true;
+      });
+      if (!admitted) return;
+      try {
+        const workspaceIds = [
+          ...new Set(
+            providers.map((provider) => {
+              const workspaceId = provider.getWorkspaceId();
+              if (!workspaceId)
+                throw new Error(
+                  "Slack discovery requires an authenticated workspace",
+                );
+              return workspaceId;
+            }),
+          ),
+        ];
+        // Wait for every bot, even after one fails: no orphan scan may overlap
+        // a later attempt admitted after the failure cooldown.
+        const results = await Promise.allSettled(
+          providers.map((provider) => provider.discoverChannels(context)),
+        );
+        const failed = results.filter((result) => result.status === "rejected");
+        if (failed.length) {
+          const retryAfter = Math.max(
+            0,
+            ...failed.map((result) => {
+              const value = result.reason?.retryAfter;
+              return typeof value === "number" && Number.isFinite(value)
+                ? value
+                : 0;
+            }),
+          );
+          throw Object.assign(new Error("Slack channel snapshot incomplete"), {
+            retryAfter,
+          });
+        }
+        const channels = results.flatMap((result) =>
+          result.status === "fulfilled" ? result.value : [],
+        );
+        const uniqueChannels = [
+          ...new Map(
+            channels.map((channel) => [
+              `${channel.workspaceId}:${channel.channelId}`,
+              channel,
+            ]),
+          ).values(),
+        ];
+        const organizationId = await getDefaultOrganizationId();
+        await cacheManager.withLock(scope, async (cache, tx) => {
+          if ((await cache.get<{ owner: string }>(scope))?.owner !== owner)
+            return;
+          if (
+            !isCurrent() ||
+            !(await this.hasCurrentSlackDiscoveryConfig(tx))
+          ) {
+            await cache.delete(scope);
+            return;
+          }
+          await ChatOpsChannelBindingModel.ensureChannelsExist(
+            { organizationId, provider: "slack", channels: uniqueChannels },
+            tx,
+          );
+          for (const workspaceId of workspaceIds) {
+            await ChatOpsChannelBindingModel.deleteStaleChannels(
+              {
+                organizationId,
+                provider: "slack",
+                workspaceIds: [workspaceId],
+                activeChannelIds: uniqueChannels
+                  .filter((channel) => channel.workspaceId === workspaceId)
+                  .map((channel) => channel.channelId),
+                allowEmptySnapshot: true,
+              },
+              tx,
+            );
+          }
+          // Keep an empty snapshot eligible for the next trigger, so a first
+          // invitation is not hidden behind successful-result freshness.
+          if (uniqueChannels.length) {
+            await cache.set(
+              freshnessKey,
+              configuration,
+              CHATOPS_CHANNEL_DISCOVERY.TTL_MS,
+            );
+          } else {
+            await cache.delete(freshnessKey);
+          }
+          await cache.delete(scope);
+          // A reload/shutdown can happen during any awaited publication query.
+          // Throw before committing so bindings and freshness roll back together.
+          if (!isCurrent()) throw new Error("Slack discovery interrupted");
+        });
+      } catch (error) {
+        await cacheManager.withLock(scope, async (cache) => {
+          if ((await cache.get<{ owner: string }>(scope))?.owner !== owner)
+            return;
+          const retryAfter =
+            error &&
+            typeof error === "object" &&
+            "retryAfter" in error &&
+            typeof error.retryAfter === "number"
+              ? error.retryAfter
+              : 0;
+          // Manual refresh clears freshness only, never admission or Retry-After.
+          await cache.set(
+            scope,
+            { owner: null },
+            Math.max(30_000, retryAfter * 1_000),
+          );
+        });
+        throw error;
+      }
+    } catch (error) {
+      logger.warn(
+        { error: errorMessage(error) },
+        "[ChatOps] Slack channel discovery failed; retaining existing bindings",
       );
     }
   }
@@ -830,6 +1087,13 @@ export class ChatOpsManager {
       );
       return;
     }
+    if (provisioned.user.softDeleted) {
+      logger.info(
+        { userId: provisioned.user.id },
+        "[ChatOps] Selection refused: the identity provider deactivated this user",
+      );
+      return;
+    }
 
     // Verify agent exists
     const agent = await AgentModel.findById(selection.agentId);
@@ -928,6 +1192,7 @@ export class ChatOpsManager {
     if (
       !user?.emailVerified ||
       user.banned ||
+      user.softDeleted ||
       !(await ResourcePermissions.allows({
         organizationId: binding.organizationId,
         userId: user.id,
@@ -988,6 +1253,12 @@ export class ChatOpsManager {
      * would be the bot interrupting a conversation it wasn't part of.
      */
     announceAccessErrors?: boolean;
+    /**
+     * Set when this answers again a message whose earlier turn was cut short
+     * by a platform shutdown. The message was already claimed, so the
+     * deduplication check is skipped.
+     */
+    replay?: ChatOpsInterruptedTurnReplay;
   }): Promise<ChatOpsProcessingResult> {
     let admissionId: string | null = null;
     try {
@@ -1081,12 +1352,15 @@ export class ChatOpsManager {
       provider,
       sendReply = true,
       announceAccessErrors = true,
+      replay,
     } = params;
 
     // Deduplication check. Two bots in one channel both receive a message and
-    // each decides on its own, so the claim is per bot.
+    // each decides on its own, so the claim is per bot. A replay answers a
+    // message this bot already claimed.
     const isNew =
       provider.providerId === "jira" ||
+      replay !== undefined ||
       (await ChatOpsProcessedMessageModel.tryMarkAsProcessed(
         processedMessageKey(provider, message),
       ));
@@ -1142,7 +1416,7 @@ export class ChatOpsManager {
 
     // "@router list": the agents this person can reach with "Agent > message".
     if (
-      provider.providerId === "slack" &&
+      (provider.providerId === "slack" || provider.providerId === "ms-teams") &&
       !provider.pinnedAgentId &&
       isAgentListCommand(message.text)
     ) {
@@ -1220,6 +1494,12 @@ export class ChatOpsManager {
           defaultAgent: agent,
         });
 
+    // Record this message as the sender's latest in the thread before the slow
+    // work (access checks, history, attachments) so an earlier answer that
+    // finishes meanwhile sees it and does not post (see follow-up-marker.ts).
+    const followUp = followUpMarkerFor(provider, message);
+    if (followUp) await recordFollowUpSequence(followUp);
+
     // Security: Validate user has access to the agent
     logger.debug(
       {
@@ -1242,6 +1522,16 @@ export class ChatOpsManager {
     });
 
     if (!authResult.success) {
+      // The marker written above already made this thread's earlier answer
+      // stand down, and that answer leaves the working indicator to the run
+      // that replaces it. This message gets no run, so clear the indicator
+      // here, unless a newer message from the sender has since taken over: its
+      // run owns the indicator now.
+      if (followUp && sendReply && !(await isOvertakenByFollowUp(followUp))) {
+        await provider
+          .clearTypingStatus?.(message.channelId, message.threadId ?? "")
+          ?.catch(() => {});
+      }
       return { success: false, error: authResult.error };
     }
 
@@ -1261,6 +1551,15 @@ export class ChatOpsManager {
         sendReply,
       });
     }
+
+    productAnalytics.capture("chatops_message_handled", {
+      userId: personUserId(authResult.userId),
+      properties: {
+        provider: provider.providerId,
+        is_dm: binding.isDm,
+        is_thread_reply: message.isThreadReply,
+      },
+    });
 
     if (
       provider.providerId === "slack" ||
@@ -1347,6 +1646,7 @@ export class ChatOpsManager {
       }
       contextLines.push(
         `- Thread message ts: ${threadRootTs} (the first message of the thread)`,
+        `- ${replyImagesHint("Slack shows it below your reply.")}`,
       );
       if (message.workspaceId) {
         contextLines.push(`- Workspace ID: ${message.workspaceId}`);
@@ -1354,11 +1654,54 @@ export class ChatOpsManager {
       if (permalink) {
         contextLines.push(`- Message permalink: ${permalink}`);
       }
-      systemPrefix = contextLines.join("\n");
+      systemPrefix = `${contextLines.join("\n")}\n\n${SLACK_RICH_REPLY_INSTRUCTIONS}`;
+    }
+    if (provider.providerId === "ms-teams") {
+      // Teams message ids are numeric. A replayed message (the one that waited
+      // for an agent to be picked) has an id of our own, which links nowhere.
+      const isTeamsMessageId = /^\d+$/.test(message.messageId);
+      const permalink = isTeamsMessageId
+        ? await provider.getMessagePermalink?.({
+            channelId: message.channelId,
+            messageId: message.messageId,
+            threadId: message.threadId,
+            workspaceId: message.workspaceId,
+          })
+        : null;
+      const contextLines = [
+        `MS Teams conversation context:`,
+        ...(channelLabel
+          ? [`- Channel: ${channelLabel}`]
+          : binding.isDm
+            ? [`- Channel: a direct message`]
+            : []),
+        `- Conversation ID: ${message.channelId}`,
+        ...(isTeamsMessageId
+          ? [
+              `- Message ID: ${message.messageId} (the message that triggered this run — use this one to refer to "this message")`,
+            ]
+          : []),
+      ];
+      if (message.threadId) {
+        contextLines.push(
+          `- Thread root message ID: ${message.threadId} (the first message of the thread)`,
+        );
+      }
+      if (message.workspaceId) {
+        contextLines.push(`- Team ID: ${message.workspaceId}`);
+      }
+      if (permalink) contextLines.push(`- Message link: ${permalink}`);
+      contextLines.push(
+        `- ${replyImagesHint("Microsoft Teams shows it in your reply.")}`,
+      );
+      systemPrefix = `${systemPrefix}\n${contextLines.join("\n")}`;
     }
     if (!binding.isDm && provider.getChannelDescription) {
       systemPrefix += buildChannelDescriptionBlock(
-        await provider.getChannelDescription(message.channelId),
+        await provider.getChannelDescription(
+          message.channelId,
+          message.workspaceId,
+        ),
       );
     }
 
@@ -1471,6 +1814,8 @@ export class ChatOpsManager {
       ephemeralExecutionPrefix,
       sendReply,
       userId: authResult.userId,
+      arrivedMessage,
+      replay,
     });
   }
 
@@ -1773,10 +2118,15 @@ export class ChatOpsManager {
     const permalink = await provider.getMessagePermalink?.({
       channelId: message.channelId,
       messageId: message.messageId,
+      threadId: message.threadId,
+      workspaceId: message.workspaceId,
     });
     const description =
       !binding.isDm && provider.getChannelDescription
-        ? await provider.getChannelDescription(message.channelId)
+        ? await provider.getChannelDescription(
+            message.channelId,
+            message.workspaceId,
+          )
         : null;
     const snapshotName = `archestra-thread-${randomUUID()}.txt`;
     const skippedAttachments = buildSkippedAttachmentsNote(
@@ -1827,9 +2177,9 @@ export class ChatOpsManager {
     ].join("\n\n");
     const fullMessage = [
       `Current message: ${message.messageId}; sender: ${message.senderId}.`,
-      ...(provider.providerId === "slack"
+      ...(provider.providerId === "slack" || provider.providerId === "ms-teams"
         ? [
-            `As the primary agent responding directly to this Slack thread, proactively send brief updates after meaningful milestones, when the plan materially changes, or when blocked or awaiting a user decision. During long-running work, occasionally explain what is still running or being waited on. Use ${archestraMcpBranding.getToolName(TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME)} with message and the current task_id from the ARCHESTRA_AGENT_RUNTIME_TASK_ID environment variable, only while that task is active. If needed, discover it through the gateway's tool search. Keep updates to one or two sentences covering the result and next step; avoid narrating individual commands, repeating unchanged status, or duplicating acknowledgments or input notices already sent by the platform. Continue working after posting; sending a message does not end the turn or wait for a reply. Collect input and approvals through the available question or approval interface. Your final answer is posted automatically; do not send it with this tool. Delegated subagents must report internally to their parent and never post externally.`,
+            `As the primary agent responding directly to this ${providerLabel} thread, proactively send brief updates after meaningful milestones, when the plan materially changes, or when blocked or awaiting a user decision. During long-running work, occasionally explain what is still running or being waited on. Use ${archestraMcpBranding.getToolName(TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME)} with message and the current task_id from the ARCHESTRA_AGENT_RUNTIME_TASK_ID environment variable, only while that task is active. If needed, discover it through the gateway's tool search. Keep updates to one or two sentences covering the result and next step; avoid narrating individual commands, repeating unchanged status, or duplicating acknowledgments or input notices already sent by the platform. Continue working after posting; sending a message does not end the turn or wait for a reply. Collect input and approvals through the available question or approval interface. Your final answer is posted automatically; do not send it with this tool. Delegated subagents must report internally to their parent and never post externally.`,
           ]
         : []),
       ...(isGroup
@@ -2081,7 +2431,7 @@ export class ChatOpsManager {
         const linkedUser = identity.userId
           ? await UserModel.getById(identity.userId)
           : null;
-        if (!linkedUser || linkedUser.banned)
+        if (!linkedUser || linkedUser.banned || linkedUser.softDeleted)
           return {
             success: false,
             error: `The linked ${archestraMcpBranding.appName} account is unavailable`,
@@ -2127,6 +2477,7 @@ export class ChatOpsManager {
           !service.disabled &&
           reviewer?.emailVerified &&
           !reviewer.banned &&
+          !reviewer.softDeleted &&
           member &&
           (await ResourcePermissions.allows({
             userId: fallbackUserId,
@@ -2202,6 +2553,12 @@ export class ChatOpsManager {
       return {
         success: false,
         error: `This ${archestraMcpBranding.appName} account is disabled`,
+      };
+    }
+    if (user.softDeleted) {
+      return {
+        success: false,
+        error: `This ${archestraMcpBranding.appName} account was deactivated in your identity provider`,
       };
     }
     if (provider.providerId === "ms-teams") {
@@ -2434,6 +2791,9 @@ export class ChatOpsManager {
     ephemeralExecutionPrefix?: string;
     sendReply: boolean;
     userId: string;
+    /** The message as it reached processMessage, which a replay sends again. */
+    arrivedMessage?: IncomingChatMessage;
+    replay?: ChatOpsInterruptedTurnReplay;
   }): Promise<ChatOpsProcessingResult> {
     const {
       agent,
@@ -2444,6 +2804,8 @@ export class ChatOpsManager {
       ephemeralExecutionPrefix,
       sendReply,
       userId,
+      arrivedMessage,
+      replay,
     } = params;
 
     // An Agent with its own runtime runs there, never as a foreground LLM
@@ -2451,6 +2813,28 @@ export class ChatOpsManager {
     const fullAgent = await AgentModel.findById(agent.id);
     if (fullAgent && resolveAgentRuntime(fullAgent)) {
       return await this.startAgentRuntimeRun(params);
+    }
+
+    const followUp = followUpMarkerFor(provider, message);
+    // A newer message from the sender, answered or in flight on another
+    // replica, already overtook this one (for example an older message
+    // delivered late). Answering it would be stale, so do no work and leave the
+    // typing indicator alone.
+    let overtaken =
+      followUp !== null && (await isOvertakenByFollowUp(followUp));
+    if (overtaken) {
+      return await this.suppressMutedReply({
+        provider,
+        message,
+        threadKey: {
+          provider: provider.providerId,
+          channelId: message.channelId,
+          threadId: message.threadId ?? message.channelId,
+        },
+        replyStream: null,
+        abortSignal: new AbortController().signal,
+        overtaken: true,
+      });
     }
 
     // Stamp the start time so a deliberate no-reply can report how long the
@@ -2504,43 +2888,110 @@ export class ChatOpsManager {
     };
     // A sender's follow-up message supersedes their still-running turn: the
     // stale reply is dropped and only the follow-up gets answered — with the
-    // earlier message in context. Only for server-side-session providers,
-    // whose pre-execution persistence guarantees the superseded turn stays in
-    // the thread history (stateless providers would lose it entirely).
-    const supersede = usesServerSideSessions(provider, message)
-      ? {
-          senderId: message.senderId,
-          sequence:
-            typeof message.metadata?.telegramMessageId === "number"
-              ? message.metadata.telegramMessageId
-              : message.timestamp.getTime(),
-        }
+    // earlier message in context. Server-side-session providers keep the
+    // superseded turn in the thread's persisted history; Slack and MS Teams
+    // channel threads (read through Graph) return it from the thread history
+    // the follow-up fetches. Elsewhere the aborted message would be lost, so
+    // those providers keep answering every message.
+    const supersede = followUp
+      ? { senderId: followUp.senderId, sequence: followUp.sequence }
       : undefined;
-    const { signal: abortSignal, unregister } = chatOpsRunRegistry.register(
-      threadKey,
-      { supersede },
-    );
+    const {
+      signal: abortSignal,
+      unregister,
+      recordToolCall,
+      supersededRuns,
+    } = chatOpsRunRegistry.register(threadKey, { supersede });
+    // The registry only sees this process. The shared marker, recorded when the
+    // message was admitted, also covers a follow-up another replica handles and
+    // a message delivered out of order.
+    const overtakenByFollowUp = async () => {
+      overtaken ||=
+        followUp !== null && (await isOvertakenByFollowUp(followUp));
+      return overtaken;
+    };
     const muteMarkerAtStart = await getThreadMuteMarker(threadKey);
+    // Every tool this message's turns have started, including turns a
+    // shutdown cut short, for a replay to report.
+    const startedTools = new Set(replay?.toolNames);
 
     // Held in a ref: the transient-error retry below swaps in a fresh stream.
-    const replyStream = {
-      current: this.openReplyStream({ provider, message, sendReply }),
+    const replyStream: { current: ChatOpsReplyStream | null } = {
+      current: null,
     };
 
     try {
+      // A follow-up that superseded an earlier message waits a moment for
+      // more of the burst before it spends a model call. A newer message
+      // aborts this wait, so a burst runs the model once, for its last message.
+      let burstNote = "";
+      if (supersededRuns.length > 0) {
+        await waitUnlessAborted(CHATOPS_FOLLOW_UP_DEBOUNCE_MS, abortSignal);
+        if (!abortSignal.aborted) {
+          burstNote = await buildSupersededRunsNote(
+            supersededRuns,
+            abortSignal,
+          );
+        }
+      }
+      if (abortSignal.aborted || (await overtakenByFollowUp())) {
+        return await this.suppressMutedReply({
+          provider,
+          message,
+          threadKey,
+          replyStream: null,
+          abortSignal,
+          overtaken: !abortSignal.aborted,
+        });
+      }
+      replyStream.current = this.openReplyStream({
+        provider,
+        message,
+        sendReply,
+      });
+
+      const note = `${burstNote}${replay ? buildInterruptedTurnNote(replay) : ""}`;
+      // Images drawn and files saved by the agent or a subagent it calls,
+      // posted after the reply.
+      const generatedImages = new GeneratedImageSink();
       const executeParams = {
         agent,
         binding,
         message,
         provider,
-        fullMessage,
-        ephemeralExecutionPrefix,
+        generatedImages,
+        // Server-side sessions persist `fullMessage`; their per-turn framing
+        // is the prefix, which is where the note belongs.
+        fullMessage:
+          ephemeralExecutionPrefix === undefined
+            ? `${fullMessage}${note}`
+            : fullMessage,
+        ephemeralExecutionPrefix:
+          ephemeralExecutionPrefix === undefined
+            ? undefined
+            : `${ephemeralExecutionPrefix}${note}`,
         userId,
         abortSignal,
         notifyContextCompaction: sendReply,
-        onUiMessageChunk: replyStream.current
-          ? async (chunk: UIMessageChunk) => replyStream.current?.push(chunk)
-          : undefined,
+        // The sender answers the agent's choice questions with buttons in
+        // their thread; the streamed reply so far ends above the question.
+        questionElicitation:
+          sendReply && canAskChatOpsQuestions(provider)
+            ? provider.createQuestionElicitation({
+                message,
+                abortSignal,
+                beforeQuestion: async () => {
+                  await replyStream.current?.startNewMessage?.();
+                },
+              })
+            : undefined,
+        onUiMessageChunk: async (chunk: UIMessageChunk) => {
+          if (chunk.type === "tool-input-available") {
+            recordToolCall(chunk.toolName);
+            startedTools.add(chunk.toolName);
+          }
+          await replyStream.current?.push(chunk);
+        },
       };
       let execution: Awaited<ReturnType<ChatOpsManager["executeMessage"]>>;
       try {
@@ -2562,8 +3013,11 @@ export class ChatOpsManager {
         // chatops has no interactive affordance, so one automatic retry
         // stands in for it. The retry re-runs the whole agent turn, exactly
         // like a user-clicked retry would.
+        // A pod that is shutting down refuses its own loopback calls once the
+        // drain window ends, so a retry here would fail the same way.
         if (
           provider.providerId === "jira" ||
+          this.stopping ||
           !isTransientProviderError(error)
         ) {
           throw error;
@@ -2604,6 +3058,18 @@ export class ChatOpsManager {
           abortSignal,
         });
       }
+      // A newer message from the sender, seen by another replica or delivered
+      // out of order, makes this answer stale: that message's run replies.
+      if (await overtakenByFollowUp()) {
+        return await this.suppressMutedReply({
+          provider,
+          message,
+          threadKey,
+          replyStream: replyStream.current,
+          abortSignal,
+          overtaken: true,
+        });
+      }
 
       return await this.replyByMessageExecutionResult({
         agent: responseAgent,
@@ -2612,6 +3078,8 @@ export class ChatOpsManager {
         sendReply,
         result,
         session,
+        generatedImages: generatedImages.list(),
+        savedFiles: generatedImages.listSavedFiles(),
         replyStream: replyStream.current,
         reviewer: {
           userId:
@@ -2634,6 +3102,17 @@ export class ChatOpsManager {
           abortSignal,
         });
       }
+      // An error for an answer a newer message already replaced is noise.
+      if (await overtakenByFollowUp()) {
+        return await this.suppressMutedReply({
+          provider,
+          message,
+          threadKey,
+          replyStream: replyStream.current,
+          abortSignal,
+          overtaken: true,
+        });
+      }
 
       logger.error(
         { messageId: message.messageId, error: errorMessage(error) },
@@ -2642,6 +3121,39 @@ export class ChatOpsManager {
 
       // A half-streamed answer followed by an error reads as two replies.
       await replyStream.current?.abandon({ keepContent: false });
+
+      // The turn was cut short because this pod is shutting down, not because
+      // the request failed. Another replica answers it again when it can;
+      // otherwise say so, so the sender knows to send it again.
+      if (sendReply && this.stopping) {
+        if (
+          arrivedMessage &&
+          (await enqueueInterruptedTurnReplay({
+            provider,
+            message: arrivedMessage,
+            attempt: (replay?.attempt ?? 0) + 1,
+            toolNames: [...startedTools],
+          }))
+        ) {
+          return { success: false, error: errorMessage(error) };
+        }
+        await provider
+          .sendReply({
+            originalMessage: message,
+            text: CHATOPS_RESTARTED_MID_REPLY_TEXT,
+            conversationReference: message.metadata?.conversationReference,
+          })
+          .catch((replyError) => {
+            logger.warn(
+              {
+                messageId: message.messageId,
+                error: errorMessage(replyError),
+              },
+              "[ChatOps] Failed to post the restarted-mid-reply notice",
+            );
+          });
+        return { success: false, error: errorMessage(error) };
+      }
 
       if (sendReply) {
         await this.sendExecutionErrorReply({
@@ -2660,15 +3172,26 @@ export class ChatOpsManager {
       return { success: false, error: errorMessage(error) };
     } finally {
       if (typingHeartbeat) clearInterval(typingHeartbeat);
-      unregister();
-      // Close a stream an unexpected throw left open (a no-op once finished),
-      // then clear the working indicator: Slack agent sessions stay
-      // "processing" until told otherwise, even after the reply is posted.
-      await replyStream.current?.abandon({ keepContent: true });
-      if (sendReply) {
-        await provider
-          .clearTypingStatus?.(message.channelId, message.threadId ?? "")
-          ?.catch(() => {});
+      try {
+        // Close a stream an unexpected throw left open (a no-op once
+        // finished), then clear the working indicator: Slack agent sessions
+        // stay "processing" until told otherwise, even after the reply is
+        // posted. A superseded run leaves the indicator to the run that
+        // replaced it.
+        await replyStream.current?.abandon({ keepContent: true });
+        if (sendReply && !wasRunSuperseded(abortSignal) && !overtaken) {
+          await provider
+            .clearTypingStatus?.(message.channelId, message.threadId ?? "")
+            ?.catch(() => {});
+        } else if (sendReply) {
+          await provider
+            .removeRunPlaceholder?.(message.metadata)
+            ?.catch(() => {});
+        }
+      } finally {
+        // Last, so a follow-up that superseded this run starts after the
+        // partial reply is gone.
+        unregister();
       }
     }
   }
@@ -2681,21 +3204,32 @@ export class ChatOpsManager {
     ];
   }
 
-  /**
-   * The channels every Slack connection is a member of, merged. A connection
-   * whose listing fails contributes nothing (SlackProvider logs it).
-   */
-  private async discoverAllSlackChannels(
-    context: unknown,
-  ): Promise<DiscoveredChannel[]> {
-    const listings = await Promise.all(
-      this.getSlackProviders().map((slack) => slack.discoverChannels(context)),
+  private async hasCurrentSlackDiscoveryConfig(
+    tx: Parameters<typeof ChatOpsConfigModel.getSlackDiscoveryConfigs>[0],
+  ): Promise<boolean> {
+    const { main, bots } =
+      await ChatOpsConfigModel.getSlackDiscoveryConfigs(tx);
+    const expected = [
+      ...(main?.enabled
+        ? [{ config: main, provider: this.slackProvider }]
+        : []),
+      ...bots
+        .filter((bot) => bot.enabled)
+        .map((bot) => ({
+          config: bot,
+          provider: this.slackAgentBots.get(bot.agentId),
+        })),
+    ];
+    const providers = this.getSlackProviders().filter((provider) =>
+      provider.isConfigured(),
     );
-    const byId = new Map<string, DiscoveredChannel>();
-    for (const channel of listings.flat()) {
-      if (!byId.has(channel.channelId)) byId.set(channel.channelId, channel);
-    }
-    return [...byId.values()];
+    return (
+      expected.length === providers.length &&
+      expected.every(
+        ({ config, provider }) =>
+          provider?.isConfigured() && provider.matchesDiscoveryConfig(config),
+      )
+    );
   }
 
   /**
@@ -2733,8 +3267,8 @@ export class ChatOpsManager {
   }
 
   /**
-   * Post a reply, finishing the live streamed message instead when there is
-   * one, so the answer is not posted twice.
+   * Post a reply through its stream when one was opened. The stream waits for
+   * pending Slack calls and owns the fallback when it has not started.
    */
   private async deliverReply(params: {
     provider: ChatOpsProvider;
@@ -2742,7 +3276,7 @@ export class ChatOpsManager {
     options: ChatReplyOptions;
   }): Promise<void> {
     const { provider, replyStream, options } = params;
-    if (replyStream?.isLive) {
+    if (replyStream) {
       await replyStream.finish(options);
       return;
     }
@@ -2958,11 +3492,24 @@ export class ChatOpsManager {
                         hint:
                           includeAnchor &&
                           message.metadata?.conversationType !== "personal"
-                            ? this.threadMuteHint(provider)
+                            ? SLACK_RUNTIME_RUN_HINT
                             : undefined,
                         bestEffort: true,
                       }),
                   });
+                  // The run may take hours. Once the thread links to it, the
+                  // thread stops showing an answer in progress (and its Stop
+                  // button): the run's page and later posts show progress, and
+                  // a mute cancels it. The finished run replies as usual.
+                  if (nativeConversation) {
+                    await provider
+                      .clearTypingStatus?.(
+                        message.channelId,
+                        message.threadId ?? message.messageId,
+                        message.metadata,
+                      )
+                      .catch(() => {});
+                  }
                 },
               });
               acknowledgementDelivery = acknowledgement.delivery;
@@ -3070,10 +3617,12 @@ export class ChatOpsManager {
     };
     replyStream: ChatOpsReplyStream | null;
     abortSignal: AbortSignal;
+    /** Dropped because a newer message exists that this process did not cancel us for. */
+    overtaken?: boolean;
   }): Promise<ChatOpsProcessingResult> {
     const { provider, message, threadKey, replyStream, abortSignal } = params;
     await replyStream?.abandon({
-      keepContent: !wasRunSuperseded(abortSignal),
+      keepContent: !(params.overtaken || wasRunSuperseded(abortSignal)),
     });
     logger.info(
       {
@@ -3084,9 +3633,17 @@ export class ChatOpsManager {
       },
       "[ChatOps] Run aborted (thread stopped, muted, or superseded by a follow-up) — dropping reply",
     );
-    await provider
-      .clearTypingStatus?.(message.channelId, message.threadId ?? "")
-      ?.catch(() => {});
+    if (!wasRunSuperseded(abortSignal) && !params.overtaken) {
+      // The metadata names the run's own working placeholder: an MS Teams
+      // "Thinking..." message the stopped answer would otherwise leave behind.
+      await provider
+        .clearTypingStatus?.(
+          message.channelId,
+          message.threadId ?? "",
+          message.metadata,
+        )
+        ?.catch(() => {});
+    }
     return { success: true, agentResponse: "" };
   }
 
@@ -3140,14 +3697,15 @@ export class ChatOpsManager {
     }
 
     // The Agent's runtime needs per-user credentials the sender has not set
-    // up — link straight to the form instead of a generic apology.
+    // up, or must connect again: link straight to the form instead of a
+    // generic apology.
     if (error instanceof AgentRuntimeCredentialsRequiredError) {
       await provider.sendReply({
         originalMessage: message,
-        text: `This agent runs in its own runtime, which needs credentials you have not set up yet: ${error.missing.map((entry) => entry.label).join(", ")}. Add them, then send your message again: ${agentCredentialSetupUrl(
-          error.agentId,
-          error.missing.map((entry) => entry.key),
-        )}`,
+        text: credentialsNeededMessage({
+          agentId: error.agentId,
+          missing: error.missing,
+        }),
         footer: footer(),
         conversationReference: message.metadata?.conversationReference,
       });
@@ -3229,9 +3787,14 @@ export class ChatOpsManager {
 
       const { selectedModel, selectedProvider } =
         await resolveConversationLlmSelectionForAgent({
-          agent: { llmApiKeyId: agent.llmApiKeyId, modelId: agent.modelId },
+          agent: {
+            llmApiKeyId: agent.llmApiKeyId,
+            modelId: agent.modelId,
+            autoRouterId: agent.autoRouterId,
+          },
           organizationId: params.organizationId,
           userId: params.userId,
+          allowAutoModel: agent.runtime === null,
         });
 
       const userTeamIds = await TeamModel.getUserTeamIds(params.userId);
@@ -3281,6 +3844,10 @@ export class ChatOpsManager {
     replyStream?: ChatOpsReplyStream | null;
     /** The user who answers this run's OpenAPPA reviews. */
     reviewer: ChatOpsReviewer;
+    /** Images the run drew, posted under the reply. */
+    generatedImages?: GeneratedImage[];
+    /** Files the run's tools saved, posted under the reply. */
+    savedFiles?: SavedFileRef[];
   }): Promise<ChatOpsProcessingResult> {
     const {
       agent,
@@ -3292,6 +3859,8 @@ export class ChatOpsManager {
       session,
       replyStream,
       reviewer,
+      generatedImages = [],
+      savedFiles = [],
     } = params;
 
     const approvalRequests =
@@ -3314,7 +3883,14 @@ export class ChatOpsManager {
     const text = (resultMessage.parts || [])
       .map((part) => part.text)
       .join("\n");
-    let agentResponse = compactChatOpsResponse(stripThinkingBlocks(text));
+    const cleanedResponse = stripThinkingBlocks(text);
+    // A rich Slack envelope is JSON: compaction would break it. Its summary is
+    // bounded by the envelope's own limits instead.
+    let agentResponse =
+      provider.providerId === "slack" &&
+      parseSlackRichReplyFallback(cleanedResponse) !== null
+        ? cleanedResponse
+        : compactChatOpsResponse(cleanedResponse);
 
     // The agent's way to stay silent in group conversations — post nothing.
     // The sentinel ANYWHERE in the response means silence: models often
@@ -3360,6 +3936,15 @@ export class ChatOpsManager {
           conversationReference: message.metadata?.conversationReference,
         },
       });
+      // Best-effort: the reply already links every image it shows.
+      await provider
+        .postReplyImages?.({ originalMessage: message, text: agentResponse })
+        ?.catch((error) => {
+          logger.warn(
+            { error: errorMessage(error), messageId: message.messageId },
+            "[ChatOps] Failed to show a reply's images",
+          );
+        });
     } else if (
       sendReply &&
       !agentResponse &&
@@ -3390,11 +3975,124 @@ export class ChatOpsManager {
         ?.catch(() => {});
     }
 
+    // Images a model drew in this run, its own or a subagent's: the reply
+    // cannot link them, so they are posted under it.
+    if (sendReply && generatedImages.length > 0) {
+      await provider
+        .postGeneratedImages?.({
+          originalMessage: message,
+          images: generatedImages,
+        })
+        ?.catch((error) => {
+          logger.warn(
+            { error: errorMessage(error), messageId: message.messageId },
+            "[ChatOps] Failed to post the images the run drew",
+          );
+        });
+    }
+
+    // Files the run saved for the person: the reply names them, so they are
+    // posted under it, or the thread says why one could not be.
+    if (sendReply && savedFiles.length > 0) {
+      await this.postRunFiles({ provider, message, savedFiles });
+    }
+
     return {
       success: true,
       agentResponse,
       interactionId: resultMessage.messageId,
     };
+  }
+
+  /**
+   * Post the files a run saved under its reply. A file too large to post, or
+   * one the platform refuses, is named in a short note instead, so the person
+   * is never left looking for a file the reply mentions. A provider that cannot
+   * post files posts nothing: the agent's prompt told it the files stay in
+   * Archestra.
+   */
+  private async postRunFiles(params: {
+    provider: ChatOpsProvider;
+    message: IncomingChatMessage;
+    savedFiles: SavedFileRef[];
+  }): Promise<void> {
+    const { provider, message, savedFiles } = params;
+    if (!provider.postRunFiles) return;
+    const files: ChatOpsRunFile[] = [];
+    const tooLarge: string[] = [];
+    for (const saved of savedFiles.slice(0, CHATOPS_MAX_RUN_FILES)) {
+      let file: Awaited<ReturnType<typeof fileStore.get>> = null;
+      try {
+        file = await fileStore.get({
+          ref: saved.fileId,
+          organizationId: saved.organizationId,
+          userId: saved.userId,
+        });
+      } catch (error) {
+        logger.warn(
+          { error: errorMessage(error), fileId: saved.fileId },
+          "[ChatOps] Could not read a file the run saved",
+        );
+      }
+      // Deleted later in the same run: nothing to post.
+      if (!file) continue;
+      if (file.data.byteLength > CHATOPS_MAX_RUN_FILE_BYTES) {
+        tooLarge.push(file.filename);
+        continue;
+      }
+      if (file.data.byteLength === 0) continue;
+      files.push({
+        filename: file.filename,
+        mimeType: file.mimeType,
+        data: file.data,
+      });
+    }
+
+    let failed: string[] = [];
+    if (files.length > 0) {
+      try {
+        await provider.postRunFiles({ originalMessage: message, files });
+      } catch (error) {
+        logger.warn(
+          { error: errorMessage(error), messageId: message.messageId },
+          "[ChatOps] Failed to post the files the run saved",
+        );
+        failed = files.map((file) => file.filename);
+      }
+    }
+
+    const overflow = Math.max(0, savedFiles.length - CHATOPS_MAX_RUN_FILES);
+    const notes = [
+      ...(tooLarge.length > 0
+        ? [
+            `${formatFileNames(tooLarge)} ${tooLarge.length === 1 ? "is" : "are"} too large to attach here (over ${CHATOPS_MAX_RUN_FILE_BYTES / (1024 * 1024)} MB).`,
+          ]
+        : []),
+      ...(failed.length > 0
+        ? [`${formatFileNames(failed)} could not be attached here.`]
+        : []),
+      ...(overflow > 0
+        ? [
+            `${overflow} more ${overflow === 1 ? "file was" : "files were"} not attached: only ${CHATOPS_MAX_RUN_FILES} are attached per reply.`,
+          ]
+        : []),
+    ];
+    if (notes.length === 0) return;
+    const appName =
+      (await OrganizationModel.getById(savedFiles[0].organizationId))
+        ?.appName || DEFAULT_APP_NAME;
+    await provider
+      .sendReply({
+        originalMessage: message,
+        text: `${notes.join(" ")} ${tooLarge.length + failed.length + overflow === 1 ? "It is" : "They are"} saved in ${appName}.`,
+        conversationReference: message.metadata?.conversationReference,
+      })
+      .catch((error) => {
+        logger.warn(
+          { error: errorMessage(error), messageId: message.messageId },
+          "[ChatOps] Failed to say which files could not be attached",
+        );
+      });
   }
 
   private threadMuteHint(provider: ChatOpsProvider): string {
@@ -3561,6 +4259,10 @@ export class ChatOpsManager {
     notifyContextCompaction?: boolean;
     /** Sees every chunk of the run as it is produced (reply streaming). */
     onUiMessageChunk?: (chunk: UIMessageChunk) => Promise<void>;
+    /** Shows the agent's ask_user questions in the thread (Slack). */
+    questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
+    /** Collects the images the run and its subagents draw. */
+    generatedImages?: GeneratedImageSink;
   }): Promise<{
     result: A2AProtocolSendMessageResponse;
     responseAgent: { id: string; name: string };
@@ -3578,6 +4280,8 @@ export class ChatOpsManager {
       abortSignal,
       notifyContextCompaction,
       onUiMessageChunk,
+      questionElicitation,
+      generatedImages,
     } = params;
 
     // Use thread ID (or channel ID for non-threaded messages) as session ID
@@ -3643,6 +4347,8 @@ export class ChatOpsManager {
       systemParams,
       abortSignal,
       onUiMessageChunk,
+      questionElicitation,
+      generatedImages,
       // Tell the user their conversation was summarized — otherwise the model
       // suddenly "forgetting" details reads as a bug.
       onContextCompacted: notifyContextCompaction
@@ -3804,12 +4510,15 @@ export class ChatOpsManager {
       senderEmail: message.senderEmail,
       isDm,
     });
+    // Slack mrkdwn, or Markdown (MS Teams), where a list needs its own paragraph.
+    const slack = provider.providerId === "slack";
     const text =
       agents.length === 0
         ? "No agents are available for you here."
         : [
-            "*Agents you can use:*",
-            ...agents.map((agent) => `• ${agent.name}`),
+            slack ? "*Agents you can use:*" : "**Agents you can use:**",
+            ...(slack ? [] : [""]),
+            ...agents.map((agent) => `${slack ? "•" : "-"} ${agent.name}`),
             "",
             `Start a message with the agent's name to send it there, for example _${agents[0].name} > what's new?_`,
           ].join("\n");
@@ -3935,6 +4644,7 @@ export class ChatOpsManager {
         if (
           !user.emailVerified ||
           user.banned ||
+          user.softDeleted ||
           binding.organizationId !== provider.getOrganizationId() ||
           binding.agentId !== provider.pinnedAgentId ||
           !(await ResourcePermissions.allows({
@@ -4104,9 +4814,12 @@ export class ChatOpsManager {
       )
         ? this.statefulA2aManager
         : this.a2aManager;
+      // The resumed run's images and saved files, posted after its reply.
+      const resumedOutputs = new GeneratedImageSink();
       const result = await approvalA2aManager.sendMessage({
         actor: approvalActor,
         agentId,
+        generatedImages: resumedOutputs,
         request: buildApprovalDecisionSendMessageRequest({
           taskId: decision.taskId,
           approvalDecisions: [
@@ -4141,6 +4854,8 @@ export class ChatOpsManager {
         currentApprovalId: decision.approvalId,
         result,
         reviewer: { userId: user.id, organizationId: binding.organizationId },
+        generatedImages: resumedOutputs.list(),
+        savedFiles: resumedOutputs.listSavedFiles(),
       });
       await provider
         .clearTypingStatus?.(
@@ -4223,6 +4938,13 @@ export class ChatOpsManager {
       logger.error(
         { email: message.senderEmail },
         "[ChatOps] Auto-provisioned user not found after creation",
+      );
+      return;
+    }
+    if (provisioned.user.softDeleted) {
+      logger.info(
+        { userId: provisioned.user.id },
+        "[ChatOps] Message refused: the identity provider deactivated this user",
       );
       return;
     }
@@ -4445,6 +5167,14 @@ const CHATOPS_PROVIDER_LABELS: Record<ChatOpsProviderType, string> = {
 };
 
 /** Interaction-log `source` value per provider. */
+/** `a`, `a` and `b`, or `a`, `b` and `c`, each name in code style. */
+function formatFileNames(names: string[]): string {
+  const quoted = names.map((name) => `\`${name.replaceAll("`", "'")}\``);
+  return quoted.length > 1
+    ? `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`
+    : (quoted[0] ?? "");
+}
+
 const CHATOPS_PROVIDER_SOURCES: Record<ChatOpsProviderType, InteractionSource> =
   {
     slack: "chatops:slack",
@@ -4558,6 +5288,100 @@ function usesServerSideSessions(
 }
 
 /**
+ * Whether a sender's newer message in a thread cancels their still-running
+ * turn. Needs the earlier message to reach the new run on its own: Slack
+ * returns it in the thread history, server-side sessions persist it.
+ */
+function supersedesSenderFollowUps(
+  provider: ChatOpsProvider,
+  message: IncomingChatMessage,
+): boolean {
+  return (
+    provider.providerId === "slack" ||
+    usesServerSideSessions(provider, message) ||
+    provider.supersedesFollowUpsFor?.(message) === true
+  );
+}
+
+/**
+ * The shared-marker identity of a message (bot, thread, sender and its place in
+ * the sender's order), or null when the provider does not supersede follow-ups.
+ */
+function followUpMarkerFor(
+  provider: ChatOpsProvider,
+  message: IncomingChatMessage,
+) {
+  if (!supersedesSenderFollowUps(provider, message)) return null;
+  return {
+    provider: provider.providerId,
+    channelId: message.channelId,
+    threadId: message.threadId ?? message.channelId,
+    scope: provider.stateScope,
+    senderId: message.senderId,
+    sequence: followUpSequence(provider, message),
+  };
+}
+
+/** Orders one sender's messages in a thread (platform ids, else arrival time). */
+function followUpSequence(
+  provider: ChatOpsProvider,
+  message: IncomingChatMessage,
+): number {
+  if (typeof message.metadata?.telegramMessageId === "number") {
+    return message.metadata.telegramMessageId;
+  }
+  // A Slack ts ("1796310100.605629") is the exact send order, to the microsecond.
+  const slackTs = Number.parseFloat(message.messageId);
+  return provider.providerId === "slack" && Number.isFinite(slackTs)
+    ? slackTs * 1000
+    : message.timestamp.getTime();
+}
+
+/** Resolves after `ms`, when `until` settles, or as soon as the signal aborts. */
+function waitUnlessAborted(
+  ms: number,
+  signal: AbortSignal,
+  until?: Promise<unknown>,
+): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+    void until?.then(done, done);
+  });
+}
+
+/**
+ * Tells the model it is answering a burst: the sender's earlier messages in
+ * the thread were cancelled before they got a reply, and any tool those turns
+ * had already started may have taken effect.
+ */
+async function buildSupersededRunsNote(
+  superseded: ChatOpsSupersededRun[],
+  signal: AbortSignal,
+): Promise<string> {
+  // The cancelled turns finish tearing down first, so their partial replies
+  // are gone and the tools they started are all recorded. A newer message that
+  // cancels this run ends the wait at once, so it can tear down in turn.
+  await waitUnlessAborted(
+    CHATOPS_SUPERSEDED_RUN_SETTLE_TIMEOUT_MS,
+    signal,
+    Promise.all(superseded.map((run) => run.settled)),
+  );
+  const toolNames = [...new Set(superseded.flatMap((run) => run.toolNames))];
+  const toolSentence =
+    toolNames.length > 0
+      ? ` Before they were cancelled, those attempts had already started these tools: ${toolNames.join(", ")}. They may have taken effect, so check before repeating any action.`
+      : "";
+  return `\n\n(The same sender sent earlier messages in this thread that were not answered individually: a newer message arrived first. Treat them and this message as one request and reply once.${toolSentence})`;
+}
+
+/**
  * Whether a session has had no message for longer than the rollover window.
  * Every message write touches the context's `updatedAt`. A missing context
  * counts as idle, so the chat gets a fresh one.
@@ -4589,6 +5413,96 @@ export function matchesAgentName(input: string, agentName: string): boolean {
   return normalizedInput === normalizedName;
 }
 
+/**
+ * A message whose turn a platform shutdown cut short, answered again on
+ * another replica. `attempt` counts the replays so far; `toolNames` lists the
+ * tools the interrupted turns had started.
+ */
+export interface ChatOpsInterruptedTurnReplay {
+  attempt: number;
+  toolNames: string[];
+}
+
+/** What a `chatops_message_replay` task carries. */
+export interface ChatOpsMessageReplayPayload {
+  /** The agent the Slack bot is pinned to; absent for the main Slack app. */
+  pinnedAgentId?: string;
+  message: IncomingChatMessage;
+  replay: ChatOpsInterruptedTurnReplay;
+}
+
+/** Replays per message; a later interruption asks the sender to resend. */
+const CHATOPS_MAX_INTERRUPTED_TURN_REPLAYS = 2;
+
+/** A message with larger attachments is not stored for a replay. */
+const CHATOPS_MAX_REPLAY_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Queues a message whose turn this pod's shutdown cut short, so another
+ * replica answers it in the same thread. Only Slack messages qualify: their
+ * history is read from the thread, so the replay sees the same conversation,
+ * while a server-side session may already hold the interrupted turn. Returns
+ * false when the message is not replayed and the sender must resend it.
+ */
+async function enqueueInterruptedTurnReplay(params: {
+  provider: ChatOpsProvider;
+  message: IncomingChatMessage;
+  attempt: number;
+  toolNames: string[];
+}): Promise<boolean> {
+  const { provider, message, attempt, toolNames } = params;
+  if (
+    provider.providerId !== "slack" ||
+    usesServerSideSessions(provider, message) ||
+    attempt > CHATOPS_MAX_INTERRUPTED_TURN_REPLAYS
+  ) {
+    return false;
+  }
+  const attachmentBytes = (message.attachments ?? []).reduce(
+    (total, attachment) => total + attachment.contentBase64.length,
+    0,
+  );
+  if (attachmentBytes > CHATOPS_MAX_REPLAY_ATTACHMENT_BYTES) return false;
+  const payload: ChatOpsMessageReplayPayload = {
+    pinnedAgentId: provider.pinnedAgentId,
+    message,
+    replay: { attempt, toolNames },
+  };
+  try {
+    await taskQueueService.enqueue({
+      taskType: "chatops_message_replay",
+      payload: JSON.parse(JSON.stringify(payload)),
+      maxAttempts: 3,
+    });
+    logger.info(
+      { messageId: message.messageId, attempt, toolNames },
+      "[ChatOps] Queued a reply cut short by shutdown for another replica",
+    );
+    return true;
+  } catch (error) {
+    logger.warn(
+      { messageId: message.messageId, error: errorMessage(error) },
+      "[ChatOps] Failed to queue a reply cut short by shutdown",
+    );
+    return false;
+  }
+}
+
+/** Tells the model its earlier attempt at this message was cut short. */
+function buildInterruptedTurnNote(
+  replay: ChatOpsInterruptedTurnReplay,
+): string {
+  const toolSentence =
+    replay.toolNames.length > 0
+      ? ` Before it stopped, that attempt had already started these tools: ${replay.toolNames.join(", ")}. They may have taken effect, so check before repeating any action.`
+      : "";
+  return `\n\n(An earlier attempt to answer this message was cut short by a platform restart before it replied. Answer it now.${toolSentence})`;
+}
+
+/** Posted instead of an error when the pod shut down before the turn finished. */
+const CHATOPS_RESTARTED_MID_REPLY_TEXT =
+  "I was restarted before I could finish replying. Please send your message again.";
+
 /** What the agent sees for an @mention with no message. */
 const BARE_MENTION_TEXT =
   "(The sender @mentioned you without a message. Reply briefly: greet them, or pick up what the thread is about.)";
@@ -4605,4 +5519,9 @@ function processedMessageKey(
   return provider.stateScope
     ? `${provider.stateScope}:${message.messageId}`
     : message.messageId;
+}
+
+/** How the agent shows an image where the provider renders reply images. */
+function replyImagesHint(whereShown: string): string {
+  return `Images: to show an image, put it in your reply as Markdown image syntax with a public https URL, for example ![Barcode](https://example.com/barcode.png). ${whereShown} An image you or a subagent draws is posted under your reply by itself; do not link it.`;
 }

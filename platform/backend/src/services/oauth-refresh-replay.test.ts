@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, vi } from "vitest";
-import db, { schema } from "@/database";
+import db, { schema, withDbTransaction } from "@/database";
 import {
   McpOauthClientModel,
   OAuthAccessTokenModel,
@@ -8,6 +8,8 @@ import {
   OAuthRefreshTokenModel,
 } from "@/models";
 import {
+  dropRevokedRefreshToken,
+  keepRefreshedPairOfLiveGrant,
   refreshTokenReuseGraceMs,
   shieldRefreshTokenGrant,
   shieldRevocationRequest,
@@ -298,6 +300,116 @@ describe("shieldRefreshTokenGrant", () => {
   });
 });
 
+describe("shieldRefreshTokenGrant and the end of a grant", () => {
+  test("gives no pair to a replay whose grant ended after it was read", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await makePublicClient(CIMD_CLIENT_ID);
+    const grant = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+      revoked: true,
+    });
+    // The replay reads its row, then the user's grant for the client ends
+    // (a revoke of the computer that had the agent), then it re-issues.
+    const read = await OAuthRefreshTokenModel.getByTokenHash(
+      OAuthRefreshTokenModel.hashTokenForLookup(grant.refreshToken),
+    );
+    await withDbTransaction((tx) =>
+      OAuthClientModel.revokeUserGrant({
+        clientId: CIMD_CLIENT_ID,
+        userId: user.id,
+        tx,
+      }),
+    );
+    const lookup = vi
+      .spyOn(OAuthRefreshTokenModel, "getByTokenHash")
+      .mockResolvedValueOnce(read);
+
+    const outcome = await shieldRefreshTokenGrant({
+      refreshToken: grant.refreshToken,
+      clientId: CIMD_CLIENT_ID,
+    });
+    lookup.mockRestore();
+
+    expect(outcome).toEqual({ action: "forward" });
+    const left = await db
+      .select({ id: schema.oauthRefreshTokensTable.id })
+      .from(schema.oauthRefreshTokensTable)
+      .where(eq(schema.oauthRefreshTokensTable.userId, user.id));
+    expect(left).toEqual([]);
+  });
+});
+
+describe("keepRefreshedPairOfLiveGrant", () => {
+  test("deletes the pair better-auth issued when the presented token went meanwhile", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await makePublicClient(CIMD_CLIENT_ID);
+    const presented = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+      revoked: true,
+    });
+    const issued = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+    });
+    // The grant's end deleted the presented token before better-auth wrote
+    // the new pair.
+    await OAuthAccessTokenModel.deleteByRefreshIds([presented.refreshRowId]);
+    await OAuthRefreshTokenModel.deleteByIds([presented.refreshRowId]);
+
+    const kept = await keepRefreshedPairOfLiveGrant({
+      presentedRefreshToken: presented.refreshToken,
+      responseBody: JSON.stringify({
+        access_token: issued.accessToken,
+        refresh_token: issued.refreshToken,
+      }),
+    });
+
+    expect(kept).toBe(false);
+    expect(await grantStillExists(issued.refreshToken)).toBe(false);
+    expect(
+      await OAuthAccessTokenModel.getByTokenHash(
+        OAuthAccessTokenModel.hashTokenForLookup(issued.accessToken),
+      ),
+    ).toBeFalsy();
+  });
+
+  test("keeps the pair while the presented token is there, and ignores a response with no refresh token", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await makePublicClient(CIMD_CLIENT_ID);
+    const presented = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+      revoked: true,
+    });
+    const issued = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+    });
+
+    expect(
+      await keepRefreshedPairOfLiveGrant({
+        presentedRefreshToken: presented.refreshToken,
+        responseBody: JSON.stringify({ refresh_token: issued.refreshToken }),
+      }),
+    ).toBe(true);
+    expect(await grantStillExists(issued.refreshToken)).toBe(true);
+    expect(
+      await keepRefreshedPairOfLiveGrant({
+        presentedRefreshToken: "gone",
+        responseBody: JSON.stringify({ access_token: "a" }),
+      }),
+    ).toBe(true);
+  });
+});
+
 describe("shieldRevocationRequest", () => {
   test("forwards revocation of an active refresh token to better-auth", async ({
     makeUser,
@@ -359,5 +471,66 @@ describe("shieldRevocationRequest", () => {
 
     const outcome = await shieldRevocationRequest({ token: grant.accessToken });
     expect(outcome).toEqual({ action: "forward" });
+  });
+});
+
+describe("dropRevokedRefreshToken", () => {
+  test("removes a refresh token its client revoked, with its access tokens, and no other grant", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await makePublicClient(CIMD_CLIENT_ID);
+    // What better-auth leaves after a revocation: the row marked revoked.
+    const revoked = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+      referenceId: "mcp-resource:profile-1",
+      revoked: true,
+    });
+    // The same person, client and gateway on another computer.
+    const sibling = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+      referenceId: "mcp-resource:profile-1",
+    });
+
+    await dropRevokedRefreshToken({ token: revoked.refreshToken });
+
+    expect(await grantStillExists(revoked.refreshToken)).toBe(false);
+    expect(
+      await OAuthAccessTokenModel.getByTokenHash(
+        OAuthAccessTokenModel.hashTokenForLookup(revoked.accessToken),
+      ),
+    ).toBeFalsy();
+    expect(await grantStillExists(sibling.refreshToken)).toBe(true);
+    // The grace window for rotated tokens no longer applies to it.
+    expect(
+      await shieldRefreshTokenGrant({
+        refreshToken: revoked.refreshToken,
+        clientId: CIMD_CLIENT_ID,
+      }),
+    ).toEqual({ action: "forward" });
+  });
+
+  test("leaves a refresh token that was not revoked, and an access token", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await makePublicClient(CIMD_CLIENT_ID);
+    const grant = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+    });
+
+    await dropRevokedRefreshToken({ token: grant.refreshToken });
+    await dropRevokedRefreshToken({ token: grant.accessToken });
+    await dropRevokedRefreshToken({ token: undefined });
+
+    expect(await grantStillExists(grant.refreshToken)).toBe(true);
+    expect(
+      await OAuthAccessTokenModel.getByTokenHash(
+        OAuthAccessTokenModel.hashTokenForLookup(grant.accessToken),
+      ),
+    ).toBeTruthy();
   });
 });

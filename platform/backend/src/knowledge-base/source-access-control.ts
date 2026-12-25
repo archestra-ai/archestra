@@ -29,7 +29,7 @@ import {
 } from "@/types";
 
 import { buildGroupToken, normalizeEmail } from "./acl-tokens";
-import { getConnector } from "./connectors/registry";
+import { connectorSupportsPermissionSync } from "./connectors/registry";
 
 /**
  * Upper bound on ACL entries per document. `kb_chunks.acl` is GIN-indexed and
@@ -200,7 +200,7 @@ export async function checkCanSetAutoSyncPermissionsVisibility(params: {
 export function checkAutoSyncPermissionSyncSupported(
   connectorType: ConnectorType,
 ): ApiError | null {
-  if (!getConnector(connectorType).supportsPermissionSync) {
+  if (!connectorSupportsPermissionSync(connectorType)) {
     return new ApiError(
       400,
       `Auto-sync permissions is not supported for ${connectorType} connectors`,

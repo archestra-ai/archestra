@@ -2,11 +2,10 @@
 title: Remote Agents
 description: Hand a task from your coding agent to a Remote Agent in Archestra, then bring the result back
 order: 2
-beta: "Agent Runtime is in Beta and requires the [Agent Sandbox controller](/docs/agents/runtime/setup#cluster-prerequisites)."
-lastUpdated: 2026-11-03
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Start a task on your laptop, and let Archestra finish it. Your coding agent hands the task to a Remote Agent in Archestra, with your repository changes and context. The task keeps running after you close the laptop. When it is done, your coding agent brings the result back as a patch.
 
@@ -57,8 +56,8 @@ A file you read or download while the run is in the middle of a tool call comes 
 If a request is refused:
 
 - **"OpenAPPA does not recognize this client":** unrecognized clients are blocked. [Connect the client](/docs/agents/guardrails/clients#connect-a-client) so that Guardrails check it. Or allow unrecognized clients, which needs [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update).
-- **"This runtime is bound to a different session":** another session started the run. Continue it from that session.
-- **"This runtime is bound to a Guardrails session, and this call carried no proof of its source":** the call reached Archestra without the proof the LLM Proxy attaches to a model's runtime tool calls. A script or a client whose model requests skip the LLM Proxy gets this. Make the call as a tool call from the run's own conversation or from the one that started it. If the client is not connected, [connect it](/docs/agents/guardrails/clients#connect-a-client). Once a [yell](/docs/agents/guardrails/policies#yells) turns Guardrails off for the run's session or the session that started it (the **Yell tool** setting under **Break the glass**), its calls need no proof.
+- **"Another conversation started this run":** only the conversation that started the run can steer it or read its output. A run that one of the conversation's own subagents started, such as an orchestrator agent that picks a worker, belongs to that conversation too. Continue the run from that conversation, or open the run page from the message.
+- **"This runtime is bound to a Guardrails session, and this call carried no proof of its source":** the call reached Archestra without the proof the LLM Proxy attaches to a model's runtime tool calls. A script or a client whose model requests skip the LLM Proxy gets this. Make the call as a tool call from the run's own conversation or from the one that started it. If the client is not connected, [connect it](/docs/agents/guardrails/clients#connect-a-client).
 - **"The protected file could not be admitted":** Guardrails held the file's bytes from your session. The ruling after the message says why and names any plan that lets them through.
 
 ## Pass a Credential

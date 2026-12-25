@@ -20,7 +20,7 @@ ANCHOR = '        init_kwargs = {k: v for k, v in locals().items() if k not in (
 PATCH = '''    # Archestra image patch: see docker_images/agent/patches/hermes-tui-mcp-discovery.py
     import subprocess
     from hermes_cli import mcp_startup as _archestra_mcp
-    from tools.mcp_tool_discovery import get_mcp_status as _archestra_mcp_status
+    from tools.mcp.manager import get_mcp_status as _archestra_mcp_status
 
     def _archestra_reject(message):
         subprocess.run(["archestra-mcp-startup-failure"], check=False)
@@ -49,7 +49,8 @@ PATCH = ANCHOR + ''.join('    ' + line if line.strip() else line for line in PAT
 # Locate without importing: importing these modules runs startup code.
 agent = Path(importlib.util.find_spec("run_agent").origin)
 mcp_startup = Path(importlib.util.find_spec("hermes_cli").origin).with_name("mcp_startup.py")
-discovery = Path(importlib.util.find_spec("tools").origin).with_name("mcp_tool_discovery.py")
+# Hermes 1.0.0 moved get_mcp_status from tools/mcp/discovery.py to tools/mcp/manager.py.
+manager = Path(importlib.util.find_spec("tools").origin).parent / "mcp" / "manager.py"
 agent_source = agent.read_text()
 if (
     agent_source.count(ANCHOR) != 1
@@ -58,7 +59,7 @@ if (
     or "def join_mcp_discovery(" not in mcp_startup.read_text()
     or "def start_background_mcp_discovery(" not in mcp_startup.read_text()
     or "def _resolve_discovery_timeout(" not in mcp_startup.read_text()
-    or "def get_mcp_status(" not in discovery.read_text()
+    or "def get_mcp_status(" not in manager.read_text()
 ):
     sys.exit(f"Hermes TUI startup changed; review {Path(__file__).name}")
 agent.write_text(agent_source.replace(ANCHOR, PATCH))

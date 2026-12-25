@@ -1,12 +1,7 @@
 import { AgentEditPage } from "@/components/agent-pages/agent-edit-page";
+import { useParams } from "@/lib/navigation";
 
-export const dynamic = "force-dynamic";
-
-export default async function AgentEditPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  return <AgentEditPage id={decodeURIComponent(id)} />;
+export default function AgentEditPageServer() {
+  const { id } = useParams<{ id: string }>();
+  return <AgentEditPage id={id} />;
 }

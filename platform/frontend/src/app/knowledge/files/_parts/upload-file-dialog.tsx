@@ -28,13 +28,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  type KnowledgeDirectory,
-  useUploadKnowledgeFile,
-} from "@/lib/knowledge/knowledge-file.query";
-import {
   KNOWLEDGE_FILE_ACCEPT,
   KNOWLEDGE_FILE_TYPES_LABEL,
 } from "@/lib/knowledge/knowledge-file-accept";
+import {
+  type KnowledgeDirectory,
+  useUploadKnowledgeFile,
+} from "@/lib/knowledge/knowledge-file.query";
 
 const ROOT_VALUE = "__root__";
 const CREATE_DIRECTORY_VALUE = "__create_directory__";

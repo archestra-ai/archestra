@@ -13,6 +13,10 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { getPermissionsForUserContext } from "@/auth/utils";
 import { AgentModel, MemberModel, OrganizationModel } from "@/models";
+import {
+  getAvailableLlmProviderApiKeys,
+  getVisibleLlmProviderApiKeys,
+} from "@/services/llm-provider-api-key";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -51,10 +55,6 @@ import {
   getPublicConfigResponse,
   PublicConfigResponseSchema,
 } from "./config";
-import {
-  getAvailableLlmProviderApiKeys,
-  getVisibleLlmProviderApiKeys,
-} from "./llm-provider-api-keys";
 import { getAvailableLlmModels, LlmModelSchema } from "./llm-provider-models";
 
 /** The new-chat composer's parts; see `/api/bootstrap/new-chat`. */
@@ -149,7 +149,8 @@ const bootstrapRoutes: FastifyPluginAsyncZod = async (fastify) => {
           organizationId,
         }).then(withoutWildcardCoveredGrants),
         // SPDX-SnippetEnd
-        OrganizationModel.getById(organizationId),
+        // The appearance below carries the images; the organization need not.
+        OrganizationModel.getByIdWithoutImages(organizationId),
         getPublicConfigResponse(),
         OrganizationModel.getAppearanceSettings(),
         MemberModel.getDefaultAgentId(user.id, organizationId),

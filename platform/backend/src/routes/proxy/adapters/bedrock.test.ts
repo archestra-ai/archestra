@@ -146,6 +146,57 @@ describe("Bedrock policy refusal", () => {
   });
 });
 
+describe("Bedrock GPT tool schemas", () => {
+  test.each([
+    ["openai.gpt-oss-120b-1:0", 1_000_000],
+    ["global.openai.gpt-6-luna", 1_000_000],
+    [
+      "arn:aws:bedrock:us-east-1::foundation-model/openai.gpt-oss-20b-1:0",
+      1_000_000,
+    ],
+    ["anthropic.claude-3-5-sonnet-20241022-v2:0", 1_048_576],
+  ])("caps only GPT tool constraints for %s", (modelId, expected) => {
+    const schema = {
+      type: "object",
+      properties: {
+        content: { type: "string", maxLength: 1_048_576 },
+        optional: { anyOf: [{ type: "string", maxLength: 2_000_000 }] },
+        title: { type: "string", maxLength: 120 },
+        maxLength: { type: "number", default: 2_000_000 },
+        edge: { type: "string", maxLength: 1_000_000 },
+      },
+      examples: [{ maxLength: 2_000_000 }],
+    };
+    const request = createConverseRequest({
+      modelId,
+      toolConfig: {
+        tools: [
+          {
+            toolSpec: {
+              name: "edit",
+              description: "",
+              inputSchema: { json: schema },
+            },
+          },
+        ],
+      },
+    });
+
+    const sent = getCommandInput(request).toolConfig?.tools?.[0]?.toolSpec
+      ?.inputSchema?.json as typeof schema;
+
+    expect(sent.properties.content.maxLength).toBe(expected);
+    expect(sent.properties.optional.anyOf[0].maxLength).toBe(
+      expected === 1_000_000 ? expected : 2_000_000,
+    );
+    expect(sent.properties.maxLength).toEqual(schema.properties.maxLength);
+    expect(sent.examples).toEqual(schema.examples);
+    expect(sent.properties.title.maxLength).toBe(120);
+    expect(sent.properties.edge.maxLength).toBe(1_000_000);
+    expect(schema.properties.content.maxLength).toBe(1_048_576);
+  });
+});
+
 describe("Bedrock tool name encoding", () => {
   test("shortens provider-facing tool names that exceed the Bedrock limit", () => {
     const toolName =
@@ -1138,10 +1189,9 @@ describe("Bedrock reasoningContent message blocks (issue #3406)", () => {
 });
 
 describe("Bedrock sampling-param fallback", () => {
-  function makeDeprecatedTemperatureError(): Error {
+  function makeRejectedTemperatureError(messageText: string): Error {
     const message = JSON.stringify({
-      message:
-        "The model returned the following errors: `temperature` is deprecated for this model.",
+      message: messageText,
     });
     const error = new Error(message) as Error & {
       statusCode: number;
@@ -1159,33 +1209,69 @@ describe("Bedrock sampling-param fallback", () => {
     usage: { inputTokens: 1, outputTokens: 1 },
   };
 
-  test("retries without temperature when the model rejects it, keeping other params", async () => {
+  test.each([
+    "The model returned the following errors: `temperature` is deprecated for this model.",
+    "This model doesn't support the temperature field. Remove temperature and try again.",
+  ])(
+    "retries without temperature while keeping other params: %s",
+    async (message) => {
+      const request = createConverseRequest({
+        inferenceConfig: { temperature: 0.7, topP: 0.9, maxTokens: 100 },
+      });
+      const seenInferenceConfigs: Array<unknown> = [];
+      const client = {
+        converse: async (_modelId: string, input: Record<string, unknown>) => {
+          seenInferenceConfigs.push(input.inferenceConfig);
+          if (seenInferenceConfigs.length === 1) {
+            throw makeRejectedTemperatureError(message);
+          }
+          return okResponse;
+        },
+      };
+
+      const response = await bedrockAdapterFactory.execute(client, request);
+
+      // Retried exactly once; the first attempt sent temperature, the retry
+      // dropped only temperature and preserved topP + maxTokens.
+      expect(seenInferenceConfigs).toHaveLength(2);
+      expect(seenInferenceConfigs[0]).toEqual({
+        temperature: 0.7,
+        topP: 0.9,
+        maxTokens: 100,
+      });
+      expect(seenInferenceConfigs[1]).toEqual({ topP: 0.9, maxTokens: 100 });
+      expect(response.output?.message?.content?.[0]).toEqual({ text: "ok" });
+    },
+  );
+
+  test("streaming retries Bedrock's rejected temperature before yielding events", async () => {
     const request = createConverseRequest({
-      inferenceConfig: { temperature: 0.7, topP: 0.9, maxTokens: 100 },
+      inferenceConfig: { temperature: 0, maxTokens: 100 },
     });
-    const seenInferenceConfigs: Array<unknown> = [];
-    const client = {
-      converse: async (_modelId: string, input: Record<string, unknown>) => {
-        seenInferenceConfigs.push(input.inferenceConfig);
-        if (seenInferenceConfigs.length === 1) {
-          throw makeDeprecatedTemperatureError();
-        }
-        return okResponse;
-      },
-    };
-
-    const response = await bedrockAdapterFactory.execute(client, request);
-
-    // Retried exactly once; the first attempt sent temperature, the retry
-    // dropped only temperature and preserved topP + maxTokens.
-    expect(seenInferenceConfigs).toHaveLength(2);
-    expect(seenInferenceConfigs[0]).toEqual({
-      temperature: 0.7,
-      topP: 0.9,
+    const events = (async function* () {
+      yield { messageStop: { stopReason: "end_turn" } };
+    })();
+    const converseStream = vi
+      .fn()
+      .mockRejectedValueOnce(
+        makeRejectedTemperatureError(
+          "This model doesn't support the temperature field. Remove temperature and try again.",
+        ),
+      )
+      .mockResolvedValue(events);
+    const stream = await bedrockAdapterFactory.executeStream(
+      { converseStream },
+      request,
+    );
+    expect(stream).toBe(events);
+    expect(converseStream).toHaveBeenCalledTimes(2);
+    expect(converseStream.mock.calls[0][1].inferenceConfig).toEqual({
+      temperature: 0,
       maxTokens: 100,
     });
-    expect(seenInferenceConfigs[1]).toEqual({ topP: 0.9, maxTokens: 100 });
-    expect(response.output?.message?.content?.[0]).toEqual({ text: "ok" });
+    expect(converseStream.mock.calls[1][1].inferenceConfig).toEqual({
+      maxTokens: 100,
+    });
   });
 
   test("does not retry on unrelated validation errors", async () => {
@@ -1209,6 +1295,124 @@ describe("Bedrock sampling-param fallback", () => {
     ).rejects.toThrow("Input is too long for requested model.");
     expect(calls).toBe(1);
   });
+});
+
+describe("Bedrock structured-output fallback", () => {
+  function makeBedrockError(messageText: string): Error {
+    const body = JSON.stringify({ message: messageText });
+    const error = new Error(
+      `Bedrock API error (400): ${messageText}`,
+    ) as Error & {
+      statusCode: number;
+      responseBody: string;
+    };
+    error.statusCode = 400;
+    error.responseBody = body;
+    return error;
+  }
+
+  const unsupported =
+    "This model doesn't support the outputConfig field. Remove outputConfig and try again.";
+  const outputConfig = {
+    textFormat: {
+      type: "json_schema",
+      structure: {
+        jsonSchema: { schema: '{"type":"object"}', name: "status_result" },
+      },
+    },
+  };
+
+  test("sends outputConfig, then retries once without it when the model has no support", async () => {
+    const request = createConverseRequest({
+      outputConfig,
+      inferenceConfig: { maxTokens: 100 },
+    });
+    const seen: Array<Record<string, unknown>> = [];
+    const client = {
+      converse: async (_modelId: string, input: Record<string, unknown>) => {
+        seen.push(input);
+        if (seen.length === 1) throw makeBedrockError(unsupported);
+        return {
+          $metadata: { requestId: "req_1" },
+          output: { message: { role: "assistant", content: [{ text: "ok" }] } },
+          stopReason: "end_turn",
+          usage: { inputTokens: 1, outputTokens: 1 },
+        };
+      },
+    };
+
+    const response = await bedrockAdapterFactory.execute(client, request);
+
+    expect(seen).toHaveLength(2);
+    expect(seen[0].outputConfig).toEqual(outputConfig);
+    expect(seen[1].outputConfig).toBeUndefined();
+    // Only the constraint is dropped.
+    expect(seen[1].inferenceConfig).toEqual({ maxTokens: 100 });
+    expect(seen[1].messages).toEqual(seen[0].messages);
+    expect(response.output?.message?.content?.[0]).toEqual({ text: "ok" });
+    // The caller stores this object as the request sent to the model.
+    expect(request).not.toHaveProperty("outputConfig");
+  });
+
+  test("streaming retries without outputConfig before yielding events", async () => {
+    const events = (async function* () {
+      yield { messageStop: { stopReason: "end_turn" } };
+    })();
+    const converseStream = vi
+      .fn()
+      .mockRejectedValueOnce(makeBedrockError(unsupported))
+      .mockResolvedValue(events);
+
+    const stream = await bedrockAdapterFactory.executeStream(
+      { converseStream },
+      createConverseRequest({ outputConfig }),
+    );
+
+    expect(stream).toBe(events);
+    expect(converseStream).toHaveBeenCalledTimes(2);
+    expect(converseStream.mock.calls[0][1].outputConfig).toEqual(outputConfig);
+    expect(converseStream.mock.calls[1][1].outputConfig).toBeUndefined();
+  });
+
+  // Each of these comes from a model that enforces schemas. Dropping the
+  // constraint would answer with unconstrained text instead of the error.
+  const schemaErrors = [
+    "The json schema definition at outputConfig.textFormat.structure.jsonSchema is invalid. Fix the schema definition and try again.",
+    "Unsupported JSON Schema keyword at outputConfig.textFormat.structure.jsonSchema: pattern",
+    "The outputConfig field is not supported together with citations.",
+  ];
+
+  test.each(schemaErrors)(
+    "returns a refused schema to the caller without a retry: %s",
+    async (message) => {
+      const converse = vi.fn().mockRejectedValue(makeBedrockError(message));
+
+      await expect(
+        bedrockAdapterFactory.execute(
+          { converse },
+          createConverseRequest({ outputConfig }),
+        ),
+      ).rejects.toThrow(message);
+      expect(converse).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test.each(schemaErrors)(
+    "streaming returns a refused schema to the caller without a retry: %s",
+    async (message) => {
+      const converseStream = vi
+        .fn()
+        .mockRejectedValue(makeBedrockError(message));
+
+      await expect(
+        bedrockAdapterFactory.executeStream(
+          { converseStream },
+          createConverseRequest({ outputConfig }),
+        ),
+      ).rejects.toThrow(message);
+      expect(converseStream).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("Bedrock replayed tool-call ids", () => {

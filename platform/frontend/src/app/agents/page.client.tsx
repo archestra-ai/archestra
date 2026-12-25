@@ -6,6 +6,7 @@ import {
   type archestraApiTypes,
   E2eTestId,
   MAX_BULK_IDS,
+  hasIacManagedLabel,
 } from "@archestra/shared";
 import type {
   CellContext,
@@ -14,7 +15,6 @@ import type {
   SortingState,
 } from "@tanstack/react-table";
 import { Bot, Code, Plus, Trash2, Upload } from "lucide-react";
-import { useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -49,7 +49,7 @@ import { computeCanModifyAgent } from "@/components/agent-pages/use-agent-access
 import { AgentProviderIndicator } from "@/components/agent-provider-indicator";
 import { AgentScheduleIndicator } from "@/components/agent-schedules-indicator";
 import { AgentVersionHistoryDialog } from "@/components/agent-version-history-dialog";
-import { RuntimeCapableIndicator } from "@/components/chat/runtime-capable-indicator";
+import { AgentRuntimeBadge } from "@/components/chat/runtime-capable-indicator";
 import { CloneAgentDialog } from "@/components/clone-agent-dialog";
 import {
   DefaultAgentTag,
@@ -64,6 +64,8 @@ import {
   filterSearchClass,
 } from "@/components/filter-bar";
 import { ImportAgentDialog } from "@/components/import-agent-dialog";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
+import { MenuItem } from "@/components/kit/menu";
 import { PageLayout } from "@/components/page-layout";
 import { PERMANENT_DELETE_LABEL } from "@/components/permanent-delete";
 import { PermissionRequirementHint } from "@/components/permission-requirement-hint";
@@ -73,7 +75,6 @@ import {
 } from "@/components/provider-key-filter-select";
 import { QueryLoadError } from "@/components/query-load-error";
 import { ResourceAccessFilter } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   ActiveFilterBadges,
   ResourceDeletedStatusFilter,
@@ -82,16 +83,12 @@ import {
 } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
 import { SortableHeader } from "@/components/sortable-header";
-import {
-  EmptyTableSection,
-  TableSectionHeading,
-} from "@/components/table-section-heading";
+import { TableSectionHeading } from "@/components/table-section-heading";
 import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { PermissionButton } from "@/components/ui/permission-button";
 import {
   Select,
@@ -109,6 +106,10 @@ import {
   useExternalAgentCapabilities,
 } from "@/lib/a2a-remote-agents.query";
 import {
+  useAgentCatalog,
+  useAllMatchingAgentCatalog,
+} from "@/lib/agent-catalog.query";
+import {
   useBulkDeleteProfiles,
   useDefaultAgentId,
   useDeleteProfile,
@@ -119,10 +120,6 @@ import {
   useRestoreProfile,
   useUpdateDefaultAgentId,
 } from "@/lib/agent.query";
-import {
-  useAgentCatalog,
-  useAllMatchingAgentCatalog,
-} from "@/lib/agent-catalog.query";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -139,7 +136,9 @@ import { useEnvironments } from "@/lib/environment.query";
 import { useAppIconLogo, useAppName } from "@/lib/hooks/use-app-name";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useIacManagedLabel } from "@/lib/hooks/use-iac-managed-lock";
 import { useQueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { useRouter } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -494,6 +493,7 @@ function Agents() {
   const filterSignature = JSON.stringify(catalogFilters);
   const [escalatedFor, setEscalatedFor] = useState<string | null>(null);
   const allMatchingSelected = escalatedFor === filterSignature;
+  const iacManagedLabel = useIacManagedLabel();
   const allMatchingContextRef = useRef({
     filterSignature,
     selected: allMatchingSelected,
@@ -503,10 +503,12 @@ function Agents() {
     selected: allMatchingSelected,
   };
   // Delete is the only bulk action, so an external agent is selectable only
-  // where its own grants allow deleting it.
+  // where its own grants allow deleting it, and an agent managed as code not
+  // at all.
   const canSelectRow = (row: AgentListRow) =>
-    row.type === "agent" ||
-    externalAgentCapabilities.can(row.value.id, "delete");
+    row.type === "agent"
+      ? !hasIacManagedLabel(row.value.labels, iacManagedLabel)
+      : externalAgentCapabilities.can(row.value.id, "delete");
   const { effectiveRowSelection, onRowSelectionChange, rangeSelection } =
     useControlledRowSelection({
       rowSelection,
@@ -615,6 +617,20 @@ function Agents() {
     providerApiKeyIdFilter ||
     runtimeFilter
   );
+  // Left out when every agent the viewer has, or every one matching the
+  // filters, is a pinned tile: an empty section would only say there is
+  // nothing else. With neither pins nor rows it stays, as the empty state.
+  const showAllAgentsSection =
+    unpinnedRows.length > 0 ||
+    isPending ||
+    areRowsDeferred ||
+    // A later page keeps its table, so its pagination can lead back.
+    pageIndex > 0 ||
+    (pinnedRows.length === 0 &&
+      pageRows.length === 0 &&
+      // The automatic pins ignore the filters, so only an unfiltered list
+      // can leave its table out for them.
+      (hasActiveFilters || pinnedForViewer.length === 0));
 
   const clearFilters = useCallback(() => {
     updateQueryParams({
@@ -735,8 +751,10 @@ function Agents() {
             rowLabel: (row) => `Select ${row.value.name}`,
             allLabel: "Select all agents on this page",
             canSelect: canSelectRow,
-            disabledReason: () =>
-              "Requires permission to update external A2A agents",
+            disabledReason: (row) =>
+              row.type === "agent"
+                ? "Managed as code: delete it in its source"
+                : "Requires permission to delete external A2A agents",
           }),
         ]),
     {
@@ -784,10 +802,9 @@ function Agents() {
             extraBadges={
               <>
                 {agent.runtime != null && (
-                  <RuntimeCapableIndicator
-                    variant="pill"
-                    runtime={agent.runtime}
-                  />
+                  // Named, and linked to its settings, for the people who
+                  // administer runtimes; the plain mark for everyone else.
+                  <AgentRuntimeBadge runtime={agent.runtime} fallback="pill" />
                 )}
                 {effectiveDefault?.agentId === agent.id ? (
                   <DefaultAgentTag source={effectiveDefault.source} />
@@ -860,7 +877,12 @@ function Agents() {
         ) : (
           <AgentProviderIndicator
             usesOrganizationDefault={
-              !row.original.value.llmApiKeyId && !row.original.value.modelId
+              !row.original.value.resolvedLlmPersonalSubscription &&
+              !row.original.value.llmApiKeyId &&
+              !row.original.value.modelId
+            }
+            personalSubscription={
+              row.original.value.resolvedLlmPersonalSubscription === true
             }
             provider={row.original.value.resolvedLlmProvider}
             keyName={row.original.value.resolvedLlmProviderKeyName}
@@ -1049,10 +1071,12 @@ function Agents() {
           )}
           <ResourceListActions resource="agent">
             {canCreateAgent && (
-              <DropdownMenuItem onSelect={() => setIsImportDialogOpen(true)}>
-                <Upload className="h-4 w-4" />
-                <span>Import Agent</span>
-              </DropdownMenuItem>
+              <MenuItem
+                icon={<Upload aria-hidden />}
+                onSelect={() => setIsImportDialogOpen(true)}
+              >
+                Import Agent
+              </MenuItem>
             )}
           </ResourceListActions>
         </div>
@@ -1192,47 +1216,31 @@ function Agents() {
                     }
                   />
                 )}
-                {isDeletedView ? (
-                  renderAgentSection({
-                    title: "Deleted agents",
-                    sectionRows: unpinnedRows,
-                    sectionPagination: {
-                      pageIndex,
-                      pageSize,
-                      total: pagination.total,
-                    },
-                  })
-                ) : isPinnedForViewerLoading ? (
-                  // Held until the automatic pins are known, so none shows
-                  // as a row first; drawn as the loading table it becomes.
-                  renderLoadingSection("All agents")
-                ) : unpinnedRows.length > 0 ||
-                  isPending ||
-                  areRowsDeferred ||
-                  (pinnedRows.length === 0 &&
-                    pageRows.length === 0 &&
-                    // The automatic pins ignore the filters, so only an
-                    // unfiltered list can leave its table out for them.
-                    (hasActiveFilters || pinnedForViewer.length === 0)) ? (
-                  renderAgentSection({
-                    title: "All agents",
-                    sectionRows: unpinnedRows,
-                    sectionPagination: {
-                      pageIndex,
-                      pageSize,
-                      total: pagination.total,
-                    },
-                  })
-                ) : (
-                  <EmptyTableSection
-                    title="All agents"
-                    message={
-                      hasActiveFilters
-                        ? "No other agents match your filters"
-                        : "No other agents yet"
-                    }
-                  />
-                )}
+                {isDeletedView
+                  ? renderAgentSection({
+                      title: "Deleted agents",
+                      sectionRows: unpinnedRows,
+                      sectionPagination: {
+                        pageIndex,
+                        pageSize,
+                        total: pagination.total,
+                      },
+                    })
+                  : isPinnedForViewerLoading
+                    ? // Held until the automatic pins are known, so none shows
+                      // as a row first; drawn as the loading table it becomes.
+                      renderLoadingSection("All agents")
+                    : showAllAgentsSection
+                      ? renderAgentSection({
+                          title: "All agents",
+                          sectionRows: unpinnedRows,
+                          sectionPagination: {
+                            pageIndex,
+                            pageSize,
+                            total: pagination.total,
+                          },
+                        })
+                      : null}
               </div>
 
               {bulkDeleteOpen && (

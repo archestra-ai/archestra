@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import type { OpenAppaYell } from "@/lib/openappa-yells.query";
 import type { ExternalConsult } from "@/lib/openappa/external-consults.query";
 import type { LabelChangeRecord } from "@/lib/openappa/label-changes.query";
-import type { OpenAppaYell } from "@/lib/openappa-yells.query";
 import { buildEntries, pageChanges } from "./guardrail-rows";
 import { buildGuardrails, unexplainedCallIds } from "./guardrails";
 import {
@@ -12,7 +12,7 @@ import {
 } from "./session-timeline";
 
 describe("buildGuardrails", () => {
-  it("ties each check to the tool call it was raised for, through a trajectory stamp", () => {
+  it("ties each check to the tool call it was raised for, through a trajectory stamp and a signed id", () => {
     const guardrails = buildGuardrails({
       timeline: timeline(),
       consults: [
@@ -77,8 +77,43 @@ describe("buildGuardrails", () => {
         "/openappa/policy?line=4",
       ],
     ]);
-    expect(guardrails?.labelAt(BASE + 6_000)?.trust).toBe("trusted");
-    expect(guardrails?.labelAt(BASE + 8_000)?.trust).toBe("suspicious");
+    // The session_start record is the baseline, so it is recorded, not inferred.
+    expect(guardrails?.labelAt(BASE + 6_000)).toEqual({
+      trust: "trusted",
+      audience: expect.any(String),
+      inferred: false,
+    });
+    expect(guardrails?.labelAt(BASE + 8_000)).toEqual({
+      trust: "suspicious",
+      audience: expect.any(String),
+      inferred: false,
+    });
+  });
+
+  it("infers the baseline only for rows before the first label record", () => {
+    const guardrails = buildGuardrails({
+      timeline: timeline(),
+      consults: [],
+      labelChanges: [
+        change({
+          event: "tool_result",
+          at: 7_000,
+          callId: "call:toolu_read",
+          trustAfter: "suspicious",
+        }),
+      ],
+    });
+
+    expect(guardrails?.labelAt(BASE + 6_000)).toEqual({
+      trust: "trusted",
+      audience: expect.any(String),
+      inferred: true,
+    });
+    expect(guardrails?.labelAt(BASE + 8_000)).toEqual({
+      trust: "suspicious",
+      audience: expect.any(String),
+      inferred: false,
+    });
   });
 
   it("blames the request that asked for a client-run tool when no tool call was logged", () => {
@@ -174,33 +209,25 @@ describe("buildGuardrails", () => {
     expect(labelChange?.target).toEqual({ type: "request", key: "asks" });
   });
 
-  it("places yells on their calls and turns guardrails off at the first superyell", () => {
+  it("places yells on their calls, oldest first", () => {
     const guardrails = buildGuardrails({
       timeline: timeline(),
       consults: [],
       labelChanges: [],
       yells: [
-        yell({ id: "late", at: 15_000, superyell: true, mcpToolCallId: null }),
-        yell({
-          id: "off",
-          at: 12_000,
-          superyell: true,
-          mcpToolCallId: "write",
-        }),
+        yell({ id: "late", at: 15_000, mcpToolCallId: null }),
+        yell({ id: "write", at: 12_000, mcpToolCallId: "write" }),
         yell({ id: "first", at: 7_000, mcpToolCallId: "read" }),
         yell({ id: "elsewhere", at: 8_000, mcpToolCallId: "not-in-trace" }),
       ],
     });
 
-    expect(
-      guardrails?.yells.map((y) => [y.key, y.toolCallKey, y.superyell]),
-    ).toEqual([
-      ["yell:first", "tool:read", false],
-      ["yell:elsewhere", null, false],
-      ["yell:off", "tool:write", true],
-      ["yell:late", null, true],
+    expect(guardrails?.yells.map((y) => [y.key, y.toolCallKey])).toEqual([
+      ["yell:first", "tool:read"],
+      ["yell:elsewhere", null],
+      ["yell:write", "tool:write"],
+      ["yell:late", null],
     ]);
-    expect(guardrails?.guardrailsOffAt).toBe(BASE + 12_000);
   });
 
   it("has nothing to show without checks or a label history", () => {
@@ -226,8 +253,9 @@ function timeline() {
       toolCall({
         id: "read",
         createdAt: at(7_000),
-        // A stamped id: `appat1` + base64url("<session>\0<call id>") + tag.
-        llmToolCallId: `appat1${btoa("session\u0000toolu_read").replace(/=+$/, "")}${"t".repeat(22)}`,
+        // A stamped id: `appat1` + base64url("<session>\0<call id>") + tag,
+        // around a Gemini call id that carries its thought signature.
+        llmToolCallId: `appat1${btoa("session\u0000gemsig-c2ln.toolu_read").replace(/=+$/, "")}${"t".repeat(22)}`,
       }),
       toolCall({
         id: "write",
@@ -243,20 +271,18 @@ function timeline() {
 function yell(params: {
   id: string;
   at: number;
-  superyell?: boolean;
   mcpToolCallId: string | null;
 }): OpenAppaYell {
   return {
     id: params.id,
     organizationId: "org",
     callerId: "user:u1",
+    agentId: null,
+    agent: null,
     sessionId: "user:u1|session",
     toolCallId: `toolu_${params.id}`,
     message: `yell ${params.id}`,
     withTrajectory: false,
-    superyell: params.superyell ?? false,
-    kind: "agent",
-    count: 1,
     hasArchive: false,
     createdAt: at(params.at),
     reportedAt: null,
@@ -338,6 +364,7 @@ function row(overrides: Partial<InteractionSummary> = {}): InteractionSummary {
     baselineModel: null,
     billingMode: "metered",
     autoRouted: false,
+    failed: false,
     inputTokens: 10,
     inputTokensEstimated: false,
     outputTokens: 5,
@@ -374,6 +401,10 @@ function toolCall(overrides: Partial<SessionToolCall> = {}): SessionToolCall {
     runId: null,
     authMethod: "session",
     oauthClientId: null,
+    serviceAccountId: null,
+    credentialClientId: null,
+    credentialClientType: "identity_provider",
+    credentialActorClientId: null,
     source: "chat",
     durationMs: 500,
     createdAt: at(0),

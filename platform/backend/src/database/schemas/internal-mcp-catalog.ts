@@ -12,13 +12,16 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   AuthField,
+  AwsIamMcpAuthConfig,
   CatalogItemApprovalStatus,
+  DesktopMcpConfig,
   EnterpriseManagedCredentialConfig,
   InternalMcpCatalogServerType,
   LocalConfig,
   OAuthConfig,
   UserConfig,
   UserConfigFieldDefault,
+  WorkloadGrantMcpAuthConfig,
 } from "@/types";
 import environmentsTable from "./environment";
 import mcpPresetEntriesTable from "./mcp-preset-entry";
@@ -38,6 +41,16 @@ const internalMcpCatalogTable = softDeletablePgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     name: text("name").notNull(),
+    /**
+     * The prefix this item's tools carry, when it is not the slugified name:
+     * a shorter one, cut at a word boundary, when the name leaves a tool no
+     * room under the 64-character tool-name limit, with a `-2`, `-3` suffix
+     * when another item already carries that cut; and for an app, its own
+     * prefix, so two apps of one name never share tool names. NULL means
+     * the slugified name. Written only by the tool-name allocation
+     * (`services/mcp-tool-names.ts`), never from input.
+     */
+    toolPrefix: text("tool_prefix"),
     version: text("version"),
     description: text("description"),
     instructions: text("instructions"),
@@ -97,6 +110,9 @@ const internalMcpCatalogTable = softDeletablePgTable(
     ), // For local config secret env vars storage
     // Local server configuration - uses LocalConfig type from @/types
     localConfig: jsonb("local_config").$type<LocalConfig>(),
+    // Desktop MCP servers: the command or URL that each device gets for this
+    // catalog item
+    desktopConfig: jsonb("desktop_config").$type<DesktopMcpConfig>(),
     // Custom Kubernetes deployment spec YAML (if null, generated from localConfig)
     deploymentSpecYaml: text("deployment_spec_yaml"),
     userConfig: jsonb("user_config").$type<UserConfig>().default({}),
@@ -105,6 +121,13 @@ const internalMcpCatalogTable = softDeletablePgTable(
     enterpriseManagedConfig: jsonb(
       "enterprise_managed_config",
     ).$type<EnterpriseManagedCredentialConfig>(),
+    // AWS IAM (SigV4) sign-in for remote servers behind an AWS service
+    awsIamConfig: jsonb("aws_iam_config").$type<AwsIamMcpAuthConfig>(),
+    // Workload Authorization Grant sign-in for remote servers whose
+    // authorization server trusts this organization's grant issuer
+    workloadGrantConfig: jsonb(
+      "workload_grant_config",
+    ).$type<WorkloadGrantMcpAuthConfig>(),
     /** Catalog item icon: emoji character or base64-encoded image data URL */
     icon: text("icon"),
     organizationId: text("organization_id"),
@@ -223,6 +246,11 @@ const internalMcpCatalogTable = softDeletablePgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    index("internal_mcp_catalog_client_secret_id_idx").on(table.clientSecretId),
+    index("internal_mcp_catalog_local_config_secret_id_idx").on(
+      table.localConfigSecretId,
+    ),
+    index("internal_mcp_catalog_preset_secret_id_idx").on(table.presetSecretId),
     index("internal_mcp_catalog_organization_id_idx").on(table.organizationId),
     index("internal_mcp_catalog_author_id_idx").on(table.authorId),
     index("internal_mcp_catalog_scope_idx").on(table.scope),

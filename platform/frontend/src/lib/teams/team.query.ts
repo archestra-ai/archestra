@@ -2,6 +2,7 @@ import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
 import { useQuery } from "@tanstack/react-query";
 import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
 import { throwOnApiError } from "@/lib/utils/api";
+import { API_PAGE_SIZE, fetchAllPages } from "@/lib/utils/fetch-all-pages";
 
 const { getTeams, getTeam, getTeamLabelKeys, getTeamLabelValues } =
   archestraApiSdk;
@@ -22,6 +23,11 @@ export function useTeams(params?: {
    * membership determines which teams can be assigned.
    */
   mine?: boolean;
+  /**
+   * When true, fetch only the teams the current user has edit access to,
+   * whether or not they are a member.
+   */
+  managed?: boolean;
   /** Omit members, labels and descendants when only team metadata is needed. */
   includeRelations?: boolean;
   /**
@@ -30,38 +36,36 @@ export function useTeams(params?: {
    */
   includeMembers?: boolean;
   /**
-   * Read every page rather than the first: for a list that filters teams
-   * client-side and must not miss one.
+   * Read only the first page of matches. For server-side search results that
+   * show a handful of top hits; every other list reads every team, because
+   * pickers, tables and id→name lookups treat the result as complete.
    */
-  all?: boolean;
+  firstPage?: boolean;
   /** Server-side name filter (case-insensitive substring match). */
   name?: string;
   /** Server-side label filter, serialized as `key:val1|val2;key2:val3`. */
   labels?: string;
 }) {
   const mine = params?.mine ?? false;
+  const managed = !mine && (params?.managed ?? false);
+  const firstPage = params?.firstPage ?? false;
   const name = params?.name?.trim() || undefined;
   const labels = params?.labels || undefined;
   return useQuery({
     queryKey: [
       "teams",
       ...(mine ? ["mine"] : []),
-      ...(params?.all ? ["all"] : []),
+      ...(managed ? ["managed"] : []),
+      ...(firstPage ? ["first-page"] : []),
       ...(params?.includeRelations === false ? ["metadata"] : []),
       ...(params?.includeMembers === false ? ["without-members"] : []),
       ...(name || labels ? [{ name, labels }] : []),
     ],
     queryFn: async () => {
-      const teams: Team[] = [];
-      // The viewer's own teams decide who may re-authenticate a team
-      // connection, the same rule the server ranks with over every direct
-      // membership, so that list is read to the end, as is any list that asks
-      // for `all`. Other lists keep their first page.
-      for (let offset = 0; ; offset += TEAMS_PAGE_SIZE) {
+      const fetchPage = async (page: { limit: number; offset: number }) => {
         const { data, error } = await getTeams({
           query: {
-            limit: TEAMS_PAGE_SIZE,
-            offset,
+            ...page,
             ...(params?.includeRelations === false
               ? { includeRelations: false }
               : {}),
@@ -69,22 +73,18 @@ export function useTeams(params?: {
               ? { includeMembers: false }
               : {}),
             ...(mine ? { mine: true } : {}),
+            ...(managed ? { managed: true } : {}),
             ...(name ? { name } : {}),
             ...(labels ? { labels } : {}),
           },
         });
         throwOnApiError(error, { toastOnError: false });
-        const page = data?.data ?? [];
-        teams.push(...page);
-        const total = data?.pagination?.total ?? teams.length;
-        if (
-          (!mine && !params?.all) ||
-          page.length < TEAMS_PAGE_SIZE ||
-          teams.length >= total
-        ) {
-          return teams;
-        }
+        return { data: data?.data ?? [], total: data?.pagination?.total };
+      };
+      if (firstPage) {
+        return (await fetchPage({ limit: API_PAGE_SIZE, offset: 0 })).data;
       }
+      return fetchAllPages(fetchPage);
     },
     initialData: params?.initialData as Team[] | undefined,
     enabled: params?.enabled,
@@ -93,7 +93,7 @@ export function useTeams(params?: {
 }
 
 /**
- * One team with its labels and the caller's `myRole`, without the member
+ * One team with its labels, without the member
  * array: a large team's members are paged with `getTeamMembersPage`.
  */
 export function useTeam(id: string | undefined) {
@@ -139,7 +139,7 @@ export function useTeamLabelValues(params?: { key?: string }) {
 }
 
 /**
- * The teams the current user is a member of, with `myRole` and `memberCount`
+ * The teams the current user is a member of, with `memberCount`
  * but without members, labels or descendants.
  */
 export function useMyTeams(params?: {
@@ -148,6 +148,23 @@ export function useMyTeams(params?: {
 }) {
   return useTeams({
     mine: true,
+    includeRelations: params?.includeDescendants ?? false,
+    includeMembers: false,
+    enabled: params?.enabled,
+  });
+}
+
+/**
+ * The teams the current user has edit access to, member or not, with
+ * `memberCount` but without members. Who manages a team is a permission on
+ * it, so this never starts from the teams the user belongs to.
+ */
+export function useManagedTeams(params?: {
+  enabled?: boolean;
+  includeDescendants?: boolean;
+}) {
+  return useTeams({
+    managed: true,
     includeRelations: params?.includeDescendants ?? false,
     includeMembers: false,
     enabled: params?.enabled,
@@ -207,6 +224,3 @@ export function useTeamsPaginated(params: TeamsPaginatedParams) {
  */
 
 // SPDX-SnippetEnd
-
-/** The most teams one request returns (the API's page limit). */
-const TEAMS_PAGE_SIZE = 100;

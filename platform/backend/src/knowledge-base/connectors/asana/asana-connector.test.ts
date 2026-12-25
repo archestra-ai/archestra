@@ -212,7 +212,9 @@ describe("AsanaConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      // The project's tasks, then the batch that closes the pass.
+      expect(batches).toHaveLength(2);
+      expect(batches[1].hasMore).toBe(false);
       expect(batches[0].documents).toHaveLength(2);
       expect(batches[0].documents[0].id).toBe("task-t1");
       expect(batches[0].documents[0].title).toBe("First task");
@@ -377,28 +379,22 @@ describe("AsanaConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
+      expect(batches).toHaveLength(3);
       expect(batches[0].documents).toHaveLength(50);
       expect(batches[0].hasMore).toBe(true);
       expect(batches[1].documents).toHaveLength(1);
-      expect(batches[1].hasMore).toBe(false);
+      expect(batches[2].hasMore).toBe(false);
     });
 
-    test("sets checkpoint from last task modified_at", async () => {
-      const tasks = [
-        makeTask("t1", "First", {
-          modified_at: "2024-01-15T10:00:00.000Z",
-        }),
-        makeTask("t2", "Second", {
-          modified_at: "2024-01-20T15:00:00.000Z",
-        }),
-      ];
+    test("a finished pass commits the time it began, not the newest task seen", async () => {
+      mockGetTasksForProject.mockResolvedValueOnce({
+        data: [
+          makeTask("t1", "First", { modified_at: "2030-01-01T00:00:00.000Z" }),
+        ],
+      });
+      mockGetStoriesForTask.mockResolvedValueOnce({ data: [] });
 
-      mockGetTasksForProject.mockResolvedValueOnce({ data: tasks });
-      mockGetStoriesForTask
-        .mockResolvedValueOnce({ data: [] })
-        .mockResolvedValueOnce({ data: [] });
-
+      const before = new Date().toISOString();
       const batches: ConnectorSyncBatch[] = [];
       for await (const batch of connector.sync({
         config: validConfig,
@@ -407,11 +403,11 @@ describe("AsanaConnector", () => {
       })) {
         batches.push(batch);
       }
+      const after = new Date().toISOString();
 
-      expect(batches[0].checkpoint.type).toBe("asana");
-      expect(batches[0].checkpoint.lastSyncedAt).toBe(
-        "2024-01-20T15:00:00.000Z",
-      );
+      const committed = batches.at(-1)?.checkpoint.lastSyncedAt ?? "";
+      expect(committed >= before && committed <= after).toBe(true);
+      expect(batches.at(-1)?.checkpoint).not.toHaveProperty("passStartedAt");
     });
 
     test("discovers all workspace projects when projectGids not specified", async () => {
@@ -443,7 +439,7 @@ describe("AsanaConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
+      expect(batches).toHaveLength(3);
       expect(batches[0].documents[0].title).toContain("Task from P1");
       expect(batches[1].documents[0].title).toContain("Task from P2");
     });
@@ -460,9 +456,8 @@ describe("AsanaConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
-      expect(batches[0].documents).toHaveLength(0);
-      expect(batches[0].hasMore).toBe(false);
+      expect(batches.flatMap((b) => b.documents)).toHaveLength(0);
+      expect(batches.at(-1)?.hasMore).toBe(false);
     });
 
     test("includes metadata in document", async () => {
@@ -508,40 +503,6 @@ describe("AsanaConnector", () => {
 
       expect(batches[0].documents[0].sourceUrl).toBe(
         "https://app.asana.com/0/111111/t42",
-      );
-    });
-
-    test("advances checkpoint even when all tasks are filtered by tagsToSkip", async () => {
-      // Regression: if every task in a batch is tags-skipped, the checkpoint
-      // must still advance to the last fetched task's `modified_at`, otherwise
-      // incremental sync will re-fetch the same window forever.
-      const skippedTasks = [
-        makeTask("t1", "Skipped one", {
-          tags: ["internal"],
-          modified_at: "2024-05-01T10:00:00.000Z",
-        }),
-        makeTask("t2", "Skipped two", {
-          tags: ["internal"],
-          modified_at: "2024-05-10T10:00:00.000Z",
-        }),
-      ];
-
-      mockGetTasksForProject.mockResolvedValueOnce({ data: skippedTasks });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { ...validConfig, tagsToSkip: ["internal"] },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents).toHaveLength(0);
-      // Checkpoint must advance to the last fetched task's modified_at,
-      // not stay at the previous lastSyncedAt.
-      expect(batches[0].checkpoint.lastSyncedAt).toBe(
-        "2024-05-10T10:00:00.000Z",
       );
     });
 
@@ -639,293 +600,107 @@ describe("AsanaConnector", () => {
       expect(mockGetStoriesForTask).toHaveBeenCalledTimes(2);
     });
 
-    test("checkpoint is monotonic across projects (no regression)", async () => {
-      // Two workspace projects: P1 has a newer task, P2 has an older one.
-      // The final checkpoint must not regress below P1's high-water mark.
-      mockGetProjectsForWorkspace.mockResolvedValueOnce({
+    test("a task edited mid-pass, after its page was read, is synced by the next pass", async () => {
+      // The pass reads project p1, then p2. While it runs, someone edits t1
+      // (already read) and then t2 (not yet read). Committing the newest
+      // modified_at seen (t2's) would put the next pass's lower bound past
+      // t1's edit, so it would never be synced.
+      const now = Date.now();
+      const t1EditedAt = new Date(now + 30 * 60 * 1000).toISOString();
+      const t2EditedAt = new Date(now + 60 * 60 * 1000).toISOString();
+      mockGetProjectsForWorkspace.mockResolvedValue({
         data: [
           { gid: "p1", name: "Project 1" },
           { gid: "p2", name: "Project 2" },
         ],
       });
-
+      mockGetStoriesForTask.mockResolvedValue({ data: [] });
       mockGetTasksForProject
         .mockResolvedValueOnce({
           data: [
-            makeTask("t1", "Newer task in P1", {
-              modified_at: "2024-02-20T10:00:00.000Z",
-            }),
+            makeTask("t1", "One", { modified_at: "2024-01-01T00:00:00.000Z" }),
           ],
         })
         .mockResolvedValueOnce({
-          data: [
-            makeTask("t2", "Older task in P2", {
-              modified_at: "2024-02-01T10:00:00.000Z",
-            }),
-          ],
+          data: [makeTask("t2", "Two", { modified_at: t2EditedAt })],
         });
 
-      mockGetStoriesForTask
-        .mockResolvedValueOnce({ data: [] })
-        .mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
+      let checkpoint: ConnectorSyncBatch["checkpoint"] | null = null;
       for await (const batch of connector.sync({
         config: { workspaceGid: "1234567890" },
         credentials,
         checkpoint: null,
       })) {
-        batches.push(batch);
+        checkpoint = batch.checkpoint;
       }
-
-      // Last batch (from P2) must still carry the high-water mark from P1.
-      const finalBatch = batches[batches.length - 1];
-      expect(finalBatch.checkpoint.lastSyncedAt).toBe(
-        "2024-02-20T10:00:00.000Z",
-      );
-    });
-
-    test("empty last project does not regress checkpoint to previous lastSyncedAt", async () => {
-      mockGetProjectsForWorkspace.mockResolvedValueOnce({
-        data: [
-          { gid: "p1", name: "Project 1" },
-          { gid: "p2", name: "Empty Project" },
-        ],
-      });
 
       mockGetTasksForProject
         .mockResolvedValueOnce({
-          data: [
-            makeTask("t1", "Task in P1", {
-              modified_at: "2024-03-05T10:00:00.000Z",
-            }),
-          ],
+          data: [makeTask("t1", "One, edited", { modified_at: t1EditedAt })],
         })
-        .mockResolvedValueOnce({ data: [] });
-
-      mockGetStoriesForTask.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
+        .mockResolvedValueOnce({
+          data: [makeTask("t2", "Two", { modified_at: t2EditedAt })],
+        });
+      const secondPass: string[] = [];
       for await (const batch of connector.sync({
         config: { workspaceGid: "1234567890" },
         credentials,
-        checkpoint: {
-          type: "asana",
-          lastSyncedAt: "2024-01-01T00:00:00.000Z",
-        },
+        checkpoint,
       })) {
-        batches.push(batch);
+        secondPass.push(...batch.documents.map((d) => d.title));
       }
 
-      const finalBatch = batches[batches.length - 1];
-      expect(finalBatch.checkpoint.lastSyncedAt).toBe(
-        "2024-03-05T10:00:00.000Z",
-      );
+      expect(secondPass).toContain("One, edited");
     });
 
-    test("multi-page scan does not advance checkpoint until final batch", async () => {
-      // Intermediate batches must keep the old checkpoint.
-      const page1Tasks = [
-        makeTask("t1", "Page 1 task", {
-          modified_at: "2024-05-01T10:00:00.000Z",
-        }),
-      ];
-      const page2Tasks = [
-        makeTask("t2", "Page 2 task", {
-          modified_at: "2024-05-02T10:00:00.000Z",
-        }),
-      ];
-
-      mockGetTasksForProject
-        .mockResolvedValueOnce({
-          data: page1Tasks,
-          _response: { next_page: { offset: "page-2" } },
-        })
-        .mockResolvedValueOnce({ data: page2Tasks });
-      mockGetStoriesForTask
-        .mockResolvedValueOnce({ data: [] })
-        .mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: {
-          type: "asana",
-          lastSyncedAt: "2024-01-01T00:00:00.000Z",
-        },
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(2);
-      expect(batches[0].hasMore).toBe(true);
-      expect(batches[0].checkpoint.lastSyncedAt).toBe(
-        "2024-01-01T00:00:00.000Z",
-      );
-      expect(batches[1].hasMore).toBe(false);
-      expect(batches[1].checkpoint.lastSyncedAt).toBe(
-        "2024-05-02T10:00:00.000Z",
-      );
-    });
-
-    test("multi-project scan advances checkpoint only on last project's last batch", async () => {
-      mockGetProjectsForWorkspace.mockResolvedValueOnce({
+    test("an interrupted pass resumes after the projects it finished and keeps its start time", async () => {
+      mockGetProjectsForWorkspace.mockResolvedValue({
         data: [
           { gid: "p1", name: "Project 1" },
           { gid: "p2", name: "Project 2" },
         ],
       });
+      mockGetStoriesForTask.mockResolvedValue({ data: [] });
+      mockGetTasksForProject.mockImplementation(async (projectGid: string) => ({
+        data: [makeTask(`${projectGid}-task`, `Task in ${projectGid}`)],
+      }));
 
-      mockGetTasksForProject
-        .mockResolvedValueOnce({
-          data: [
-            makeTask("t1", "Newer task in P1", {
-              modified_at: "2024-06-15T10:00:00.000Z",
-            }),
-          ],
-        })
-        .mockResolvedValueOnce({
-          data: [
-            makeTask("t2", "Older task in P2", {
-              modified_at: "2024-06-10T10:00:00.000Z",
-            }),
-          ],
-        });
+      const first = connector.sync({
+        config: { workspaceGid: "1234567890" },
+        credentials,
+        checkpoint: { type: "asana", lastSyncedAt: "2024-01-01T00:00:00.000Z" },
+      });
+      const p1Batch = (await first.next()).value as ConnectorSyncBatch;
+      await first.return(undefined);
+      expect(p1Batch.checkpoint).toMatchObject({
+        lastSyncedAt: "2024-01-01T00:00:00.000Z",
+        passGroupsCompleted: 1,
+      });
 
-      mockGetStoriesForTask
-        .mockResolvedValueOnce({ data: [] })
-        .mockResolvedValueOnce({ data: [] });
-
+      mockGetTasksForProject.mockClear();
       const batches: ConnectorSyncBatch[] = [];
       for await (const batch of connector.sync({
-        config: {
-          workspaceGid: "1234567890",
-        },
+        config: { workspaceGid: "1234567890" },
         credentials,
-        checkpoint: {
-          type: "asana",
-          lastSyncedAt: "2024-01-01T00:00:00.000Z",
-        },
+        checkpoint: p1Batch.checkpoint,
       })) {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
-      // P1 is not the last project: must not advance.
-      expect(batches[0].hasMore).toBe(true);
-      expect(batches[0].checkpoint.lastSyncedAt).toBe(
-        "2024-01-01T00:00:00.000Z",
-      );
-      // P2 last batch: must advance to the global max across both projects.
-      expect(batches[1].hasMore).toBe(false);
-      expect(batches[1].checkpoint.lastSyncedAt).toBe(
-        "2024-06-15T10:00:00.000Z",
-      );
+      expect(mockGetTasksForProject.mock.calls.map(([gid]) => gid)).toEqual([
+        "p2",
+      ]);
+      expect(batches.at(-1)?.checkpoint).toEqual({
+        type: "asana",
+        lastSyncedAt: (p1Batch.checkpoint as { passStartedAt?: string })
+          .passStartedAt,
+      });
     });
 
-    test("intermediate batch with all tasks filtered by tagsToSkip does not advance checkpoint", async () => {
-      // Page 1's filtered max is higher than page 2's kept task to prove
-      // progress advances on filtered tasks too.
-      const page1Tasks = [
-        makeTask("t1", "Skipped", {
-          tags: ["internal"],
-          modified_at: "2024-07-05T10:00:00.000Z",
-        }),
-        makeTask("t2", "Also skipped", {
-          tags: ["internal"],
-          modified_at: "2024-07-10T10:00:00.000Z",
-        }),
-      ];
-      const page2Tasks = [
-        makeTask("t3", "Kept", {
-          modified_at: "2024-07-06T10:00:00.000Z",
-        }),
-      ];
-
+    test("a failed page does not move the committed cursor", async () => {
       mockGetTasksForProject
         .mockResolvedValueOnce({
-          data: page1Tasks,
-          _response: { next_page: { offset: "page-2" } },
-        })
-        .mockResolvedValueOnce({ data: page2Tasks });
-      mockGetStoriesForTask.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { ...validConfig, tagsToSkip: ["internal"] },
-        credentials,
-        checkpoint: {
-          type: "asana",
-          lastSyncedAt: "2024-01-01T00:00:00.000Z",
-        },
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(2);
-      expect(batches[0].documents).toHaveLength(0);
-      expect(batches[0].checkpoint.lastSyncedAt).toBe(
-        "2024-01-01T00:00:00.000Z",
-      );
-      expect(batches[1].documents).toHaveLength(1);
-      // Final checkpoint still uses the max from the filtered first page.
-      expect(batches[1].checkpoint.lastSyncedAt).toBe(
-        "2024-07-10T10:00:00.000Z",
-      );
-    });
-
-    test("final batch fully filtered by tagsToSkip still advances checkpoint to accumulated max", async () => {
-      const page1Tasks = [
-        makeTask("t1", "Kept", {
-          modified_at: "2024-08-01T10:00:00.000Z",
-        }),
-      ];
-      const page2Tasks = [
-        makeTask("t2", "Skipped last", {
-          tags: ["internal"],
-          modified_at: "2024-08-05T10:00:00.000Z",
-        }),
-      ];
-
-      mockGetTasksForProject
-        .mockResolvedValueOnce({
-          data: page1Tasks,
-          _response: { next_page: { offset: "page-2" } },
-        })
-        .mockResolvedValueOnce({ data: page2Tasks });
-      mockGetStoriesForTask.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { ...validConfig, tagsToSkip: ["internal"] },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(2);
-      expect(batches[1].documents).toHaveLength(0);
-      expect(batches[1].hasMore).toBe(false);
-      // advanceProgress ran on the filtered task, so max is its modified_at
-      // even though no document was emitted on the final batch.
-      expect(batches[1].checkpoint.lastSyncedAt).toBe(
-        "2024-08-05T10:00:00.000Z",
-      );
-    });
-
-    test("interrupted run does not emit advanced checkpoint (error before final batch)", async () => {
-      // A later page failure must not make the last emitted batch advance the checkpoint.
-      const page1Tasks = [
-        makeTask("t1", "Survived before crash", {
-          modified_at: "2024-09-10T10:00:00.000Z",
-        }),
-      ];
-
-      mockGetTasksForProject
-        .mockResolvedValueOnce({
-          data: page1Tasks,
+          data: [makeTask("t1", "Survived before crash")],
           _response: { next_page: { offset: "page-2" } },
         })
         .mockRejectedValueOnce(new Error("500 upstream blew up"));
@@ -945,11 +720,12 @@ describe("AsanaConnector", () => {
         }
       }).rejects.toThrow("500 upstream blew up");
 
-      expect(batches).toHaveLength(1);
-      expect(batches[0].hasMore).toBe(true);
-      expect(batches[0].checkpoint.lastSyncedAt).toBe(
-        "2024-01-01T00:00:00.000Z",
-      );
+      expect(batches.every((b) => b.hasMore)).toBe(true);
+      expect(
+        batches.every(
+          (b) => b.checkpoint.lastSyncedAt === "2024-01-01T00:00:00.000Z",
+        ),
+      ).toBe(true);
     });
 
     test("project discovery (workspace listing) applies rateLimit", async () => {
@@ -1175,7 +951,7 @@ describe("AsanaConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      expect(batches.at(-1)?.hasMore).toBe(false);
     });
 
     test("throws when explicit project belongs to a different workspace", async () => {
@@ -1216,7 +992,7 @@ describe("AsanaConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      expect(batches.at(-1)?.hasMore).toBe(false);
       // No getProject calls since we went through workspace discovery.
       expect(mockGetProject).not.toHaveBeenCalled();
     });

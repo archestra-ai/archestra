@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: tests inspect MCP tool payloads dynamically
+// oxlint-disable typescript/no-explicit-any -- tests inspect MCP tool payloads dynamically
 import {
   AGENT_TOOL_PREFIX,
   ARCHESTRA_MCP_CATALOG_ID,
@@ -103,27 +103,19 @@ describe("run_tool", () => {
     expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
   });
 
-  test("prevents run_tool from invoking itself by full name", async () => {
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: TOOL_RUN_TOOL_FULL_NAME },
-      mockContext,
-    );
+  test.each([TOOL_RUN_TOOL_FULL_NAME, "run_tool"])(
+    "prevents run_tool from invoking itself as %s",
+    async (toolName) => {
+      const result = await executeArchestraTool(
+        TOOL_RUN_TOOL_FULL_NAME,
+        { tool_name: toolName },
+        mockContext,
+      );
 
-    expect(result.isError).toBe(true);
-    expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
-
-  test("prevents run_tool from invoking itself by short name", async () => {
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: "run_tool" },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(true);
-    expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
+      expect(result.isError).toBe(true);
+      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
+    },
+  );
 
   test("recognizes a decorated remedy control only from the platform catalog", async ({
     makeInternalMcpCatalog,
@@ -155,41 +147,24 @@ describe("run_tool", () => {
     expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
   });
 
-  test("dispatches built-in tools by short name", async ({
-    seedAndAssignArchestraTools,
-  }) => {
-    await seedAndAssignArchestraTools(testAgent.id);
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: "whoami" },
-      mockContext,
-    );
+  test.for(["whoami", TOOL_WHOAMI_FULL_NAME])(
+    "dispatches built-in tools named %s",
+    async (toolName, { seedAndAssignArchestraTools }) => {
+      await seedAndAssignArchestraTools(testAgent.id);
+      const result = await executeArchestraTool(
+        TOOL_RUN_TOOL_FULL_NAME,
+        { tool_name: toolName },
+        mockContext,
+      );
 
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({
-      agentId: testAgent.id,
-      agentName: testAgent.name,
-    });
-    expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
-
-  test("dispatches built-in tools by full name", async ({
-    seedAndAssignArchestraTools,
-  }) => {
-    await seedAndAssignArchestraTools(testAgent.id);
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: TOOL_WHOAMI_FULL_NAME },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({
-      agentId: testAgent.id,
-      agentName: testAgent.name,
-    });
-    expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toEqual({
+        agentId: testAgent.id,
+        agentName: testAgent.name,
+      });
+      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
+    },
+  );
 
   test("returns target built-in tool validation errors", async ({
     seedAndAssignArchestraTools,
@@ -385,6 +360,49 @@ describe("run_tool", () => {
     ]);
   });
 
+  test("lets the dispatched upstream tool elicit from the chat viewer", async ({
+    makeAgentTool,
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: mockContext.organizationId,
+    });
+    const tool = await makeTool({
+      name: "github__create_issue",
+      catalogId: catalog.id,
+    });
+    await makeAgentTool(testAgent.id, tool.id);
+    vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce({
+      content: [{ type: "text", text: "created" }],
+      isError: false,
+    } as any);
+    const handler = () => ({ action: "decline" as const });
+    const handlerRequests: { toolName: string; toolCallId?: string }[] = [];
+
+    await executeArchestraTool(
+      TOOL_RUN_TOOL_FULL_NAME,
+      { tool_name: "github__create_issue", tool_args: {} },
+      {
+        ...mockContext,
+        currentToolCallId: "visible-call-1",
+        upstreamElicitation: {
+          createHandler: (params) => {
+            handlerRequests.push(params);
+            return handler;
+          },
+        },
+      },
+    );
+
+    expect(handlerRequests).toEqual([
+      { toolName: "github__create_issue", toolCallId: "visible-call-1" },
+    ]);
+    expect(
+      vi.mocked(mcpClient.executeToolCallForOwner).mock.calls[0][3],
+    ).toMatchObject({ elicitationHandler: handler });
+  });
+
   test("forwards the encrypted chat key to a dispatched tool call", async ({
     makeAgentTool,
     makeInternalMcpCatalog,
@@ -493,7 +511,7 @@ describe("run_tool", () => {
       expect((result.content[0] as any).text).toContain(TOOL_WHOAMI_FULL_NAME);
     });
 
-    test("recovers a bare third-party name to its full server__tool form", async ({
+    test("refuses a bare third-party name with its full server__tool form and does not dispatch", async ({
       makeAgentTool,
       makeInternalMcpCatalog,
       makeTool,
@@ -507,30 +525,21 @@ describe("run_tool", () => {
       });
       await makeAgentTool(testAgent.id, tool.id);
 
-      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce({
-        content: [{ type: "text", text: "Third-party response" }],
-        isError: false,
-        structuredContent: { ok: true },
-      } as any);
-
       const result = await executeArchestraTool(
         TOOL_RUN_TOOL_FULL_NAME,
         { tool_name: "search_repositories", tool_args: { query: "x" } },
         mockContext,
       );
 
-      expect(mcpClient.executeToolCallForOwner).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "github__search_repositories" }),
-        agentOwner(testAgent.id),
-        mockContext.tokenAuth,
-        { conversationId: testConversationId },
-      );
-      expect(result.isError).toBe(false);
-      expect(result.structuredContent).toEqual({ ok: true });
-      expect((result.content[0] as any).text).toContain(
-        "github__search_repositories",
-      );
-      expect((result.content[1] as any).text).toBe("Third-party response");
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        archestraError: {
+          code: "inexact_tool_name",
+          toolName: "search_repositories",
+          fullName: "github__search_repositories",
+        },
+      });
+      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
     });
 
     test("refuses an ambiguous short name with the candidate list and does not dispatch", async ({
@@ -594,15 +603,10 @@ describe("run_tool", () => {
       await makeAgentTool(testAgent.id, githubTool.id);
       await makeAgentTool(testAgent.id, gitlabTool.id);
       // Custom per-conversation selection enables only the github tool, so the
-      // bare name is no longer ambiguous — it recovers to the enabled one.
+      // bare name is no longer ambiguous — it names the one enabled tool.
       await ConversationEnabledToolModel.setEnabledTools(testConversationId, [
         githubTool.id,
       ]);
-
-      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce({
-        content: [{ type: "text", text: "Third-party response" }],
-        isError: false,
-      } as any);
 
       const result = await executeArchestraTool(
         TOOL_RUN_TOOL_FULL_NAME,
@@ -610,16 +614,13 @@ describe("run_tool", () => {
         mockContext,
       );
 
-      expect(result.isError).toBe(false);
-      expect(mcpClient.executeToolCallForOwner).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "github__search_repositories" }),
-        agentOwner(testAgent.id),
-        mockContext.tokenAuth,
-        { conversationId: testConversationId },
-      );
-      expect((result.content[0] as any).text).toContain(
-        "github__search_repositories",
-      );
+      expect(result.structuredContent).toMatchObject({
+        archestraError: {
+          code: "inexact_tool_name",
+          fullName: "github__search_repositories",
+        },
+      });
+      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
     });
 
     test("a built-in short name wins over a colliding third-party tool", async ({
@@ -1150,7 +1151,8 @@ describe("run_tool", () => {
     }) => {
       const organizationId = mockContext.organizationId as string;
       const user = await makeUser();
-      // no agent:read, so list_agents is refused before the assignment gate
+      // no auditLog:read, so list_audit_logs is refused before the
+      // assignment gate
       const role = await makeCustomRole(organizationId, {
         permission: { team: ["read"] },
       });
@@ -1158,12 +1160,12 @@ describe("run_tool", () => {
 
       const result = await executeArchestraTool(
         TOOL_RUN_TOOL_FULL_NAME,
-        { tool_name: "list_agents", tool_args: {} },
+        { tool_name: "list_audit_logs", tool_args: {} },
         { ...dynamicContext, userId: user.id },
       );
 
       expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain("agent:read");
+      expect((result.content[0] as any).text).toContain("auditLog:read");
     });
   });
 
@@ -2412,18 +2414,17 @@ describe("run_tool", () => {
         sent: { type: "text", text: "x" },
         inner: "x",
       },
-    ])("unwraps a wrapper around a nullable param: $label", ({
-      inner,
-      p,
-      sent,
-    }) => {
-      const { repairedParams, toolArgs } = repairEnvelopedToolArgs({
-        toolArgs: { p: sent },
-        schema: { type: "object", properties: { p } },
-      });
-      expect(repairedParams).toEqual(["p"]);
-      expect(toolArgs).toEqual({ p: inner });
-    });
+    ])(
+      "unwraps a wrapper around a nullable param: $label",
+      ({ inner, p, sent }) => {
+        const { repairedParams, toolArgs } = repairEnvelopedToolArgs({
+          toolArgs: { p: sent },
+          schema: { type: "object", properties: { p } },
+        });
+        expect(repairedParams).toEqual(["p"]);
+        expect(toolArgs).toEqual({ p: inner });
+      },
+    );
 
     test.each([
       {

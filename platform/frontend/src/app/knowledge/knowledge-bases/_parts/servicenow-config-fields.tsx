@@ -22,7 +22,7 @@ const ROLE_AUDIENCE_TABLES = [
 ] as const;
 
 interface ServiceNowConfigFieldsProps {
-  // biome-ignore lint/suspicious/noExplicitAny: form type is generic across different form schemas
+  // oxlint-disable-next-line typescript/no-explicit-any -- form type is generic across different form schemas
   form: UseFormReturn<any>;
   prefix?: string;
   hideUrl?: boolean;

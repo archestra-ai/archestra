@@ -27,13 +27,14 @@ import { vi } from "vitest";
 import mcpClient from "@/clients/mcp-client";
 import config from "@/config";
 import db, { schema } from "@/database";
-import { AppDataModel, AppModel, UserTokenModel } from "@/models";
+import { AppDataModel, AppModel, UserModel, UserTokenModel } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import {
   appConnectorAudienceRef,
   buildConnectorResourceUri,
 } from "@/services/apps/app-connector-resource";
 import { APP_PLATFORM_CSP } from "@/services/apps/app-ui-policy";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { ApiError } from "@/types";
 import { buildAppUiResource } from "./mcp-app-gateway.utils";
@@ -41,8 +42,7 @@ import mcpAppProxyRoutes from "./mcp-app-proxy";
 
 // The app HTML envelope (injection bytes) lives in app_runtime_core and is
 // covered by its table tests + the app-runtime-rs smoke test. Mock the native
-// here so the route tests run without the built .node (matching the sandbox-rs
-// convention) and assert the gateway's wiring rather than the envelope bytes.
+// here so the route tests run without the built .node and assert the gateway's wiring rather than the envelope bytes.
 vi.mock("@archestra/app-runtime-rs", () => ({
   prepareAppEnvelope: vi.fn((html: string) => `<!--app-envelope-->${html}`),
 }));
@@ -58,9 +58,9 @@ async function buildApp(
   app.decorateRequest("user");
   app.decorateRequest("organizationId");
   app.addHook("preHandler", (request, _reply, done) => {
-    // biome-ignore lint/suspicious/noExplicitAny: test hook sets auth context
+    // oxlint-disable-next-line typescript/no-explicit-any -- test hook sets auth context
     (request as any).user = { id: userId, email: "test@test.com", name: "T" };
-    // biome-ignore lint/suspicious/noExplicitAny: test hook sets auth context
+    // oxlint-disable-next-line typescript/no-explicit-any -- test hook sets auth context
     (request as any).organizationId = organizationId;
     done();
   });
@@ -1028,6 +1028,41 @@ describe("mcpAppProxyRoutes POST /api/mcp/app/:appId", () => {
     expect(response.headers["www-authenticate"]).toContain("resource_metadata");
   });
 
+  test("rejects a user token of a viewer the identity provider deactivated", async ({
+    makeApp,
+    makeUser,
+    makeMember,
+  }) => {
+    const created = await makeApp();
+    const user = await makeUser();
+    await makeMember(user.id, created.organizationId, { role: "member" });
+    const { value } = await UserTokenModel.create(
+      user.id,
+      created.organizationId,
+    );
+    app = await buildBearerApp();
+    const listTools = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/mcp/app/${created.id}`,
+        headers: bearer(value),
+        payload: { jsonrpc: "2.0", method: "tools/list", id: 1 },
+      });
+
+    expect((await listTools()).statusCode).toBe(200);
+
+    await UserModel.setSoftDeleted({
+      userId: user.id,
+      softDeleted: new Date(),
+    });
+    softDeletedUsers.invalidate(user.id);
+    expect((await listTools()).statusCode).toBe(401);
+
+    await UserModel.setSoftDeleted({ userId: user.id, softDeleted: null });
+    softDeletedUsers.invalidate(user.id);
+    expect((await listTools()).statusCode).toBe(200);
+  });
+
   test("a user token cannot reach an app its viewer may not see", async ({
     makeApp,
     makeUser,
@@ -1094,6 +1129,18 @@ describe("mcpAppProxyRoutes POST /api/mcp/app/:appId", () => {
         t.name === getArchestraToolFullName(TOOL_LIST_AGENT_RUNS_SHORT_NAME),
     );
     expect(executions?._meta?.ui?.visibility).toEqual(["app"]);
+    // The usage reports are for the app's own code, not the host's model.
+    for (const shortName of [
+      "get_team_statistics",
+      "get_llm_usage",
+      "get_app_usage",
+      "get_mcp_tool_call_usage",
+    ] as const) {
+      const report = tools.find(
+        (t) => t.name === getArchestraToolFullName(shortName),
+      );
+      expect(report?._meta?.ui?.visibility, shortName).toEqual(["app"]);
+    }
     const dataGet = tools.find((t) => t.name === "archestra__app_data_get");
     expect(dataGet).toBeDefined();
     expect(dataGet?._meta?.ui?.visibility).not.toEqual(["app"]);

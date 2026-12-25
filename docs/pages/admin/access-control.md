@@ -2,10 +2,11 @@
 title: Access Control
 description: Share resources and assign organization roles
 order: 2
-lastUpdated: 2026-11-05
 ---
 
-Give people **Can use** on an agent to let them run it without changing it. Give them **Can update** when they need to edit it.
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
+
+Give people **Can use** on an agent to let them run it without changing it. Give them **Can edit** when they need to change it.
 
 <span id="actions-and-scopes"></span>
 
@@ -49,7 +50,7 @@ Give people **Can use** on an agent to let them run it without changing it. Give
 
 ## Share a Resource
 
-Resource sharing is an [Enterprise feature](/docs/get-started/pricing-model).
+:::enterprise resource sharing:::
 
 1. Open the item's **Permissions** control.
 2. Add a person, team, role, service account, OAuth client (on Knowledge Bases, knowledge connectors, and files), or **Everyone in the organization**.
@@ -59,14 +60,14 @@ Resource sharing is an [Enterprise feature](/docs/get-started/pricing-model).
 | --- | --- |
 | Can read | View the item. |
 | Can use | Run or invoke it. |
-| Can update | Edit its configuration. |
+| Can edit | Edit its configuration. |
 | Full access | Delete it and manage access. |
 
 You need **Manage access** on the item to share it. To share every current and future item of a kind, use **Permissions** beside **Create** or **Add** on its list; this requires [`accessPolicies:update`](/docs/reference/permissions#accessPolicies:update).
 
 Sharing with everyone or a role also requires that permission or **Full access** on every item of that kind. You cannot grant access you do not hold.
 
-Sharing an agent does not share its MCP servers. Share the servers separately so the person can use their tools. MCP registry entries have an extra **Full access + deploy** level for changing deployments and secret sources; see [server permissions](/docs/mcp/servers).
+Sharing an agent does not share its MCP servers. Share the servers separately so the person can use their tools. MCP registry entries have an extra **Full access + deploy** level for changing deployments and secret sources; see [server permissions](/docs/mcp/servers). Agent Runtimes have a **Can use and configure** level instead of **Can edit**; see [who can use each runtime](/docs/agents/runtime#choose-who-can-use-each-runtime).
 
 ### Share Across Teams
 
@@ -87,6 +88,20 @@ Roles control organization actions, such as creating resources and managing user
 
 See the [exact permission matrix](/docs/reference/permissions#predefined-roles). To change a member's roles, open **Settings → Users**, choose **Change role** on their row, and save with **Update Roles**.
 
+## Compose Access from Granular Roles
+
+Give someone exactly what their job needs without writing a custom role: assign a few granular roles, such as **Agent Writer** and **Log Reader**, and their permissions add up. Granular roles are built in, grouped by area, and cannot be edited.
+
+1. Open the role picker where roles are assigned: **Change role** on a row in **Settings → Users**, **Inherited Roles** on a team, or **Roles** on a service account.
+2. Pick an area on the left, such as **Agents** or **MCP**, and check the roles you need on the right. The checkbox beside an area takes all of its roles. The chevron at the end of a role shows what it grants.
+3. Each choice applies as you make it. Close the picker and save.
+
+What to know:
+
+- Each granular role grants a few permissions, such as [`agent:read`](/docs/reference/permissions#agent:read). **View built-in roles** on **Settings → Roles** lists every built-in role and what it grants, and the [permissions reference](/docs/reference/permissions#granular-roles) has the full table.
+- A granular role opens a page, not every item on it. Which agents or servers someone sees still depends on what is shared with them.
+- A new custom role can start from one of the four preset roles or from another custom role, not from a granular role.
+
 <span id="custom-roles"></span>
 
 <span id="multiple-roles-and-team-grants"></span>
@@ -94,6 +109,8 @@ See the [exact permission matrix](/docs/reference/permissions#predefined-roles).
 <span id="no-privilege-escalation"></span>
 
 ## Create a Custom Role
+
+:::enterprise custom roles:::
 
 1. With [`ac:create`](/docs/reference/permissions#ac:create), open **Settings → Roles** and create a role.
 2. Select only the [permissions](/docs/reference/permissions#available-permissions) the job needs.
@@ -103,11 +120,21 @@ An account gets the permissions of every role assigned to it directly, plus the 
 
 <span id="team-roles"></span>
 
-## Team Member and Admin Roles
+## Team Members and Team Permissions
 
-Within each team, a person is a **member** or an **admin**. Members receive the team's grants but cannot manage its limits just by being members. Admins manage only that team's members and settings.
+Team membership and team management are separate. A **member** receives what is shared with the team. Membership alone does not let a person change the team.
 
-Team admins can manage [child-team allocations and member key caps](/docs/llm-proxy/costs-and-limits/limits#team-limits-and-spend) across their team hierarchy, and see [those teams' costs](/docs/llm-proxy/costs-and-limits/costs#view-your-teams-costs). Their own team's ceiling stays protected unless they also administer a parent team.
+Who can see, edit, or delete a team is set in the team's **Permissions** tab (**Settings → Teams**, **Edit**), the same control as on other items:
+
+| Access          | What it allows                                                          |
+| --------------- | ----------------------------------------------------------------------- |
+| **Can read**    | See the team and its members.                                           |
+| **Can edit**    | Also change the team's details, its members, and its synced groups.     |
+| **Full access** | Also delete the team and change who has access to it.                   |
+
+The person who creates a team gets **Full access** to it. Roles with [`team:update`](/docs/reference/permissions#team:update) or [`team:delete`](/docs/reference/permissions#team:delete) keep that right on every team. To give access to every team at once, use **Permissions** beside **Create Team**.
+
+People who can edit a team are its team admins. Team admins can manage [child-team allocations and member key caps](/docs/llm-proxy/cost-controls/limits#team-limits-and-spend) across their team hierarchy, and see [those teams' costs](/docs/insights/usage#view-your-teams-costs). Their own team's ceiling stays protected unless they can also edit a parent team.
 
 <span id="delegation-and-concurrent-edits"></span>
 
@@ -125,8 +152,8 @@ Keep at least one recipient with **Manage access**. If a role or team change wou
 
 ## Transfer Ownership
 
-Choose **Make owner** on another person's row in the permissions editor. You need edit and full access on the item; plugins require edit access to every plugin.
+Choose **Make owner** on another person's row in the permissions editor. You need edit and full access on the item.
 
 The new owner receives **Full access**. The previous owner keeps their grant until you remove it separately. An owner's grant cannot be removed while they still own the resource.
 
-For request and audit-log access, see [Logs and Auditing](/docs/admin/logs#who-can-read-them). For automated permission changes, use the [Permissions API](/docs/reference/api/organization).
+For request and audit-log access, see [Logs](/docs/insights/logs#who-can-read-them). For automated permission changes, use the [Permissions API](/docs/reference/api/organization).

@@ -43,6 +43,11 @@ import { reportBulkOutcome } from "@/lib/bulk-action";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import {
+  getKeyStatus,
+  KEY_STATUS_LABELS,
+  type KeyStatus,
+} from "@/lib/service-account-status";
+import {
   type ServiceAccountDetail,
   type ServiceAccountToken,
   useBulkServiceAccountTokenAction,
@@ -50,11 +55,6 @@ import {
   useDeleteServiceAccountToken,
   useUpdateServiceAccountToken,
 } from "@/lib/service-account.query";
-import {
-  getKeyStatus,
-  KEY_STATUS_LABELS,
-  type KeyStatus,
-} from "@/lib/service-account-status";
 import {
   formatRelativeTime,
   formatRelativeTimeFromNow,
@@ -388,6 +388,9 @@ export function ServiceAccountApiKeys({
         )}
 
         <DataTable
+          // The search and filters live in this component, not in the URL.
+
+          resetPageKey={`${search}|${statusFilter}`}
           columns={columns}
           data={filteredTokens}
           getRowId={(row) => row.id}

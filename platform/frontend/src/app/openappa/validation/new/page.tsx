@@ -1,7 +1,7 @@
 "use client";
 
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import { Plus, TriangleAlert } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { Editor } from "@/components/editor";
@@ -18,6 +18,7 @@ import {
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { useListReturnHref } from "@/lib/hooks/use-list-return-url";
+import { useRouter } from "@/lib/navigation";
 import {
   APPA_EDITOR_THEMES,
   APPA_LANGUAGE_ID,
@@ -101,7 +102,7 @@ export default function NewValidationPage() {
     suite.busy ||
     sourceChanged ||
     Boolean(suite.loadError || suite.collection.error) ||
-    suite.baseline.files.length >= 32;
+    suite.baseline.files.length >= OPENAPPA_VALIDATIONS_MAX;
   function cancel() {
     nextHref.current = listHref;
     guard.requestClose();
@@ -112,7 +113,7 @@ export default function NewValidationPage() {
         <span>Back to validation</span>
       </PageBackLink>
       <ValidationNotices sourceChanged={sourceChanged} />
-      {suite.baseline.files.length >= 32 && (
+      {suite.baseline.files.length >= OPENAPPA_VALIDATIONS_MAX && (
         <InlineNotice>
           <TriangleAlert />
           <span className="font-medium">File limit reached</span>

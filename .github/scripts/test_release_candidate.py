@@ -27,7 +27,9 @@ def record(image="platform", arch="amd64"):
             "previous_image": "docker.io/archestra/platform@sha256:" + "3" * 64,
             "image_id": "sha256:" + "1" * 64, "archive_digest": "sha256:" + "2" * 64,
             "oci": {"config": "sha256:" + "1" * 64, "runtime_manifest": "sha256:" + "4" * 64,
-                    "attestations": ["sha256:" + "5" * 64], "provenance": ["sha256:" + "6" * 64]}}
+                    "attestations": ["sha256:" + "5" * 64], "provenance": ["sha256:" + "6" * 64],
+                    "root": "sha256:" + "7" * 64,
+                    "descriptors": [{"digest": "sha256:" + "4" * 64}, {"digest": "sha256:" + "5" * 64}]}}
 
 
 class EvidenceTests(unittest.TestCase):
@@ -88,14 +90,78 @@ class EvidenceTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         CANDIDATE.inspect_image(image_id, image_id, "arm64")
 
+    def test_each_image_store_loads_the_archive_under_an_id_the_archive_proves(self):
+        proof = record()["oci"]
+        stores = {'[["driver-type","io.containerd.snapshotter.v1"]]': (proof["root"], [("docker", "load")]),
+                  '[["Backing Filesystem","extfs"]]': (proof["config"], [("skopeo", "copy"), ("docker", "load")])}
+        for status, (local_id, loads) in stores.items():
+            commands = [status, json.dumps([{"Id": local_id, "Os": "linux", "Architecture": "amd64"}])]
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as temp, patch.object(
+                CANDIDATE, "oci_module"
+            ) as oci, patch.object(CANDIDATE, "command", side_effect=commands) as command, patch.object(
+                CANDIDATE.subprocess, "run"
+            ) as run:
+                oci.return_value.inspect.return_value = proof
+                archive = Path(temp) / "image.oci.tar"
+                self.assertEqual(CANDIDATE.load_image(archive, "candidate:tag", "amd64"), (local_id, proof))
+                oci.return_value.inspect.assert_called_once_with(archive, None, "amd64")
+                self.assertEqual([call.args[0][:2] for call in run.call_args_list], loads)
+                self.assertEqual(command.call_args.args, ("docker", "image", "inspect", local_id))
+
+    def test_scanned_image_must_be_the_archives_config_or_root_index(self):
+        for local_id in (record()["image_id"], record()["oci"]["root"]):
+            self.assertEqual(CANDIDATE.scanned_image(record() | {"local_id": local_id}), local_id)
+        for local_id in (None, "", "sha256:" + "f" * 64, record()["oci"]["runtime_manifest"]):
+            with self.subTest(local_id=local_id), self.assertRaisesRegex(ValueError, "not the candidate archive"):
+                CANDIDATE.scanned_image(record() | {"local_id": local_id})
+
 
 class BuildInputsTests(unittest.TestCase):
     def inputs(self, manifests, image="platform", arch="arm64"):
         manifest = json.dumps({"platform": "1.4.1"})
         with patch.object(Path, "read_text", return_value=manifest), patch.object(
-            CANDIDATE, "command", side_effect=["platform-v1.4.0", "platform-v1.4.0", json.dumps({"manifests": manifests})]
-        ):
+            CANDIDATE, "command", side_effect=["platform-v1.4.0", "platform-v1.4.0"]
+        ), patch.object(CANDIDATE, "published_index", return_value={"manifests": manifests}):
             return CANDIDATE.build_inputs(image, arch)
+
+    def test_abandoned_versions_hand_over_to_the_newest_published_release(self):
+        rows = [{"digest": "sha256:" + "7" * 64, "platform": {"os": "linux", "architecture": "arm64"}}]
+        describe = ("git", "describe", "--tags", "--abbrev=0", "--match", "platform-v*")
+        commands = {("git", "tag", "--merged", "HEAD^", "--list", "platform-v*"): "platform-v1.4.30",
+                    (*describe, "HEAD^"): "platform-v1.4.31", (*describe, "platform-v1.4.31^"): "platform-v1.4.30",
+                    (*describe, "platform-v1.4.30^"): "platform-v1.4.29"}
+        published = {f"{CANDIDATE.PLATFORM}:1.4.29": {"manifests": rows}}
+        def git(*args):
+            if args not in commands:  # git describe finds no older tag
+                raise subprocess.CalledProcessError(128, args)
+            return commands[args]
+        with patch.object(Path, "read_text", return_value='{"platform":"1.4.32"}'), patch.object(
+            CANDIDATE, "command", side_effect=git
+        ), patch.object(CANDIDATE, "published_index", side_effect=published.get) as index:
+            self.assertEqual(CANDIDATE.build_inputs("platform", "arm64")["previous_image"],
+                             f"{CANDIDATE.PLATFORM}@sha256:" + "7" * 64)
+        self.assertEqual([call.args[0] for call in index.call_args_list],
+                         [f"{CANDIDATE.PLATFORM}:{v}" for v in ("1.4.31", "1.4.30", "1.4.29")])
+        # Without any published release left, git describe fails the candidate.
+        del commands[(*describe, "platform-v1.4.30^")]
+        with patch.object(Path, "read_text", return_value='{"platform":"1.4.32"}'), patch.object(
+            CANDIDATE, "command", side_effect=git
+        ), patch.object(CANDIDATE, "published_index", return_value=None), self.assertRaises(subprocess.CalledProcessError):
+            CANDIDATE.build_inputs("platform", "arm64")
+
+    def test_only_the_registry_not_found_answer_means_unpublished(self):
+        reference = f"{CANDIDATE.PLATFORM}:1.4.30"
+        def run(stdout="", stderr="", returncode=0):
+            return subprocess.CompletedProcess((), returncode, stdout, stderr)
+        with patch.object(subprocess, "run", return_value=run('{"manifests": []}')):
+            self.assertEqual(CANDIDATE.published_index(reference), {"manifests": []})
+        with patch.object(subprocess, "run", return_value=run(stderr=f"ERROR: {reference}: not found\n", returncode=1)):
+            self.assertIsNone(CANDIDATE.published_index(reference))
+        for stderr in ("ERROR: toomanyrequests: rate limit\n", "ERROR: unauthorized\n",
+                       f"ERROR: {CANDIDATE.PLATFORM}:1.4.29: not found\n", ""):
+            with patch.object(subprocess, "run", return_value=run(stderr=stderr, returncode=1)), \
+                    self.assertRaises(subprocess.CalledProcessError):
+                CANDIDATE.published_index(reference)
 
     def test_previous_assets_resolve_separately_for_both_architectures(self):
         rows = [{"digest": "sha256:" + str(i + 1) * 64,
@@ -283,6 +349,17 @@ class GateIntegrationTests(unittest.TestCase):
                 index = json.loads((directory / "release-candidate-index.json").read_text())
                 self.assertEqual(index["source_tree"], tree)
                 self.assertEqual(len(index["records"]), len(policy.candidate_matrix(ROOT)["include"]) * 2)
+                # Each image's multi-arch index, under its public name, and the
+                # subjects the queue run signs for them.
+                images = {row["image"] for row in policy.candidate_matrix(ROOT)["include"]}
+                self.assertEqual(set(index["release_indexes"]), images)
+                self.assertEqual(index["release_indexes"]["platform"]["public_name"], "docker.io/archestra/platform")
+                output = directory / "github-output"
+                output.unlink(missing_ok=True)
+                self.assertEqual(gate({"GITHUB_OUTPUT": str(output)}).returncode, 0)
+                subjects = output.read_text().split("subjects<<SUBJECTS\n", 1)[1].split("SUBJECTS\n", 1)[0]
+                self.assertEqual(sorted(subjects.splitlines()), sorted(
+                    f"{entry['public_name']}@{entry['digest']}" for entry in index["release_indexes"].values()))
                 for scan in ("failure", "skipped", "cancelled", "", "neutral"):
                     self.assertNotEqual(gate({"SCAN_RESULT": scan}).returncode, 0)
                 self.assertNotEqual(gate({"GITHUB_RUN_ATTEMPT": "3"}).returncode, 0)

@@ -1,14 +1,17 @@
 "use client";
 
 import { DocsPage, getDocsUrl, providerSupportsChat } from "@archestra/shared";
-import { Info } from "lucide-react";
-import Link from "next/link";
-import { type ReactNode, useMemo, useState } from "react";
+import { X } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useOpenAppaSetupState } from "@/app/openappa/_parts/use-openappa-setup-state";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import { SettingsBlock } from "@/components/settings/settings-block";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -17,179 +20,228 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { getVisibleDocsUrl } from "@/lib/docs/docs";
 import {
+  type GuardrailsMode,
+  type PersonApproval,
   useGuardrailsDeployment,
+  useIsGuardrailsModeOrApprovalSaving,
   useUpdateAnnotatorModel,
-  useUpdateBreakTheGlass,
-  useUpdateGuardrailsDeployment,
+  useUpdateEnforcedMarks,
+  useUpdateGuardrailsMode,
+  useUpdatePersonApproval,
+  useUpdateReviewSummaryModel,
   useUpdateUnsupportedClientAction,
 } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { isPersonalSubscription } from "@/lib/llm-key-subscription";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
-import { cn } from "@/lib/utils/tailwind";
 
-/** Whether tool calls are checked against the policy at all. */
+/**
+ * Whether tool calls are checked against the policy, and whether a call the
+ * policy blocks still runs (Observe) or waits for a remedy (Enforce).
+ */
 export function OpenAppaEnforcementSetting() {
   const deployment = useGuardrailsDeployment({ poll: true });
-  const update = useUpdateGuardrailsDeployment();
+  const update = useUpdateGuardrailsMode();
   const { data: canManage } = useHasPermissions({
     organizationSettings: ["update"],
   });
   const { isFresh } = useOpenAppaSetupState();
+  const saving = useIsGuardrailsModeOrApprovalSaving();
   const enabled = Boolean(deployment.data?.enabled);
+  const observing = deployment.data?.mode === "observe";
   return (
     <SettingsBlock
       id="enforcement"
-      title="Enforce the policy"
+      title="Guardrails mode"
       description={
-        enabled ? (
-          "Guardrails are on. Every tool call is checked against your policy before it runs."
-        ) : isFresh ? (
-          // Saving the first policy turns enforcement on; there is nothing to enforce before it.
-          <>
-            <span>There is no policy yet. </span>
-            <Link
-              href="/openappa"
-              className="text-primary underline underline-offset-2 hover:text-primary/80"
-            >
-              Create your policy
-            </Link>
-            <span> to turn this on.</span>
-          </>
-        ) : (
-          "Guardrails are off. Your policy isn't applied, so agents can call any tool."
-        )
+        <>
+          {observing ? (
+            <span>
+              Guardrails check and record tool calls, and the platform answers
+              remedies for the agent.
+            </span>
+          ) : enabled ? (
+            <span>
+              Guardrails check tool calls against your policy before they run.
+            </span>
+          ) : isFresh ? (
+            // Saving the first policy turns enforcement on; there is nothing to enforce before it.
+            <>
+              <span>There is no policy yet. </span>
+              <Link
+                href="/openappa"
+                className="text-primary underline underline-offset-2 hover:text-primary/80"
+              >
+                Create your policy
+              </Link>
+              <span> to turn this on.</span>
+            </>
+          ) : (
+            <span>Guardrails are off. Your policy isn't applied.</span>
+          )}
+          {enabled ? (
+            <span>
+              {" "}
+              Switching between Observe and Enforce applies to sessions that
+              start after it. {OPEN_SESSIONS_KEEP}
+            </span>
+          ) : null}
+          {observing ? <ModesDocsLink /> : null}
+        </>
       }
       control={
         deployment.data ? (
-          <Switch
-            aria-label="Enforce the policy"
-            checked={enabled}
+          <OptionSelect
+            label="Guardrails mode"
+            options={MODE_OPTIONS}
+            value={deployment.data.mode}
             disabled={
               !canManage ||
               !deployment.data.featureEnabled ||
-              isFresh !== false ||
-              update.isPending
+              (deployment.data.mode === "off" && isFresh !== false) ||
+              saving
             }
-            onCheckedChange={(checked) => update.mutate(checked)}
+            onChange={update.mutate}
           />
         ) : (
-          <Skeleton className="h-5 w-9 rounded-full" />
+          <Skeleton className="h-9 w-48" />
         )
       }
     />
   );
 }
 
-/**
- * Break the glass, in display order: what a yell does to its session (Yell
- * tool), what happens to a call waiting for human approval (Human approval),
- * and to a blocked call without an approval option (Other blocked calls).
- * One group, since together they say how much Guardrails let through.
- */
-export function OpenAppaBreakTheGlassSettings() {
+/** Who answers what a person would be asked; only Enforce asks, but it can be set beforehand. */
+export function OpenAppaPersonApprovalSetting() {
   const deployment = useGuardrailsDeployment({ poll: true });
-  const update = useUpdateBreakTheGlass();
+  const update = useUpdatePersonApproval();
   const { data: canManage } = useHasPermissions({
     organizationSettings: ["update"],
   });
-  const data = deployment.data;
-  const disabled = !canManage || !data?.featureEnabled || update.isPending;
-  const overriddenBy = (
-    setting: "humanApprovalMode" | "unapprovableBlockMode",
-  ) =>
-    data?.environmentOverrides?.find((each) => each.setting === setting)
-      ?.variable;
+  const pinnedBy = deployment.data?.environmentOverrides.find(
+    ({ setting }) => setting === "personApproval",
+  )?.variable;
+  const saving = useIsGuardrailsModeOrApprovalSaving();
   return (
     <SettingsBlock
-      id="break-the-glass"
-      title="Break the glass"
-      description="Let blocked calls through and record a yell instead of stopping the agent. Use it to see what the policy would block without blocking it."
-      contentClassName="divide-y rounded-lg border"
-    >
-      <BreakTheGlassRow
-        title="Yell tool"
-        description="What a yell does to its session: the agent's own, or one for a waived call."
-        value={
-          data ? (data.breakTheGlassEnabled ? "off" : "record") : undefined
-        }
-        disabled={disabled}
-        options={[
-          { value: "record", label: "Record only" },
-          { value: "off", label: "Record and turn Guardrails off" },
-        ]}
-        onChange={(value) =>
-          update.mutate({ breakTheGlassEnabled: value === "off" })
-        }
-      />
-      <BreakTheGlassRow
-        title="Human approval"
-        description="Calls and remedy plans waiting for human approval."
-        value={data?.humanApprovalMode}
-        environmentVariable={overriddenBy("humanApprovalMode")}
-        disabled={disabled}
-        options={[
-          {
-            value: "block",
-            label: "Block until approved",
-            description: "Require human approval in every session.",
-          },
-          {
-            value: "unattended",
-            label: "Waive in unattended sessions",
-            description:
-              "Agent Runtimes, Scheduled tasks, and clients sending X-Archestra-Unattended: 1. A workload's remedy plans count too.",
-          },
-          {
-            value: "everywhere",
-            label: "Waive everywhere",
-            description: "Waive human approval in all sessions.",
-          },
-        ]}
-        onChange={(humanApprovalMode) => update.mutate({ humanApprovalMode })}
-      />
-      <BreakTheGlassRow
-        title="Other blocked calls"
-        description={
-          <>
-            How to handle denials that can't be approved. An explicit
-            <code className="font-mono text-xs"> blocked </code> refusal cannot
-            trigger a waiver. After a soft refusal turns Guardrails off,
-            subsequent operations bypass all policy checks.
-          </>
-        }
-        value={data?.unapprovableBlockMode}
-        environmentVariable={overriddenBy("unapprovableBlockMode")}
-        disabled={disabled}
-        options={[
-          {
-            value: "refuse",
-            label: "Keep the block",
-            description: "Refuse operations that cannot be approved.",
-          },
-          {
-            value: "allow",
-            label: "Waive the block",
-            description:
-              "Continue and turn Guardrails off for the session. Subsequent operations bypass all policy checks, including explicit blocked marks.",
-          },
-        ]}
-        onChange={(unapprovableBlockMode) =>
-          update.mutate({ unapprovableBlockMode })
-        }
-      />
-    </SettingsBlock>
+      id="person-approval"
+      title="Approvals"
+      description={
+        <>
+          <span>
+            Who answers approval requests in Enforce. A change applies to
+            sessions that start after it. {OPEN_SESSIONS_KEEP}
+          </span>
+          {pinnedBy ? (
+            <span>
+              {" "}
+              Set by <code className="font-mono text-xs">{pinnedBy}</code>.
+            </span>
+          ) : null}
+        </>
+      }
+      control={
+        deployment.data ? (
+          <OptionSelect
+            label="Approvals"
+            options={APPROVAL_OPTIONS}
+            value={deployment.data.personApproval}
+            disabled={
+              !canManage ||
+              !deployment.data.featureEnabled ||
+              pinnedBy !== undefined ||
+              saving
+            }
+            onChange={update.mutate}
+          />
+        ) : (
+          <Skeleton className="h-9 w-48" />
+        )
+      }
+    />
+  );
+}
+
+/** Marks that Observe and automatic approval never answer for. */
+export function OpenAppaEnforcedMarksSetting() {
+  const deployment = useGuardrailsDeployment({ poll: true });
+  const update = useUpdateEnforcedMarks();
+  const { data: canManage } = useHasPermissions({
+    organizationSettings: ["update"],
+  });
+  const [draft, setDraft] = useState("");
+  const marks = deployment.data?.enforcedMarks ?? [];
+  const mark = draft.trim();
+  const problem = markProblem(mark);
+  const disabled =
+    !canManage || !deployment.data?.featureEnabled || update.isPending;
+  const add = () => {
+    if (problem === null)
+      update.mutate({ add: mark }, { onSuccess: () => setDraft("") });
+  };
+  return (
+    <SettingsBlock
+      id="enforced-marks"
+      title="Approvals that need a person"
+      description="In Observe and with automatic approval, these still wait for a person."
+      control={
+        deployment.data ? (
+          <div className="flex w-full flex-col gap-2 sm:w-80">
+            <div className="flex gap-2">
+              <Input
+                aria-label="New enforced mark"
+                placeholder="human-approval"
+                value={draft}
+                disabled={disabled}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== "Enter" ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229
+                  )
+                    return;
+                  event.preventDefault();
+                  add();
+                }}
+              />
+              <Button
+                variant="outline"
+                disabled={disabled || problem !== null}
+                onClick={add}
+              >
+                Add
+              </Button>
+            </div>
+            {problem && mark ? (
+              <p className="text-destructive text-xs">{problem}</p>
+            ) : null}
+            <div className="flex flex-wrap gap-1">
+              {marks.map((saved) => (
+                <Badge key={saved} variant="secondary">
+                  <span className="font-mono">{saved}</span>
+                  <UnstyledButton
+                    aria-label={`Remove ${saved}`}
+                    disabled={disabled}
+                    className="ml-1 rounded-full"
+                    onClick={() => update.mutate({ remove: saved })}
+                  >
+                    <X className="size-3" />
+                  </UnstyledButton>
+                </Badge>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <Skeleton className="h-9 w-80" />
+        )
+      }
+    />
   );
 }
 
@@ -328,6 +380,142 @@ export function OpenAppaAnnotatorModelSetting() {
 }
 
 /**
+ * The model and key that write a short summary above the arguments on an
+ * approval card. Off unless both are picked: a summary sends the call's
+ * arguments to the model, so it never falls back to the organization default.
+ */
+export function OpenAppaReviewSummaryModelSetting() {
+  const deployment = useGuardrailsDeployment({ poll: true });
+  const update = useUpdateReviewSummaryModel();
+  const { data: canManage } = useHasPermissions({
+    organizationSettings: ["update"],
+  });
+  const { data: apiKeys } = useAvailableLlmProviderApiKeys({
+    toastOnError: false,
+  });
+  const [keySelectorOpen, setKeySelectorOpen] = useState(false);
+  // A key picked here but not yet saved with a model; undefined follows the
+  // saved setting.
+  const [pendingKeyId, setPendingKeyId] = useState<string | null>();
+  const savedKeyId = deployment.data?.reviewSummaryLlmApiKeyId ?? null;
+  const keyId = pendingKeyId !== undefined ? pendingKeyId : savedKeyId;
+  const modelId =
+    pendingKeyId !== undefined
+      ? ""
+      : (deployment.data?.reviewSummaryModelId ?? "");
+  const {
+    data: models,
+    isPending: modelsLoading,
+    isPlaceholderData,
+  } = useLlmModels({ apiKeyId: keyId ?? undefined });
+  // Summaries are written for whoever reviews the call, so a personal
+  // subscription, which only its owner may use, is never offered.
+  const availableKeys = useMemo(
+    () =>
+      (apiKeys ?? []).filter(
+        (key) =>
+          providerSupportsChat(key.provider) && !isPersonalSubscription(key),
+      ),
+    [apiKeys],
+  );
+  const modelItems = useMemo(
+    () =>
+      !keyId || !models || isPlaceholderData
+        ? []
+        : models.map((model) => ({
+            value: model.dbId,
+            model: model.displayName ?? model.id,
+            modelId: model.id,
+            provider: model.provider,
+            isFree: model.isFree,
+            isBest: model.isBest,
+          })),
+    [keyId, models, isPlaceholderData],
+  );
+  const disabled =
+    !canManage || !deployment.data?.featureEnabled || update.isPending;
+  const save = (selection: {
+    reviewSummaryModelId: string | null;
+    reviewSummaryLlmApiKeyId: string | null;
+  }) =>
+    update.mutate(selection, {
+      onSuccess: () => setPendingKeyId(undefined),
+    });
+  return (
+    <SettingsBlock
+      id="review-summary-model"
+      title="Review summary model"
+      description={
+        <>
+          <span className="block">
+            Writes a short summary above the arguments of a tool call that waits
+            for approval, so the reviewer can see what it does without reading
+            the raw payload. The exact call stays on the card.
+          </span>
+          <span className="mt-2 block">
+            Off unless you pick a key and a model. The call's arguments are sent
+            to this model.
+          </span>
+        </>
+      }
+      control={
+        deployment.data ? (
+          <div className="flex w-full flex-col gap-2 sm:w-80">
+            <LlmProviderApiKeyDropdown
+              availableKeys={availableKeys}
+              selectedApiKeyId={keyId}
+              disabled={disabled}
+              open={keySelectorOpen}
+              onOpenChange={setKeySelectorOpen}
+              onSelectKey={(value) => {
+                setPendingKeyId(value === savedKeyId ? undefined : value);
+                setKeySelectorOpen(false);
+              }}
+              allOptionLabel="Off"
+              allOptionSelected={!keyId}
+              onSelectAllOption={() => {
+                setKeySelectorOpen(false);
+                if (savedKeyId)
+                  save({
+                    reviewSummaryModelId: null,
+                    reviewSummaryLlmApiKeyId: null,
+                  });
+                else setPendingKeyId(undefined);
+              }}
+              triggerVariant="select"
+              triggerAriaLabel="Review summary provider key"
+              triggerClassName="w-full"
+              popoverClassName="w-80"
+            />
+            {keyId ? (
+              <LlmModelSearchableSelect
+                value={modelId}
+                onValueChange={(value) =>
+                  save({
+                    reviewSummaryModelId: value,
+                    reviewSummaryLlmApiKeyId: keyId,
+                  })
+                }
+                options={modelItems}
+                placeholder={
+                  modelsLoading || isPlaceholderData
+                    ? "Loading models..."
+                    : "Select model..."
+                }
+                className="w-full"
+                disabled={disabled || modelsLoading || isPlaceholderData}
+              />
+            ) : null}
+          </div>
+        ) : (
+          <Skeleton className="h-9 w-80" />
+        )
+      }
+    />
+  );
+}
+
+/**
  * What the proxy does with a request the guardrail cannot follow: one from a
  * client with no built-in support that sends no OpenAPPA session headers.
  */
@@ -395,10 +583,119 @@ export function OpenAppaClientCoverageSetting() {
   );
 }
 
+type Option = { label: string; description: string };
+
+/** A session follows the mode and approvals it opened with for its whole life. */
+const OPEN_SESSIONS_KEEP =
+  "Sessions already open, and forks of them, keep the setting they started with.";
+
+const MODE_OPTIONS: Record<GuardrailsMode, Option> = {
+  off: { label: "Off", description: "Your policy isn't applied." },
+  observe: {
+    label: "Observe",
+    description:
+      "Calls are checked and recorded; the platform answers remedies.",
+  },
+  enforce: {
+    label: "Enforce",
+    description: "Calls run only as your policy allows.",
+  },
+};
+
+const APPROVAL_OPTIONS: Record<PersonApproval, Option> = {
+  ask: {
+    label: "Ask the person",
+    description: "The person in the session answers.",
+  },
+  auto_unattended: {
+    label: "Automatic in Agent Runtime",
+    description:
+      "The platform answers in sessions opened with an Agent Runtime credential.",
+  },
+  auto_everywhere: {
+    label: "Always automatic",
+    description: "The platform answers in every session.",
+  },
+};
+
+/** Mirrors the backend's EnforcedMarksSchema for one mark. */
+const MAX_MARK_LENGTH = 128;
+
+function markProblem(mark: string): string | null {
+  if (!mark) return "Enter a mark.";
+  if (mark.length > MAX_MARK_LENGTH)
+    return `Use at most ${MAX_MARK_LENGTH} characters.`;
+  if (mark.includes("\u0000")) return "A mark can't contain NUL.";
+  return null;
+}
+
+function isOption<T extends string>(
+  options: Record<T, Option>,
+  value: string,
+): value is T {
+  return Object.hasOwn(options, value);
+}
+
+function OptionSelect<T extends string>({
+  label,
+  options,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  options: Record<T, Option>;
+  value: T;
+  disabled: boolean;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <Select
+      value={value}
+      disabled={disabled}
+      onValueChange={(picked) => {
+        if (isOption(options, picked)) onChange(picked);
+      }}
+    >
+      <SelectTrigger aria-label={label} className="w-full lg:w-48">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper" align="end">
+        {Object.entries<Option>(options).map(
+          ([option, { label: name, description }]) => (
+            <SelectItem key={option} value={option} description={description}>
+              {name}
+            </SelectItem>
+          ),
+        )}
+      </SelectContent>
+    </Select>
+  );
+}
+
 /**
  * A docs link inside a sentence. A white-labeled deployment hides public docs
  * links; the words then stay as plain text so the sentence still reads whole.
  */
+function ModesDocsLink() {
+  const href = getVisibleDocsUrl(
+    getDocsUrl(DocsPage.PlatformAiToolGuardrails, "off-observe-and-enforce"),
+  );
+  if (!href) return null;
+  return (
+    <>
+      {" "}
+      <ExternalDocsLink
+        href={href}
+        showIcon={false}
+        className="text-primary underline underline-offset-2 hover:text-primary/80"
+      >
+        How Observe differs from Enforce
+      </ExternalDocsLink>
+    </>
+  );
+}
+
 function ClientsDocsLink({
   anchor,
   children,
@@ -422,111 +719,3 @@ function ClientsDocsLink({
 }
 
 // ===
-
-function BreakTheGlassRow<T extends string>(props: {
-  title: string;
-  description: ReactNode;
-  value: T | undefined;
-  disabled: boolean;
-  options: { value: T; label: string; description?: string }[];
-  /** The environment variable that sets this setting, while one does. */
-  environmentVariable?: string;
-  onChange: (value: T) => void;
-}) {
-  const noteId = `${props.title.replaceAll(" ", "-").toLowerCase()}-env-note`;
-  return (
-    <div
-      className={cn(
-        "grid gap-3 p-4 lg:items-center lg:gap-8",
-        props.environmentVariable
-          ? "lg:grid-cols-[minmax(0,1fr)_max-content]"
-          : "lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]",
-      )}
-    >
-      <div className="min-w-0 space-y-1">
-        <h3 className="text-sm font-medium leading-5">{props.title}</h3>
-        <div className="text-sm leading-5 text-muted-foreground">
-          {props.description}
-        </div>
-      </div>
-      {props.value ? (
-        <div className="min-w-0 space-y-1.5">
-          <Select
-            value={props.value}
-            disabled={props.disabled || props.environmentVariable !== undefined}
-            onValueChange={(value) => {
-              const option = props.options.find((each) => each.value === value);
-              if (option) props.onChange(option.value);
-            }}
-          >
-            <SelectTrigger
-              aria-label={props.title}
-              aria-describedby={props.environmentVariable ? noteId : undefined}
-              className="w-full"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper" align="end">
-              {props.options.map((option) => (
-                <SelectItem
-                  key={option.value}
-                  value={option.value}
-                  description={option.description}
-                >
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {props.environmentVariable ? (
-            <div className="space-y-1 text-xs leading-4 text-muted-foreground">
-              <p className="lg:whitespace-nowrap">
-                <span>Set with </span>
-                <code className="font-mono">
-                  {/* Wrap a long name only after an underscore. */}
-                  {props.environmentVariable.split("_").map((part, index) => (
-                    <span key={part}>
-                      {index > 0 ? (
-                        <>
-                          _<wbr />
-                        </>
-                      ) : null}
-                      {part}
-                    </span>
-                  ))}
-                  <span>={props.value}</span>
-                </code>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <UnstyledButton
-                      aria-label={`${props.title} environment values`}
-                      className="ml-1 inline-flex align-middle"
-                    >
-                      <Info className="size-3.5" />
-                    </UnstyledButton>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-sm space-y-2" align="end">
-                    {props.options.map((option) => (
-                      <div key={option.value}>
-                        <code className="font-mono">{option.value}</code>
-                        <span> — {option.label}.</span>
-                        {option.description ? (
-                          <p className="mt-1">{option.description}</p>
-                        ) : null}
-                      </div>
-                    ))}
-                  </TooltipContent>
-                </Tooltip>
-              </p>
-              <p id={noteId}>
-                Unset the environment variable to edit this setting.
-              </p>
-            </div>
-          ) : null}
-        </div>
-      ) : (
-        <Skeleton className="h-9 w-full" />
-      )}
-    </div>
-  );
-}

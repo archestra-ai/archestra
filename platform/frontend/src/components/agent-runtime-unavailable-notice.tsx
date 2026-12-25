@@ -18,36 +18,37 @@ export function AgentRuntimeUnavailableNotice({
     environment: ["update"],
   });
   const { data: capabilities } = useK8sCapabilities(canInspectCluster === true);
-  const missingResources = capabilities?.agentSandbox?.missingResources ?? [];
   const setupDocsUrl = getFrontendDocsUrl(
     `${DocsPage.PlatformAgentRuntime}/setup`,
     "cluster-prerequisites",
   );
-  const diagnostics = missingResources.length
-    ? `Missing API resources:\n${missingResources.join("\n")}`
-    : capabilities?.agentSandbox?.message;
+  const diagnostics = capabilities?.agentSandbox?.message;
 
   return (
-    <InlineNotice variant="info" mobileLayout="stacked" className={className}>
+    <InlineNotice
+      variant="info"
+      className={className}
+      action={
+        canInspectCluster && (
+          <ExternalDocsLink
+            href={setupDocsUrl}
+            className="underline underline-offset-2"
+          >
+            Set up Agent Runtime
+          </ExternalDocsLink>
+        )
+      }
+    >
       <Info />
       <InlineNoticeText>
         <span className="font-medium">Some agent options are unavailable.</span>{" "}
         <span>
           {canInspectCluster
-            ? "The Agent Sandbox controller is not installed."
-            : "Ask an administrator to install the Agent Sandbox controller."}
+            ? "Agent Runtime has no Kubernetes cluster to run on."
+            : "Ask an administrator to set up Agent Runtime."}
         </span>
       </InlineNoticeText>
-      {canInspectCluster && (
-        <span className="ml-auto" data-slot="inline-notice-action">
-          <ExternalDocsLink
-            href={setupDocsUrl}
-            className="underline underline-offset-2"
-          >
-            Install controller
-          </ExternalDocsLink>
-        </span>
-      )}
+
       {canInspectCluster && diagnostics && (
         <InlineNoticeDetails expandOnMobile>{diagnostics}</InlineNoticeDetails>
       )}

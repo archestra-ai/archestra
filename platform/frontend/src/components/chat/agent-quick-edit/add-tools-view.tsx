@@ -20,11 +20,7 @@ import { RemoteServerInstallDialog } from "@/app/mcp/registry/_parts/remote-serv
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -159,7 +155,10 @@ export function AddToolsView({
     }
     return listed;
   }, [page.data, filter, builtInRow]);
-  const pageInstalls = page.data?.installs ?? [];
+  const pageInstalls = useMemo(
+    () => page.data?.installs ?? [],
+    [page.data?.installs],
+  );
 
   const assignedCatalogIds = useMemo(() => {
     const ids = new Set<string>();
@@ -728,25 +727,21 @@ export function InstallingView({
         {failedServer ? (
           <InlineNotice variant="error" role="alert">
             <AlertTriangle />
-            <InlineNoticeBody>
-              <span className="font-medium">{catalog.name} didn't start</span>
-              <InlineNoticeText>
-                {failedServer.localInstallationError ??
-                  "The server failed while starting. Check its logs in the MCP registry."}
-              </InlineNoticeText>
-            </InlineNoticeBody>
+            <span className="font-medium">{catalog.name} didn't start</span>
+            <InlineNoticeText>
+              {failedServer.localInstallationError ??
+                "The server failed while starting. Check its logs in the MCP registry."}
+            </InlineNoticeText>
           </InlineNotice>
         ) : noTools ? (
           <InlineNotice variant="neutral" role="status">
             <AlertTriangle />
-            <InlineNoticeBody>
-              <span className="font-medium">
-                {catalog.name} is connected, but reports no tools
-              </span>
-              <InlineNoticeText>
-                There is nothing to add to {agentName}.
-              </InlineNoticeText>
-            </InlineNoticeBody>
+            <span className="font-medium">
+              {catalog.name} is connected, but reports no tools
+            </span>
+            <InlineNoticeText>
+              There is nothing to add to {agentName}.
+            </InlineNoticeText>
           </InlineNotice>
         ) : null}
 

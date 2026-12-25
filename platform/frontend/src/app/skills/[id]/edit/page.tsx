@@ -1,12 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import { SkillEditPage } from "./page.client";
 
-export const dynamic = "force-dynamic";
-
-export default async function SkillEditPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  return <SkillEditPage id={decodeURIComponent(id)} />;
+export default function SkillEditPageServer() {
+  const { id } = useParams<{ id: string }>();
+  return <SkillEditPage id={id} />;
 }

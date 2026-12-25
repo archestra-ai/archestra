@@ -1,8 +1,13 @@
 import { GoogleAuth } from "google-auth-library";
-import { createGoogleGenAIClient } from "@/clients/gemini-client";
+import {
+  createGoogleGenAIClient,
+  getVertexGoogleAuthOptions,
+  getVertexProject,
+  resolveVertexConfiguredLocation,
+} from "@/clients/gemini-client";
 import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
-import config from "@/config";
 import logger from "@/logging";
+import type { VertexAiSettings } from "@/types";
 import { mapWithConcurrency } from "@/utils/concurrency";
 import {
   base64DecodedBytes,
@@ -24,7 +29,7 @@ export class GeminiEmbeddingError extends Error {
 }
 
 /**
- * A Vertex `:predict` fan-out where some inputs embedded and others failed;
+ * A Vertex per-input fan-out where some inputs embedded and others failed;
  * every failure reason is normalized to a `GeminiEmbeddingError`.
  */
 export class GeminiPartialEmbeddingError extends PartialEmbeddingError {
@@ -58,18 +63,41 @@ export class GeminiPartialEmbeddingError extends PartialEmbeddingError {
  * Gemini's native embedding API does not report token usage, so `prompt_tokens`
  * and `total_tokens` are always 0.
  */
+/**
+ * How many texts one wave of requests carries for `model`: Vertex AI's
+ * publisher models and gemini-embedding-2 on Vertex take one text per
+ * request, `VERTEX_EMBEDDING_MAX_PARALLEL` at a time. Null for no per-text
+ * fan-out.
+ */
+export function geminiTextsPerWave(model: string): number | null {
+  const perText =
+    findVertexMultimodalEmbeddingModel(model) !== undefined ||
+    (isVertexAiEnabled() &&
+      getGeminiEmbeddingModelId(model).split("/").at(-1) ===
+        "gemini-embedding-2");
+  return perText ? VERTEX_EMBEDDING_MAX_PARALLEL : null;
+}
+
 export async function callGeminiEmbedding(params: {
   inputs: EmbeddingInput[];
   model: string;
   apiKey: string;
   baseUrl?: string | null;
   dimensions?: number;
+  /** Gemini on Vertex AI only: the connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
 }): Promise<EmbeddingApiResponse> {
-  const { inputs, model, apiKey, baseUrl, dimensions } = params;
+  const { inputs, model, apiKey, baseUrl, dimensions, vertexAiSettings } =
+    params;
 
   const vertexEntry = findVertexMultimodalEmbeddingModel(model);
   if (vertexEntry) {
-    return embedViaVertexPredict({ inputs, model, dimensions });
+    return embedViaVertexPredict({
+      inputs,
+      model,
+      dimensions,
+      vertexAiSettings,
+    });
   }
 
   const modelId = getGeminiEmbeddingModelId(model);
@@ -79,6 +107,9 @@ export async function callGeminiEmbedding(params: {
     "[GeminiEmbedding]",
     baseUrl,
     modelId,
+    undefined,
+    undefined,
+    vertexAiSettings,
   );
 
   // Map EmbeddingInput[] to ContentListUnion (PartUnion[]).
@@ -87,6 +118,42 @@ export async function callGeminiEmbedding(params: {
     if (typeof input === "string") return input;
     return { inlineData: { mimeType: input.mimeType, data: input.data } };
   });
+
+  if (
+    isVertexAiEnabled() &&
+    modelId.split("/").at(-1) === "gemini-embedding-2" &&
+    contents.length > 0
+  ) {
+    // Vertex embedContent treats an array of parts as one content and returns
+    // one vector. KB indexing needs one independently addressable vector per
+    // chunk; use the same bounded fan-out as the older Vertex predict path.
+    const settled = await mapWithConcurrency(
+      contents,
+      VERTEX_EMBEDDING_MAX_PARALLEL,
+      async (content) => {
+        const response = await client.models.embedContent({
+          model: modelId,
+          contents: content,
+          config: dimensions ? { outputDimensionality: dimensions } : undefined,
+        });
+        const embeddings = response.embeddings;
+        const embedding = embeddings?.[0]?.values;
+        if (
+          embeddings?.length !== 1 ||
+          !embedding?.length ||
+          !embedding.every(Number.isFinite) ||
+          (dimensions !== undefined && embedding.length !== dimensions)
+        ) {
+          throw new GeminiEmbeddingError(
+            500,
+            "Gemini embedding response did not include one valid vector for the input",
+          );
+        }
+        return embedding;
+      },
+    );
+    return vertexFanOutResponse(settled, model);
+  }
 
   try {
     // The installed @google/genai SDK accepts multiple contents here. In API
@@ -150,8 +217,9 @@ async function embedViaVertexPredict(params: {
   inputs: EmbeddingInput[];
   model: string;
   dimensions?: number;
+  vertexAiSettings?: VertexAiSettings | null;
 }): Promise<EmbeddingApiResponse> {
-  const { inputs, model, dimensions } = params;
+  const { inputs, model, dimensions, vertexAiSettings } = params;
   const entry = findVertexMultimodalEmbeddingModel(model);
   if (!entry) {
     throw new GeminiEmbeddingError(
@@ -166,10 +234,9 @@ async function embedViaVertexPredict(params: {
     );
   }
 
-  const { location, project } = config.llm.gemini.vertexAi;
   const endpoint = buildVertexPredictUrl({
-    project,
-    location,
+    project: getVertexProject(vertexAiSettings) ?? "",
+    location: resolveVertexConfiguredLocation(vertexAiSettings),
     modelId: entry.modelId,
   });
   const dimension =
@@ -200,7 +267,7 @@ async function embedViaVertexPredict(params: {
     );
   }
 
-  const auth = VertexAiAuthClient.getInstance();
+  const auth = VertexAiAuthClient.forSettings(vertexAiSettings);
   const settled = await mapWithConcurrency(
     preparedInputs,
     VERTEX_EMBEDDING_MAX_PARALLEL,
@@ -233,49 +300,59 @@ async function embedViaVertexPredict(params: {
     },
   );
 
+  return vertexFanOutResponse(settled, model);
+}
+
+function vertexFanOutResponse(
+  settled: PromiseSettledResult<number[]>[],
+  model: string,
+): EmbeddingApiResponse {
   const { successes, failures } = collectPartialEmbeddingResults(settled);
   if (failures.length > 0) {
     // Nothing succeeded: surface the first failure itself — a "partial" error
     // is reserved for fan-outs with vectors worth banking.
     if (successes.length === 0) {
-      throw toGeminiEmbeddingError(
-        failures.sort((a, b) => a.index - b.index)[0].reason,
-      );
+      throw toGeminiEmbeddingError(failures[0].reason);
     }
     throw new GeminiPartialEmbeddingError(successes, failures);
   }
 
-  const embeddings = successes
-    .sort((a, b) => a.index - b.index)
-    .map((success) => success.embedding);
+  const embeddings = successes.map((success) => success.embedding);
   return toEmbeddingApiResponse({ embeddings, tokens: 0, model });
 }
 
 /**
- * Lazily-created process-wide Google auth client for Vertex predict calls.
- * google-auth-library caches and refreshes access tokens internally, so one
- * instance serves every embed call; the credential source (service-account
- * key file or ADC) mirrors `createGoogleGenAIClient`.
+ * Lazily-created Google auth clients for Vertex predict calls, one per
+ * project and identity. google-auth-library caches and refreshes access
+ * tokens internally, so one instance serves every embed call for them; the
+ * credential source (the connection's workload identity, else the
+ * deployment's service-account key file or ADC) mirrors
+ * `createGoogleGenAIClient`.
  */
 class VertexAiAuthClient {
-  private static instance: VertexAiAuthClient | null = null;
+  private static readonly instances = new Map<string, VertexAiAuthClient>();
   private readonly auth: GoogleAuth;
 
-  static getInstance(): VertexAiAuthClient {
-    if (!VertexAiAuthClient.instance) {
-      VertexAiAuthClient.instance = new VertexAiAuthClient();
+  static forSettings(
+    vertexAiSettings?: VertexAiSettings | null,
+  ): VertexAiAuthClient {
+    const key = JSON.stringify([
+      getVertexProject(vertexAiSettings) ?? null,
+      vertexAiSettings?.workloadIdentityProvider ?? null,
+      vertexAiSettings?.serviceAccount ?? null,
+    ]);
+    let instance = VertexAiAuthClient.instances.get(key);
+    if (!instance) {
+      instance = new VertexAiAuthClient(vertexAiSettings);
+      VertexAiAuthClient.instances.set(key, instance);
     }
-    return VertexAiAuthClient.instance;
+    return instance;
   }
 
-  private constructor() {
-    const { vertexAi } = config.llm.gemini;
+  private constructor(vertexAiSettings?: VertexAiSettings | null) {
     this.auth = new GoogleAuth({
       scopes: ["https://www.googleapis.com/auth/cloud-platform"],
-      projectId: vertexAi.project || undefined,
-      ...(vertexAi.credentialsFile && {
-        keyFilename: vertexAi.credentialsFile,
-      }),
+      ...getVertexGoogleAuthOptions(vertexAiSettings),
     });
   }
 
@@ -420,7 +497,7 @@ function getGeminiEmbeddingModelId(model: string): string {
 // ===== Internal constants =====
 
 /**
- * Bound the per-input predict fan-out: `multimodalembedding@001` is quotaed
+ * Bound the per-input Vertex fan-out: `multimodalembedding@001` is quotaed
  * at 120-600 requests per minute per project (region-dependent), far below
  * the Gemini embedding family's limits.
  */

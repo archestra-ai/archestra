@@ -2,10 +2,10 @@
 title: Slack
 description: Give each Archestra agent its own Slack bot
 order: 3
-lastUpdated: 2026-10-28
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Each agent gets its own Slack bot, and people @mention it by name: `@archestra_marketing` and `@archestra_coding` can work in the same channel, even the same thread. The answer streams in as the agent writes it, and a **Stop** button ends it.
 
@@ -47,6 +47,8 @@ If Archestra can reach the internet freely, there is nothing to set up. If your 
 
 You need both entries. The wildcard entry, written with `*`, covers addresses such as `files.slack.com`, but many firewalls do not let it cover `slack.com` itself. Without `slack.com`, Archestra cannot use Slack's API, which it needs to check your tokens and to read and post messages, so connecting Slack fails or never finishes.
 
+Apply these rules to the Archestra server. If you run [separate workers](/docs/admin/deployment/helm), allow them to reach `slack.com` on port 443 too, or Agent Runtime notifications will not reach Slack. Those notifications do not need Socket Mode or Slack's file addresses.
+
 The `api.slack.com` links in the setup steps open in your own browser. The Archestra server never connects to that address, so you do not need to allow it.
 
 ### Exact Addresses
@@ -72,7 +74,7 @@ What to know:
 What Slack needs to reach depends on the connection mode under **Advanced**:
 
 - **Socket Mode:** nothing. Archestra opens the connection to Slack, so you do not open any port to traffic from the internet.
-- **Webhook Mode:** Slack sends each new message to your Archestra address over HTTPS, so that address must be reachable from the internet. To keep the Archestra web app off the internet, set [`ARCHESTRA_CHATOPS_WEBHOOK_BASE_URL`](/docs/admin/deployment/configuration#ARCHESTRA_CHATOPS_WEBHOOK_BASE_URL) to a public address for Slack to use. Archestra still connects to `slack.com` and the file addresses to post replies and read files.
+- **Webhook Mode:** Slack sends each new message to your Archestra address over HTTPS, so that address must be reachable from the internet. To keep the web app private, expose only the [public webhook endpoints](/docs/admin/deployment/networking#public-webhook-endpoints). Archestra still connects to `slack.com` and the file addresses to post replies and read files.
 
 <span id="usage"></span><span id="first-message"></span><span id="default-agent"></span><span id="replying-within-a-thread"></span><span id="answering-every-message"></span>
 
@@ -116,8 +118,11 @@ Bots also read the channel's description from Slack, to know what the channel is
 
 - **New people:** someone who messages a bot without an Archestra account gets one. It has the organization's default role for new users, set in **Settings → Auth**. Find these accounts in **Settings → Users**.
 - **Welcome message:** the bot DMs a new person a sign-up link, or a sign-in link when you use [SSO](/docs/admin/identity/sso). To turn it off, set [`ARCHESTRA_CHATOPS_SIGNUP_WELCOME_ENABLED=false`](/docs/admin/deployment/configuration#ARCHESTRA_CHATOPS_SIGNUP_WELCOME_ENABLED).
+- **Memory:** the agent reads the whole thread. Start a new thread for a new topic.
 - **Files:** the agent reads images, PDFs, and text files such as CSV, JSON, and Markdown. Files posted earlier in the same thread count too. With a [code sandbox](/docs/agents#code-sandbox), it can open other files, such as ZIP archives.
 - **File limits:** 20 files per message, 10 MB per file, 25 MB in total. Archestra skips larger files and tells the agent which files it did not get.
+- **Files the agent makes:** attached to the thread under the answer, up to 10 files of 20 MB each. A file that can't be attached stays in Archestra, and the bot says so.
+- **Rich replies:** ask for one to get headers, fields, images, and link buttons. If Slack rejects it, the bot posts plain text.
 - **Agent experience:** connecting moves your existing Slack apps to Slack's agent experience, which the **Stop** button and DM prompts need. Slack cannot switch an app back.
 
 ## Troubleshooting

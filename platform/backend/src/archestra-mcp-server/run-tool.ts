@@ -4,6 +4,7 @@ import {
   type ArchestraToolShortName,
   getArchestraToolFullName,
   isAgentTool,
+  isSkillTool,
   TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
@@ -32,6 +33,7 @@ import { resolveRunToolTargetName } from "./run-tool-target";
 import { placeholderForSchema, safeJsonStringify } from "./tool-args-skeleton";
 import {
   ambiguousShortNameMessage,
+  inexactShortNameMessage,
   recoveredShortNameNotice,
   toolNotEnabledForConversationMessage,
   unavailableThirdPartyToolMessage,
@@ -44,7 +46,7 @@ const RunToolArgsSchema = z
       .string()
       .min(1)
       .describe(
-        "Name of the tool to invoke. Use the exact name as it appears in the tools list, e.g. 'archestra__whoami', 'context7__resolve-library-id', or an agent delegation name 'agent-<id>'.",
+        "Name of the tool to invoke. Use the exact name as it appears in the tools list, e.g. 'archestra__whoami', 'context7__resolve-library-id', or an agent delegation name 'agent__<name>'.",
       ),
     tool_args: z
       .record(z.string(), z.unknown())
@@ -63,7 +65,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_RUN_TOOL_SHORT_NAME,
     title: "Run Tool",
-    description: `Dispatch to any tool available to this agent, including built-in platform tools, agent delegation tools ('agent-<id>'), or third-party MCP tools exposed through the MCP Gateway (e.g. 'context7__resolve-library-id'). When the agent allows dynamic tool access, a tool the user can access but the agent does not have runs directly without being assigned to the agent; the MCP server's connection policy decides which credential the call uses. Target-tool RBAC, guardrails, argument validation, and output validation all still apply. The app-authoring tools, when available to this agent, are reached this way too: when asked to make, build, or create an interactive app, start with 'scaffold_app' through this tool instead of writing app code in a reply (an unavailable tool is refused with a clear error).`,
+    description: `Dispatch to any tool available to this agent, including built-in platform tools, agent delegation tools ('agent__<name>'), or third-party MCP tools exposed through the MCP Gateway (e.g. 'context7__resolve-library-id'). When the agent allows dynamic tool access, a tool the user can access but the agent does not have runs directly without being assigned to the agent; the MCP server's connection policy decides which credential the call uses. Target-tool RBAC, guardrails, argument validation, and output validation all still apply. The app-authoring tools, when available to this agent, are reached this way too: when asked to make, build, or create an interactive app, start with 'scaffold_app' through this tool instead of writing app code in a reply (an unavailable tool is refused with a clear error).`,
     schema: RunToolArgsSchema,
     handler: ({ args, context }) => runToolHandler({ args, context }),
   }),
@@ -129,14 +131,111 @@ export function repairEnvelopedToolArgs(params: {
     : { toolArgs: repaired, repairedParams };
 }
 
+/**
+ * Validates `tool_args` against a third-party gateway tool's stored input
+ * schema without executing the tool. Resolves short names and checks the
+ * caller's assigned and dynamically discoverable tool set first so an
+ * inaccessible tool's schema is never disclosed. Returns the formatted refusal
+ * text when the target's stored schema is uniquely known and rejects
+ * `tool_args` (or when a bare short name is ambiguous), or `null` when valid
+ * or when no unique target schema is known here.
+ */
+export async function preflightThirdPartyRunToolArgs(params: {
+  requestedName: string;
+  toolArgs: Record<string, unknown>;
+  agentId: string;
+  organizationId?: string;
+  userId?: string;
+  conversationId?: string;
+  oauthClientId?: string;
+}): Promise<string | null> {
+  if (!params.agentId) return null;
+  if (await controlToolShortName(params.requestedName)) return null;
+  const lookupContext: ShortNameLookupContext = {
+    agentId: params.agentId,
+    organizationId: params.organizationId,
+    userId: params.userId,
+    conversationId: params.conversationId,
+    ...(params.oauthClientId
+      ? { tokenAuth: { oauthClientId: params.oauthClientId } }
+      : {}),
+  };
+  const recovery = await resolveShortName({
+    requestedName: params.requestedName,
+    context: lookupContext,
+  });
+  if (recovery.kind === "ambiguous") {
+    return ambiguousShortNameMessage(params.requestedName, recovery.candidates);
+  }
+  // A recovered third-party short name is refused at dispatch and never runs,
+  // so there is no schema to check it against.
+  if (recovery.kind !== "none") return null;
+  const { requestedName } = params;
+  if (
+    archestraMcpBranding.isToolName(requestedName) ||
+    isAgentTool(requestedName) ||
+    isSkillTool(requestedName) ||
+    ARCHESTRA_SHORT_NAME_SET.has(requestedName)
+  ) {
+    return null;
+  }
+  const resolvedName = resolveRunToolTargetName(requestedName);
+  if (params.conversationId) {
+    const enabledNames =
+      await ConversationEnabledToolModel.getEnabledToolNameSet(
+        params.conversationId,
+      );
+    if (!isToolEnabledForConversation(resolvedName, enabledNames)) {
+      return null;
+    }
+  }
+  const { tools: agentTools, exclusionSets } =
+    await agentToolExclusionsService.getFilteredMcpToolsByAgent(params.agentId);
+  const assignedTools = await filterToolsByCallerCatalogAccess(agentTools, {
+    userId: params.userId,
+    organizationId: params.organizationId,
+  });
+  const assignedMatches = assignedTools.filter(
+    (tool) => tool.name === resolvedName,
+  );
+  let targetSchema: unknown;
+  if (assignedMatches.length > 0) {
+    targetSchema =
+      assignedMatches.length === 1 ? assignedMatches[0].parameters : undefined;
+  } else {
+    const availableTool = await resolveDynamicTool({
+      toolName: resolvedName,
+      agentId: params.agentId,
+      userId: params.userId,
+      organizationId: params.organizationId,
+      exclusionSets,
+    });
+    targetSchema = availableTool?.parameters;
+  }
+  if (!targetSchema) return null;
+  const { repairedParams, toolArgs: repairedArgs } = repairEnvelopedToolArgs({
+    toolArgs: params.toolArgs,
+    schema: targetSchema,
+  });
+  const schemaError = checkThirdPartyToolArgs({
+    toolName: resolvedName,
+    toolArgs: repairedArgs,
+    schema: targetSchema,
+  });
+  if (!schemaError) return null;
+  const annotated = appendEnvelopeRepairNote(schemaError, repairedParams);
+  return annotated.content
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .join("\n");
+}
+
 // ===== Internal helpers =====
 
 /**
- * run_tool entry point. Recovers a short name to its exact `server__tool` form
- * before dispatch: an unambiguous match is dispatched with a soft recovery
- * notice prepended to the result; an ambiguous one is refused with the candidate
- * list so the model picks the exact name. The canonical form remains the exact
- * full name — short names are an implicit fallback only.
+ * run_tool entry point. Runs only the tool it was named: a third-party short
+ * name is refused with its exact `server__tool` form (or, when ambiguous, the
+ * candidate list) so the model calls again with that name. A built-in short
+ * name runs, with a soft recovery notice prepended to the result.
  */
 async function runToolHandler({
   args,
@@ -156,43 +255,42 @@ async function runToolHandler({
       message:
         controlShortName === TOOL_GET_REMEDY_PLANS_SHORT_NAME
           ? "[appa] The platform places the remedy-plans call itself when it blocks a call, and its result is already in the conversation. Do not call it."
-          : `[appa] Call ${fullName} directly, not through run_tool. Pass the same arguments to it.`,
+          : `[appa] Call ${fullName} directly, not through ${archestraMcpBranding.getToolName(TOOL_RUN_TOOL_SHORT_NAME)}. Pass the same arguments to it.`,
       toolName: requestedName,
     });
   }
   const recovery = await resolveShortName({ requestedName, context });
-  if (recovery.kind === "ambiguous") {
-    return dispatchRefusalResult({
-      code: "ambiguous_tool",
-      message: ambiguousShortNameMessage(requestedName, recovery.candidates),
-      toolName: requestedName,
-    });
+  // The guardrails policy rules on `tool_name` as written, so a third-party
+  // short name is never substituted here: the model is told the exact name and
+  // calls again, and that call is the one the policy rules on.
+  switch (recovery.kind) {
+    case "ambiguous":
+      return dispatchRefusalResult({
+        code: "ambiguous_tool",
+        message: ambiguousShortNameMessage(requestedName, recovery.candidates),
+        toolName: requestedName,
+      });
+    case "thirdparty":
+      return dispatchRefusalResult({
+        code: "inexact_tool_name",
+        message: inexactShortNameMessage(requestedName, recovery.fullName),
+        toolName: requestedName,
+        fullName: recovery.fullName,
+      });
   }
 
-  // Built-in recovery keeps the original short name as the effective name:
-  // dispatch's existing `isArchestraShortName` path + resolveRunToolTargetName
-  // already canonicalize it, so recovery only adds the notice. Third-party
-  // recovery substitutes the resolved full name so dispatch routes to it.
-  const effectiveName =
-    recovery.kind === "thirdparty" ? recovery.fullName : requestedName;
-  const result = await dispatchTool({
-    requestedName,
-    effectiveName,
-    args,
-    context,
-  });
+  const result = await dispatchTool({ requestedName, args, context });
 
-  // The notice only leads a successful recovered dispatch — an error result is
-  // itself a corrective message (unknown/disabled tool, self-invocation, schema)
-  // and must not be buried under the short-name hint.
-  if (recovery.kind === "none" || result.isError) {
+  // A built-in short name canonicalizes the same way on the policy side
+  // (resolveRunToolTargetName), so it runs and only gains a notice. The notice
+  // only leads a successful dispatch — an error result is itself a corrective
+  // message and must not be buried under the short-name hint.
+  if (recovery.kind !== "builtin" || result.isError) {
     return result;
   }
-  const fullName =
-    recovery.kind === "thirdparty" ? recovery.fullName : recovery.displayName;
   return prependRecoveryNotice(
     result,
-    recoveredShortNameNotice(requestedName, fullName),
+    recoveredShortNameNotice(requestedName, recovery.displayName),
   );
 }
 
@@ -204,20 +302,29 @@ type ShortNameResolution =
 
 /**
  * Resolve a requested run_tool name that omits the canonical `server__tool`
- * prefix. Names already in canonical form (containing `__`) and `agent-<id>`
+ * prefix. Names already in canonical form (containing `__`) and `agent__<name>`
  * delegations are taken as-is (`none`). A built-in short name is a reserved
  * namespace and wins unconditionally (`builtin`) — downstream RBAC/assignment in
  * executeArchestraTool still gates whether it runs. Otherwise the bare name is
  * matched against the suffix of the tools available to the agent, narrowed to
  * the same space search_tools shows (see `visibleCandidates`): exactly one match
- * recovers it (`thirdparty`), several is `ambiguous`, none is `none`.
+ * is `thirdparty` (named back to the model, never dispatched), several is
+ * `ambiguous`, none is `none`.
  */
+type ShortNameLookupContext = {
+  agentId?: string;
+  userId?: string;
+  organizationId?: string;
+  conversationId?: string;
+  tokenAuth?: { oauthClientId?: string };
+};
+
 async function resolveShortName({
   requestedName,
   context,
 }: {
   requestedName: string;
-  context: ArchestraContext;
+  context: ShortNameLookupContext;
 }): Promise<ShortNameResolution> {
   if (requestedName.includes("__") || isAgentTool(requestedName)) {
     return { kind: "none" };
@@ -259,7 +366,7 @@ async function resolveShortName({
 async function visibleCandidates(params: {
   suffix: string;
   agentId: string;
-  context: ArchestraContext;
+  context: ShortNameLookupContext;
 }): Promise<string[]> {
   const { agentId, context, suffix } = params;
   const accessParams = {
@@ -326,25 +433,23 @@ function prependRecoveryNotice(
 
 async function dispatchTool({
   requestedName,
-  effectiveName,
   args,
   context,
 }: {
   requestedName: string;
-  effectiveName: string;
   args: RunToolArgs;
   context: ArchestraContext;
 }): Promise<CallToolResult> {
-  const isArchestraPrefixed = archestraMcpBranding.isToolName(effectiveName);
-  const isAgentDelegation = isAgentTool(effectiveName);
-  const isArchestraShortName = ARCHESTRA_SHORT_NAME_SET.has(effectiveName);
+  const isArchestraPrefixed = archestraMcpBranding.isToolName(requestedName);
+  const isDelegation = isAgentTool(requestedName) || isSkillTool(requestedName);
+  const isArchestraShortName = ARCHESTRA_SHORT_NAME_SET.has(requestedName);
 
   const route: "archestra" | "third-party" =
-    isArchestraPrefixed || isAgentDelegation || isArchestraShortName
+    isArchestraPrefixed || isDelegation || isArchestraShortName
       ? "archestra"
       : "third-party";
 
-  const resolvedName = resolveRunToolTargetName(effectiveName);
+  const resolvedName = resolveRunToolTargetName(requestedName);
 
   logger.info(
     {
@@ -399,19 +504,18 @@ async function dispatchTool({
   };
 
   if (route === "archestra") {
-    // Delegation (agent-<id>) names are gated here; executeArchestraTool
+    // Delegation (agent__<name>) names are gated here; executeArchestraTool
     // enforces existence/assignment for genuinely unknown archestra names.
     const gateError = await checkConversationGate(resolvedName);
     if (gateError) return gateError;
 
     // Dynamic import avoids the circular import between this file and
     // ./index (index.ts imports every tool group, including this one).
-    const { executeArchestraTool, getArchestraToolInputSchema } = await import(
-      "./index"
-    );
+    const { executeArchestraTool, getArchestraToolInputSchema } =
+      await import("./index");
     // Envelope repair against the built-in's published input schema, so the
     // handler's strict zod validation sees the repaired args. Delegations
-    // (agent-<id>) have no published JSON schema — the lookup returns
+    // (agent__<name>) have no published JSON schema — the lookup returns
     // undefined and nothing is repaired. The LLM proxy applies this repair
     // before policy, so only calls that bypass it still arrive enveloped.
     const { repairedParams, toolArgs } = repairEnvelopedToolArgs({
@@ -431,7 +535,7 @@ async function dispatchTool({
   }
 
   // Third-party MCP Gateway path. Hallucinated archestra-prefixed names and
-  // bogus agent-<id> delegations are handled by the "archestra" route above
+  // bogus agent__<name> delegations are handled by the "archestra" route above
   // (executeArchestraTool / checkToolAssignedToAgent), not this check.
   if (!context.agentId) {
     return dispatchRefusalResult({
@@ -576,6 +680,19 @@ async function dispatchTool({
         abortSignal: signal,
         // A detached call outlives the synchronous timeout by design.
         ...(detachable ? { upstreamTimeoutMs: TASK_TTL_MS } : {}),
+        ...(context.upstreamElicitation
+          ? {
+              elicitationHandler: context.upstreamElicitation.createHandler({
+                toolName: resolvedName,
+                toolCallId: context.currentToolCallId,
+              }),
+            }
+          : {}),
+        // A call that waits for a free place on its server says so, as a
+        // direct call does.
+        ...(context.onUpstreamQueueChange
+          ? { onQueueChange: context.onUpstreamQueueChange }
+          : {}),
         // EncryptedChat: the persisted mcp_tool_calls row is encrypted under the
         // conversation key, or redacted when there is none to encrypt under.
         ...(context.suppressContentLogging
@@ -729,6 +846,7 @@ function dispatchRefusalResult(params: {
   code: string;
   message: string;
   toolName?: string;
+  fullName?: string;
 }): CallToolResult {
   return structuredToolErrorResult({
     error: {
@@ -736,6 +854,7 @@ function dispatchRefusalResult(params: {
       code: params.code,
       message: params.message,
       toolName: params.toolName,
+      ...(params.fullName ? { fullName: params.fullName } : {}),
     },
   });
 }

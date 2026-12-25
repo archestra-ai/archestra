@@ -73,16 +73,16 @@ test("updates multiple target files in one invocation", () => {
   );
 });
 
-test.each([
-  "1.99.0",
-  "1.98.9",
-])("leaves the source unchanged for %s", (version) => {
-  const source = 'const GITHUB_COPILOT_VSCODE_VERSION = "1.99.0";\n';
-  const result = runUpdater(source, version);
+test.each(["1.99.0", "1.98.9"])(
+  "leaves the source unchanged for %s",
+  (version) => {
+    const source = 'const GITHUB_COPILOT_VSCODE_VERSION = "1.99.0";\n';
+    const result = runUpdater(source, version);
 
-  expect(result.status).toBe(0);
-  expect(result.updatedSource).toBe(source);
-});
+    expect(result.status).toBe(0);
+    expect(result.updatedSource).toBe(source);
+  },
+);
 
 test("rejects syntax errors elsewhere in the source file", () => {
   const source =
@@ -94,17 +94,16 @@ test("rejects syntax errors elsewhere in the source file", () => {
   expect(result.updatedSource).toBe(source);
 });
 
-test.each([
-  "1.100.0-insider",
-  "v1.100.0",
-  "1.100.0\nnext",
-])("rejects an invalid stable version %s", (version) => {
-  const source = 'const GITHUB_COPILOT_VSCODE_VERSION = "1.99.0";\n';
-  const result = runUpdater(source, version);
+test.each(["1.100.0-insider", "v1.100.0", "1.100.0\nnext"])(
+  "rejects an invalid stable version %s",
+  (version) => {
+    const source = 'const GITHUB_COPILOT_VSCODE_VERSION = "1.99.0";\n';
+    const result = runUpdater(source, version);
 
-  expect(result.status).not.toBe(0);
-  expect(result.updatedSource).toBe(source);
-});
+    expect(result.status).not.toBe(0);
+    expect(result.updatedSource).toBe(source);
+  },
+);
 
 test.each([
   'const OTHER_VERSION = "1.99.0";\n',

@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import { executeArchestraTool } from "@/archestra-mcp-server";
 import { hasPermission } from "@/auth";
 import config from "@/config";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; turns at-rest content encryption on
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; turns at-rest content encryption on
 import { _resetContentKeys } from "@/content-encryption/index.ee";
 import db, { schema } from "@/database";
 import {
@@ -65,7 +65,6 @@ describe("OpenAPPA yells", () => {
     overrides: {
       organizationId?: string;
       callerId?: string;
-      superyell?: boolean;
     } = {},
   ) =>
     OpenAppaYellModel.record({
@@ -109,25 +108,6 @@ describe("OpenAPPA yells", () => {
     ).not.toHaveProperty("archive");
   });
 
-  test("flags superyells and counts the unresolved ones", async () => {
-    const superyell = await record("Turn it off", { superyell: true });
-    await record("Confusing block");
-    const resolved = await record("Resolved one", { superyell: true });
-    await OpenAppaYellModel.setResolved({
-      id: resolved.id,
-      organizationId,
-      userId: user.id,
-      resolved: true,
-    });
-    const list = (await app.inject({ url: "/api/openappa/yells" })).json();
-    expect(
-      list.data.find((row: { id: string }) => row.id === superyell.id),
-    ).toMatchObject({ superyell: true });
-    expect(
-      (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 2, superyells: 1 });
-  });
-
   test("lists a session's yells with their place in its trace", async ({
     makeAgent,
     makeInteraction,
@@ -146,7 +126,7 @@ describe("OpenAPPA yells", () => {
       });
     const first = await yellCall("toolu_1");
     const second = await yellCall("toolu_2");
-    const inSession = (toolCallId: string, superyell = false) =>
+    const inSession = (toolCallId: string) =>
       OpenAppaYellModel.record({
         organizationId,
         callerId: `user:${user.id}`,
@@ -154,10 +134,9 @@ describe("OpenAPPA yells", () => {
         toolCallId,
         message: toolCallId,
         withTrajectory: false,
-        superyell,
       });
     const yell = await inSession("toolu_1");
-    const superyell = await inSession("toolu_2", true);
+    const other = await inSession("toolu_2");
     const unlogged = await record("From a session with no logged requests");
 
     const list = (
@@ -175,7 +154,7 @@ describe("OpenAPPA yells", () => {
       ),
     ).toEqual({
       [yell.id]: { llmSessionId: "chat-1", mcpToolCallId: first.id },
-      [superyell.id]: { llmSessionId: "chat-1", mcpToolCallId: second.id },
+      [other.id]: { llmSessionId: "chat-1", mcpToolCallId: second.id },
     });
     const all = (
       await app.inject({ url: "/api/openappa/yells?status=all" })
@@ -198,9 +177,6 @@ describe("OpenAPPA yells", () => {
       const stamped = stampToolCallId({
         callId: "toolu_1",
         sessionId: "run-1",
-        organizationId,
-        callerId: `user:${user.id}`,
-        secret: "stamp-secret",
       });
       const call = await McpToolCallModel.create({
         agentId: agent.id,
@@ -218,7 +194,6 @@ describe("OpenAPPA yells", () => {
         toolCallId: "toolu_1",
         message: "Blocked",
         withTrajectory: false,
-        superyell: false,
       });
 
       const body = (
@@ -260,7 +235,7 @@ describe("OpenAPPA yells", () => {
     expect(next.json().pagination.hasNext).toBe(false);
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 3, superyells: 0 });
+    ).toEqual({ unresolved: 3 });
   });
 
   test("resolves and reopens reports with a non-secret audit diff", async () => {
@@ -279,7 +254,7 @@ describe("OpenAPPA yells", () => {
     });
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 0, superyells: 0 });
+    ).toEqual({ unresolved: 0 });
     expect(
       (await app.inject({ url: "/api/openappa/yells?status=resolved" })).json()
         .data,
@@ -308,20 +283,20 @@ describe("OpenAPPA yells", () => {
     });
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 1, superyells: 0 });
+    ).toEqual({ unresolved: 1 });
   });
 
-  test("a log reader can read and resolve all organization reports", async ({
+  test("a yell reader reads and resolves only their own reports", async ({
     makeUser,
     makeMember,
     makeCustomRole,
     makeAgent,
   }) => {
     const role = await makeCustomRole(organizationId, {
-      permission: { log: ["read"] },
+      permission: { guardrailsLog: ["read"] },
     });
-    const reporter = user;
-    const other = await record("Shared report");
+    const admin = user;
+    const other = await record("Colleague's report");
     await OpenAppaYellModel.storeArchive({
       id: other.id,
       organizationId,
@@ -330,32 +305,51 @@ describe("OpenAPPA yells", () => {
     user = await makeUser();
     await makeMember(user.id, organizationId, { role: role.role });
     const own = await record("Own report");
+    await OpenAppaYellModel.storeArchive({
+      id: own.id,
+      organizationId,
+      archive: gzipSync("own"),
+    });
+
+    const list = await app.inject({ url: "/api/openappa/yells" });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().data).toEqual([
+      expect.objectContaining({
+        id: own.id,
+        caller: { id: user.id, name: user.name, email: user.email },
+      }),
+    ]);
+    expect(
+      (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
+    ).toEqual({ unresolved: 1 });
+    expect(
+      (await app.inject({ url: `/api/openappa/yells/${own.id}` })).statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ url: `/api/openappa/yells/${own.id}/archive` }))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ url: `/api/openappa/yells/${other.id}` })).statusCode,
+    ).toBe(404);
     expect(
       (await app.inject({ url: `/api/openappa/yells/${other.id}/archive` }))
         .statusCode,
-    ).toBe(200);
-    const list = await app.inject({ url: "/api/openappa/yells" });
-    expect(list.statusCode).toBe(200);
-    expect(list.json().data).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: own.id,
-          caller: { id: user.id, name: user.name, email: user.email },
-        }),
-        expect.objectContaining({
-          id: other.id,
-          caller: {
-            id: reporter.id,
-            name: reporter.name,
-            email: reporter.email,
-          },
-        }),
-      ]),
-    );
-    expect(list.json().data).toHaveLength(2);
-    expect(
-      (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 2, superyells: 0 });
+    ).toBe(404);
+    const resolveOther = await app.inject({
+      method: "PATCH",
+      url: `/api/openappa/yells/${other.id}`,
+      payload: { resolved: true },
+    });
+    expect(resolveOther.statusCode).toBe(404);
+    const resolved = await app.inject({
+      method: "PATCH",
+      url: `/api/openappa/yells/${own.id}`,
+      payload: { resolved: true },
+    });
+    expect(resolved.statusCode, resolved.body).toBe(200);
+    expect(resolved.json().resolvedBy).toBe(user.id);
+
     const agent = await makeAgent({ organizationId, accessAllTools: true });
     const context = {
       agent,
@@ -363,29 +357,41 @@ describe("OpenAPPA yells", () => {
       organizationId,
       userId: user.id,
     };
-    const toolResult = await executeArchestraTool(
+    const listed = await executeArchestraTool(
+      "archestra__list_openappa_yells",
+      {},
+      context,
+    );
+    expect(JSON.stringify(listed.content)).toContain(own.message);
+    expect(JSON.stringify(listed.content)).not.toContain(other.message);
+    const ownTool = await executeArchestraTool(
       "archestra__get_openappa_yell",
       { id: own.id },
       context,
     );
-    expect(JSON.stringify(toolResult.content)).toContain(own.message);
-    const sharedToolResult = await executeArchestraTool(
+    expect(JSON.stringify(ownTool.content)).toContain(own.message);
+    for (const tool of [
       "archestra__get_openappa_yell",
-      { id: other.id },
-      context,
-    );
-    expect(JSON.stringify(sharedToolResult.content)).toContain(other.message);
-    expect(JSON.stringify(sharedToolResult.content)).toContain(reporter.name);
+      "archestra__resolve_openappa_yell",
+    ]) {
+      await expect(
+        executeArchestraTool(tool, { id: other.id }, context),
+      ).rejects.toMatchObject({ statusCode: 404 });
+    }
     expect(
-      (await app.inject({ url: `/api/openappa/yells/${other.id}` })).statusCode,
-    ).toBe(200);
-    const resolved = await app.inject({
-      method: "PATCH",
-      url: `/api/openappa/yells/${other.id}`,
-      payload: { resolved: true },
-    });
-    expect(resolved.statusCode, resolved.body).toBe(200);
-    expect(resolved.json().resolvedBy).toBe(user.id);
+      await OpenAppaYellModel.find({ id: other.id, organizationId }),
+    ).toMatchObject({ resolvedAt: null });
+
+    user = admin;
+    const all = (
+      await app.inject({ url: "/api/openappa/yells?status=all" })
+    ).json().data;
+    expect(all.map((row: { id: string }) => row.id)).toEqual(
+      expect.arrayContaining([own.id, other.id]),
+    );
+    expect(
+      (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
+    ).toEqual({ unresolved: 1 });
   });
 
   test("links a yell to the first chat that reads it and shows it only to that chat's owner", async ({
@@ -501,7 +507,7 @@ describe("OpenAPPA yells", () => {
     });
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 0, superyells: 0 });
+    ).toEqual({ unresolved: 0 });
     await vi.waitFor(async () => {
       const rows = await db
         .select()
@@ -526,7 +532,7 @@ describe("OpenAPPA yells", () => {
     });
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 1, superyells: 0 });
+    ).toEqual({ unresolved: 1 });
 
     const role = await makeCustomRole(organizationId, {
       permission: { guardrailsPolicy: ["read", "update"] },
@@ -538,7 +544,7 @@ describe("OpenAPPA yells", () => {
     );
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 1, superyells: 0 });
+    ).toEqual({ unresolved: 1 });
   });
 
   test("keeps reports with missing users and non-user callers visible", async () => {
@@ -626,14 +632,42 @@ describe("OpenAPPA yells", () => {
     });
   });
 
-  test("denies callers without log:read", async ({
+  test("yell admins read and resolve every report without any log permission", async ({
+    makeUser,
+    makeMember,
+    makeCustomRole,
+  }) => {
+    const other = await record("Colleague's report");
+    const role = await makeCustomRole(organizationId, {
+      permission: { guardrailsLog: ["read", "admin"] },
+    });
+    user = await makeUser();
+    await makeMember(user.id, organizationId, { role: role.role });
+
+    const list = await app.inject({ url: "/api/openappa/yells" });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().data).toEqual([
+      expect.objectContaining({ id: other.id }),
+    ]);
+    const resolved = await app.inject({
+      method: "PATCH",
+      url: `/api/openappa/yells/${other.id}`,
+      payload: { resolved: true },
+    });
+    expect(resolved.statusCode, resolved.body).toBe(200);
+  });
+
+  test("denies callers without guardrailsLog:read, even log admins", async ({
     makeUser,
     makeMember,
     makeCustomRole,
   }) => {
     const yell = await record("Shared report");
     const role = await makeCustomRole(organizationId, {
-      permission: { guardrailsPolicy: ["read", "update"] },
+      permission: {
+        guardrailsPolicy: ["read", "update"],
+        log: ["read", "admin"],
+      },
     });
     user = await makeUser();
     await makeMember(user.id, organizationId, { role: role.role });

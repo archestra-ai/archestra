@@ -1,6 +1,7 @@
 import {
   type BatteryCredentialRequest,
   BatteryCredentialRequestSchema,
+  normalizeSubagentLoadBalancingConfig,
   TOOL_REQUEST_BATTERY_CREDENTIALS_SHORT_NAME,
   TOOL_TRANSFER_CREDENTIAL_SHORT_NAME,
 } from "@archestra/shared";
@@ -15,19 +16,16 @@ import {
 import { ephemeralCredentialGrantManager } from "@/services/agent-runtime/ephemeral-credential-grants";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import {
-  createRuntimeCredentialDefinition,
+  CreateRuntimeCredentialBodySchema,
+  createRuntimeCredentialForCaller,
   deleteRuntimeCredentialDefinition,
-  getRuntimeCredentialUsage,
+  getRuntimeCredential,
   listRuntimeCredentialDefinitions,
   updateRuntimeCredentialDefinition,
 } from "@/services/agent-runtime/runtime-credentials";
 import { CredentialAccess } from "@/services/credential-access";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import {
-  ApiError,
-  InsertRuntimeCredentialDefinitionSchema,
-  UpdateRuntimeCredentialDefinitionSchema,
-} from "@/types";
+import { ApiError, UpdateRuntimeCredentialDefinitionSchema } from "@/types";
 import { archestraMcpBranding } from "./branding";
 import {
   agentCredentialSetupUrl,
@@ -38,9 +36,12 @@ import {
   structuredSuccessResult,
 } from "./helpers";
 import {
+  actorPrincipalUserId,
   checkCallerSubagentAccess,
   requireActor,
   resolveCandidateRuntimeSubagentIds,
+  resolveRouterRuntimePoolCandidateIds,
+  resolveTargetAgentId,
 } from "./tasks";
 
 /**
@@ -135,7 +136,7 @@ const registry = defineArchestraTools([
       const actor = requireActor(context);
       const definitions = await listRuntimeCredentialDefinitions({
         organizationId: actor.organizationId,
-        userId: actor.id,
+        userId: actorPrincipalUserId(actor),
       });
       return structuredSuccessResult({
         credentials: definitions.map(credentialSummary),
@@ -150,36 +151,34 @@ const registry = defineArchestraTools([
     schema: z.strictObject({ key: z.string() }),
     async handler({ args, context }) {
       const actor = requireActor(context);
-      const definition = (
-        await listRuntimeCredentialDefinitions({
+      try {
+        const { definition, usage } = await getRuntimeCredential({
           organizationId: actor.organizationId,
-          userId: actor.id,
-        })
-      ).find((item) => item.key === args.key);
-      if (!definition) return errorResult("Credential not found");
-      const usage = await getRuntimeCredentialUsage({
-        organizationId: actor.organizationId,
-        key: args.key,
-      });
-      return structuredSuccessResult({
-        ...credentialSummary(definition),
-        usage,
-      });
+          userId: actorPrincipalUserId(actor),
+          key: args.key,
+        });
+        return structuredSuccessResult({
+          ...credentialSummary(definition),
+          usage,
+        });
+      } catch (error) {
+        return credentialError(error, "reading the credential");
+      }
     },
   }),
   defineArchestraTool({
     shortName: "create_runtime_credential",
     title: "Create credential definition",
     description:
-      "Create credential metadata. Never request a secret in tool arguments. After creating a GitHub App definition, direct the person to connect its private key in the native credential dialog.",
-    schema: InsertRuntimeCredentialDefinitionSchema,
+      "Create credential metadata. Never request a secret in tool arguments. A credential only for you (allowPersonal true, allowOrganization false, no initialGrants) needs no permission; organization and shared credentials need credential:create.. After creating a GitHub App definition, direct the person to connect its private key in the native credential dialog.",
+    schema: CreateRuntimeCredentialBodySchema,
     async handler({ args, context }) {
       const actor = requireActor(context);
       try {
-        const created = await createRuntimeCredentialDefinition({
+        const created = await createRuntimeCredentialForCaller({
           organizationId: actor.organizationId,
-          userId: actor.id,
-          definition: args,
+          userId: actorPrincipalUserId(actor),
+          body: args,
         });
         return structuredSuccessResult({
           key: created.key,
@@ -187,7 +186,7 @@ const registry = defineArchestraTools([
           name: created.name,
         });
       } catch (error) {
-        return catchError(error, "creating the credential");
+        return credentialError(error, "creating the credential");
       }
     },
   }),
@@ -205,7 +204,7 @@ const registry = defineArchestraTools([
       try {
         await CredentialAccess.requireByKey({
           organizationId: actor.organizationId,
-          userId: actor.id,
+          userId: actorPrincipalUserId(actor),
           key: args.key,
           action: "update",
         });
@@ -235,7 +234,7 @@ const registry = defineArchestraTools([
       try {
         await CredentialAccess.requireByKey({
           organizationId: actor.organizationId,
-          userId: actor.id,
+          userId: actorPrincipalUserId(actor),
           key: args.key,
           action: "delete",
         });
@@ -312,7 +311,7 @@ const registry = defineArchestraTools([
         .string()
         .optional()
         .describe(
-          "The Agent to give the credential to. Omit when calling through an MCP gateway to transfer the credential to all runtime subagents assigned to the gateway.",
+          "The Agent to give the credential to (UUID or agent__<slug> tool name). Omit when calling through an MCP gateway to transfer the credential to all runtime subagents assigned to the gateway, or pass a load-balanced router agent to target its assigned runtime subagents.",
         ),
       environment: z
         .array(TransferCredentialEnvVarSchema)
@@ -348,22 +347,92 @@ const registry = defineArchestraTools([
     handler: async ({ args, context }) => {
       try {
         const actor = requireActor(context);
-        const explicitAgentId = args.agent_id?.trim();
-        const callerAgent =
-          !explicitAgentId && context.agent?.id
-            ? await AgentModel.findById(context.agent.id)
-            : null;
-        const candidateAgentIds = explicitAgentId
-          ? [explicitAgentId]
-          : callerAgent
-            ? await resolveCandidateRuntimeSubagentIds({
-                callerAgent,
-                actorUserId: actor.id,
-              })
-            : [];
-        if (!explicitAgentId && candidateAgentIds.length === 0) {
+        const principalUserId = actorPrincipalUserId(actor);
+        const rawAgentId = args.agent_id?.trim();
+        const callerAgent = context.agent?.id
+          ? await AgentModel.findById(context.agent.id)
+          : null;
+        let explicitAgentId: string | undefined;
+        if (rawAgentId) {
+          const resolvedId = await resolveTargetAgentId({
+            agentIdOrToolName: rawAgentId,
+            callerAgent,
+            context,
+          });
+          if (!resolvedId) {
+            return errorResult("Agent not found");
+          }
+          explicitAgentId = resolvedId;
+        }
+
+        let isRouterPoolTarget = false;
+        let candidateAgentIds: string[] = [];
+        if (explicitAgentId) {
+          const explicitTargetAgent =
+            await AgentModel.findById(explicitAgentId);
+          const targetLbConfig = explicitTargetAgent
+            ? normalizeSubagentLoadBalancingConfig(
+                explicitTargetAgent.subagentLoadBalancing,
+              )
+            : undefined;
+          if (
+            explicitTargetAgent &&
+            !resolveAgentRuntime(explicitTargetAgent) &&
+            targetLbConfig?.enabled
+          ) {
+            if (explicitTargetAgent.organizationId !== actor.organizationId) {
+              return errorResult("Agent not found");
+            }
+            if (
+              !(await ResourcePermissions.allows({
+                organizationId: actor.organizationId,
+                userId: principalUserId,
+                resource: "agent",
+                scope: explicitTargetAgent.id,
+                action: "read",
+              }))
+            ) {
+              return errorResult("Agent not found");
+            }
+            const subagentAccess = await checkCallerSubagentAccess(
+              context.agent.id,
+              explicitTargetAgent,
+            );
+            if (!subagentAccess.allowed) {
+              return errorResult(
+                subagentAccess.reason === "agent_not_found"
+                  ? "Agent not found"
+                  : subagentAccess.message,
+              );
+            }
+            const routerCandidateIds =
+              await resolveRouterRuntimePoolCandidateIds({
+                routerAgent: explicitTargetAgent,
+                actorUserId: principalUserId,
+                callerAgentId: callerAgent?.id,
+              });
+            if (routerCandidateIds.length > 0) {
+              candidateAgentIds = routerCandidateIds;
+              isRouterPoolTarget = true;
+            } else {
+              candidateAgentIds = [explicitAgentId];
+            }
+          } else {
+            candidateAgentIds = [explicitAgentId];
+          }
+        } else if (callerAgent) {
+          candidateAgentIds = await resolveCandidateRuntimeSubagentIds({
+            callerAgent,
+            actorUserId: principalUserId,
+          });
+        }
+
+        const isSingleExplicitTarget = Boolean(
+          explicitAgentId && !isRouterPoolTarget,
+        );
+        if (!isSingleExplicitTarget && candidateAgentIds.length === 0) {
           return errorResult(
-            callerAgent
+            callerAgent || isRouterPoolTarget
               ? "No runtime subagents are assigned to this gateway."
               : "agent_id is required.",
           );
@@ -377,7 +446,7 @@ const registry = defineArchestraTools([
         for (const candidateId of candidateAgentIds) {
           const agent = await AgentModel.findById(candidateId);
           if (!agent || agent.organizationId !== actor.organizationId) {
-            if (explicitAgentId) return errorResult("Agent not found");
+            if (isSingleExplicitTarget) return errorResult("Agent not found");
             continue;
           }
           // SPDX-SnippetBegin
@@ -386,13 +455,13 @@ const registry = defineArchestraTools([
           if (
             !(await ResourcePermissions.allows({
               organizationId: actor.organizationId,
-              userId: actor.id,
+              userId: principalUserId,
               resource: "agent",
               scope: agent.id,
               action: "read",
             }))
           ) {
-            if (explicitAgentId) return errorResult("Agent not found");
+            if (isSingleExplicitTarget) return errorResult("Agent not found");
             continue;
           }
           // SPDX-SnippetEnd
@@ -401,7 +470,7 @@ const registry = defineArchestraTools([
             agent,
           );
           if (!subagentAccess.allowed) {
-            if (explicitAgentId) {
+            if (isSingleExplicitTarget) {
               return errorResult(
                 subagentAccess.reason === "agent_not_found"
                   ? "Agent not found"
@@ -413,7 +482,7 @@ const registry = defineArchestraTools([
 
           const runtime = resolveAgentRuntime(agent);
           if (!runtime) {
-            if (explicitAgentId) {
+            if (isSingleExplicitTarget) {
               return errorResult(
                 "This Agent has no Agent Runtime configured, so it has no workspace to receive a credential.",
               );
@@ -474,7 +543,7 @@ const registry = defineArchestraTools([
             await validateEphemeralRuntimeCredential({
               runtime,
               organizationId: actor.organizationId,
-              userId: actor.id,
+              userId: principalUserId,
               key: entry.key,
               label: args.label,
             });
@@ -482,7 +551,7 @@ const registry = defineArchestraTools([
           const { grantId, expiresInSeconds } =
             await ephemeralCredentialGrantManager.createGrant({
               organizationId: actor.organizationId,
-              userId: actor.id,
+              userId: principalUserId,
               callerAgentId: context.agent.id,
               allowedAgentIds: targets.map(({ agent }) => agent.id),
               key: entry.key,
@@ -578,7 +647,7 @@ const registry = defineArchestraTools([
               await transferPersonalRuntimeCredential({
                 runtime,
                 organizationId: actor.organizationId,
-                userId: actor.id,
+                userId: principalUserId,
                 key: entry.key,
                 value: entry.value,
                 label: args.label,

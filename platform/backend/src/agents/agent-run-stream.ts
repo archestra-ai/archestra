@@ -14,6 +14,7 @@
 // the underlying generation and break the subsequent `toUIMessageStream` merge.
 
 import { type ModelMessage, streamText } from "ai";
+import { withContextOverflowRetry } from "@/agents/context-overflow-retry";
 import { isReasoningSummaryVerificationError } from "@/agents/openai-reasoning-summary";
 import logger from "@/logging";
 import {
@@ -39,7 +40,9 @@ type StreamTextConfig = Parameters<typeof streamText>[0];
  * before the caller merges it to the consumer. This lets us, before anything
  * reaches the consumer:
  *   - trim + retry on a context-length rejection (vLLM/LiteLLM) — `messages`
- *     input only; a `prompt`-only run skips trimming,
+ *     input only; a `prompt`-only run skips trimming. (A rejection at any step,
+ *     this one included, is first retried at the provider call itself: see
+ *     `withContextOverflowRetry`.)
  *   - silently retry a clean-but-empty response (a stupid-model / inference
  *     glitch), then surface a stream error if it persists, and
  *   - retry an abortive tool call (the model started streaming tool input but
@@ -159,7 +162,14 @@ export async function runAgentStream(params: {
   // the config the loop retries from; trim replaces its messages so a later
   // empty-response retry reuses the trimmed payload instead of resending the
   // original (too-large) one.
-  let currentConfig: StreamTextConfig = { ...config, onError };
+  // Every provider call of the run (one per step) recovers from a
+  // context-length rejection by itself. The trim in the loop below is what is
+  // left for the opening call when that recovery could not make it fit.
+  let currentConfig: StreamTextConfig = {
+    ...config,
+    model: withContextOverflowRetry(config.model, logContext),
+    onError,
+  };
   if (promptCache && Array.isArray(currentConfig.messages)) {
     currentConfig = {
       ...currentConfig,
@@ -203,6 +213,7 @@ export async function runAgentStream(params: {
           messages: currentConfig.messages,
           maxTokens: contextError.maxInputTokens,
           requestedTokens: contextError.requestedTokens,
+          requestedTokensIsLowerBound: contextError.requestedTokensIsLowerBound,
           systemPrompt:
             typeof config.system === "string" ? config.system : undefined,
         });
@@ -293,14 +304,14 @@ export async function runAgentStream(params: {
         replayedReasoningStripAttempts <
           MAX_REPLAYED_REASONING_STRIP_ATTEMPTS &&
         Array.isArray(currentConfig.messages) &&
-        isThinkingSignatureRejection(probe.error)
+        isReplayedReasoningRejection(probe.error)
           ? withoutReplayedReasoning(currentConfig.messages)
           : null;
       if (messagesWithoutReplayedReasoning !== null) {
         replayedReasoningStripAttempts++;
         logger.warn(
           logContext,
-          "[ReplayedReasoning] provider rejected a replayed thinking signature, retrying without earlier reasoning",
+          "[ReplayedReasoning] provider rejected replayed reasoning, retrying without earlier reasoning",
         );
         currentConfig = {
           ...currentConfig,
@@ -526,7 +537,7 @@ function configRequestsOpenAiReasoningSummary(
   return config.providerOptions?.openai?.reasoningSummary != null;
 }
 
-function isThinkingSignatureRejection(error: unknown): boolean {
+function isReplayedReasoningRejection(error: unknown): boolean {
   // SDK wrappers can nest the provider rejection under `cause`.
   let current: unknown = error;
   for (
@@ -544,7 +555,7 @@ function isThinkingSignatureRejection(error: unknown): boolean {
       [message, responseBody].some(
         (text) =>
           typeof text === "string" &&
-          THINKING_SIGNATURE_REJECTION_PATTERN.test(text),
+          REPLAYED_REASONING_REJECTION_PATTERN.test(text),
       )
     ) {
       return true;
@@ -577,10 +588,11 @@ function withoutReplayedReasoning(
   return stripped ? result : null;
 }
 
-// "Invalid `signature` in `thinking` block", returned by Anthropic and by
-// Bedrock for Anthropic models.
-const THINKING_SIGNATURE_REJECTION_PATTERN =
-  /invalid `?signature`? in `?thinking`? block/i;
+// Signed thinking can become invalid after a system-prompt change. Bedrock
+// also rejects reasoning replayed across model families: GPT redacted content
+// is not Claude thinking, and GPT does not accept Claude reasoning text.
+const REPLAYED_REASONING_REJECTION_PATTERN =
+  /invalid `?signature`? in `?thinking`? block|invalid `?data`? in `?redacted_thinking`? block|doesn't support the reasoningContent\.reasoningText\.text field for assistant messages/i;
 
 const MAX_ERROR_CAUSE_DEPTH = 5;
 

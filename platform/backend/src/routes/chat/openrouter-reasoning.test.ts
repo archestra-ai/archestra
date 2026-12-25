@@ -237,35 +237,34 @@ describe("POST /api/chat OpenRouter `reasoning` delta", () => {
     expect(upstreamRequests[0]?.stream_options?.include_usage).toBe(true);
   });
 
-  test.for([
-    "low",
-    "medium",
-    "high",
-  ] as const)("sends a chosen %s depth as OpenRouter's unified `reasoning` object", async (effort) => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: conversationId,
-        trigger: "submit-message",
-        thinkingEffort: effort,
-        messages: [
-          {
-            id: crypto.randomUUID(),
-            role: "user",
-            parts: [{ type: "text", text: "35 heads, 94 legs — how many?" }],
-          },
-        ],
-      },
-    });
+  test.for(["low", "medium", "high"] as const)(
+    "sends a chosen %s depth as OpenRouter's unified `reasoning` object",
+    async (effort) => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/chat",
+        payload: {
+          id: conversationId,
+          trigger: "submit-message",
+          thinkingEffort: effort,
+          messages: [
+            {
+              id: crypto.randomUUID(),
+              role: "user",
+              parts: [{ type: "text", text: "35 heads, 94 legs — how many?" }],
+            },
+          ],
+        },
+      });
 
-    expect(response.statusCode).toBe(200);
-    expect(upstreamRequests[0]?.reasoning).toEqual({ effort });
-    // Not the OpenAI spelling: only about half of OpenRouter's reasoning
-    // models accept `reasoning_effort`, so sending it instead would reach
-    // nothing on the rest.
-    expect(upstreamRequests[0]?.reasoning_effort).toBeUndefined();
-  });
+      expect(response.statusCode).toBe(200);
+      expect(upstreamRequests[0]?.reasoning).toEqual({ effort });
+      // Not the OpenAI spelling: only about half of OpenRouter's reasoning
+      // models accept `reasoning_effort`, so sending it instead would reach
+      // nothing on the rest.
+      expect(upstreamRequests[0]?.reasoning_effort).toBeUndefined();
+    },
+  );
 
   test("sends no reasoning field when no depth was chosen", async () => {
     const response = await app.inject({

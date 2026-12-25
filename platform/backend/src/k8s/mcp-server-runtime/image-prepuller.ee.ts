@@ -207,7 +207,7 @@ interface DroppedPrepullImage {
 
 /**
  * Whether this deployment offers pre-pulling at all: idle hibernation is
- * offered (beta flag on, not hard-disabled) and the operator has not thrown
+ * offered (not hard-disabled) and the operator has not thrown
  * the pre-pull kill switch. Cheap and synchronous on purpose — it is what
  * keeps a deployment that has opted out from making any Kubernetes call.
  */
@@ -910,7 +910,14 @@ export class McpImagePrepuller {
    * deletes the DaemonSet.
    */
   private async collectSources(): Promise<PrepullSource[] | null> {
-    const servers = await McpServerModel.findAll();
+    const servers = await McpServerModel.findAll(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { includeReplicas: true },
+    );
     const catalogIds = sortedStrings(
       new Set(
         servers

@@ -29,7 +29,7 @@ vi.mock("google-auth-library", () => {
   }
   return { OAuth2Client: MockOAuth2, GoogleAuth: class {} };
 });
-vi.mock("googleapis/build/src/apis/drive/v3.js", () => ({
+vi.mock("@googleapis/drive", () => ({
   drive_v3: {
     Drive: class {
       about = { get: (...a: unknown[]) => mockAboutGet(...a) };
@@ -108,8 +108,8 @@ describe("Google Drive individual (OAuth) connection", () => {
       googleOAuth: { clientId: "client-abc.apps.googleusercontent.com" },
     });
     expect(
-      (stored?.secret as { googleOAuth: { refreshToken?: string } }).googleOAuth
-        .refreshToken,
+      (stored?.secret as { googleOAuth: { refreshToken?: string } })
+        ?.googleOAuth.refreshToken,
     ).toBeUndefined();
   });
 
@@ -215,8 +215,8 @@ describe("Google Drive individual (OAuth) connection", () => {
 
     const stored = await secretManager().getSecret(created.secretId);
     expect(
-      (stored?.secret as { googleOAuth: { refreshToken?: string } }).googleOAuth
-        .refreshToken,
+      (stored?.secret as { googleOAuth: { refreshToken?: string } })
+        ?.googleOAuth.refreshToken,
     ).toBeUndefined();
   });
 
@@ -236,8 +236,8 @@ describe("Google Drive individual (OAuth) connection", () => {
 
     const stored = await secretManager().getSecret(created.secretId);
     expect(
-      (stored?.secret as { googleOAuth: { refreshToken?: string } }).googleOAuth
-        .refreshToken,
+      (stored?.secret as { googleOAuth: { refreshToken?: string } })
+        ?.googleOAuth.refreshToken,
     ).toBeUndefined();
   });
 

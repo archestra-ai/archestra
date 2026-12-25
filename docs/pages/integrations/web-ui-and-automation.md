@@ -2,10 +2,10 @@
 title: Web UIs and Automation
 description: Connect n8n workflows and Open WebUI to Archestra LLM Proxy and MCP Gateway
 order: 4
-lastUpdated: 2026-10-21
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Run an n8n workflow or an Open WebUI chat with Archestra models and tools. Configure model routing and tool access separately, then test each connection.
 
@@ -16,7 +16,7 @@ Use the credential matching the connection you are configuring.
 - **For model routing:** Configure an OpenAI provider key in Archestra and create a standard [virtual key](/docs/llm-proxy/authentication#standard-virtual-keys) mapped to that provider. Choose a model available under that provider, such as `gpt-4o`.
 - **For tool access:** Create an [MCP Gateway](/docs/mcp/gateway) and generate a gateway token.
 
-The client application must be able to reach Archestra's API. The examples use `http://localhost:9000/v1/openai`; replace this with your deployment's base URL. Applications running inside Docker containers should use a reachable network host such as `host.docker.internal` rather than `localhost`.
+The client application must be able to reach Archestra's API. The examples use `http://localhost:3000/v1/openai`; replace this with your deployment's base URL. Applications running inside Docker containers should use a reachable network host such as `host.docker.internal` rather than `localhost`.
 
 ## n8n
 
@@ -30,7 +30,7 @@ Use an OpenAI credential to keep the virtual key out of workflow expressions.
 
 1. Open your workflow and attach an **AI Agent** node to your trigger.
 2. Connect an **OpenAI Chat Model** node to the agent's model input.
-3. Configure the OpenAI credential: set **Base URL** to `http://localhost:9000/v1/openai` and **API Key** to your Archestra virtual key.
+3. Configure the OpenAI credential: set **Base URL** to `http://localhost:3000/v1/openai` and **API Key** to your Archestra virtual key.
 4. Select a model supported by your provider and save the workflow.
 5. If Guardrails are active, add the [session header](#configure-guardrails).
 
@@ -79,7 +79,7 @@ Add Archestra as an OpenAI-compatible connection in Open WebUI.
 
 1. Navigate to **Settings → Admin → Connections** in Open WebUI.
 2. Add a new connection under **OpenAI API**.
-3. Set the API URL to `http://localhost:9000/v1/openai` and enter your Archestra virtual key as the API key.
+3. Set the API URL to `http://localhost:3000/v1/openai` and enter your Archestra virtual key as the API key.
 4. Verify the connection, save it, and select your model in a new conversation.
 
 ### Configure Guardrails

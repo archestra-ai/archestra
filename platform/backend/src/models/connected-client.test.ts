@@ -1,4 +1,3 @@
-import db, { schema } from "@/database";
 import { ConnectedClientModel, ConnectionSetupModel } from "@/models";
 import { beforeEach, describe, expect, test } from "@/test";
 import type { ConnectionSetupClientId } from "@/types";
@@ -64,118 +63,74 @@ describe("ConnectedClientModel", () => {
     expect(byId.get("codex")?.deviceNames).toEqual([]);
   });
 
-  test("logs a sign-in-only agent's connect and disconnect from its audit entry", async ({
+  test("a client is connected while one of its setups is; else it is disconnected on the machines it was on", async ({
     makeUser,
     makeMember,
-    makeAgent,
-    makeOAuthClient,
   }) => {
     const user = await makeUser();
     await makeMember(user.id, organizationId);
-    const connectedAt = new Date("2026-10-07T15:45:05.000Z");
-    const disconnectedAt = new Date("2026-10-07T15:49:14.874Z");
-    // The gateway its connect added: the first one it called meanwhile.
-    const gateway = await makeAgent({ organizationId, name: "My Gateway" });
-    const amp = await makeOAuthClient({
-      name: "Amp MCP Client (archestra)",
-      redirectUris: ["http://localhost:41592/oauth/callback"],
+    const list = async () =>
+      new Map(
+        (
+          await ConnectedClientModel.listRedeemedForUser({
+            organizationId,
+            userId: user.id,
+          })
+        ).map((client) => [client.clientId, client]),
+      );
+    const disconnect = (id: string, at: string) =>
+      ConnectionSetupModel.mergeConnectResult({
+        id,
+        report: { disconnectedAt: at },
+      });
+    const older = await redeem(user.id, "claude-code", "macos", "home-mac");
+    await ConnectionSetupModel.mergeConnectResult({
+      id: older.id,
+      report: { parts: [{ part: "tools", label: "Tools", state: "done" }] },
     });
-    await db.insert(schema.mcpToolCallsTable).values({
-      agentId: gateway.id,
-      userId: user.id,
-      oauthClientId: amp.clientId,
-      mcpServerName: "github",
-      method: "tools/call",
-      createdAt: new Date("2026-10-07T15:46:00.000Z"),
-    });
-    await auditDisconnect(user.id, disconnectedAt, {
-      clientId: "amp",
-      platform: null,
-      mcpGatewayId: null,
-      llmProxyId: null,
-      connectedAt: connectedAt.toISOString(),
-    });
-    // A setup disconnect is logged from its setups, not its audit entry.
-    await auditDisconnect(user.id, disconnectedAt, {
-      clientId: "cursor",
+    const newer = await redeem(user.id, "claude-code", "linux", "work-laptop");
+    const codex = await redeem(user.id, "codex", "macos", "work-laptop");
+
+    // The newer setup is off its machine: the older one carries the client.
+    await disconnect(newer.id, "2026-12-14T10:00:00.000Z");
+    let clients = await list();
+    expect(clients.get("claude-code")).toMatchObject({
       platform: "macos",
-      mcpGatewayId: null,
-      llmProxyId: null,
-      connectedAt: connectedAt.toISOString(),
+      deviceNames: ["home-mac"],
+      lastConnectedAt: older.consumedAt,
+      connectedAt: older.consumedAt,
+      parts: [{ part: "tools", label: "Tools", state: "done" }],
+    });
+    expect(clients.get("claude-code")).not.toHaveProperty("disconnectedAt");
+    expect(clients.get("codex")).not.toHaveProperty("disconnectedAt");
+
+    // Both are off: the client is disconnected, as its newest setup says.
+    await disconnect(older.id, "2026-12-14T11:00:00.000Z");
+    await disconnect(codex.id, "2026-12-14T12:00:00.000Z");
+    clients = await list();
+    expect(clients.get("claude-code")).toMatchObject({
+      platform: "linux",
+      deviceNames: ["work-laptop", "home-mac"],
+      disconnectedAt: "2026-12-14T10:00:00.000Z",
+      lastConnectedAt: newer.consumedAt,
+      connectedAt: older.consumedAt,
+    });
+    expect(clients.get("codex")).toMatchObject({
+      deviceNames: ["work-laptop"],
+      disconnectedAt: "2026-12-14T12:00:00.000Z",
     });
 
-    const { data } = await ConnectedClientModel.listEvents({
-      organizationId,
-      pagination: { limit: 10 },
+    // Connected again, as an applied result or a fresh plan leaves it.
+    await ConnectionSetupModel.mergeConnectResult({
+      id: newer.id,
+      report: { disconnectedAt: null },
     });
-
-    expect(
-      data.map((e) => [e.action, e.occurredAt, e.clientId, e.agentName, e.via]),
-    ).toEqual([
-      ["disconnected", disconnectedAt, "amp", "Amp", "oauthSignIn"],
-      ["connected", connectedAt, "amp", "Amp", "oauthSignIn"],
-    ]);
-    expect(data[0].userId).toBe(user.id);
-    expect(data[0].mcpGateway).toBeNull();
-    expect(data[1].mcpGateway).toEqual({ id: gateway.id, name: "My Gateway" });
+    clients = await list();
+    expect(clients.get("claude-code")).toMatchObject({
+      deviceNames: ["work-laptop"],
+    });
+    expect(clients.get("claude-code")).not.toHaveProperty("disconnectedAt");
   });
-
-  test("names the gateway and LLM proxy a setup added, and counts its skills", async ({
-    makeUser,
-    makeMember,
-    makeAgent,
-    makeSkill,
-  }) => {
-    const user = await makeUser();
-    await makeMember(user.id, organizationId);
-    const gateway = await makeAgent({ organizationId, name: "Tools" });
-    const proxy = await makeAgent({ organizationId, name: "Proxy" });
-    const zeta = await makeSkill(organizationId, { name: "zeta" });
-    const alpha = await makeSkill(organizationId, { name: "alpha" });
-    const { rawToken } = await ConnectionSetupModel.create({
-      organizationId,
-      userId: user.id,
-      clientId: "codex",
-      platform: "macos",
-      mcpGatewayId: gateway.id,
-      llmProxyId: proxy.id,
-      includeSkills: true,
-      skillIds: [zeta.id, alpha.id],
-      baseUrl: "http://localhost:9000/v1",
-      expiresAt: new Date(Date.now() + 60_000),
-    });
-    await ConnectionSetupModel.claimByToken({ rawToken });
-
-    const { data } = await ConnectedClientModel.listEvents({
-      organizationId,
-      pagination: { limit: 10 },
-    });
-
-    expect(data[0]).toMatchObject({
-      mcpGateway: { id: gateway.id, name: "Tools" },
-      llmProxy: { id: proxy.id, name: "Proxy" },
-      includeSkills: true,
-      skillCount: 2,
-    });
-  });
-
-  async function auditDisconnect(
-    userId: string,
-    occurredAt: Date,
-    client: Record<string, unknown>,
-  ) {
-    await db.insert(schema.auditLogsTable).values({
-      organizationId,
-      occurredAt,
-      actorId: userId,
-      actorType: "user",
-      action: "connectedClient.disconnected",
-      outcome: "success",
-      resourceType: "connectedClient",
-      resourceId: userId,
-      before: { userId, deviceNames: [], ...client },
-    });
-  }
 
   async function setup(userId: string, clientId: ConnectionSetupClientId) {
     const { setup: row, rawToken } = await ConnectionSetupModel.create({

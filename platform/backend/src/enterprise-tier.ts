@@ -58,7 +58,7 @@ class EnterpriseTierService {
     return config.enterpriseFeatures.core || this.isSmallTeam();
   }
 
-  /** The OpenAPPA integration needs the beta flag and the enterprise license. */
+  /** The OpenAPPA integration needs the enterprise license. */
   isOpenappaActive(): boolean {
     return (
       config.openappa.enabled &&
@@ -75,9 +75,9 @@ class EnterpriseTierService {
     const envFlag = config.enterpriseFeatures.core;
     const coreActive = this.isCoreActive();
     const knowledgeBaseActive = this.isKnowledgeBaseActive();
-    // Communicate everywhere except the silent enterprise-license case
-    // (env flag set + team has crossed the small-team threshold).
-    const communicate = !(envFlag && !smallTeam);
+    // A licensed deployment never sees the free-tier notice, whatever its
+    // user count: it is not on the free tier.
+    const communicate = !envFlag;
     return {
       userCount: this.userCount,
       threshold: SMALL_TEAM_THRESHOLD,
@@ -95,7 +95,7 @@ class EnterpriseTierService {
       // Deferred import avoids a module-load cycle:
       // enterprise-tier → models/user → @/auth → better-auth → enterprise-tier.
       const { default: UserModel } = await import("@/models/user");
-      this.userCount = await UserModel.countAll();
+      this.userCount = await UserModel.countNotSoftDeleted();
     } catch (err) {
       // On first attempt before DB is reachable we err on the side of
       // small-team-active so that fresh deployments don't lose features.

@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/form";
 
 interface SchedulePickerProps {
-  // biome-ignore lint/suspicious/noExplicitAny: form type is generic across different form schemas
+  // oxlint-disable-next-line typescript/no-explicit-any -- form type is generic across different form schemas
   form: UseFormReturn<any>;
   name: string;
   connectorTypeLabel: string;

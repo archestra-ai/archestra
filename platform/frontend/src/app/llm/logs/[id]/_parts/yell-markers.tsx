@@ -1,8 +1,6 @@
 "use client";
-// The agent's yells in the session trace. A yell's row carries a faint wash
-// and a rail in its colour (amber for a yell, rose for a superyell); from a
-// superyell on, the label gutter becomes a rose-striped "guardrails off" band.
-// The guardrails bar steps through the page's yells.
+// The agent's yells in the session trace. A yell's row carries a faint amber
+// wash and rail. The guardrails bar steps through the page's yells.
 
 import {
   Check,
@@ -11,13 +9,11 @@ import {
   Download,
   Megaphone,
   MessageCircle,
-  ShieldOff,
 } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
-import { GuardrailTerm } from "@/app/consults/logs/_parts/guardrail-terms";
 import { useYellInvestigation } from "@/app/openappa/_parts/use-yell-investigation";
-import { yellHref } from "@/app/openappa/_parts/yells-table";
+import { yellHref } from "@/app/openappa/_parts/yell-row";
+import Link from "@/components/link";
 import {
   Tooltip,
   TooltipContent,
@@ -31,75 +27,48 @@ import { cn } from "@/lib/utils/tailwind";
 import type { TraceYell } from "./guardrails";
 import { OverviewSection } from "./overview-parts";
 
-/** "Yell" or "Superyell", beside the yell call's name. */
-export function YellChip({ yell }: { yell: TraceYell }) {
-  const Icon = yell.superyell ? ShieldOff : Megaphone;
+/** "Yell", beside the yell call's name. */
+export function YellChip() {
   return (
     <span
       className={cn(
         "inline-flex shrink-0 items-center gap-0.5 rounded-sm px-1 text-[10px] leading-4 font-medium",
-        toneOf(yell).chip,
+        TONE.chip,
       )}
     >
-      <Icon className="size-2.5" aria-hidden="true" />
-      {yell.superyell ? "Superyell" : "Yell"}
+      <Megaphone className="size-2.5" aria-hidden="true" />
+      Yell
     </span>
   );
 }
 
-/**
- * A row's yell marks, drawn over its `<li>`: the wash and rail of a yell's own
- * row, and the "guardrails off" band over the gutter from the superyell on.
- */
+/** A yell's own row marks, drawn over its `<li>`: a wash and a rail. */
 export function YellRowMarks({
-  yell,
-  off,
-  guardrailsOffAt,
   hasGutter,
   selected,
-  onSelectRow,
 }: {
-  /** The yell this row's call sent, if any. */
-  yell: TraceYell | null;
-  /** Guardrails were off for this row. */
-  off: boolean;
-  guardrailsOffAt: number | null;
   hasGutter: boolean;
   selected: boolean;
-  onSelectRow: () => void;
 }) {
-  const tone = yell ? toneOf(yell) : null;
-  const startsOff = Boolean(yell?.superyell) && yell?.at === guardrailsOffAt;
   return (
-    <>
-      {tone ? (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-y-0 right-0",
-            tone.wash,
-          )}
-          // Past the 8px gutter; the rail steps aside for the selection edge.
-          style={{ left: hasGutter || off ? 8 : 0 }}
-        >
-          <span
-            className={cn("absolute inset-y-0 w-0.5", tone.rail)}
-            style={{ left: selected ? 2 : 0 }}
-          />
-        </span>
-      ) : null}
-      {off && guardrailsOffAt !== null ? (
-        <OffBand
-          at={guardrailsOffAt}
-          cap={startsOff}
-          onSelectRow={onSelectRow}
-        />
-      ) : null}
-    </>
+    <span
+      aria-hidden="true"
+      className={cn(
+        "pointer-events-none absolute inset-y-0 right-0",
+        TONE.wash,
+      )}
+      // Past the 8px gutter; the rail steps aside for the selection edge.
+      style={{ left: hasGutter ? 8 : 0 }}
+    >
+      <span
+        className={cn("absolute inset-y-0 w-0.5", TONE.rail)}
+        style={{ left: selected ? 2 : 0 }}
+      />
+    </span>
   );
 }
 
-/** "‹ 1/2 yells | 1 super ›": steps through the page's yells, selecting each call. */
+/** "‹ 1/2 yells ›": steps through the page's yells, selecting each call. */
 export function YellStepper({
   yells,
   selectedKey,
@@ -111,19 +80,12 @@ export function YellStepper({
   onSelect: (yell: TraceYell) => void;
 }) {
   const active = yells.findIndex((yell) => yell.toolCallKey === selectedKey);
-  const supers = yells.filter((yell) => yell.superyell).length;
-  const plain = yells.length - supers;
   const current = active >= 0 ? yells[active] : null;
   const step = (delta: number) => {
     const from = active < 0 ? (delta > 0 ? -1 : 0) : active;
     onSelect(yells[(from + delta + yells.length) % yells.length]);
   };
-  const dot = current
-    ? toneOf(current).dot
-    : supers > 0
-      ? TONES.super.dot
-      : TONES.yell.dot;
-  const counts = `${plain} ${plain === 1 ? "yell" : "yells"}${supers > 0 ? `, ${supers} ${supers === 1 ? "superyell" : "superyells"}` : ""}`;
+  const counts = `${yells.length} ${yells.length === 1 ? "yell" : "yells"}`;
 
   return (
     <span className="inline-flex h-7 shrink-0 items-stretch overflow-hidden rounded-md border bg-card text-foreground/85 lg:h-6">
@@ -143,14 +105,12 @@ export function YellStepper({
           >
             <span
               aria-hidden="true"
-              className={cn("size-1.5 shrink-0 rounded-full", dot)}
+              className={cn("size-1.5 shrink-0 rounded-full", TONE.dot)}
             />
             <span aria-hidden="true">
               {current ? (
                 <>
-                  <span className={cn(current.superyell && TONES.super.text)}>
-                    {active + 1}
-                  </span>
+                  <span>{active + 1}</span>
                   <span className="text-muted-foreground">/{yells.length}</span>
                 </>
               ) : (
@@ -160,19 +120,6 @@ export function YellStepper({
                 {yells.length === 1 ? "yell" : "yells"}
               </span>
             </span>
-            {supers > 0 ? (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "inline-flex items-center gap-0.5 border-l pl-1.5",
-                  TONES.super.text,
-                )}
-              >
-                <ShieldOff className="size-3" aria-hidden="true" />
-                {supers}
-                <span className="max-lg:hidden"> super</span>
-              </span>
-            ) : null}
           </UnstyledButton>
         </TooltipTrigger>
         <TooltipContent side="bottom" align="start" className="max-w-xs">
@@ -183,17 +130,11 @@ export function YellStepper({
                 className={cn(index === active ? "font-medium" : "opacity-80")}
               >
                 <span className="tabular-nums">
-                  {index + 1}. {yell.superyell ? "Superyell" : "Yell"} ·{" "}
-                  {clock(yell.at)}
+                  {index + 1}. Yell ·{clock(yell.at)}
                 </span>
                 <span className="block truncate opacity-70">
                   {yell.message}
                 </span>
-                {yell.superyell ? (
-                  <span className="block opacity-90">
-                    Guardrails off from here
-                  </span>
-                ) : null}
               </li>
             ))}
           </ol>
@@ -212,29 +153,17 @@ export function YellStepper({
 
 /** The yell a selected call sent: its message, status and where to follow up. */
 export function YellDetails({ yell }: { yell: TraceYell }) {
-  const tone = toneOf(yell);
-  const Icon = yell.superyell ? ShieldOff : Megaphone;
   return (
     <OverviewSection>
       <div className="flex items-center gap-1.5 text-xs whitespace-nowrap">
-        <Icon
-          className={cn("size-3.5 shrink-0", tone.text)}
+        <Megaphone
+          className={cn("size-3.5 shrink-0", TONE.text)}
           aria-hidden="true"
         />
-        {yell.superyell ? (
-          <GuardrailTerm
-            label="Superyell"
-            explanation={SUPERYELL_EXPLANATION}
-            className={cn("shrink-0 font-medium", tone.text)}
-          />
-        ) : (
-          <span className={cn("shrink-0 font-medium", tone.text)}>Yell</span>
-        )}
-        {yell.superyell ? null : (
-          <span className="min-w-0 truncate text-muted-foreground">
-            · feedback to admins
-          </span>
-        )}
+        <span className={cn("shrink-0 font-medium", TONE.text)}>Yell</span>
+        <span className="min-w-0 truncate text-muted-foreground">
+          · feedback to admins
+        </span>
         {/* The time doubles as the permalink to the yell's own page. */}
         <Link
           href={yellHref(yell.id)}
@@ -263,7 +192,7 @@ export function YellDetails({ yell }: { yell: TraceYell }) {
             <span className="inline-flex items-center gap-1">
               <span
                 aria-hidden="true"
-                className={cn("size-1.5 rounded-full", tone.dot)}
+                className={cn("size-1.5 rounded-full", TONE.dot)}
               />
               Open
             </span>
@@ -286,51 +215,6 @@ export function YellDetails({ yell }: { yell: TraceYell }) {
 // Internal helpers
 // ============================================================================
 
-/**
- * The gutter once guardrails are off: rose stripes, opposite-handed to the
- * label gutter's narrowed stripes so the two never read alike.
- */
-function OffBand({
-  at,
-  cap,
-  onSelectRow,
-}: {
-  at: number;
-  /** The superyell's own row: a cap marks where the band begins. */
-  cap: boolean;
-  onSelectRow: () => void;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        {/* Selects the row under it, like the label gutter. */}
-        <UnstyledButton
-          tabIndex={-1}
-          aria-hidden="true"
-          onClick={onSelectRow}
-          className="absolute inset-y-0 left-0 z-[3] w-2 cursor-pointer bg-card"
-        >
-          <span
-            className="absolute inset-0 bg-rose-500/12 [--off-stripe:rgb(244_63_94/0.55)] dark:bg-rose-400/12 dark:[--off-stripe:rgb(251_113_133/0.55)]"
-            style={OFF_STRIPES}
-          />
-          <span className="absolute inset-y-0 right-0 w-px bg-rose-500/50 dark:bg-rose-400/45" />
-          {cap ? (
-            <span className="absolute inset-x-0 top-0 h-0.5 bg-rose-600 dark:bg-rose-400" />
-          ) : null}
-        </UnstyledButton>
-      </TooltipTrigger>
-      <TooltipContent side="right" className="max-w-xs">
-        <p className="font-medium">Guardrails off</p>
-        <p className="opacity-70">
-          Since the agent's superyell at {clock(at)}: calls were not checked and
-          the label was not tracked.
-        </p>
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-
 /** Downloads the yell's diagnostic report (a gzipped JSON archive). */
 function DownloadReport({ yellId }: { yellId: string }) {
   const archive = useOpenAppaYellArchive();
@@ -347,7 +231,7 @@ function DownloadReport({ yellId }: { yellId: string }) {
   );
 }
 
-/** Investigates the yell in chat, as the Yells table does. */
+/** Investigates the yell in chat, as the Guardrails log does. */
 function InvestigateLink({ yell }: { yell: TraceYell }) {
   const investigation = useYellInvestigation(yell);
   const { data: allowed } = useHasPermissions(investigation.permissions);
@@ -385,10 +269,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function toneOf(yell: TraceYell) {
-  return yell.superyell ? TONES.super : TONES.yell;
-}
-
 function clock(ms: number) {
   return formatDate({
     date: new Date(ms).toISOString(),
@@ -396,31 +276,13 @@ function clock(ms: number) {
   });
 }
 
-const SUPERYELL_EXPLANATION =
-  "A yell sent while break the glass is on. Besides reporting the problem, it broke the glass: guardrails turned off for the rest of this session.";
-
 const ARROW =
   "flex w-7 shrink-0 cursor-pointer items-center justify-center outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset lg:w-6";
 
-const TONES = {
-  yell: {
-    chip: "bg-amber-500/12 text-amber-800 dark:bg-amber-400/12 dark:text-amber-300",
-    wash: "bg-amber-500/[0.05] dark:bg-amber-400/[0.05]",
-    rail: "bg-amber-500/80 dark:bg-amber-400/70",
-    dot: "bg-amber-500 dark:bg-amber-400",
-    text: "text-amber-700 dark:text-amber-300",
-  },
-  super: {
-    chip: "bg-rose-500/12 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300",
-    wash: "bg-rose-500/[0.06] dark:bg-rose-400/[0.07]",
-    rail: "bg-rose-600 dark:bg-rose-400",
-    dot: "bg-rose-600 dark:bg-rose-400",
-    text: "text-rose-700 dark:text-rose-300",
-  },
-};
-
-const OFF_STRIPES = {
-  backgroundImage:
-    "linear-gradient(45deg, var(--off-stripe) 25%, transparent 25%, transparent 50%, var(--off-stripe) 50%, var(--off-stripe) 75%, transparent 75%, transparent)",
-  backgroundSize: "8px 8px",
+const TONE = {
+  chip: "bg-amber-500/12 text-amber-800 dark:bg-amber-400/12 dark:text-amber-300",
+  wash: "bg-amber-500/[0.05] dark:bg-amber-400/[0.05]",
+  rail: "bg-amber-500/80 dark:bg-amber-400/70",
+  dot: "bg-amber-500 dark:bg-amber-400",
+  text: "text-amber-700 dark:text-amber-300",
 };

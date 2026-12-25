@@ -46,17 +46,18 @@ export function DesignArena({ current, variants }: { current: ReactNode; variant
 
 Adapt class names if the repo isn't Tailwind/shadcn, keeping the look.
 
-## Commit guard (Biome)
-One-time per repo, if not already present: add a Biome GritQL plugin that fails lint on any arena import, and register it in `biome.json` (`"plugins": ["./tools/biome-plugins/design-arena.grit"]`). This guard file is the only arena-related thing that gets committed.
+## Commit guard (oxlint)
+One-time per repo, if not already present: add an oxlint JS-plugin rule that fails lint on any arena import, and enable it in `.oxlintrc.json`. Here it is `archestra/no-design-arena-import` in `platform/tools/oxlint-plugins/archestra.mjs`. This guard is the only arena-related thing that gets committed.
 
-```grit
-`import $_ from $source` where {
-  $source <: r".*__arena__.*",
-  register_diagnostic(span=$source, message="design-arena: do not commit")
+```js
+ImportDeclaration(node) {
+  if (node.specifiers.length > 0 && node.source.value.includes("__arena__")) {
+    context.report({ node: node.source, message: "design-arena: do not commit" });
+  }
 }
 ```
 
-Run Biome once on the section file with the arena import in place to confirm the rule fires; adjust the pattern if the repo's Biome version needs different syntax.
+Run `oxlint` once on the section file with the arena import in place to confirm the rule fires.
 
 ## Round loop
 1. **Mount** the selector with "Current" = today's section.

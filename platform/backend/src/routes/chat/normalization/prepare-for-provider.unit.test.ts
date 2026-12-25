@@ -155,24 +155,24 @@ describe("prepareMessagesForProvider — tool-call id sanitization", () => {
     return messages[1].parts?.[0]?.toolCallId as string | undefined;
   }
 
-  it.each([
-    "anthropic",
-    "bedrock",
-  ] as const)("%s: rewrites a foreign tool id into the accepted character set, deterministically", (provider) => {
-    const prepare = () =>
-      extractToolCallId(
-        prepareMessagesForProvider({
-          messages: toolConversation("functions.search:0"),
-          provider,
-        }),
-      );
+  it.each(["anthropic", "bedrock"] as const)(
+    "%s: rewrites a foreign tool id into the accepted character set, deterministically",
+    (provider) => {
+      const prepare = () =>
+        extractToolCallId(
+          prepareMessagesForProvider({
+            messages: toolConversation("functions.search:0"),
+            provider,
+          }),
+        );
 
-    const sanitized = prepare();
-    expect(sanitized).toMatch(/^[a-zA-Z0-9_-]+$/);
-    // Deterministic: the same original id maps to the same sanitized id on
-    // every request, so tool-call/result pairing survives across turns.
-    expect(prepare()).toBe(sanitized);
-  });
+      const sanitized = prepare();
+      expect(sanitized).toMatch(/^[a-zA-Z0-9_-]+$/);
+      // Deterministic: the same original id maps to the same sanitized id on
+      // every request, so tool-call/result pairing survives across turns.
+      expect(prepare()).toBe(sanitized);
+    },
+  );
 
   it("keeps already-valid tool ids untouched", () => {
     const messages = prepareMessagesForProvider({
@@ -261,22 +261,25 @@ describe("prepareMessagesForProvider — bedrock empty-content padding", () => {
   it.each([
     ["redactedData", { redactedData: "abc123==" }],
     ["redactedContent", { redactedContent: "abc123==" }],
-  ])("does not pad an assistant message whose reasoning carries %s", (_name, bedrock) => {
-    const [message] = prepareMessagesForProvider({
-      messages: [
-        {
-          role: "assistant",
-          parts: [
-            { type: "reasoning", text: "", providerMetadata: { bedrock } },
-            { type: "text", text: "Seven." },
-          ],
-        },
-      ] as unknown as ChatMessage[],
-      provider: "bedrock",
-    });
+  ])(
+    "does not pad an assistant message whose reasoning carries %s",
+    (_name, bedrock) => {
+      const [message] = prepareMessagesForProvider({
+        messages: [
+          {
+            role: "assistant",
+            parts: [
+              { type: "reasoning", text: "", providerMetadata: { bedrock } },
+              { type: "text", text: "Seven." },
+            ],
+          },
+        ] as unknown as ChatMessage[],
+        provider: "bedrock",
+      });
 
-    expect(hasNoContentPlaceholder(message)).toBe(false);
-  });
+      expect(hasNoContentPlaceholder(message)).toBe(false);
+    },
+  );
 
   it("still pads a genuinely empty assistant message with a placeholder", () => {
     // Regression guard: the dynamic-tool fix must not disable the workaround for

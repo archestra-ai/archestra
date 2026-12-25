@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { isWellFormedAppaId } from "@/openappa/service";
 import {
   APPA_CLIENT_ADAPTERS,
   extractAppaSessionIdentity,
@@ -196,18 +197,18 @@ describe("client trajectory identity", () => {
           },
         },
       },
-    ])("recognizes a delegated child from its $carrier", ({
-      headers,
-      body,
-    }) => {
-      expect(
-        nativeSpawnParentId({
-          headers,
-          body,
-          sessionId: CLAUDE_SESSION,
-        }),
-      ).toBe(CLAUDE_SESSION);
-    });
+    ])(
+      "recognizes a delegated child from its $carrier",
+      ({ headers, body }) => {
+        expect(
+          nativeSpawnParentId({
+            headers,
+            body,
+            sessionId: CLAUDE_SESSION,
+          }),
+        ).toBe(CLAUDE_SESSION);
+      },
+    );
 
     test("does not classify a root Claude request as a delegated child", () => {
       expect(
@@ -272,25 +273,26 @@ describe("client trajectory identity", () => {
         system:
           "x-anthropic-billing-header: cc_version=2.1.195; cc_entrypoint=claude-desktop-3p;",
       },
-    ])("recognizes Claude Desktop from its $label and metadata.user_id", ({
-      system,
-    }) => {
-      expect(
-        extractAppaSessionIdentity({
-          family: "anthropic:messages",
-          body: {
-            system,
-            metadata: {
-              user_id: JSON.stringify({ session_id: CLAUDE_SESSION }),
+    ])(
+      "recognizes Claude Desktop from its $label and metadata.user_id",
+      ({ system }) => {
+        expect(
+          extractAppaSessionIdentity({
+            family: "anthropic:messages",
+            body: {
+              system,
+              metadata: {
+                user_id: JSON.stringify({ session_id: CLAUDE_SESSION }),
+              },
             },
-          },
-          headers: { "user-agent": "claude-cli/2.1.258 (external, cli)" },
-        }),
-      ).toMatchObject({
-        sessionId: CLAUDE_SESSION,
-        provenance: "claude-desktop-metadata",
-      });
-    });
+            headers: { "user-agent": "claude-cli/2.1.258 (external, cli)" },
+          }),
+        ).toMatchObject({
+          sessionId: CLAUDE_SESSION,
+          provenance: "claude-desktop-metadata",
+        });
+      },
+    );
 
     test("names a delegated child's parent like Claude Code does", () => {
       expect(
@@ -1082,20 +1084,19 @@ describe("client trajectory identity", () => {
       ).toThrow(/contradictory OpenCode session headers/);
     });
 
-    test.for([
-      "x-session-id",
-      "x-session-affinity",
-      "session-id",
-    ])("a bare %s is never attributed without OpenCode evidence", (header) => {
-      const identity = extractAppaSessionIdentity({
-        family: "openai:chatCompletions",
-        body: {},
-        headers: { [header]: OPENCODE_SESSION },
-      });
+    test.for(["x-session-id", "x-session-affinity", "session-id"])(
+      "a bare %s is never attributed without OpenCode evidence",
+      (header) => {
+        const identity = extractAppaSessionIdentity({
+          family: "openai:chatCompletions",
+          body: {},
+          headers: { [header]: OPENCODE_SESSION },
+        });
 
-      expect(identity.sessionId).toBeUndefined();
-      expect(identity.provenance).toBe("none");
-    });
+        expect(identity.sessionId).toBeUndefined();
+        expect(identity.provenance).toBe("none");
+      },
+    );
   });
 
   describe("Copilot CLI", () => {
@@ -1191,6 +1192,71 @@ describe("client trajectory identity", () => {
             headers: { "user-agent": "claude-cli/2.1.0 (external, cli)" },
           }).sessionId,
         ).toBeUndefined();
+    });
+  });
+
+  describe("Cursor", () => {
+    const cursorHeaders = { "user-agent": "Cursor/2.3" };
+    const opening = { role: "user", content: "Fix the login bug" };
+
+    test("names the chat by its opening, never by a generic body field", () => {
+      expect(
+        extractAppaSessionIdentity({
+          family: "openai:chatCompletions",
+          body: {
+            prompt_cache_key: "cache-1",
+            user: "device-1",
+            messages: [opening],
+          },
+          headers: cursorHeaders,
+        }),
+      ).toEqual({
+        sessionId: expect.stringMatching(/^cursor-chat-/),
+        provenance: "cursor-opening",
+      });
+    });
+
+    test("the opening id is a well-formed OpenAPPA id", () => {
+      const { sessionId } = extractAppaSessionIdentity({
+        family: "openai:chatCompletions",
+        body: { messages: [{ role: "user", content: "x".repeat(100_000) }] },
+        headers: cursorHeaders,
+      });
+      expect(isWellFormedAppaId(sessionId)).toBe(true);
+    });
+
+    test("binds the fallback root rather than a generic field when there is no opening", () => {
+      expect(
+        extractAppaSessionIdentity({
+          family: "openai:responses",
+          body: { prompt_cache_key: "cache-1", metadata: { session_id: "s" } },
+          headers: cursorHeaders,
+        }),
+      ).toEqual({ provenance: "none" });
+    });
+
+    test("an explicit APPA header still wins over a Cursor body", () => {
+      expect(
+        extractAppaSessionIdentity({
+          family: "openai:responses",
+          body: { input: [opening] },
+          headers: { ...cursorHeaders, "x-appa-session-id": "explicit" },
+        }),
+      ).toMatchObject({ sessionId: "explicit", provenance: "appa-header" });
+    });
+
+    test("a Cursor User-Agent does not take over another client's session header", () => {
+      expect(
+        extractAppaSessionIdentity({
+          family: "openai:responses",
+          body: {},
+          headers: {
+            ...cursorHeaders,
+            "x-archestra-agent-id": "pi",
+            "x-pi-session-id": "pi-1",
+          },
+        }),
+      ).toMatchObject({ sessionId: "pi-1", provenance: "pi-session-header" });
     });
   });
 

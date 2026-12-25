@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { describeKey } from "@/app/llm/logs/_parts/describe-key";
 import { CopyButton } from "@/components/copy-button";
 import { EncryptedChatContentUnavailable } from "@/components/encrypted-chat-content-unavailable";
 import { JsonCodeBlock } from "@/components/json-code-block";
@@ -33,7 +34,7 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { describeKey } from "@/components/virtual-key-badge";
+import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useInteraction } from "@/lib/interactions/interaction.query";
 import { copilotCredentialSourceLabel } from "@/lib/organization-subscription";
 import { formatDate } from "@/lib/utils/date-time";
@@ -217,6 +218,19 @@ function ConversationView({
     };
   }, [record]);
 
+  // Content that is not here (archived to a deleted provider, never stored,
+  // sealed in an encrypted chat) says why, not that nothing was captured.
+  if (isEncryptedChatUnavailableContent(record.request)) {
+    return (
+      <div className="px-4 py-6">
+        <EncryptedChatContentUnavailable
+          value={record.request}
+          className="mt-0"
+        />
+      </div>
+    );
+  }
+
   if (thread.messages.length === 0) {
     return (
       <div className="flex min-h-full flex-col items-center justify-center px-6 py-10 text-center">
@@ -270,19 +284,18 @@ function ConversationView({
         // A reply with no text, tool calls or transcript would otherwise
         // leave the thread ending on the prompt, as if nothing came back.
         <div className="px-4 pb-4">
-          <InlineNotice variant="neutral">
+          <InlineNotice
+            variant="neutral"
+            action={
+              <Button size="sm" variant="outline" onClick={onShowResponse}>
+                <Braces />
+                <span>Show response</span>
+              </Button>
+            }
+          >
             <MessageSquareText />
             <span className="font-medium">The reply has nothing to show</span>
             <InlineNoticeText>{thread.silentReply}</InlineNoticeText>
-            <Button
-              size="sm"
-              variant="outline"
-              className="ml-auto"
-              onClick={onShowResponse}
-            >
-              <Braces />
-              <span>Show response</span>
-            </Button>
           </InlineNotice>
         </div>
       ) : null}
@@ -295,6 +308,7 @@ function ConversationView({
  * request as received and as forwarded.
  */
 function RequestView({ record }: { record: InteractionRecord }) {
+  const { enterprisePlanName } = useModelProviderCatalog();
   const [forwarded, setForwarded] = useState(false);
   const toolNames = useMemo(
     () =>
@@ -335,7 +349,10 @@ function RequestView({ record }: { record: InteractionRecord }) {
           ))}
           {record.copilotCredentialSource ? (
             <OverviewCell label="GitHub Copilot">
-              {copilotCredentialSourceLabel(record.copilotCredentialSource)}
+              {copilotCredentialSourceLabel(
+                record.copilotCredentialSource,
+                enterprisePlanName,
+              )}
             </OverviewCell>
           ) : null}
           {record.authenticatedAppName ? (

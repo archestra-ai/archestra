@@ -46,7 +46,8 @@ export function McpAppCard({
   /**
    * Floating controls shown top-right on hover/focus, over the app body. Used by
    * the frameless chat-inline surface (which has no `topBar`) to keep the
-   * fullscreen / show-in-panel affordances without a full browser bar.
+   * fullscreen / show-in-panel affordances without a full browser bar. They
+   * are hidden while the app shows a credential notice.
    */
   overlay?: React.ReactNode;
 }) {
@@ -85,7 +86,7 @@ export function McpAppCard({
   return (
     <div
       className={cn(
-        "will-change-auto origin-center transition-all duration-400 ease-[cubic-bezier(0.23,1,0.32,1)] relative group flex flex-col",
+        "will-change-auto origin-center transition-all duration-400 ease-[cubic-bezier(0.23,1,0.32,1)] relative group group/mcp-app flex flex-col",
         // Above the page's own content (the tallest of which is a z-20 sticky
         // divider) but below the z-50 portal layer, so a dialog opened from the
         // app's chrome — and the sidebar's collapse handle, which straddles the
@@ -113,7 +114,9 @@ export function McpAppCard({
       {topBar}
 
       {overlay && (
-        <div className="absolute top-2 right-2 z-30 flex items-center gap-0.5 rounded-md border border-border/50 bg-background/80 p-0.5 opacity-0 shadow-sm backdrop-blur-sm transition-opacity focus-within:opacity-100 group-hover:opacity-100 has-[[aria-busy=true]]:opacity-100">
+        // Hidden while the app shows a credential notice: the notice spans the
+        // top of the app, where these controls would cover its buttons.
+        <div className="absolute top-2 right-2 z-30 flex items-center gap-0.5 rounded-md border border-border/50 bg-background/80 p-0.5 opacity-0 shadow-sm backdrop-blur-sm transition-opacity focus-within:opacity-100 group-hover:opacity-100 has-[[aria-busy=true]]:opacity-100 group-has-[[data-mcp-app-auth-notice]]/mcp-app:hidden">
           {overlay}
         </div>
       )}

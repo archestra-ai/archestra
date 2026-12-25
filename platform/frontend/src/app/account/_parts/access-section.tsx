@@ -1,12 +1,10 @@
 "use client";
 
 import {
-  ADMIN_ROLE_NAME,
   getRoleDisplayName,
   PredefinedRoleNameSchema,
 } from "@archestra/shared";
 import { ShieldCheck } from "lucide-react";
-import dynamic from "next/dynamic";
 import {
   AccountRow,
   AccountRowMuted,
@@ -24,12 +22,14 @@ import {
 } from "@/components/ui/tooltip";
 import { useSession } from "@/lib/auth/auth.query";
 import { usePermissionSources } from "@/lib/auth/permission-sources.query";
+import dynamic from "@/lib/dynamic";
 import { useActiveMemberRole } from "@/lib/organization.query";
+import { useTeamAccess } from "@/lib/teams/team-access";
 import { useMyTeams } from "@/lib/teams/team.query";
 
 const PermissionsRows = dynamic(
   () =>
-    // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+    // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
     import("@/app/account/_parts/permissions-rows.ee").then((m) => ({
       default: m.PermissionsRows,
     })),
@@ -154,6 +154,7 @@ function TeamsValue() {
   // isLoadingError, not isError: a failed background refetch keeps the last
   // good list on screen rather than replacing it with an error.
   const { data: teams, isPending, isLoadingError, refetch } = useMyTeams();
+  const teamAccess = useTeamAccess();
 
   if (isLoadingError) {
     return (
@@ -177,15 +178,15 @@ function TeamsValue() {
             title={team.description ?? undefined}
           >
             {team.name}
-            {team.myRole === ADMIN_ROLE_NAME && (
+            {teamAccess.holds(team.id, "update") && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="inline-flex text-muted-foreground">
                     <ShieldCheck className="size-3" aria-hidden="true" />
-                    <span className="sr-only">Team admin</span>
+                    <span className="sr-only">You manage this team</span>
                   </span>
                 </TooltipTrigger>
-                <TooltipContent>You're an admin of this team</TooltipContent>
+                <TooltipContent>You can edit this team</TooltipContent>
               </Tooltip>
             )}
           </Badge>

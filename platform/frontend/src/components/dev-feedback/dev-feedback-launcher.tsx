@@ -1,11 +1,10 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useFeature } from "@/lib/config/config.query";
+import dynamic from "@/lib/dynamic";
 
 const DevFeedbackOverlay = dynamic(
   async () => (await import("./dev-feedback-overlay")).DevFeedbackOverlay,
-  { ssr: false },
 );
 
 /**

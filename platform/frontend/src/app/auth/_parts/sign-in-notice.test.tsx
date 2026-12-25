@@ -12,7 +12,7 @@ const mockConfig = vi.hoisted(() => ({
 
 vi.mock("@/lib/config/config", () => ({ default: mockConfig }));
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({
     children,
     href,

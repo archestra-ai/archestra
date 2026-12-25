@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: tests inspect MCP tool payloads dynamically
+// oxlint-disable typescript/no-explicit-any -- tests inspect MCP tool payloads dynamically
 
 // T-977 regression: under "Load tools when needed" (toolExposureMode
 // search_and_run_only — forced for Access-all-tools agents, optional for
@@ -128,6 +128,14 @@ describe("app tool assignment under Load-tools-when-needed", () => {
       agentId: agent.id,
       organizationId,
       userId,
+      tokenAuth: {
+        tokenId: "test-token",
+        userId,
+        organizationId,
+        teamId: null,
+        isUserToken: true,
+        isOrganizationToken: false,
+      },
     };
   }
 

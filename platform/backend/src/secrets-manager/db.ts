@@ -97,6 +97,67 @@ export class DbSecretsManager implements ISecretManager {
     }
   }
 
+  /**
+   * Cached secrets come from the cache and reads already in flight are
+   * joined; the rest are read in one query. The batch follows getSecret's
+   * rule: it registers as each secret's newest read, so only a read that no
+   * later read or write replaced populates the cache.
+   */
+  async getSecrets(secids: string[]): Promise<Map<string, SelectSecret>> {
+    const found = new Map<string, SelectSecret>();
+    const joined: Array<Promise<void>> = [];
+    const missing: string[] = [];
+    for (const secid of new Set(secids)) {
+      const cachedSecret = this.secretsCache.get(secid);
+      if (cachedSecret) {
+        found.set(secid, cachedSecret);
+        continue;
+      }
+      const pending = this.pendingReads.get(secid);
+      if (pending) {
+        joined.push(
+          pending.then((secret) => {
+            if (secret) found.set(secid, secret);
+          }),
+        );
+        continue;
+      }
+      missing.push(secid);
+    }
+
+    const reads = new Map<string, Promise<SelectSecret | null>>();
+    if (missing.length > 0) {
+      const batch = SecretModel.findByIds(missing).then(
+        (rows) => new Map(rows.map((row) => [row.id, row])),
+      );
+      for (const secid of missing) {
+        const read = batch.then((rows) => rows.get(secid) ?? null);
+        // Awaited below or by a joining getSecret; never left unhandled.
+        read.catch(() => {});
+        reads.set(secid, read);
+        this.pendingReads.set(secid, read);
+      }
+    }
+
+    try {
+      for (const [secid, read] of reads) {
+        const secret = await read;
+        if (secret) found.set(secid, secret);
+        if (this.pendingReads.get(secid) === read) {
+          if (secret) this.secretsCache.set(secid, secret);
+          else this.secretsCache.delete(secid);
+        }
+      }
+      await Promise.all(joined);
+      return found;
+    } finally {
+      for (const [secid, read] of reads) {
+        if (this.pendingReads.get(secid) === read)
+          this.pendingReads.delete(secid);
+      }
+    }
+  }
+
   async updateSecret(
     secid: string,
     secretValue: SecretValue,

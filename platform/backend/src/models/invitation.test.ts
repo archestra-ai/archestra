@@ -1,11 +1,16 @@
 import { ADMIN_ROLE_NAME, MEMBER_ROLE_NAME } from "@archestra/shared";
 import { and, eq } from "drizzle-orm";
+import { vi } from "vitest";
 import db, { schema } from "@/database";
+import logger from "@/logging";
 import { describe, expect, test } from "@/test";
+import { spyOnLogger } from "@/test/logging";
 import type { BetterAuthSession, BetterAuthSessionUser } from "@/types";
 import InvitationModel from "./invitation";
 import MemberModel from "./member";
 import OrganizationModel from "./organization";
+
+spyOnLogger();
 
 describe("InvitationModel", () => {
   describe("getById", () => {
@@ -92,30 +97,27 @@ describe("InvitationModel", () => {
     });
   });
 
-  describe("delete", () => {
-    test("should delete invitation successfully", async ({
-      makeOrganization,
-      makeUser,
-      makeInvitation,
-    }) => {
-      const org = await makeOrganization();
-      const inviter = await makeUser();
-      const invitation = await makeInvitation(org.id, inviter.id);
+  test("deletes only canceled invitations in the matching organization", async ({
+    makeOrganization,
+    makeUser,
+    makeInvitation,
+  }) => {
+    const org = await makeOrganization();
+    const inviter = await makeUser();
+    const invitation = await makeInvitation(org.id, inviter.id);
 
-      await InvitationModel.delete(invitation.id);
-
-      const deletedInvitation = await InvitationModel.getById(invitation.id);
-      expect(deletedInvitation).toBeUndefined();
+    expect(await InvitationModel.deleteCanceled(invitation)).toBeUndefined();
+    await InvitationModel.patch(invitation.id, { status: "canceled" });
+    expect(
+      await InvitationModel.deleteCanceled({
+        id: invitation.id,
+        organizationId: crypto.randomUUID(),
+      }),
+    ).toBeUndefined();
+    expect(await InvitationModel.deleteCanceled(invitation)).toMatchObject({
+      id: invitation.id,
     });
-
-    test("should handle deletion of non-existent invitation gracefully", async () => {
-      const nonExistentId = crypto.randomUUID();
-
-      // Should not throw an error
-      await expect(
-        InvitationModel.delete(nonExistentId),
-      ).resolves.not.toThrow();
-    });
+    expect(await InvitationModel.getById(invitation.id)).toBeUndefined();
   });
 
   describe("accept", () => {
@@ -407,6 +409,11 @@ describe("InvitationModel", () => {
         );
       expect(rows).toHaveLength(1);
       expect(rows[0].role).toBe(ADMIN_ROLE_NAME);
+
+      // The log names the role the member has, not the one on the invitation.
+      expect(vi.mocked(logger.info)).toHaveBeenCalledWith(
+        `✅ Invitation accepted: user existing@example.com added to organization ${org.id} as ${ADMIN_ROLE_NAME}`,
+      );
     });
   });
 

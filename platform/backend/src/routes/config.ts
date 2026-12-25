@@ -15,12 +15,6 @@ import config from "@/config";
 import { isEncryptedChatEnabled } from "@/content-encryption/encrypted-chat";
 import { enterpriseTier } from "@/enterprise-tier";
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-import { isIdleHibernationOffered } from "@/k8s/mcp-server-runtime/hibernation.ee";
-// SPDX-SnippetEnd
 import {
   getGoogleDriveOAuthRedirectUri,
   isGoogleDriveOAuthConfigured,
@@ -28,12 +22,20 @@ import {
 import logger from "@/logging";
 import { OrganizationModel } from "@/models";
 import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
+import { telemetryPreference } from "@/observability/telemetry-preference";
 import { registerProcessLocalCache } from "@/process-local-cache-registry";
 import { isAnyAgentRuntimeBackendDriverEnabled } from "@/services/agent-runtime/backends";
 import { devFeedbackService } from "@/services/dev-feedback";
+import { spiffeIssuer } from "@/services/identity-providers/enterprise-managed/spiffe-issuer";
+import { webhookTriggersAvailable } from "@/services/webhook-trigger-availability";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
 import { EmailProviderTypeSchema } from "@/types";
-import { PUBLIC_CONFIG_PATH } from "./route-paths";
+import {
+  PUBLIC_CONFIG_PATH,
+  SPIFFE_BUNDLE_PATH,
+  SPIFFE_JWKS_PATH,
+  WORKLOAD_GRANT_ISSUER_PATH,
+} from "./route-paths";
 
 export const publicConfigRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.get(
@@ -91,15 +93,41 @@ export const ConfigResponseSchema = z.strictObject({
     communicate: z.boolean(),
   }),
   features: z.strictObject({
-    betaEnabled: z.boolean(),
     orchestratorK8sRuntime: z.boolean(),
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    // Deployment-level gate for MCP idle hibernation (the beta flag
-    // AND the operator kill switch); the licence and the
-    // organization toggle sit behind it.
-    mcpIdleHibernationBetaEnabled: z.boolean(),
+    /**
+     * Archestra's issuer of agents' SPIFFE JWT-SVIDs: what an admin registers
+     * at an identity provider that takes them. All of it is public.
+     */
+    agentIdentitySpiffe: z.strictObject({
+      trustDomain: z.string(),
+      issuer: z.string(),
+      jwksUri: z.string(),
+      bundleUri: z.string(),
+    }),
+    /**
+     * Where organizations' issuers of Workload Authorization Grants live: an
+     * organization's issuer is this URL followed by its ID. An admin gives
+     * it to an authorization server that should trust their agents.
+     */
+    agentIdentityWorkloadGrant: z.strictObject({
+      issuerBase: z.string(),
+    }),
+    // SPDX-SnippetEnd
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    /**
+     * @deprecated MCP idle hibernation is generally available. Kept in the
+     * contract only for clients of the beta release.
+     */
+    mcpIdleHibernationBetaEnabled: z.boolean().optional().meta({
+      deprecated: true,
+      description:
+        "Deprecated. Always true: MCP idle hibernation is generally available. Kept for backward compatibility.",
+    }),
     /** BETA: MCP registry attention and alert dismissal surfaces. */
     // SPDX-SnippetEnd
     sandbox: z.boolean(),
@@ -160,7 +188,6 @@ export const ConfigResponseSchema = z.strictObject({
     /** BETA: auto-sync-permissions connector visibility and its Permissions tab UI. */
     kbMfilesConnectorEnabled: z.boolean(),
     /** BETA: the Model Pools page and pool routing. */
-    llmModelPoolsEnabled: z.boolean(),
     kbMfilesOauthEnabled: z.boolean(),
     /**
      * The BM25 tuning constants an organization inherits until it
@@ -185,15 +212,10 @@ export const ConfigResponseSchema = z.strictObject({
       configured: z.boolean(),
       redirectUri: z.string(),
     }),
-    /**
-     * BETA: publish local Skills over gateways and project Skills
-     * discovered from installed MCP servers.
-     */
-    mcpGatewaySkillsEnabled: z.boolean(),
     /** Internal UI feedback overlay; on only where its Slack channel is set. */
     devFeedbackEnabled: z.boolean(),
-    /** ALPHA: the Unified Model API's "auto" model and its settings. */
-    autoRoutingEnabled: z.boolean(),
+    /** Enterprise webhook triggers: the license is active. */
+    webhookTriggersEnabled: z.boolean(),
   }),
   providerBaseUrls: z.record(SupportedProvidersSchema, z.string().nullable()),
 });
@@ -216,16 +238,24 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
       communicate: tier.communicate,
     },
     features: {
-      betaEnabled: config.beta,
       orchestratorK8sRuntime: McpServerRuntimeManager.isEnabled,
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      // The whole deployment-level gate, not the beta flag alone: an
-      // operator's hard kill switch must take the settings toggle and the
-      // per-server control with it, or the UI renders an operational
-      // feature nothing behind it will ever run.
-      mcpIdleHibernationBetaEnabled: isIdleHibernationOffered(),
+      agentIdentitySpiffe: {
+        trustDomain: config.agentIdentity.spiffeTrustDomain,
+        issuer: spiffeIssuer.issuer,
+        jwksUri: `${config.frontendBaseUrl}${SPIFFE_JWKS_PATH}`,
+        bundleUri: `${config.frontendBaseUrl}${SPIFFE_BUNDLE_PATH}`,
+      },
+      agentIdentityWorkloadGrant: {
+        issuerBase: `${config.frontendBaseUrl}${WORKLOAD_GRANT_ISSUER_PATH}`,
+      },
+      // SPDX-SnippetEnd
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      mcpIdleHibernationBetaEnabled: true,
       // SPDX-SnippetEnd
       sandbox: skillSandboxRuntimeService.isEnabled,
       agentRuntime: isAnyAgentRuntimeBackendDriverEnabled(),
@@ -266,7 +296,6 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
       agentHooksEnabled: config.hooks.enabled,
       chatopsTelegramEnabled: config.chatops.telegramEnabled,
       kbMfilesConnectorEnabled: config.kb.mfilesConnectorEnabled,
-      llmModelPoolsEnabled: config.llmProxy.modelPoolsEnabled,
       kbMfilesOauthEnabled: config.kb.mfilesOauthEnabled,
       kbBm25DefaultK1: config.kb.bm25K1,
       kbBm25DefaultB: config.kb.bm25B,
@@ -277,9 +306,8 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
         configured: isGoogleDriveOAuthConfigured(),
         redirectUri: getGoogleDriveOAuthRedirectUri(),
       },
-      mcpGatewaySkillsEnabled: config.mcpGateway.skillsEnabled,
       devFeedbackEnabled: devFeedbackService.isAvailable,
-      autoRoutingEnabled: config.autoRouting.enabled,
+      webhookTriggersEnabled: webhookTriggersAvailable(),
     },
     providerBaseUrls: {
       openai: config.llm.openai.baseUrl || null,
@@ -369,7 +397,11 @@ export async function getPublicConfigResponse(): Promise<
     siteNotificationMessage: config.siteNotificationMessage,
     enterpriseCoreActive: enterpriseTier.isCoreActive(),
     analytics: {
-      enabled: config.analytics.enabled,
+      // The database is not read in maintenance mode, so the admin's choice
+      // is unknown there and nothing is collected.
+      enabled: config.maintenanceMode
+        ? false
+        : await telemetryPreference.isEnabled(),
       instanceId: await getAnalyticsInstanceId(),
       posthog: config.analytics.posthog,
     },

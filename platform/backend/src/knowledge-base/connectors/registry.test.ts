@@ -1,5 +1,40 @@
 import { describe, expect, test } from "vitest";
-import { getPermissionSyncConnectorTypes } from "./registry";
+import { UserSelectableConnectorTypeSchema } from "@/types";
+import {
+  connectorSupportsPermissionSync,
+  getConnector,
+  getPermissionSyncConnectorTypes,
+} from "./registry";
+
+describe("getConnector", () => {
+  test("loads the implementation of a connector type", async () => {
+    const connector = await getConnector("web_crawler");
+
+    expect(connector.type).toBe("web_crawler");
+  });
+
+  test("refuses a type that has no implementation", async () => {
+    await expect(getConnector("file_upload")).rejects.toThrow(
+      "Unknown connector type: file_upload",
+    );
+  });
+});
+
+describe("connectorSupportsPermissionSync", () => {
+  /**
+   * The registry answers this without loading a connector, so the answer is
+   * written down twice: here it is held to what each implementation says.
+   */
+  test("agrees with every connector's own flag", async () => {
+    for (const { value: type } of UserSelectableConnectorTypeSchema.options) {
+      const connector = await getConnector(type);
+      expect([type, connectorSupportsPermissionSync(type)]).toEqual([
+        type,
+        connector.supportsPermissionSync,
+      ]);
+    }
+  });
+});
 
 describe("getPermissionSyncConnectorTypes", () => {
   /**

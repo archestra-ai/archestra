@@ -1,7 +1,6 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { FormDialog } from "@/components/form-dialog";
 import { IdentityFields } from "@/components/identity-fields";
@@ -16,12 +15,17 @@ import { FieldDescription } from "@/components/ui/field-description";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RoleSelect } from "@/components/ui/role-select";
+import { Textarea } from "@/components/ui/textarea";
+import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { useRouter } from "@/lib/navigation";
 import { useCreateServiceAccount } from "@/lib/service-account.query";
 import { formatRoleName } from "@/lib/utils/role";
+import { OnBehalfOfFields, toOnBehalfOf } from "./service-account-form";
 import { ServiceAccountTeamSelect } from "./service-account-team-select";
 
 /**
- * Creating a service account takes only a name, its roles and a team, so it
+ * Creating a service account takes a name, a description, its roles, a team
+ * and who it acts on behalf of, so it
  * is a dialog. It then opens the account's page, where its API keys and
  * federated credentials are added. Labels are set later on the edit page.
  */
@@ -37,6 +41,15 @@ export function CreateServiceAccountDialog({
   const form = useForm<CreateValues>({ defaultValues: DEFAULT_VALUES });
   const name = form.watch("name");
   const role = form.watch("role");
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  const onBehalfOfAvailable = useEnterpriseFeature("core");
+  const onBehalfOf = toOnBehalfOf(
+    form.watch("onBehalfOfUserId"),
+    form.watch("onBehalfOfAgentIds"),
+  );
+  // SPDX-SnippetEnd
 
   const close = (next: boolean) => {
     if (!next) {
@@ -50,9 +63,11 @@ export function CreateServiceAccountDialog({
     const account = await createMutation
       .mutateAsync({
         name: values.name.trim(),
+        description: values.description.trim() || null,
         icon: values.icon,
         role: values.role,
         ...(values.teamId ? { teamId: values.teamId } : {}),
+        ...(onBehalfOf ? { onBehalfOf } : {}),
       })
       // A refused role is explained beside the roles; anything else toasts.
       .catch(() => null);
@@ -87,6 +102,19 @@ export function CreateServiceAccountDialog({
             />
           </IdentityFields>
           <div className="space-y-2">
+            <Label htmlFor="service-account-description">
+              Description{" "}
+              <span className="text-muted-foreground">(optional)</span>
+            </Label>
+            <Textarea
+              id="service-account-description"
+              placeholder="What this account is for, and who runs it"
+              rows={2}
+              maxLength={1000}
+              {...form.register("description")}
+            />
+          </div>
+          <div className="space-y-2">
             <Label htmlFor="service-account-role">Roles</Label>
             <RoleSelect
               multiple
@@ -105,7 +133,7 @@ export function CreateServiceAccountDialog({
           </div>
           <RoleAssignmentBlockedNotice
             error={createMutation.error}
-            name={formatRoleName(role)}
+            name={{ role: formatRoleName(role) }}
           />
           <ServiceAccountTeamSelect
             id="service-account-team"
@@ -114,6 +142,24 @@ export function CreateServiceAccountDialog({
               form.setValue("teamId", teamId, { shouldDirty: true })
             }
           />
+          {/* SPDX-SnippetBegin
+              SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+              SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
+          {onBehalfOfAvailable && (
+            <OnBehalfOfFields
+              userId={form.watch("onBehalfOfUserId")}
+              agentIds={form.watch("onBehalfOfAgentIds")}
+              onUserIdChange={(value) =>
+                form.setValue("onBehalfOfUserId", value, { shouldDirty: true })
+              }
+              onAgentIdsChange={(value) =>
+                form.setValue("onBehalfOfAgentIds", value, {
+                  shouldDirty: true,
+                })
+              }
+            />
+          )}
+          {/* SPDX-SnippetEnd */}
         </DialogBody>
         <DialogStickyFooter>
           <Button
@@ -126,7 +172,12 @@ export function CreateServiceAccountDialog({
           </Button>
           <Button
             type="submit"
-            disabled={!name.trim() || !role || createMutation.isPending}
+            disabled={
+              !name.trim() ||
+              !role ||
+              onBehalfOf === undefined ||
+              createMutation.isPending
+            }
           >
             {createMutation.isPending && (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -143,14 +194,20 @@ export function CreateServiceAccountDialog({
 
 type CreateValues = {
   name: string;
+  description: string;
   icon: string | null;
   role: string;
   teamId: string | null;
+  onBehalfOfUserId: string;
+  onBehalfOfAgentIds: string[];
 };
 
 const DEFAULT_VALUES: CreateValues = {
   name: "",
+  description: "",
   icon: null,
   role: "member",
   teamId: null,
+  onBehalfOfUserId: "",
+  onBehalfOfAgentIds: [],
 };

@@ -163,500 +163,507 @@ test("the same Azure alias binds to the selected resource's evidence and credent
 
 // These are real HTTP listeners, real provider SDK transports and a real migrated
 // PGlite database. Only the external provider boundary is controlled by this test.
-describe.each([
-  false,
-  true,
-])("Model Router SDK media (agent path: %s)", (withAgent) => {
-  test("uses one URL/key for images, Chat, Responses and embeddings with isolation and honest accounting", async ({
-    makeAgent,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    config.llmProxy.plugins = [];
-    const agent = await makeAgent({ isDefault: true, agentType: "llm_proxy" });
-    // Logs keep media only when the organization turns it on.
-    await OrganizationModel.patch(agent.organizationId, {
-      keepMediaInLogs: true,
-    });
-    const upstream = await startUpstream();
-    const mappings = [];
-    const imageModels = [];
-    for (const provider of ["azure", "openai", "gemini"] as const) {
-      const secret = await makeSecret({
-        secret: { apiKey: `synthetic-${provider}-secret` },
+describe.each([false, true])(
+  "Model Router SDK media (agent path: %s)",
+  (withAgent) => {
+    test("uses one URL/key for images, Chat, Responses and embeddings with isolation and honest accounting", async ({
+      makeAgent,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      config.llmProxy.plugins = [];
+      const agent = await makeAgent({
+        isDefault: true,
+        agentType: "llm_proxy",
       });
-      const providerKey = await makeLlmProviderApiKey(
-        agent.organizationId,
-        secret.id,
-        {
-          provider,
-          baseUrl: `${upstream.origin}/${provider}${provider === "gemini" ? "" : "/openai/v1"}`,
-        },
-      );
-      const modelId =
-        provider === "gemini" ? "gemini-2.5-flash-image" : "gpt-image-1";
-      const model = await ModelModel.upsert({
-        externalId: `${provider}/${modelId}`,
-        provider,
-        modelId,
-        inputModalities: ["text"],
-        outputModalities: ["image"],
-        lastSyncedAt: new Date(),
-        customPricePerMillionInput: "1",
-        customPricePerMillionOutput: "2",
+      // Logs keep media only when the organization turns it on.
+      await OrganizationModel.patch(agent.organizationId, {
+        keepMediaInLogs: true,
       });
-      const textModel = await ModelModel.upsert({
-        externalId: `${provider}/gpt-4o`,
-        provider,
-        modelId: "gpt-4o",
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        lastSyncedAt: new Date(),
-      });
-      const embeddingModel = await ModelModel.upsert({
-        externalId: `${provider}/text-embedding-3-small`,
-        provider,
-        modelId: "text-embedding-3-small",
-        embeddingDimensions: 1536,
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        lastSyncedAt: new Date(),
-      });
-      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(providerKey.id, [
-        model.id,
-        textModel.id,
-        embeddingModel.id,
-      ]);
-      if (provider === "azure") {
-        await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
-          providerKey.id,
-          [
-            {
-              id: model.id,
-              modelId: model.modelId,
-              azureCapabilities: {
-                kind: "image",
-                underlyingModelName: "gpt-image-1",
-                operations: ["image-generation", "image-edit"],
-                source: "deployment",
-                configurationHash: azureCapabilityConfigurationHash({
-                  baseUrl: providerKey.baseUrl,
-                  inferenceBaseUrl: providerKey.inferenceBaseUrl,
-                  extraHeaders: providerKey.extraHeaders,
-                  secretId: providerKey.secretId,
-                }),
-              },
-            },
-            { id: textModel.id, modelId: textModel.modelId },
-            { id: embeddingModel.id, modelId: embeddingModel.modelId },
-          ],
-          "azure",
+      const upstream = await startUpstream();
+      const mappings = [];
+      const imageModels = [];
+      for (const provider of ["azure", "openai", "gemini"] as const) {
+        const secret = await makeSecret({
+          secret: { apiKey: `synthetic-${provider}-secret` },
+        });
+        const providerKey = await makeLlmProviderApiKey(
+          agent.organizationId,
+          secret.id,
+          {
+            provider,
+            baseUrl: `${upstream.origin}/${provider}${provider === "gemini" ? "" : "/openai/v1"}`,
+          },
         );
+        const modelId =
+          provider === "gemini" ? "gemini-2.5-flash-image" : "gpt-image-1";
+        const model = await ModelModel.upsert({
+          externalId: `${provider}/${modelId}`,
+          provider,
+          modelId,
+          inputModalities: ["text"],
+          outputModalities: ["image"],
+          lastSyncedAt: new Date(),
+          customPricePerMillionInput: "1",
+          customPricePerMillionOutput: "2",
+        });
+        const textModel = await ModelModel.upsert({
+          externalId: `${provider}/gpt-4o`,
+          provider,
+          modelId: "gpt-4o",
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          lastSyncedAt: new Date(),
+        });
+        const embeddingModel = await ModelModel.upsert({
+          externalId: `${provider}/text-embedding-3-small`,
+          provider,
+          modelId: "text-embedding-3-small",
+          embeddingDimensions: 1536,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          lastSyncedAt: new Date(),
+        });
+        await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(
+          providerKey.id,
+          [model.id, textModel.id, embeddingModel.id],
+        );
+        if (provider === "azure") {
+          await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
+            providerKey.id,
+            [
+              {
+                id: model.id,
+                modelId: model.modelId,
+                azureCapabilities: {
+                  kind: "image",
+                  underlyingModelName: "gpt-image-1",
+                  operations: ["image-generation", "image-edit"],
+                  source: "deployment",
+                  configurationHash: azureCapabilityConfigurationHash({
+                    baseUrl: providerKey.baseUrl,
+                    inferenceBaseUrl: providerKey.inferenceBaseUrl,
+                    extraHeaders: providerKey.extraHeaders,
+                    secretId: providerKey.secretId,
+                  }),
+                },
+              },
+              { id: textModel.id, modelId: textModel.modelId },
+              { id: embeddingModel.id, modelId: embeddingModel.modelId },
+            ],
+            "azure",
+          );
+        }
+        mappings.push({ provider, providerApiKeyId: providerKey.id });
+        imageModels.push(`${provider}:${modelId}`);
       }
-      mappings.push({ provider, providerApiKeyId: providerKey.id });
-      imageModels.push(`${provider}:${modelId}`);
-    }
-    const key = await VirtualApiKeyModel.create({
-      organizationId: agent.organizationId,
-      name: "media-sdk",
-      ...accessGrants("org"),
-      providerApiKeys: mappings,
-    });
-    const app = createFastifyInstance();
-    await app.register(modelRouterRoutes);
-    await app.listen({ port: 0, host: "127.0.0.1" });
-    const address = app.server.address();
-    if (!address || typeof address === "string")
-      throw new Error("No router port");
-    const baseURL = `http://127.0.0.1:${address.port}/v1/model-router${withAgent ? `/${agent.id}` : ""}`;
-    const client = new OpenAI({ baseURL, apiKey: key.value, maxRetries: 0 });
-    try {
-      expect(
-        (await client.models.list()).data.map((model) => model.id),
-      ).toEqual(expect.arrayContaining(imageModels));
-      for (const model of imageModels) {
+      const key = await VirtualApiKeyModel.create({
+        organizationId: agent.organizationId,
+        name: "media-sdk",
+        ...accessGrants("org"),
+        providerApiKeys: mappings,
+      });
+      const app = createFastifyInstance();
+      await app.register(modelRouterRoutes);
+      await app.listen({ port: 0, host: "127.0.0.1" });
+      const address = app.server.address();
+      if (!address || typeof address === "string")
+        throw new Error("No router port");
+      const baseURL = `http://127.0.0.1:${address.port}/v1/model-router${withAgent ? `/${agent.id}` : ""}`;
+      const client = new OpenAI({ baseURL, apiKey: key.value, maxRetries: 0 });
+      try {
+        expect(
+          (await client.models.list()).data.map((model) => model.id),
+        ).toEqual(expect.arrayContaining(imageModels));
+        for (const model of imageModels) {
+          expect(
+            (
+              await client.images.generate({
+                model,
+                prompt: "Draw a circle.",
+                n: 1,
+              })
+            ).data?.[0]?.b64_json,
+          ).toBe(IMAGE);
+        }
+        const externalEnv = {
+          ...process.env,
+          MEDIA_BASE_URL: baseURL,
+          MEDIA_KEY: key.value,
+          MEDIA_MODELS: JSON.stringify(imageModels),
+        };
+        const externalClients: Array<Promise<{ stdout: string }>> = [];
+        if (process.env.ARCHESTRA_MEDIA_SDK_PYTHON)
+          externalClients.push(
+            promisify(execFile)(
+              process.env.ARCHESTRA_MEDIA_SDK_PYTHON,
+              ["-c", PYTHON_IMAGES],
+              { env: externalEnv },
+            ),
+          );
+        if (process.env.ARCHESTRA_MEDIA_SDK_JS)
+          externalClients.push(
+            promisify(execFile)(
+              process.execPath,
+              ["--input-type=module", "-e", CURRENT_JS_IMAGES],
+              { env: externalEnv },
+            ),
+          );
+        for (const result of await Promise.all(externalClients))
+          expect(JSON.parse(result.stdout).images).toEqual([
+            IMAGE,
+            IMAGE,
+            IMAGE,
+          ]);
+
+        // The same configured client retains its original text and vector APIs.
         expect(
           (
-            await client.images.generate({
-              model,
-              prompt: "Draw a circle.",
-              n: 1,
+            await client.chat.completions.create({
+              model: "openai:gpt-4o",
+              messages: [{ role: "user", content: "Hello" }],
             })
-          ).data?.[0]?.b64_json,
-        ).toBe(IMAGE);
-      }
-      const externalEnv = {
-        ...process.env,
-        MEDIA_BASE_URL: baseURL,
-        MEDIA_KEY: key.value,
-        MEDIA_MODELS: JSON.stringify(imageModels),
-      };
-      const externalClients: Array<Promise<{ stdout: string }>> = [];
-      if (process.env.ARCHESTRA_MEDIA_SDK_PYTHON)
-        externalClients.push(
-          promisify(execFile)(
-            process.env.ARCHESTRA_MEDIA_SDK_PYTHON,
-            ["-c", PYTHON_IMAGES],
-            { env: externalEnv },
-          ),
-        );
-      if (process.env.ARCHESTRA_MEDIA_SDK_JS)
-        externalClients.push(
-          promisify(execFile)(
-            process.execPath,
-            ["--input-type=module", "-e", CURRENT_JS_IMAGES],
-            { env: externalEnv },
-          ),
-        );
-      for (const result of await Promise.all(externalClients))
-        expect(JSON.parse(result.stdout).images).toEqual([IMAGE, IMAGE, IMAGE]);
+          ).choices[0].message.content,
+        ).toBe("hello");
+        const stream = await client.chat.completions.create({
+          model: "openai:gpt-4o",
+          messages: [{ role: "user", content: "Hello" }],
+          stream: true,
+        });
+        let streamed = "";
+        for await (const chunk of stream)
+          streamed += chunk.choices[0]?.delta.content ?? "";
+        expect(streamed).toBe("hello");
+        expect(
+          (
+            await client.responses.create({
+              model: "openai:gpt-4o",
+              input: "Hello",
+            })
+          ).output_text,
+        ).toBe("hello");
+        expect(
+          (
+            await client.embeddings.create({
+              model: "azure:text-embedding-3-small",
+              input: "Hello",
+            })
+          ).data[0].embedding,
+        ).toEqual([0.25, 0.5]);
 
-      // The same configured client retains its original text and vector APIs.
-      expect(
-        (
-          await client.chat.completions.create({
-            model: "openai:gpt-4o",
-            messages: [{ role: "user", content: "Hello" }],
-          })
-        ).choices[0].message.content,
-      ).toBe("hello");
-      const stream = await client.chat.completions.create({
-        model: "openai:gpt-4o",
-        messages: [{ role: "user", content: "Hello" }],
-        stream: true,
-      });
-      let streamed = "";
-      for await (const chunk of stream)
-        streamed += chunk.choices[0]?.delta.content ?? "";
-      expect(streamed).toBe("hello");
-      expect(
-        (
-          await client.responses.create({
-            model: "openai:gpt-4o",
-            input: "Hello",
-          })
-        ).output_text,
-      ).toBe("hello");
-      expect(
-        (
-          await client.embeddings.create({
-            model: "azure:text-embedding-3-small",
-            input: "Hello",
-          })
-        ).data[0].embedding,
-      ).toEqual([0.25, 0.5]);
-
-      const imageCalls = upstream.calls.filter((call) =>
-        call.path.includes("images/generations"),
-      );
-      expect(
-        imageCalls.some(
-          (call) =>
-            call.path === "/azure/openai/v1/images/generations" &&
-            call.apiKey === "synthetic-azure-secret",
-        ),
-      ).toBe(true);
-      expect(
-        imageCalls.some(
-          (call) =>
-            call.path === "/openai/openai/v1/images/generations" &&
-            call.authorization === "Bearer synthetic-openai-secret",
-        ),
-      ).toBe(true);
-      const geminiCall = upstream.calls.find((call) =>
-        call.path.includes(":generateContent"),
-      );
-      expect(geminiCall).toMatchObject({
-        apiKey: "synthetic-gemini-secret",
-        body: {
-          contents: [{ role: "user", parts: [{ text: "Draw a circle." }] }],
-          generationConfig: { responseModalities: ["IMAGE"] },
-        },
-      });
-      // Nano Banana edits: the reference image reaches generateContent as an
-      // inline part after the prompt, and the logged request keeps it as the
-      // edit's upload. Gemini has no mask, so one is refused before any
-      // upstream call.
-      const reference = await sharp({
-        create: {
-          width: 16,
-          height: 16,
-          channels: 4,
-          background: { r: 1, g: 2, b: 3, alpha: 1 },
-        },
-      })
-        .png()
-        .toBuffer();
-      const referenceFile = () =>
-        new File([reference], "reference.png", { type: "image/png" });
-      const edited = await client.images.edit({
-        model: "gemini:gemini-2.5-flash-image",
-        prompt: "Make it red.",
-        image: referenceFile(),
-      });
-      expect(edited.data?.[0].b64_json).toBe(IMAGE);
-      expect(
-        upstream.calls
-          .filter((call) => call.path.includes(":generateContent"))
-          .at(-1),
-      ).toMatchObject({
-        apiKey: "synthetic-gemini-secret",
-        body: {
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { text: "Make it red." },
-                {
-                  inlineData: {
-                    mimeType: "image/png",
-                    data: reference.toString("base64"),
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig: { responseModalities: ["IMAGE"] },
-        },
-      });
-      const geminiCalls = upstream.calls.length;
-      await expect(
-        client.images.edit({
+        const imageCalls = upstream.calls.filter((call) =>
+          call.path.includes("images/generations"),
+        );
+        expect(
+          imageCalls.some(
+            (call) =>
+              call.path === "/azure/openai/v1/images/generations" &&
+              call.apiKey === "synthetic-azure-secret",
+          ),
+        ).toBe(true);
+        expect(
+          imageCalls.some(
+            (call) =>
+              call.path === "/openai/openai/v1/images/generations" &&
+              call.authorization === "Bearer synthetic-openai-secret",
+          ),
+        ).toBe(true);
+        const geminiCall = upstream.calls.find((call) =>
+          call.path.includes(":generateContent"),
+        );
+        expect(geminiCall).toMatchObject({
+          apiKey: "synthetic-gemini-secret",
+          body: {
+            contents: [{ role: "user", parts: [{ text: "Draw a circle." }] }],
+            generationConfig: { responseModalities: ["IMAGE"] },
+          },
+        });
+        // Nano Banana edits: the reference image reaches generateContent as an
+        // inline part after the prompt, and the logged request keeps it as the
+        // edit's upload. Gemini has no mask, so one is refused before any
+        // upstream call.
+        const reference = await sharp({
+          create: {
+            width: 16,
+            height: 16,
+            channels: 4,
+            background: { r: 1, g: 2, b: 3, alpha: 1 },
+          },
+        })
+          .png()
+          .toBuffer();
+        const referenceFile = () =>
+          new File([reference], "reference.png", { type: "image/png" });
+        const edited = await client.images.edit({
           model: "gemini:gemini-2.5-flash-image",
           prompt: "Make it red.",
           image: referenceFile(),
-          mask: referenceFile(),
-        }),
-      ).rejects.toMatchObject({ status: 400 });
-      expect(upstream.calls).toHaveLength(geminiCalls);
-      expect(
-        upstream.calls.find((call) => call.path.includes("embeddings"))?.apiKey,
-      ).toBe("synthetic-azure-secret");
-      expect(JSON.stringify(upstream.calls)).not.toContain(key.value);
-
-      const count = upstream.calls.length;
-      const anonymous = new OpenAI({
-        baseURL,
-        apiKey: "invalid-token",
-        maxRetries: 0,
-      });
-      await expect(
-        anonymous.images.generate({
-          model: imageModels[0],
-          prompt: "Draw a circle.",
-        }),
-      ).rejects.toMatchObject({ status: 401 });
-      await expect(
-        client.images.generate({
-          model: "anthropic:other",
-          prompt: "Draw a circle.",
-        }),
-      ).rejects.toMatchObject({ status: 400 });
-      await expect(
-        client.images.generate({
-          model: "gpt-image-1",
-          prompt: "Draw a circle.",
-        }),
-      ).rejects.toMatchObject({ status: 404 });
-      await expect(
-        client.images.generate({
-          model: "azure:unlinked-deployment",
-          prompt: "Draw a circle.",
-        }),
-      ).rejects.toMatchObject({ status: 404 });
-      await expect(
-        client.images.generate({
-          model: imageModels[0],
-          prompt: "Draw a circle.",
-          stream: true,
-        }),
-      ).rejects.toMatchObject({ status: 400 });
-      await expect(
-        client.images.generate({
-          model: imageModels[2],
-          prompt: "Draw a circle.",
-          size: "1024x1024",
-        }),
-      ).rejects.toMatchObject({ status: 400 });
-      await expect(
-        client.images.generate({
-          model: imageModels[2],
-          prompt: "Draw a circle.",
-          n: 2,
-        }),
-      ).rejects.toMatchObject({ status: 400 });
-      expect(upstream.calls).toHaveLength(count);
-
-      const otherAgent = await makeAgent({ agentType: "llm_proxy" });
-      const foreign = new OpenAI({
-        baseURL: `http://127.0.0.1:${address.port}/v1/model-router/${otherAgent.id}`,
-        apiKey: key.value,
-        maxRetries: 0,
-      });
-      await expect(
-        foreign.images.generate({
-          model: imageModels[0],
-          prompt: "Draw a circle.",
-        }),
-      ).rejects.toMatchObject({ status: 403 });
-      const unmapped = await VirtualApiKeyModel.create({
-        organizationId: agent.organizationId,
-        name: "openai-only",
-        ...accessGrants("org"),
-        providerApiKeys: [mappings[1]],
-      });
-      const limitedClient = new OpenAI({
-        baseURL,
-        apiKey: unmapped.value,
-        maxRetries: 0,
-      });
-      await expect(
-        limitedClient.images.generate({
-          model: imageModels[0],
-          prompt: "Draw a circle.",
-        }),
-      ).rejects.toMatchObject({ status: 400 });
-      expect(
-        (
-          await limitedClient.images.generate({
-            model: "gpt-image-1",
-            prompt: "Draw a circle.",
-          })
-        ).data?.[0].b64_json,
-      ).toBe(IMAGE);
-
-      const beforeError = upstream.calls.length;
-      for (const model of imageModels) {
-        const error = await client.images
-          .generate({ model, prompt: "upstream-error" })
-          .catch((failure: unknown) => failure);
-        expect(error).toMatchObject({ status: 429 });
-        if (!model.startsWith("gemini:")) {
-          expect(
-            (error as { headers?: Headers }).headers?.get("retry-after"),
-          ).toBe("2");
-        }
-        expect((error as Error).message).not.toContain(
-          "synthetic-openai-secret",
-        );
-      }
-      expect(upstream.calls).toHaveLength(beforeError + imageModels.length);
-      for (const model of imageModels) {
-        await expect(
-          client.images.generate({ model, prompt: "slow" }, { timeout: 50 }),
-        ).rejects.toBeInstanceOf(OpenAI.APIConnectionTimeoutError);
-        await vi.waitFor(
-          () => expect(upstream.calls.at(-1)?.cancelled).toBe(true),
-          { timeout: 2000 },
-        );
-      }
-      const noUsage = await client.images.generate({
-        model: imageModels[1],
-        prompt: "unknown-usage",
-      });
-      expect(noUsage.usage).toBeUndefined();
-      const interactions = await InteractionModel.getAllInteractionsForProfile(
-        agent.id,
-      );
-      const images = interactions.filter(
-        (row) =>
-          row.type.endsWith(":images") || row.type === "gemini:generateContent",
-      );
-      expect(images.length).toBeGreaterThanOrEqual(5);
-      // Each edit's row keeps its reference image so Logs can show it.
-      expect(JSON.stringify(images.map((row) => row.request))).toContain(
-        reference.toString("base64"),
-      );
-      const failedImages = images.filter(
-        (row) =>
-          (
-            row.request as {
-              prompt?: string;
-              contents?: Array<{ parts?: Array<{ text?: string }> }>;
-            }
-          ).prompt === "upstream-error" ||
-          (
-            row.request as {
-              contents?: Array<{ parts?: Array<{ text?: string }> }>;
-            }
-          ).contents?.[0]?.parts?.[0]?.text === "upstream-error",
-      );
-      expect(failedImages).toHaveLength(imageModels.length);
-      for (const row of failedImages) {
-        expect(row).toMatchObject({
-          inputTokens: null,
-          outputTokens: null,
-          cost: null,
-          response: {
-            __mediaUsage: { tokensAvailable: false, costAvailable: false },
+        });
+        expect(edited.data?.[0].b64_json).toBe(IMAGE);
+        expect(
+          upstream.calls
+            .filter((call) => call.path.includes(":generateContent"))
+            .at(-1),
+        ).toMatchObject({
+          apiKey: "synthetic-gemini-secret",
+          body: {
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: "Make it red." },
+                  {
+                    inlineData: {
+                      mimeType: "image/png",
+                      data: reference.toString("base64"),
+                    },
+                  },
+                ],
+              },
+            ],
+            generationConfig: { responseModalities: ["IMAGE"] },
           },
         });
-      }
-      expect(
-        images.every(
+        const geminiCalls = upstream.calls.length;
+        await expect(
+          client.images.edit({
+            model: "gemini:gemini-2.5-flash-image",
+            prompt: "Make it red.",
+            image: referenceFile(),
+            mask: referenceFile(),
+          }),
+        ).rejects.toMatchObject({ status: 400 });
+        expect(upstream.calls).toHaveLength(geminiCalls);
+        expect(
+          upstream.calls.find((call) => call.path.includes("embeddings"))
+            ?.apiKey,
+        ).toBe("synthetic-azure-secret");
+        expect(JSON.stringify(upstream.calls)).not.toContain(key.value);
+
+        const count = upstream.calls.length;
+        const anonymous = new OpenAI({
+          baseURL,
+          apiKey: "invalid-token",
+          maxRetries: 0,
+        });
+        await expect(
+          anonymous.images.generate({
+            model: imageModels[0],
+            prompt: "Draw a circle.",
+          }),
+        ).rejects.toMatchObject({ status: 401 });
+        await expect(
+          client.images.generate({
+            model: "anthropic:other",
+            prompt: "Draw a circle.",
+          }),
+        ).rejects.toMatchObject({ status: 400 });
+        await expect(
+          client.images.generate({
+            model: "gpt-image-1",
+            prompt: "Draw a circle.",
+          }),
+        ).rejects.toMatchObject({ status: 404 });
+        await expect(
+          client.images.generate({
+            model: "azure:unlinked-deployment",
+            prompt: "Draw a circle.",
+          }),
+        ).rejects.toMatchObject({ status: 404 });
+        await expect(
+          client.images.generate({
+            model: imageModels[0],
+            prompt: "Draw a circle.",
+            stream: true,
+          }),
+        ).rejects.toMatchObject({ status: 400 });
+        await expect(
+          client.images.generate({
+            model: imageModels[2],
+            prompt: "Draw a circle.",
+            size: "1024x1024",
+          }),
+        ).rejects.toMatchObject({ status: 400 });
+        await expect(
+          client.images.generate({
+            model: imageModels[2],
+            prompt: "Draw a circle.",
+            n: 2,
+          }),
+        ).rejects.toMatchObject({ status: 400 });
+        expect(upstream.calls).toHaveLength(count);
+
+        const otherAgent = await makeAgent({ agentType: "llm_proxy" });
+        const foreign = new OpenAI({
+          baseURL: `http://127.0.0.1:${address.port}/v1/model-router/${otherAgent.id}`,
+          apiKey: key.value,
+          maxRetries: 0,
+        });
+        await expect(
+          foreign.images.generate({
+            model: imageModels[0],
+            prompt: "Draw a circle.",
+          }),
+        ).rejects.toMatchObject({ status: 403 });
+        const unmapped = await VirtualApiKeyModel.create({
+          organizationId: agent.organizationId,
+          name: "openai-only",
+          ...accessGrants("org"),
+          providerApiKeys: [mappings[1]],
+        });
+        const limitedClient = new OpenAI({
+          baseURL,
+          apiKey: unmapped.value,
+          maxRetries: 0,
+        });
+        await expect(
+          limitedClient.images.generate({
+            model: imageModels[0],
+            prompt: "Draw a circle.",
+          }),
+        ).rejects.toMatchObject({ status: 400 });
+        expect(
+          (
+            await limitedClient.images.generate({
+              model: "gpt-image-1",
+              prompt: "Draw a circle.",
+            })
+          ).data?.[0].b64_json,
+        ).toBe(IMAGE);
+
+        const beforeError = upstream.calls.length;
+        for (const model of imageModels) {
+          const error = await client.images
+            .generate({ model, prompt: "upstream-error" })
+            .catch((failure: unknown) => failure);
+          expect(error).toMatchObject({ status: 429 });
+          if (!model.startsWith("gemini:")) {
+            expect(
+              (error as { headers?: Headers }).headers?.get("retry-after"),
+            ).toBe("2");
+          }
+          expect((error as Error).message).not.toContain(
+            "synthetic-openai-secret",
+          );
+        }
+        expect(upstream.calls).toHaveLength(beforeError + imageModels.length);
+        for (const model of imageModels) {
+          await expect(
+            client.images.generate({ model, prompt: "slow" }, { timeout: 50 }),
+          ).rejects.toBeInstanceOf(OpenAI.APIConnectionTimeoutError);
+          await vi.waitFor(
+            () => expect(upstream.calls.at(-1)?.cancelled).toBe(true),
+            { timeout: 2000 },
+          );
+        }
+        const noUsage = await client.images.generate({
+          model: imageModels[1],
+          prompt: "unknown-usage",
+        });
+        expect(noUsage.usage).toBeUndefined();
+        const interactions =
+          await InteractionModel.getAllInteractionsForProfile(agent.id);
+        const images = interactions.filter(
           (row) =>
-            row.virtualKeyId === key.virtualKey.id ||
-            row.virtualKeyId === unmapped.virtualKey.id,
-        ),
-      ).toBe(true);
-      // Each image call reporting usage is priced from its published media
-      // tariff; one without usage stays unpriced.
-      for (const row of images) {
-        expect(row.cost === null ? null : Number(row.cost)).toBe(
-          row.inputTokens === null
-            ? null
-            : row.model?.startsWith("gemini")
-              ? 0.0000906
-              : 0.00013,
+            row.type.endsWith(":images") ||
+            row.type === "gemini:generateContent",
         );
-      }
-      expect(
-        images.some(
+        expect(images.length).toBeGreaterThanOrEqual(5);
+        // Each edit's row keeps its reference image so Logs can show it.
+        expect(JSON.stringify(images.map((row) => row.request))).toContain(
+          reference.toString("base64"),
+        );
+        const failedImages = images.filter(
           (row) =>
-            row.model === "gpt-image-1" &&
-            row.inputTokens === null &&
-            row.outputTokens === null,
-        ),
-      ).toBe(true);
-      expect(JSON.stringify(interactions)).not.toContain(
-        "synthetic-azure-secret",
-      );
-      expect(JSON.stringify(interactions)).not.toContain(
-        "synthetic-openai-secret",
-      );
-      expect(JSON.stringify(interactions)).not.toContain(
-        "synthetic-gemini-secret",
-      );
-      // Priced from its published media tariff, so a spend limit counts it
-      // like any other request instead of refusing it.
-      const beforeBudget = upstream.calls.length;
-      const budget = await LimitModel.create({
-        entityType: "virtual_key",
-        entityId: key.virtualKey.id,
-        limitType: "token_cost",
-        limitValue: 5,
-      });
-      await client.images.generate({
-        model: imageModels[1],
-        prompt: "Draw a circle.",
-      });
-      expect(upstream.calls).toHaveLength(beforeBudget + 1);
-      // A spent budget refuses it before any upstream call.
-      await LimitModel.patch(budget.id, { limitValue: 0 });
-      await expect(
-        client.images.generate({
+            (
+              row.request as {
+                prompt?: string;
+                contents?: Array<{ parts?: Array<{ text?: string }> }>;
+              }
+            ).prompt === "upstream-error" ||
+            (
+              row.request as {
+                contents?: Array<{ parts?: Array<{ text?: string }> }>;
+              }
+            ).contents?.[0]?.parts?.[0]?.text === "upstream-error",
+        );
+        expect(failedImages).toHaveLength(imageModels.length);
+        for (const row of failedImages) {
+          expect(row).toMatchObject({
+            inputTokens: null,
+            outputTokens: null,
+            cost: null,
+            response: {
+              __mediaUsage: { tokensAvailable: false, costAvailable: false },
+            },
+          });
+        }
+        expect(
+          images.every(
+            (row) =>
+              row.virtualKeyId === key.virtualKey.id ||
+              row.virtualKeyId === unmapped.virtualKey.id,
+          ),
+        ).toBe(true);
+        // Each image call reporting usage is priced from its published media
+        // tariff; one without usage stays unpriced.
+        for (const row of images) {
+          expect(row.cost === null ? null : Number(row.cost)).toBe(
+            row.inputTokens === null
+              ? null
+              : row.model?.startsWith("gemini")
+                ? 0.0000906
+                : 0.00013,
+          );
+        }
+        expect(
+          images.some(
+            (row) =>
+              row.model === "gpt-image-1" &&
+              row.inputTokens === null &&
+              row.outputTokens === null,
+          ),
+        ).toBe(true);
+        expect(JSON.stringify(interactions)).not.toContain(
+          "synthetic-azure-secret",
+        );
+        expect(JSON.stringify(interactions)).not.toContain(
+          "synthetic-openai-secret",
+        );
+        expect(JSON.stringify(interactions)).not.toContain(
+          "synthetic-gemini-secret",
+        );
+        // Priced from its published media tariff, so a spend limit counts it
+        // like any other request instead of refusing it.
+        const beforeBudget = upstream.calls.length;
+        const budget = await LimitModel.create({
+          entityType: "virtual_key",
+          entityId: key.virtualKey.id,
+          limitType: "token_cost",
+          limitValue: 5,
+        });
+        await client.images.generate({
           model: imageModels[1],
           prompt: "Draw a circle.",
-        }),
-      ).rejects.toMatchObject({ status: 402 });
-      expect(upstream.calls).toHaveLength(beforeBudget + 1);
-    } finally {
-      app.server.closeAllConnections();
-      await app.close();
-      await upstream.close();
-    }
-  });
-});
+        });
+        expect(upstream.calls).toHaveLength(beforeBudget + 1);
+        // A spent budget refuses it before any upstream call.
+        await LimitModel.patch(budget.id, { limitValue: 0 });
+        await expect(
+          client.images.generate({
+            model: imageModels[1],
+            prompt: "Draw a circle.",
+          }),
+        ).rejects.toMatchObject({ status: 402 });
+        expect(upstream.calls).toHaveLength(beforeBudget + 1);
+      } finally {
+        app.server.closeAllConnections();
+        await app.close();
+        await upstream.close();
+      }
+    });
+  },
+);
 
 test("a Gemini edit sends every reference in full and logs a larger one as not kept, by name", async ({
   makeAgent,

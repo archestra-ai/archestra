@@ -24,9 +24,8 @@ describe("DELETE /api/llm-virtual-keys/bulk", () => {
     });
     registerAuditLogHook(app);
 
-    const { default: virtualApiKeysRoutes } = await import(
-      "./virtual-api-key.routes"
-    );
+    const { default: virtualApiKeysRoutes } =
+      await import("./virtual-api-key.routes");
     await app.register(virtualApiKeysRoutes);
   });
 

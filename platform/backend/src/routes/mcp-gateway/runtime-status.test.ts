@@ -215,53 +215,48 @@ describe("Agent Runtime status callback", () => {
       (await AgentRunModel.findByTaskId(taskId))?.attentionState,
     ).toBeNull();
   });
-  test.for([
-    "another-user",
-    "another-agent",
-    "invalid-token",
-    "unknown-task",
-  ])("does not queue a notification for %s", async (kind, {
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const owner = await makeUser();
-    const caller = kind === "another-user" ? await makeUser() : owner;
-    await makeMember(owner.id, org.id, { role: "member" });
-    if (caller.id !== owner.id)
-      await makeMember(caller.id, org.id, { role: "member" });
-    const agent = await makeAgent({
-      organizationId: org.id,
-      authorId: owner.id,
-    });
-    const taskId = await createRun({
-      agentId: agent.id,
-      organizationId: org.id,
-      actorUserId: owner.id,
-    });
-    const { value: token } = await UserTokenModel.create(caller.id, org.id);
-    const otherAgent =
-      kind === "another-agent"
-        ? await makeAgent({ organizationId: org.id, authorId: owner.id })
-        : agent;
-    const response = await reportStatus({
-      app,
-      agentId: otherAgent.id,
-      taskId:
-        kind === "unknown-task"
-          ? "00000000-0000-4000-8000-000000000001"
-          : taskId,
-      token: kind === "invalid-token" ? "invalid" : token,
-      attentionState: "input_required",
-    });
-    expect([401, 404]).toContain(response.statusCode);
-    expect(
-      (await AgentRunModel.findByTaskId(taskId))?.attentionState,
-    ).toBeNull();
-    expect(await TaskModel.dequeue(["agent_run_attention_notice"])).toBeNull();
-  });
+  test.for(["another-user", "another-agent", "invalid-token", "unknown-task"])(
+    "does not queue a notification for %s",
+    async (kind, { makeAgent, makeMember, makeOrganization, makeUser }) => {
+      const org = await makeOrganization();
+      const owner = await makeUser();
+      const caller = kind === "another-user" ? await makeUser() : owner;
+      await makeMember(owner.id, org.id, { role: "member" });
+      if (caller.id !== owner.id)
+        await makeMember(caller.id, org.id, { role: "member" });
+      const agent = await makeAgent({
+        organizationId: org.id,
+        authorId: owner.id,
+      });
+      const taskId = await createRun({
+        agentId: agent.id,
+        organizationId: org.id,
+        actorUserId: owner.id,
+      });
+      const { value: token } = await UserTokenModel.create(caller.id, org.id);
+      const otherAgent =
+        kind === "another-agent"
+          ? await makeAgent({ organizationId: org.id, authorId: owner.id })
+          : agent;
+      const response = await reportStatus({
+        app,
+        agentId: otherAgent.id,
+        taskId:
+          kind === "unknown-task"
+            ? "00000000-0000-4000-8000-000000000001"
+            : taskId,
+        token: kind === "invalid-token" ? "invalid" : token,
+        attentionState: "input_required",
+      });
+      expect([401, 404]).toContain(response.statusCode);
+      expect(
+        (await AgentRunModel.findByTaskId(taskId))?.attentionState,
+      ).toBeNull();
+      expect(
+        await TaskModel.dequeue(["agent_run_attention_notice"]),
+      ).toBeNull();
+    },
+  );
 });
 
 async function createRun(params: {

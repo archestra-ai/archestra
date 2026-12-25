@@ -1,7 +1,6 @@
 "use client";
 
 import { Copy, Download, FileText, GripVertical, X } from "lucide-react";
-import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
@@ -14,15 +13,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { printMarkdownElementAsPdf } from "@/lib/chat/print-markdown";
 import { copyToClipboard } from "@/lib/clipboard";
+import dynamic from "@/lib/dynamic";
 import { cn } from "@/lib/utils/tailwind";
 
-const MermaidDiagram = dynamic(
-  async () => {
-    const module = await import("@/components/mermaid-diagram");
-    return module.MermaidDiagram;
-  },
-  { ssr: false },
-);
+const MermaidDiagram = dynamic(async () => {
+  const module = await import("@/components/mermaid-diagram");
+  return module.MermaidDiagram;
+});
 
 interface ConversationArtifactPanelProps {
   artifact?: string | null;
@@ -229,10 +226,10 @@ export function ConversationArtifactPanel({
     >
       {/* Resize handle - only shown when not embedded */}
       {!embedded && (
-        // biome-ignore lint/a11y/useSemanticElements: This is a draggable resize handle, not a semantic separator
         <div
           className="absolute left-0 top-0 bottom-0 w-1 hover:w-2 cursor-col-resize bg-transparent hover:bg-primary/10 transition-all"
           onMouseDown={handleMouseDown}
+          // oxlint-disable-next-line archestra/use-semantic-elements -- This is a draggable resize handle, not a semantic separator
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize artifact panel"

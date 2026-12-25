@@ -25,17 +25,17 @@ describe("redacted content", () => {
     );
   });
 
-  it.each([
-    "locked_chat",
-    "incognito",
-  ])("still recognizes rows redacted as %s before the feature was renamed", (legacy) => {
-    // Those rows are still on disk, and misreading one would render it as
-    // real content rather than as unavailable.
-    expect(isEncryptedChatRedactedContent({ __redacted: legacy })).toBe(true);
-    expect(isEncryptedChatUnavailableContent({ __redacted: legacy })).toBe(
-      true,
-    );
-  });
+  it.each(["locked_chat", "incognito"])(
+    "still recognizes rows redacted as %s before the feature was renamed",
+    (legacy) => {
+      // Those rows are still on disk, and misreading one would render it as
+      // real content rather than as unavailable.
+      expect(isEncryptedChatRedactedContent({ __redacted: legacy })).toBe(true);
+      expect(isEncryptedChatUnavailableContent({ __redacted: legacy })).toBe(
+        true,
+      );
+    },
+  );
 
   it("does not treat other redaction markers as its own", () => {
     expect(

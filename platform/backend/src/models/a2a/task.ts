@@ -6,6 +6,7 @@ import {
   isNull,
   lt,
   notExists,
+  notInArray,
   or,
   sql,
 } from "drizzle-orm";
@@ -15,15 +16,20 @@ import type {
 } from "@/agents/a2a/a2a-protocol";
 import db, { schema } from "@/database";
 import type {
+  A2AContext,
   A2AMessage,
   A2ATask,
   A2ATaskApprovalRequest,
   A2ATaskFailure,
   A2ATaskState,
+  A2ATaskTraceContext,
+  InsertA2AContext,
   InsertA2AMessage,
+  InsertA2AMessageWithId,
   InsertA2ATask,
   InsertA2ATaskApprovalRequest,
 } from "@/types";
+import { A2AMessageIdExistsError, isA2AMessageIdConflict } from "./message";
 
 /** Terminal states: absorbing, and the only ones eligible for retention. */
 const TERMINAL_TASK_STATES: A2ATaskState[] = [
@@ -78,6 +84,7 @@ class A2ATaskModel {
     contextId: string;
     agentId: string;
     userMessageId?: string;
+    traceContext?: A2ATaskTraceContext | null;
   }): Promise<A2ATask> {
     const now = new Date();
     const task = await db.transaction(async (tx) => {
@@ -89,6 +96,7 @@ class A2ATaskModel {
           state: "TASK_STATE_SUBMITTED",
           stateChangedAt: now,
           lastHeartbeatAt: now,
+          traceContext: params.traceContext ?? null,
         })
         .returning();
 
@@ -105,6 +113,74 @@ class A2ATaskModel {
     await A2ATaskModel.touchContext(params.contextId);
 
     return task;
+  }
+
+  /**
+   * Accept a new submission: create the task (SUBMITTED), store the user
+   * message that started it under the caller's `messageId`, and create the
+   * context when the submission did not name one, all in one transaction.
+   *
+   * The message id is the primary key, so of any number of submissions with
+   * the same id, concurrent or not, exactly one commits. The others throw
+   * {@link A2AMessageIdExistsError} and leave nothing behind: no task and no
+   * context. A stored message with a task is therefore proof that the
+   * submission was accepted, and names the task it became.
+   */
+  static async acceptSubmission(params: {
+    /** The context the submission named, or the owner of the one to create. */
+    context: A2AContext | InsertA2AContext;
+    agentId: string;
+    userMessage: Omit<InsertA2AMessageWithId, "contextId" | "taskId">;
+    /** The trace context of the request that made the submission. */
+    traceContext?: A2ATaskTraceContext | null;
+  }): Promise<{ context: A2AContext; task: A2ATask; message: A2AMessage }> {
+    const now = new Date();
+    try {
+      return await db.transaction(async (tx) => {
+        const context =
+          "createdAt" in params.context
+            ? params.context
+            : (
+                await tx
+                  .insert(schema.a2aContextsTable)
+                  .values(params.context)
+                  .returning()
+              )[0];
+
+        const [task] = await tx
+          .insert(schema.a2aTasksTable)
+          .values({
+            contextId: context.id,
+            agentId: params.agentId,
+            state: "TASK_STATE_SUBMITTED",
+            stateChangedAt: now,
+            lastHeartbeatAt: now,
+            traceContext: params.traceContext ?? null,
+          })
+          .returning();
+
+        const [message] = await tx
+          .insert(schema.a2aMessagesTable)
+          .values({
+            ...params.userMessage,
+            contextId: context.id,
+            taskId: task.id,
+          })
+          .returning();
+
+        await tx
+          .update(schema.a2aContextsTable)
+          .set({ updatedAt: now })
+          .where(eq(schema.a2aContextsTable.id, context.id));
+
+        return { context, task, message };
+      });
+    } catch (error) {
+      if (isA2AMessageIdConflict(error)) {
+        throw new A2AMessageIdExistsError();
+      }
+      throw error;
+    }
   }
 
   /**
@@ -688,6 +764,30 @@ class A2ATaskModel {
       tasks: rows.map((row) => row.task),
       totalSize: Number(count),
     };
+  }
+
+  /** The tasks of one actor that have not reached a terminal state. */
+  static async findUnfinishedByActor(params: {
+    actorKind: string;
+    actorId: string;
+  }): Promise<{ id: string; agentId: string | null }[]> {
+    return db
+      .select({
+        id: schema.a2aTasksTable.id,
+        agentId: schema.a2aTasksTable.agentId,
+      })
+      .from(schema.a2aTasksTable)
+      .innerJoin(
+        schema.a2aContextsTable,
+        eq(schema.a2aTasksTable.contextId, schema.a2aContextsTable.id),
+      )
+      .where(
+        and(
+          eq(schema.a2aContextsTable.actorKind, params.actorKind),
+          eq(schema.a2aContextsTable.actorId, params.actorId),
+          notInArray(schema.a2aTasksTable.state, TERMINAL_TASK_STATES),
+        ),
+      );
   }
 
   /** Graceful-shutdown path: fail this pod's still-active tasks. */

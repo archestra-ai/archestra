@@ -1,3 +1,4 @@
+import { firstAvailableNumberedName } from "@archestra/shared/utils";
 import { Cron } from "croner";
 import {
   and,
@@ -11,11 +12,12 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
-import db, { schema } from "@/database";
+import db, { schema, type Transaction } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
 import { decodeCursor } from "@/database/utils/pagination";
 import type {
   InsertScheduleTrigger,
+  LabelWithDetails,
   ScheduleTrigger,
   UpdateScheduleTrigger,
 } from "@/types";
@@ -25,6 +27,8 @@ import {
   normalizeTimezone,
 } from "@/utils/schedule-trigger";
 import { escapeLikePattern } from "@/utils/sql-search";
+import { ScheduleTriggerLabelModel } from "./entity-labels";
+import { ownerColumnValues } from "./principal-owner";
 import { belongsToLiveProject } from "./project";
 
 type ScheduleTriggerListFilters = {
@@ -118,7 +122,14 @@ class ScheduleTriggerModel {
       query = query.offset(params.offset);
     }
 
-    return await query;
+    const triggers = await query;
+    const labels = await ScheduleTriggerLabelModel.getLabelsForMany(
+      triggers.map((trigger) => trigger.id),
+    );
+    return triggers.map((trigger) => ({
+      ...trigger,
+      labels: labels.get(trigger.id) ?? [],
+    }));
   }
 
   static async findById(id: string): Promise<ScheduleTrigger | null> {
@@ -142,20 +153,58 @@ class ScheduleTriggerModel {
       )
       .where(eq(schema.scheduleTriggersTable.id, id));
 
-    return trigger ?? null;
+    if (!trigger) return null;
+    return {
+      ...trigger,
+      labels: await ScheduleTriggerLabelModel.getLabelsFor(trigger.id),
+    };
   }
 
-  static async create(data: InsertScheduleTrigger): Promise<ScheduleTrigger> {
-    const parsed = InsertScheduleTriggerSchema.parse(data);
-    const [created] = await db
-      .insert(schema.scheduleTriggersTable)
-      .values({
-        ...parsed,
-        cronExpression: normalizeCronExpression(parsed.cronExpression),
-        timezone: normalizeTimezone(parsed.timezone),
-      })
-      .returning();
-
+  static async create(
+    data:
+      | InsertScheduleTrigger
+      | (Omit<InsertScheduleTrigger, "name"> & {
+          projectId: string;
+          agentName: string;
+        }),
+    /** Written with the row, so it never exists without its IaC lock label. */
+    labels: LabelWithDetails[] = [],
+  ): Promise<ScheduleTrigger> {
+    const created = await db.transaction(async (tx) => {
+      const row =
+        "agentName" in data
+          ? await (async () => {
+              const { agentName, ...values } = data;
+              const base = `Scheduled ${agentName} run`;
+              // Serialize automatic names in this project until the insert commits.
+              await tx
+                .select({ id: schema.projectsTable.id })
+                .from(schema.projectsTable)
+                .where(eq(schema.projectsTable.id, values.projectId))
+                .for("no key update");
+              const table = schema.scheduleTriggersTable;
+              const taken = await tx
+                .select({ name: table.name })
+                .from(table)
+                .where(
+                  and(
+                    eq(table.projectId, values.projectId),
+                    ilike(table.name, `${escapeLikePattern(base)}%`),
+                  ),
+                );
+              return insertScheduleTrigger(tx, {
+                ...values,
+                name: firstAvailableNumberedName(
+                  base,
+                  taken.map((row) => row.name),
+                ),
+              });
+            })()
+          : await insertScheduleTrigger(tx, data);
+      if (labels.length)
+        await ScheduleTriggerLabelModel.syncLabels(row.id, labels, tx);
+      return row;
+    });
     return (await ScheduleTriggerModel.findById(created.id)) ?? created;
   }
 
@@ -163,10 +212,20 @@ class ScheduleTriggerModel {
     id: string,
     data: Partial<UpdateScheduleTrigger>,
   ): Promise<ScheduleTrigger | null> {
+    const table = schema.scheduleTriggersTable;
     const [updated] = await db
-      .update(schema.scheduleTriggersTable)
+      .update(table)
       .set({
         ...data,
+        // Resuming a paused trigger counts its schedule from now, so the time
+        // it spent paused does not fire a catch-up run on the next tick. The
+        // timestamp comes from the app, not the database's now(): recordDueRun
+        // claims a tick by matching lastExecutedAt exactly, and a JS Date has
+        // no microseconds.
+        ...(data.enabled === true &&
+          data.lastExecutedAt === undefined && {
+            lastExecutedAt: sql`case when ${table.enabled} then ${table.lastExecutedAt} else ${new Date()} end`,
+          }),
         ...(data.cronExpression !== undefined && {
           cronExpression: normalizeCronExpression(data.cronExpression),
         }),
@@ -182,6 +241,22 @@ class ScheduleTriggerModel {
     }
 
     return await ScheduleTriggerModel.findById(updated.id);
+  }
+
+  /** Ids of the schedules a project holds or an agent runs, deleted ones included. */
+  static async findIdsBy(
+    params: { projectId: string } | { agentId: string },
+  ): Promise<string[]> {
+    const table = schema.scheduleTriggersTable;
+    const rows = await db
+      .select({ id: table.id })
+      .from(table)
+      .where(
+        "projectId" in params
+          ? eq(table.projectId, params.projectId)
+          : eq(table.agentId, params.agentId),
+      );
+    return rows.map((row) => row.id);
   }
 
   static async delete(id: string): Promise<boolean> {
@@ -276,6 +351,25 @@ class ScheduleTriggerModel {
 }
 
 export default ScheduleTriggerModel;
+
+async function insertScheduleTrigger(
+  executor: typeof db | Transaction,
+  values: InsertScheduleTrigger,
+) {
+  const { actorUserId, ...parsed } = InsertScheduleTriggerSchema.parse(values);
+  const actor = ownerColumnValues(actorUserId);
+  const [created] = await executor
+    .insert(schema.scheduleTriggersTable)
+    .values({
+      ...parsed,
+      actingUserId: actor.userId,
+      actingServiceAccountId: actor.serviceAccountId,
+      cronExpression: normalizeCronExpression(parsed.cronExpression),
+      timezone: normalizeTimezone(parsed.timezone),
+    })
+    .returning();
+  return created;
+}
 
 function buildListFilters(
   params: Pick<
@@ -385,5 +479,6 @@ function agentColumns() {
     id: schema.agentsTable.id,
     name: schema.agentsTable.name,
     agentType: schema.agentsTable.agentType,
+    usesRuntime: sql<boolean>`${schema.agentsTable.runtime} IS NOT NULL`,
   };
 }

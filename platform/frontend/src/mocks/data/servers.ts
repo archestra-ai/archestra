@@ -11,9 +11,11 @@ export function makeInstalledServer(
     name: "test-server",
     deploymentName: null,
     catalogId: "test-catalog",
+    replicaOfId: null,
     serverType: "local",
     secretId: null,
     environmentValues: null,
+    desktopArguments: null,
     ownerId: "test-user-admin",
     createdByServiceAccountId: null,
     teamId: null,
@@ -42,6 +44,6 @@ export const installedServersSeed: archestraApiTypes.GetMcpServersResponses["200
     makeInstalledServer({
       id: "test-server-filesystem",
       name: "filesystem",
-      catalogId: "test-catalog-filesystem",
+      catalogId: "12345678-1234-4234-8234-123456789001",
     }),
   ];

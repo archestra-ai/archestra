@@ -13,34 +13,37 @@ describe("getExemplarLabels", () => {
     "x".repeat(58),
     "x".repeat(59),
     "x".repeat(240),
-  ])("records a real histogram without throwing for session %s", (sessionId) => {
-    const spanContext = {
-      traceId: "a".repeat(32),
-      spanId: "b".repeat(16),
-      traceFlags: 1,
-    };
-    const active = trace
-      .setSpanContext(ROOT_CONTEXT, spanContext)
-      .setValue(SESSION_ID_KEY, sessionId);
-    vi.spyOn(context, "active").mockReturnValue(active);
-    const labels = getExemplarLabels();
-    expect(labels.traceID).toBe(spanContext.traceId);
-    expect(labels.spanID).toBe(spanContext.spanId);
-    expect(labels.sessionID).toBe(
-      sessionId && sessionId.length <= 58 ? sessionId : undefined,
-    );
-    const registry = new Registry<OpenMetricsContentType>();
-    registry.setContentType(Registry.OPENMETRICS_CONTENT_TYPE);
-    const histogram = new Histogram({
-      name: "test_exemplar_duration_seconds",
-      help: "Test exemplar bounds",
-      enableExemplars: true,
-      registers: [registry],
-    });
-    expect(() =>
-      histogram.observe({ value: 1, exemplarLabels: labels }),
-    ).not.toThrow();
-  });
+  ])(
+    "records a real histogram without throwing for session %s",
+    (sessionId) => {
+      const spanContext = {
+        traceId: "a".repeat(32),
+        spanId: "b".repeat(16),
+        traceFlags: 1,
+      };
+      const active = trace
+        .setSpanContext(ROOT_CONTEXT, spanContext)
+        .setValue(SESSION_ID_KEY, sessionId);
+      vi.spyOn(context, "active").mockReturnValue(active);
+      const labels = getExemplarLabels();
+      expect(labels.traceID).toBe(spanContext.traceId);
+      expect(labels.spanID).toBe(spanContext.spanId);
+      expect(labels.sessionID).toBe(
+        sessionId && sessionId.length <= 58 ? sessionId : undefined,
+      );
+      const registry = new Registry<OpenMetricsContentType>();
+      registry.setContentType(Registry.OPENMETRICS_CONTENT_TYPE);
+      const histogram = new Histogram({
+        name: "test_exemplar_duration_seconds",
+        help: "Test exemplar bounds",
+        enableExemplars: true,
+        registers: [registry],
+      });
+      expect(() =>
+        histogram.observe({ value: 1, exemplarLabels: labels }),
+      ).not.toThrow();
+    },
+  );
 });
 
 describe("sanitizeLabelKey", () => {

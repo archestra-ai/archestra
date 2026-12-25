@@ -6,23 +6,36 @@ import {
 } from "@archestra/shared";
 import { z } from "zod";
 import logger from "@/logging";
+import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
 import {
   CurrentTrajectorySchema,
   parseCurrentTrajectory,
 } from "@/openappa/current-trajectory";
 import {
+  BACKGROUND_CHILD_REVIEW_MESSAGE,
   getHitlAskUserArguments,
+  getHitlInspectableAskUserArguments,
+  getHitlInspectionResult,
   hitlRulingFromLabels,
   peekHitlDecision,
   recordHitlRuling,
+  RUNTIME_REVIEW_PENDING_MESSAGE,
+  resolveHitlInspectableAnswer,
+  runtimeWorkspaceOfReview,
   reviewSessionFromTrajectory,
   sealHitlClosure,
 } from "@/openappa/hitl-review";
+import { hitlReviewCardAnswer } from "@/openappa/hitl-review-overview";
 import type { OpenAppaSession } from "@/openappa/service";
 import {
   authenticatedRuntimeSpender,
   parseWorkloadPrincipal,
 } from "@/services/agent-runtime/runtime-identity";
+import {
+  AskUserSchema,
+  hasDistinctLabels,
+  OrdinaryAskUserSchema,
+} from "./ask-user-schema";
 import { archestraMcpBranding } from "./branding";
 import {
   catchError,
@@ -56,17 +69,6 @@ const TodoWriteOutputSchema = z.object({
     .describe("How many todo items were written."),
 });
 
-const AskUserOptionSchema = z
-  .object({
-    label: z.string().min(1).max(200).describe("The option shown to the user."),
-    description: z
-      .string()
-      .max(500)
-      .optional()
-      .describe("Optional extra detail shown next to the option."),
-  })
-  .strict();
-
 const AskUserOutputSchema = z.object({
   action: z
     .enum(["accept", "decline", "cancel"])
@@ -84,43 +86,6 @@ const AskUserOutputSchema = z.object({
     .describe("True when the question expired without an answer."),
 });
 
-const AskUserSchema = z.object({
-  question: z
-    .string()
-    .min(1)
-    .max(2000)
-    .describe(
-      "The question shown above the options, as plain text. Put links and commands in your reply text.",
-    ),
-  header: z
-    .string()
-    .trim()
-    .min(1)
-    .max(30)
-    .optional()
-    .describe(
-      "A very short label shown as the question's tab, e.g. 'Visibility'.",
-    ),
-  options: z
-    .array(AskUserOptionSchema)
-    .min(2)
-    .max(12)
-    .describe("The options the user can pick. Labels must be unique."),
-  allowMultiple: z
-    .boolean()
-    .optional()
-    .describe(
-      "When true, the user may select more than one option. Defaults to false (exactly one).",
-    ),
-  remedy_offer_ids: z
-    .array(z.string().min(1).max(128))
-    .max(12)
-    .optional()
-    .describe(
-      "Exact offer IDs from the blocked ruling that this question asks the user to decide: a review execute_remedy_plan requires, or a plan that would prevent what the user asked for. Say in the question what it would prevent. Omit for ordinary questions.",
-    ),
-});
-
 const AskUserExecutionSchema = AskUserSchema.extend({
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -130,13 +95,11 @@ const AskUserExecutionSchema = AskUserSchema.extend({
   // scoped, server-held review before allowing that exception.
   question: z.string().min(1),
   // SPDX-SnippetEnd
-  // Earlier proxy versions attached option previews to staged review calls.
-  // Bound reviews use server-held arguments; ordinary questions still use
-  // the public option schema.
-  options: z
-    .array(AskUserOptionSchema.extend({ preview: z.string().optional() }))
-    .min(2)
-    .max(12),
+  // A live review shows server-held options and ignores these, including the
+  // previews earlier proxy versions attached. An ordinary question checks
+  // them against the public schema in the handler.
+  // An array, so a JSON-encoded one is still repaired before the handler.
+  options: z.array(z.unknown()).optional(),
   trajectory: CurrentTrajectorySchema.optional(),
 });
 
@@ -169,7 +132,11 @@ const registry = defineArchestraTools([
       const { agent: contextAgent } = context;
 
       logger.info(
-        { agentId: contextAgent.id, todoArgs: args },
+        {
+          agentId: contextAgent.id,
+          argumentKeys: Object.keys(args),
+          argumentsSize: JSON.stringify(args).length,
+        },
         "todo_write tool called",
       );
 
@@ -194,32 +161,18 @@ const registry = defineArchestraTools([
       const review = remedyReviewScope(args, context);
       const liveOffers = review?.ids ?? [];
       const session = review?.session;
+      if (session && (await runtimeWorkspaceOfReview(session)))
+        return errorResult(RUNTIME_REVIEW_PENDING_MESSAGE);
       const hitlArgs = session
         ? await getHitlAskUserArguments({
             session,
             offerIds: liveOffers,
+            presentation: "form",
           })
         : undefined;
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      // An offer ID or trajectory alone must not relax ordinary validation.
-      // Only a live review supplies the canonical text shown to the user.
-      if (!hitlArgs) AskUserSchema.parse(args);
-      // SPDX-SnippetEnd
-      // A staged HITL review owns its copy and fixed choices. The model can
-      // route the offer to ask_user, but it cannot soften or replace the review.
-      const effectiveArgs = hitlArgs ?? args;
-      const labels = effectiveArgs.options.map((option) => option.label);
-      if (new Set(labels).size !== labels.length) {
-        return errorResult("Give each option a different label.");
-      }
-      // A guardrail review is a decision, so only ordinary questions take text.
-      const allowText = !hitlArgs;
-
-      const elicitation = context.elicitation;
       // The live review text is gone once the review is closed. The offer id
-      // still identifies that closure, so do not open another form.
+      // still identifies that closure, so do not open another form,
+      // and do not ask the model for the options it may omit.
       if (session && liveOffers.length === 1) {
         const closed = await peekHitlDecision({
           session,
@@ -231,7 +184,48 @@ const registry = defineArchestraTools([
           );
         }
       }
-      if (!elicitation) {
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      // An offer ID or trajectory alone must not relax ordinary validation.
+      // Only a live review supplies the canonical text shown to the user.
+      const promptArgs = hitlArgs ?? OrdinaryAskUserSchema.parse(args);
+      // SPDX-SnippetEnd
+      // A client whose form shows one paragraph gets the short review with
+      // Inspect, Allow and Deny. A review that is already ruled on has no
+      // such form, and keeps the plain one.
+      const inspectable =
+        hitlArgs && session && context.inspectableReviewForm
+          ? await getHitlInspectableAskUserArguments({
+              session,
+              offerIds: liveOffers,
+              presentation: "form",
+            })
+          : undefined;
+      // A staged HITL review owns its copy and fixed choices. The model can
+      // route the offer to ask_user, but it cannot soften or replace the review.
+      const effectiveArgs = inspectable?.card ?? promptArgs;
+      const labels = effectiveArgs.options.map((option) => option.label);
+      if (!hasDistinctLabels(effectiveArgs.options)) {
+        return errorResult("Give each option a different label.");
+      }
+      // A guardrail review is a decision, so only ordinary questions take text.
+      const allowText = !hitlArgs;
+
+      // A messaging thread (Slack) can show an ordinary question as buttons,
+      // but a guardrail review there keeps its own approval flow.
+      const elicitation =
+        context.elicitation ??
+        (hitlArgs || (args.remedy_offer_ids?.length ?? 0) > 0
+          ? undefined
+          : context.questionElicitation);
+      // A form shown to a background subagent waits for nobody until its
+      // transport drops or the question expires, so its review closes now.
+      const background =
+        hitlArgs !== undefined &&
+        session !== undefined &&
+        (await OpenAppaSpawnCorrelationModel.isBackgroundChild(session));
+      if (!elicitation || background) {
         if (hitlArgs && session) {
           const stored = await sealOrReturnStoredRuling({
             session,
@@ -241,7 +235,11 @@ const registry = defineArchestraTools([
           if (stored) return stored;
         }
         return errorResult(
-          hitlArgs ? HITL_NO_VIEWER_MESSAGE : NO_VIEWER_MESSAGE,
+          background
+            ? BACKGROUND_CHILD_REVIEW_MESSAGE
+            : hitlArgs
+              ? HITL_NO_VIEWER_MESSAGE
+              : NO_VIEWER_MESSAGE,
         );
       }
 
@@ -251,7 +249,19 @@ const registry = defineArchestraTools([
         requestedSchema: withTextField({
           schema: effectiveArgs.allowMultiple
             ? buildMultiChoiceSchema(effectiveArgs.options)
-            : buildSingleChoiceSchema(effectiveArgs.options),
+            : buildSingleChoiceSchema(
+                effectiveArgs.options,
+                hitlArgs ? "Decision" : "Choice",
+                // A form preselects a choice. The short review form starts
+                // on Allow when it offers it, so a reviewer who has read the
+                // call, or has just inspected it, is not sent to Inspect
+                // again; it starts on Inspect while Allow waits for it.
+                inspectable
+                  ? (["Allow", "Inspect"].find((label) =>
+                      labels.includes(label),
+                    ) ?? undefined)
+                  : undefined,
+              ),
           allowText,
         }),
         toolCallId: context.currentToolCallId,
@@ -333,6 +343,17 @@ const registry = defineArchestraTools([
       if (!effectiveArgs.allowMultiple && selected.length > 1) {
         return errorResult("The user selected more than one option.");
       }
+      if (hitlArgs && session && inspectable) {
+        return inspectableReviewAnswer({
+          session,
+          offerId: hitlArgs.remedy_offer_ids[0],
+          label: selected[0],
+          digest: inspectable.digest,
+          // An inspection asked for on an earlier form returned the complete
+          // review as that call's result, which this form followed.
+          carriedReviewText: inspectable.reviewText !== undefined,
+        });
+      }
       const hitlRuling = hitlArgs ? hitlRulingFromLabels(selected) : undefined;
       if (hitlArgs && !hitlRuling) {
         return errorResult("The HITL review returned an invalid choice.");
@@ -343,11 +364,7 @@ const registry = defineArchestraTools([
           offerId: hitlArgs.remedy_offer_ids[0],
           ruling: hitlRuling,
         });
-        if (!recorded) {
-          return errorResult(
-            "This review is no longer pending. No ruling was recorded. Keep the call blocked and do not reopen the review automatically.",
-          );
-        }
+        if (!recorded) return errorResult(REVIEW_NO_LONGER_PENDING);
       }
 
       return structuredSuccessResult(
@@ -380,6 +397,58 @@ export const toolEntries = registry.toolEntries;
 
 export const tools = registry.tools;
 
+const REVIEW_NO_LONGER_PENDING =
+  "This review is no longer pending. No ruling was recorded. Keep the call blocked and do not reopen the review automatically.";
+
+/**
+ * Reads the answer to a short review form. Inspect returns the complete
+ * review for the agent to print, and rules nothing; Allow and Deny are
+ * recorded against the exact review the form showed.
+ */
+async function inspectableReviewAnswer(params: {
+  session: OpenAppaSession;
+  offerId: string;
+  label: string | undefined;
+  digest: string;
+  carriedReviewText: boolean;
+}) {
+  const { session, offerId } = params;
+  const answer = params.label ? hitlReviewCardAnswer(params.label) : undefined;
+  if (!answer)
+    return errorResult("The HITL review returned an invalid choice.");
+  const resolved = await resolveHitlInspectableAnswer({
+    session,
+    offerId,
+    answer,
+    carriedReviewText: params.carriedReviewText,
+    claimDigest: params.digest,
+    presentation: "form",
+  });
+  if (resolved.status === "closed")
+    return errorResult(REVIEW_NO_LONGER_PENDING);
+  if (resolved.status === "stale") {
+    return errorResult(
+      "The review changed while its form was open, so this answer was not recorded. Call this tool again with the same remedy_offer_ids to show the current review.",
+    );
+  }
+  if (resolved.status !== "recorded") {
+    const review = await getHitlInspectionResult({ session, offerId });
+    if (!review) return errorResult(REVIEW_NO_LONGER_PENDING);
+    return structuredSuccessResult(
+      { action: "accept" as const, selected: [params.label ?? ""] },
+      review,
+    );
+  }
+  return structuredSuccessResult(
+    { action: "accept" as const, selected: [params.label ?? ""] },
+    resolved.ruling === "deny"
+      ? "The user denied the remedy. Keep the blocked call blocked. Do not ask again and do not call execute_remedy_plan."
+      : `The user allowed the call. Live remedy offer: ${offerId}. Apply it with ${archestraMcpBranding.getToolName(
+          TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
+        )} using the offer_id and plan from the ruling, then retry the blocked call after the plan is authorized. The user already answered, so do not ask about the same plan again.`,
+  );
+}
+
 async function sealOrReturnStoredRuling(params: {
   session: OpenAppaSession;
   offerId: string;
@@ -400,6 +469,8 @@ async function sealOrReturnStoredRuling(params: {
 
 function buildSingleChoiceSchema(
   options: Array<{ label: string; description?: string }>,
+  title = "Choice",
+  preselected?: string,
 ) {
   const enumDescriptions = options.map((option) => option.description);
   return {
@@ -407,8 +478,9 @@ function buildSingleChoiceSchema(
     properties: {
       choice: {
         type: "string" as const,
-        title: "Choice",
+        title,
         enum: options.map((option) => option.label),
+        ...(preselected ? { default: preselected } : {}),
         ...(enumDescriptions.some((description) => description)
           ? { enumDescriptions }
           : {}),

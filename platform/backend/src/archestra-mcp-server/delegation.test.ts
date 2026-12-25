@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   AGENT_TOOL_PREFIX,
   BUILT_IN_AGENT_IDS,
@@ -15,10 +15,18 @@ import {
   ToolModel,
 } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import * as openappaService from "@/openappa/service";
+import { NO_RETURN_SUBAGENT_COMPLETED } from "@/openappa/spawn-return-contract";
 import { ProviderError, SubagentProviderError } from "@/routes/chat/errors";
 import { beforeEach, describe, expect, test } from "@/test";
+import { recordQueries } from "@/test/query-counter";
 import type { Agent } from "@/types";
-import { type ArchestraContext, executeArchestraTool, getAgentTools } from ".";
+import {
+  type ArchestraContext,
+  executeArchestraTool,
+  getAgentTools,
+  getListedAgentTools,
+} from ".";
 
 /** The delegation targets a surface offers, without the caller's own fork. */
 function delegationTargets(tools: Array<{ name: string }>) {
@@ -519,10 +527,13 @@ describe("delegation error propagation", () => {
   });
 
   test("rethrows a ProviderError with the originating subagent", async () => {
-    const providerError = new ProviderError({
-      message: "upstream is down",
-      authenticated: false,
-    } as any);
+    const providerError = new ProviderError(
+      {
+        message: "upstream is down",
+        authenticated: false,
+      } as any,
+      { model: "gpt-6.1-sol" },
+    );
     mockExecuteA2AMessage.mockRejectedValue(providerError);
 
     const error = await executeArchestraTool(
@@ -532,7 +543,12 @@ describe("delegation error propagation", () => {
     ).catch((caught) => caught);
 
     expect(error).toBeInstanceOf(SubagentProviderError);
-    expect(error.chatErrorResponse).toBe(providerError.chatErrorResponse);
+    // The error card names the subagent and its model, so the failure is not
+    // read as the conversation's own model failing.
+    expect(error.chatErrorResponse).toEqual({
+      ...providerError.chatErrorResponse,
+      subagent: { name: targetAgent.name, model: "gpt-6.1-sol" },
+    });
     expect(error.subagentId).toBe(targetAgent.id);
     expect(error.subagentName).toBe(targetAgent.name);
   });
@@ -951,6 +967,135 @@ describe("Auto-mode subagent delegation", () => {
   });
 });
 
+describe("progressive subagent loading", () => {
+  /** A parent agent, a caller, and one other agent the caller can reach. */
+  async function setup(fixtures: {
+    makeOrganization: any;
+    makeUser: any;
+    makeMember: any;
+    makeAgent: any;
+  }) {
+    const { makeOrganization, makeUser, makeMember, makeAgent } = fixtures;
+    const organization = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, organization.id, { role: "member" });
+    const parent = await makeAgent({
+      name: "Parent Agent",
+      agentType: "agent",
+      organizationId: organization.id,
+    });
+    const target = await makeAgent({
+      name: "Research Bot",
+      agentType: "agent",
+      organizationId: organization.id,
+    });
+    const context = {
+      agentId: parent.id,
+      organizationId: organization.id,
+      userId: user.id,
+    };
+    return { parent, target, context };
+  }
+
+  /** The read of every agent the caller can delegate to. */
+  function delegationTargetReads(statements: string[]) {
+    return statements.filter(
+      (query) =>
+        query.includes('from "agents"') &&
+        query.includes('"runtime" IS NOT NULL'),
+    );
+  }
+
+  test("All agents lists only the fork and reads no delegation targets, while every target stays searchable", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+  }) => {
+    const { parent, target, context } = await setup({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeAgent,
+    });
+    await AgentModel.update(parent.id, { accessAllSubagents: true });
+    const targetName = `${AGENT_TOOL_PREFIX}${slugify(target.name)}`;
+
+    const listed = await recordQueries(() => getListedAgentTools(context));
+
+    expect(listed.result.map((tool) => tool.name)).toEqual([
+      SELF_FORK_TOOL_NAME,
+    ]);
+    expect(delegationTargetReads(listed.statements)).toHaveLength(0);
+    // search_tools and run_tool resolve the full set, which still has it.
+    const searchable = await recordQueries(() => getAgentTools(context));
+    expect(searchable.result.map((tool) => tool.name)).toContain(targetName);
+    // Proves the matcher sees the read the listed set must not make.
+    expect(delegationTargetReads(searchable.statements).length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  test("Manual lists each assigned subagent until Progressive subagent loading is switched on", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeAgentTool,
+  }) => {
+    const { parent, target, context } = await setup({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeAgent,
+    });
+    const delegationTool = await ToolModel.findOrCreateDelegationTool(
+      target.id,
+    );
+    await makeAgentTool(parent.id, delegationTool.id);
+
+    expect(
+      (await getListedAgentTools(context)).map((tool) => tool.name),
+    ).toEqual([SELF_FORK_TOOL_NAME, delegationTool.name]);
+
+    await AgentModel.update(parent.id, { progressiveSubagentLoading: true });
+
+    expect(
+      (await getListedAgentTools(context)).map((tool) => tool.name),
+    ).toEqual([SELF_FORK_TOOL_NAME]);
+    expect((await getAgentTools(context)).map((tool) => tool.name)).toContain(
+      delegationTool.name,
+    );
+  });
+
+  test("a progressively loaded subagent runs when dispatched by its name", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+  }) => {
+    const { parent, target, context } = await setup({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeAgent,
+    });
+    await AgentModel.update(parent.id, { accessAllSubagents: true });
+    mockExecuteA2AMessage.mockResolvedValueOnce({ text: "done" });
+
+    const result = await executeArchestraTool(
+      `${AGENT_TOOL_PREFIX}${slugify(target.name)}`,
+      { message: "Do the research." },
+      { agent: { id: parent.id, name: parent.name }, ...context },
+    );
+
+    expect(result.isError).toBeFalsy();
+    expect(mockExecuteA2AMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: target.id }),
+    );
+  });
+});
+
 describe("self-fork and attested returns", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1059,17 +1204,19 @@ describe("self-fork and attested returns", () => {
         organizationId: organization.id,
         userId: user.id,
       });
-      const attests = (name: string) =>
+      const hasField = (name: string, field: string) =>
         Object.hasOwn(
           tools.find((tool) => tool.name === name)?.inputSchema.properties ??
             {},
-          "return_schema",
+          field,
         );
 
-      expect(attests(SELF_FORK_TOOL_NAME)).toBe(active);
-      expect(attests(`${AGENT_TOOL_PREFIX}${slugify(target.name)}`)).toBe(
-        active,
-      );
+      for (const field of ["return_label", "return_schema", "no_return"]) {
+        expect(hasField(SELF_FORK_TOOL_NAME, field)).toBe(active);
+        expect(
+          hasField(`${AGENT_TOOL_PREFIX}${slugify(target.name)}`, field),
+        ).toBe(active);
+      }
     });
   }
 
@@ -1187,5 +1334,82 @@ describe("self-fork and attested returns", () => {
 
     expect(result.isError).toBe(true);
     expect(mockExecuteA2AMessage).not.toHaveBeenCalled();
+  });
+
+  test("a no_return bound subagent discards unwanted prose and settles with a non-error completion notice in one turn", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+  }) => {
+    config.openappa.enabled = true;
+    config.openappa.offerSigningSecret = "delegation-no-return-test-key";
+    await GuardrailsDeploymentModel.setEnabled(true);
+    const { organization, user, parent, target } = await setup({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeAgent,
+    });
+    const startSpy = vi
+      .spyOn(openappaService, "startRuntimeChild")
+      .mockResolvedValue({
+        contract:
+          "[appa] Your parent takes no return from you: nothing in your final message crosses to it.",
+      });
+    const loadReturnsSpy = vi
+      .spyOn(openappaService, "loadChildReturns")
+      .mockResolvedValue([]);
+    const returnSpy = vi
+      .spyOn(openappaService, "returnSubagentValue")
+      .mockResolvedValue({ kind: "admitted", value: "" });
+
+    mockExecuteA2AMessage.mockResolvedValueOnce({
+      messageId: "m1",
+      text: "I reviewed the restricted note and completed the check.",
+      finishReason: "stop",
+    });
+
+    try {
+      const result = await executeArchestraTool(
+        `${AGENT_TOOL_PREFIX}${slugify(target.name)}`,
+        {
+          message: "Review internal roadmap Q1-SECURITY.",
+          no_return: true,
+        },
+        {
+          userId: user.id,
+          agent: { id: parent.id, name: parent.name },
+          agentId: parent.id,
+          organizationId: organization.id,
+          openappaRuntimeCall: {
+            session: {
+              organization_id: organization.id,
+              caller_id: `user:${user.id}`,
+              session_id: `user:${user.id}|conv-no-return`,
+            },
+            toolCallId: "spawn-no-return-1",
+            spawn: true,
+            noReturn: true,
+          },
+        },
+      );
+
+      expect(result.isError).toBeFalsy();
+      expect((result.content[0] as any).text).toBe(
+        NO_RETURN_SUBAGENT_COMPLETED,
+      );
+      expect(mockExecuteA2AMessage).toHaveBeenCalledTimes(1);
+      expect(returnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operationId: "runtime-return:spawn-no-return-1:no-return",
+          value: "",
+        }),
+      );
+    } finally {
+      startSpy.mockRestore();
+      loadReturnsSpy.mockRestore();
+      returnSpy.mockRestore();
+    }
   });
 });

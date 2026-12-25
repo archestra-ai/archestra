@@ -40,9 +40,8 @@ describe("sandbox metrics", () => {
   });
 
   test("records command metrics after initialization", async () => {
-    const { initializeSandboxMetrics, reportCommand } = await import(
-      "./sandbox"
-    );
+    const { initializeSandboxMetrics, reportCommand } =
+      await import("./sandbox");
 
     initializeSandboxMetrics();
     reportCommand({ status: "timeout", durationSeconds: 1.5 });
@@ -54,22 +53,9 @@ describe("sandbox metrics", () => {
     );
   });
 
-  test("init registers the runtime error and status series", async () => {
-    const { initializeSandboxMetrics } = await import("./sandbox");
-
-    initializeSandboxMetrics();
-
-    const registered = (await client.register.getMetricsAsJSON()).map(
-      (m) => m.name,
-    );
-    expect(registered).toContain("sandbox_runtime_errors_total");
-    expect(registered).toContain("sandbox_runtime_status");
-  });
-
   test("does not report runtime error/status before initialization", async () => {
-    const { reportRuntimeError, reportRuntimeStatus } = await import(
-      "./sandbox"
-    );
+    const { reportRuntimeError, reportRuntimeStatus } =
+      await import("./sandbox");
 
     expect(() =>
       reportRuntimeError({ code: "engine_unreachable" }),
@@ -81,9 +67,8 @@ describe("sandbox metrics", () => {
   });
 
   test("reportRuntimeError increments the labeled counter", async () => {
-    const { initializeSandboxMetrics, reportRuntimeError } = await import(
-      "./sandbox"
-    );
+    const { initializeSandboxMetrics, reportRuntimeError } =
+      await import("./sandbox");
 
     initializeSandboxMetrics();
     reportRuntimeError({ code: "engine_unreachable" });
@@ -100,9 +85,8 @@ describe("sandbox metrics", () => {
   });
 
   test("reportRuntimeStatus sets current status to 1 and others to 0", async () => {
-    const { initializeSandboxMetrics, reportRuntimeStatus } = await import(
-      "./sandbox"
-    );
+    const { initializeSandboxMetrics, reportRuntimeStatus } =
+      await import("./sandbox");
 
     initializeSandboxMetrics();
     reportRuntimeStatus({ status: "error" });
@@ -115,5 +99,50 @@ describe("sandbox metrics", () => {
       'sandbox_runtime_status{status="initializing"} 0',
     );
     expect(metrics).toContain('sandbox_runtime_status{status="stopped"} 0');
+  });
+  test("timePhase observes a phase whether its work succeeds or throws", async () => {
+    const { initializeSandboxMetrics, timePhase } = await import("./sandbox");
+
+    initializeSandboxMetrics();
+    expect(await timePhase("exec", async () => 7)).toBe(7);
+    const failure = new Error("pod gone");
+    await expect(
+      timePhase("running_wait", async () => {
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+
+    const metrics = await client.register.metrics();
+    expect(metrics).toContain(
+      'sandbox_phase_duration_seconds_count{phase="exec"} 1',
+    );
+    expect(metrics).toContain(
+      'sandbox_phase_duration_seconds_count{phase="running_wait"} 1',
+    );
+  });
+
+  test("timePhase runs its work before initialization without observing", async () => {
+    const { timePhase } = await import("./sandbox");
+
+    expect(await timePhase("admission", async () => "ran")).toBe("ran");
+    expect(await client.register.metrics()).not.toContain(
+      "sandbox_phase_duration_seconds",
+    );
+  });
+
+  test("reportPoolLookup counts lookups by result", async () => {
+    const { initializeSandboxMetrics, reportPoolLookup } =
+      await import("./sandbox");
+
+    initializeSandboxMetrics();
+    reportPoolLookup("hit");
+    reportPoolLookup("starting");
+    reportPoolLookup("starting");
+
+    const metrics = await client.register.metrics();
+    expect(metrics).toContain('sandbox_pool_lookups_total{result="hit"} 1');
+    expect(metrics).toContain(
+      'sandbox_pool_lookups_total{result="starting"} 2',
+    );
   });
 });

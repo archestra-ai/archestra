@@ -422,41 +422,20 @@ export function summarizePairs(rows) {
 
 export async function withDeployment({ api, work, onRestored = () => {} }) {
   const prior = await api("GET", "/api/guardrails-deployment");
-  const hasBreakTheGlass = Object.hasOwn(prior, "breakTheGlassEnabled");
-  const editable = ({
+  const editable = ({ enabled, unsupportedClientAction }) => ({
     enabled,
     unsupportedClientAction,
-    breakTheGlassEnabled,
-    superyellEnabled,
-  }) =>
-    hasBreakTheGlass
-      ? { enabled, unsupportedClientAction, breakTheGlassEnabled }
-      : { enabled, unsupportedClientAction, superyellEnabled };
+  });
   const set = async (enabled) => {
-    await api(
-      "PUT",
-      "/api/guardrails-deployment",
-      hasBreakTheGlass
-        ? {
-            enabled,
-            unsupportedClientAction: "block",
-            breakTheGlassEnabled: false,
-          }
-        : {
-            enabled,
-            unsupportedClientAction: "block",
-            superyellEnabled: false,
-          },
-    );
+    await api("PUT", "/api/guardrails-deployment", {
+      enabled,
+      unsupportedClientAction: "block",
+    });
     const actual = await api("GET", "/api/guardrails-deployment");
-    const emergencyOff = hasBreakTheGlass
-      ? actual.breakTheGlassEnabled === false
-      : actual.superyellEnabled === false;
     if (
       actual.enabled !== enabled ||
       actual.active !== enabled ||
-      actual.unsupportedClientAction !== "block" ||
-      !emergencyOff
+      actual.unsupportedClientAction !== "block"
     )
       throw new Error("deployment_verification_failed");
     return actual;

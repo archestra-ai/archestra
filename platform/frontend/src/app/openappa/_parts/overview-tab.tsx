@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { RulesCard } from "./coverage-charts";
 import { EntitiesTable } from "./entities-table";

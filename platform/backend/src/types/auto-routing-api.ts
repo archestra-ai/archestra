@@ -5,6 +5,7 @@ import {
 } from "@archestra/shared";
 import { z } from "zod";
 import {
+  AutoRoutingBudgetPresetSchema,
   RouterDocumentSchema,
   RoutingBackfillBreakdownSchema,
   RoutingBackfillPhaseSchema,
@@ -13,13 +14,30 @@ import {
   RoutingPlanRecordSchema,
   RoutingPlanStatusSchema,
   RoutingPlanTriggerSchema,
+  RoutingVolumeSourceSchema,
   SelectRoutingDecisionSchema,
 } from "@/types/auto-routing";
 
 /** `routing_plans.budget_usd_per_day` is numeric(12, 2). */
 const BudgetUsdPerDaySchema = z.number().min(0.01).max(9_999_999_999.99);
 
+/** A union, not `.nullable()`, so the generated client keeps the null. */
+const NullableBudgetPresetSchema = z.union([
+  AutoRoutingBudgetPresetSchema,
+  z.null(),
+]);
+
 export const AutoRoutingTierNameSchema = z.enum(["fast", "normal", "smart"]);
+
+/** How much busier than the organization's past traffic a router is expected to be. */
+const ExpectedTrafficFactorSchema = z.number().positive().max(100);
+
+/** A usage window's arrival rate. */
+const SimulatedTrafficSchema = z.object({
+  sessionsPerDay: z.number().nonnegative(),
+  tokensPerDay: z.number().nonnegative(),
+});
+export type SimulatedTraffic = z.infer<typeof SimulatedTrafficSchema>;
 
 const AutoRoutingTierModelSchema = z.object({
   id: z.string().uuid(),
@@ -33,16 +51,67 @@ export type AutoRoutingScorerState = z.infer<
   typeof AutoRoutingScorerStateSchema
 >;
 
-export const AutoRoutingSettingsResponseSchema = z.object({
+const AutoRoutingApiKeyRefSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+});
+
+/** A tier's model and the organization-wide key it runs on. */
+const AutoRoutingTierSettingResponseSchema = AutoRoutingTierModelSchema.extend({
+  apiKey: AutoRoutingApiKeyRefSchema,
+});
+
+/** `auto`, or `auto:<name>`: lowercase letters, digits, dots, dashes and underscores. */
+export const AUTO_ROUTER_NAME_PATTERN = /^auto(:[a-z0-9][a-z0-9._-]{0,62})?$/;
+
+const AutoRouterNameSchema = z
+  .string()
+  .trim()
+  .regex(
+    AUTO_ROUTER_NAME_PATTERN,
+    'An auto router is named "auto" or "auto:<name>", with lowercase letters, digits, dots, dashes or underscores after the colon.',
+  );
+
+export const AutoRouterResponseSchema = z.object({
+  id: z.string().uuid(),
+  /** The model name clients request. */
+  name: z.string(),
+  /** The organization's switch: no router routes while it is off. */
   enabled: z.boolean(),
+  /** The custom budget; fits use it only while `budgetPreset` is null. */
   budgetUsdPerDay: z.number().nullable(),
+  /** Set when every fit derives the budget from this preset and the current usage. */
+  budgetPreset: NullableBudgetPresetSchema,
   tiers: z.object({
-    fast: AutoRoutingTierModelSchema.nullable(),
-    normal: AutoRoutingTierModelSchema.nullable(),
-    smart: AutoRoutingTierModelSchema.nullable(),
+    fast: AutoRoutingTierSettingResponseSchema.nullable(),
+    normal: AutoRoutingTierSettingResponseSchema.nullable(),
+    smart: AutoRoutingTierSettingResponseSchema.nullable(),
   }),
-  /** Agents on the organization default, which routing applies to. */
-  routedAgentCount: z.number().int().nonnegative(),
+  /** The model that scores the router's sessions, and the key it is asked with; a null key is the organization's primary key of the provider. */
+  decisionModel: z.object({
+    apiKeyId: z.string().uuid().nullable(),
+    model: z.string(),
+  }),
+  /** Set to also learn from the organization's scored past sessions. */
+  learnFromPastSessions: z.boolean(),
+  /** Learns from them: set to, and its decision model is the default one, whose scores they carry. */
+  readsPastSessions: z.boolean(),
+  /** Scales the past sessions' volume while a fit plans for it, until the router's own traffic spans a week. */
+  expectedTrafficFactor: z.number().positive(),
+  /** The traffic a fit started now plans for. */
+  traffic: z.object({
+    /** `history` while the router's own traffic spans less than a week and past sessions stand in for it. */
+    volumeSource: RoutingVolumeSourceSchema,
+    /** The organization's past traffic the router reads, before the factor; null when it reads none. */
+    pastBaseline: SimulatedTrafficSchema.nullable(),
+  }),
+  /** Virtual keys that may call the router by name; set from each key. */
+  virtualApiKeyIds: z.array(z.string().uuid()),
+  /** Where the router is picked: agents set to it, and whether the organization default is. */
+  usage: z.object({
+    agentCount: z.number().int().nonnegative(),
+    organizationDefault: z.boolean(),
+  }),
   generation: z.number().int(),
   plannedGeneration: z.number().int(),
   status: z.object({
@@ -54,15 +123,41 @@ export const AutoRoutingSettingsResponseSchema = z.object({
       scorerVersionId: z.string().uuid(),
       sessions: z.number().int().nonnegative(),
       required: z.number().int().positive(),
+      /** The organization's past sessions among `sessions`; 0 while the router waits on its own. */
+      pastSessions: z.number().int().nonnegative(),
     }),
     /** Error of the newest fit outcome, when it failed. */
     lastFitError: z.string().nullable(),
     scorer: AutoRoutingScorerStateSchema,
+    /** The key that scores sessions: the router's, else the organization's primary one; null without either. */
+    scorerApiKey: AutoRoutingApiKeyRefSchema.nullable(),
   }),
 });
-export type AutoRoutingSettingsResponse = z.infer<
-  typeof AutoRoutingSettingsResponseSchema
+export type AutoRouterResponse = z.infer<typeof AutoRouterResponseSchema>;
+
+/** The organization's switch, and what a router may be built from. */
+export const AutoRoutingStateResponseSchema = z.object({
+  enabled: z.boolean(),
+  /** The keys a tier may run on: those shared with the whole organization. */
+  eligibleApiKeyIds: z.array(z.string().uuid()),
+  /** Providers whose models score sessions, with the organization-wide keys to ask them with. */
+  decisionProviders: z.array(
+    z.object({
+      provider: SupportedProvidersSchema,
+      /** Its decision models are the key's synced models with the `decisions` output. */
+      apiKeys: z.array(AutoRoutingApiKeyRefSchema),
+    }),
+  ),
+  /** The decision model past sessions are scored with, so the only one that reads them. */
+  defaultDecisionModel: z.string(),
+});
+export type AutoRoutingStateResponse = z.infer<
+  typeof AutoRoutingStateResponseSchema
 >;
+
+export const UpdateAutoRoutingStateBodySchema = z.strictObject({
+  enabled: z.boolean(),
+});
 
 /**
  * Outcome of the fit a settings change or re-plan ran; a fit that lost to a
@@ -84,22 +179,59 @@ export const AutoRoutingFitResultSchema = z.discriminatedUnion("status", [
 ]);
 export type AutoRoutingFitResult = z.infer<typeof AutoRoutingFitResultSchema>;
 
-/** `fit` is null when no fit ran: auto routing is disabled or not fully configured. */
-export const AutoRoutingSettingsChangeResponseSchema =
-  AutoRoutingSettingsResponseSchema.extend({
-    fit: AutoRoutingFitResultSchema.nullable(),
-  });
-export type AutoRoutingSettingsChangeResponse = z.infer<
-  typeof AutoRoutingSettingsChangeResponseSchema
+/** `fit` is null when no fit ran: auto routing is off for the organization. */
+export const AutoRouterChangeResponseSchema = AutoRouterResponseSchema.extend({
+  fit: AutoRoutingFitResultSchema.nullable(),
+});
+export type AutoRouterChangeResponse = z.infer<
+  typeof AutoRouterChangeResponseSchema
 >;
 
-export const UpdateAutoRoutingSettingsBodySchema = z.strictObject({
-  enabled: z.boolean().optional(),
-  budgetUsdPerDay: BudgetUsdPerDaySchema.optional(),
+const AutoRoutingTierBodySchema = z.strictObject({
+  modelId: z.string().uuid(),
+  /** An organization-wide key serving the model. */
+  providerApiKeyId: z.string().uuid(),
 });
-export type UpdateAutoRoutingSettingsBody = z.infer<
-  typeof UpdateAutoRoutingSettingsBodySchema
->;
+
+const AutoRouterTiersBodySchema = z.strictObject({
+  fast: AutoRoutingTierBodySchema,
+  normal: AutoRoutingTierBodySchema,
+  smart: AutoRoutingTierBodySchema,
+});
+
+const AutoRouterDecisionModelBodySchema = z.strictObject({
+  /** An organization-wide key of a decisions provider; null asks with the organization's primary one. */
+  apiKeyId: z.string().uuid().nullable(),
+  model: z.string().trim().min(1).max(200),
+});
+
+/** A router is created complete: its tiers, and a budget or a preset. */
+export const CreateAutoRouterBodySchema = z.strictObject({
+  name: AutoRouterNameSchema,
+  budgetUsdPerDay: BudgetUsdPerDaySchema.optional(),
+  budgetPreset: AutoRoutingBudgetPresetSchema.optional(),
+  tiers: AutoRouterTiersBodySchema,
+  /** Defaults to the default decision model on the organization's primary key. */
+  decisionModel: AutoRouterDecisionModelBodySchema.optional(),
+  /** Defaults to true. */
+  learnFromPastSessions: z.boolean().optional(),
+  /** Defaults to 1. */
+  expectedTrafficFactor: ExpectedTrafficFactorSchema.optional(),
+});
+export type CreateAutoRouterBody = z.infer<typeof CreateAutoRouterBodySchema>;
+
+export const UpdateAutoRouterBodySchema = z.strictObject({
+  name: AutoRouterNameSchema.optional(),
+  /** Without `budgetPreset`, also switches to this custom budget. */
+  budgetUsdPerDay: BudgetUsdPerDaySchema.optional(),
+  /** Null switches to the custom budget. */
+  budgetPreset: NullableBudgetPresetSchema.optional(),
+  tiers: AutoRouterTiersBodySchema.optional(),
+  decisionModel: AutoRouterDecisionModelBodySchema.optional(),
+  learnFromPastSessions: z.boolean().optional(),
+  expectedTrafficFactor: ExpectedTrafficFactorSchema.optional(),
+});
+export type UpdateAutoRouterBody = z.infer<typeof UpdateAutoRouterBodySchema>;
 
 export const AutoRoutingPlanSummarySchema = z.object({
   id: z.string().uuid(),
@@ -108,7 +240,8 @@ export const AutoRoutingPlanSummarySchema = z.object({
   status: RoutingPlanStatusSchema,
   generation: z.number().int(),
   inputWatermark: z.date(),
-  budgetUsdPerDay: z.number(),
+  /** Null when the fit was for a budget preset and resolved no budget (cold start, failure). */
+  budgetUsdPerDay: z.number().nullable(),
   scorerVersion: RoutingPlanRecordSchema.shape.scorerVersion,
   coreVersion: z.string(),
   planFormatVersion: z.number().int(),
@@ -129,6 +262,36 @@ export const AutoRoutingPlanDetailSchema = AutoRoutingPlanSummarySchema.extend({
   plan: RouterDocumentSchema.nullable(),
 });
 export type AutoRoutingPlanDetail = z.infer<typeof AutoRoutingPlanDetailSchema>;
+
+/** Usage windows the router page offers. */
+export const AutoRoutingUsageQuerySchema = z.object({
+  days: z.coerce
+    .number()
+    .int()
+    .refine((days) => days === 7 || days === 14, "days must be 7 or 14")
+    .default(7),
+});
+
+/** What an auto router routed over a recent window, per tier, with the all-smart counterfactual. */
+export const AutoRoutingUsageResponseSchema = z.object({
+  windowDays: z.number().int().positive(),
+  /** Sessions with at least one request in the window. */
+  sessions: z.number().int().nonnegative(),
+  requests: z.number().int().nonnegative(),
+  /** What the routed requests were billed: metered requests only, subscription-covered ones cost nothing. */
+  costUsd: z.number(),
+  /** The billed requests' tokens priced at the current smart model's list price; null without a smart model. */
+  allSmartCostUsd: z.number().nullable(),
+  tiers: z.array(
+    z.object({
+      tier: AutoRoutingTierNameSchema,
+      sessions: z.number().int().nonnegative(),
+      requests: z.number().int().nonnegative(),
+      costUsd: z.number(),
+    }),
+  ),
+});
+export type AutoRoutingUsage = z.infer<typeof AutoRoutingUsageResponseSchema>;
 
 export const AutoRoutingPlansQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -167,6 +330,7 @@ export const InteractionAutoRoutingResponseSchema = z.object({
     .extend({
       tier: AutoRoutingTierNameSchema,
       model: AutoRoutingTierModelSchema,
+      router: z.object({ id: z.string().uuid(), name: z.string() }),
       scorerVersion: z
         .object({
           id: z.string().uuid(),
@@ -179,18 +343,42 @@ export const InteractionAutoRoutingResponseSchema = z.object({
     .nullable(),
 });
 
-export const AutoRoutingSimulateBodySchema = z.strictObject({
-  budgetUsdPerDay: BudgetUsdPerDaySchema,
-  /** Scales the fitted window's sessions/day and tokens/day alike. */
-  volumeMultiplier: z.number().positive().max(100),
-});
+/**
+ * Scales the fitted window's unscaled sessions/day and tokens/day alike, in
+ * place of the router's expected traffic factor: a what-if on the window,
+ * never combined with the factor.
+ */
+const VolumeMultiplierSchema = ExpectedTrafficFactorSchema.describe(
+  "Scales the fitted usage window's unscaled volume; the router's expected traffic factor is not applied on top",
+);
 
-/** The fitted usage window's arrival rate, before the simulated multiplier. */
-const SimulatedTrafficSchema = z.object({
-  sessionsPerDay: z.number().nonnegative(),
-  tokensPerDay: z.number().nonnegative(),
-});
-export type SimulatedTraffic = z.infer<typeof SimulatedTrafficSchema>;
+/** An unsaved expected traffic factor, applied as a fit applies the router's: to past traffic only. */
+const SimulatedTrafficFactorSchema = ExpectedTrafficFactorSchema.describe(
+  "An expected traffic factor to simulate in place of the router's, applied as a fit applies it: only while past sessions size the plan",
+);
+
+/**
+ * At a budget, or at the budget a preset resolves to on the current usage;
+ * at a raw volume multiplier or at unsaved settings' expected traffic factor.
+ */
+export const AutoRoutingSimulateBodySchema = z.union([
+  z.strictObject({
+    budgetUsdPerDay: BudgetUsdPerDaySchema,
+    volumeMultiplier: VolumeMultiplierSchema,
+  }),
+  z.strictObject({
+    budgetPreset: AutoRoutingBudgetPresetSchema,
+    volumeMultiplier: VolumeMultiplierSchema,
+  }),
+  z.strictObject({
+    budgetUsdPerDay: BudgetUsdPerDaySchema,
+    expectedTrafficFactor: SimulatedTrafficFactorSchema,
+  }),
+  z.strictObject({
+    budgetPreset: AutoRoutingBudgetPresetSchema,
+    expectedTrafficFactor: SimulatedTrafficFactorSchema,
+  }),
+]);
 
 /**
  * A fit at the given budget and scaled volume that publishes nothing.
@@ -203,6 +391,8 @@ export const AutoRoutingSimulateResponseSchema = z.discriminatedUnion(
   [
     z.object({
       status: z.literal("feasible"),
+      /** The budget planned for: the requested one, or what the preset resolved to. */
+      budgetUsdPerDay: z.number(),
       summary: RouterDocumentSchema,
       tiersFingerprint: RouterDocumentSchema,
       baseline: SimulatedTrafficSchema,
@@ -216,6 +406,7 @@ export const AutoRoutingSimulateResponseSchema = z.discriminatedUnion(
       status: z.literal("cold_start"),
       sessions: z.number().int().nonnegative(),
       required: z.number().int().positive(),
+      pastSessions: z.number().int().nonnegative(),
     }),
   ],
 );
@@ -287,6 +478,8 @@ export const AutoRoutingDiagnosticsResponseSchema = z.discriminatedUnion(
       minBudgetUsdPerDay: z.number(),
     }),
     z.object({ status: z.literal("cold_start") }),
+    /** The past sessions the active plan was fitted on are no longer retained. */
+    z.object({ status: z.literal("basis_unavailable") }),
   ],
 );
 export type AutoRoutingDiagnostics = z.infer<
@@ -315,6 +508,11 @@ export type AutoRoutingPreviewResponse = z.infer<
 export const AUTO_ROUTING_BACKFILL_MAX_SESSIONS = 5000;
 
 /** Starts scoring what `scoreOffer` named; refused with a 409 once it names something else. */
+export const AutoRoutingScanBackfillBodySchema = z.strictObject({
+  /** The organization's newest backfill as the caller saw it, or null when it saw none; refused with a 409 once another is newer. */
+  latestBackfillId: z.string().uuid().nullable(),
+});
+
 export const AutoRoutingScoreBackfillBodySchema = z.strictObject({
   backfillId: z.string().uuid(),
   scorerVersionId: z.string().uuid(),
@@ -335,6 +533,16 @@ export const AutoRoutingScoreBackfillBodySchema = z.strictObject({
 export type AutoRoutingScoreBackfillBody = z.infer<
   typeof AutoRoutingScoreBackfillBodySchema
 >;
+
+export const AutoRoutingBackfillQuerySchema = z.object({
+  /** The router whose fit after the newest scoring run `awaitingFit` and `fitBlockedReason` describe. */
+  routerId: z.string().uuid().optional(),
+});
+
+export const AutoRoutingCancelBackfillQuerySchema = z.object({
+  /** The phase the caller saw the backfill in; a backfill since moved on to another phase is not cancelled. */
+  phase: RoutingBackfillPhaseSchema,
+});
 
 export const AutoRoutingBackfillResponseSchema = z.object({
   /** The organization's newest backfill. */
@@ -364,9 +572,9 @@ export const AutoRoutingBackfillResponseSchema = z.object({
         .nullable(),
       error: z.string().nullable(),
       completedAt: z.date().nullable(),
-      /** The fit its completion requested has no outcome yet and will run. */
+      /** The requested router's fit its completion requested has no outcome yet and will run. */
       awaitingFit: z.boolean(),
-      /** Why the fit its completion requested will not run while settings stay as they are. */
+      /** Why the requested router's fit its completion requested will not run while settings stay as they are. */
       fitBlockedReason: z.string().nullable(),
     })
     .nullable(),
@@ -381,12 +589,40 @@ export const AutoRoutingBackfillResponseSchema = z.object({
       cutoff: z.date(),
       sessions: z.number().int().positive(),
       remaining: z.number().int().positive(),
+      /** The most scored sessions the sample can yield: those scored and those left; skipped and failed ones never count. */
+      usableSessions: z.number().int().positive(),
       estimatedCostUsd: z.number(),
       suggestedMaxCostUsd: z.number(),
       /** The sessions were scored before by another scorer version. */
       rescore: z.boolean(),
     })
     .nullable(),
+  /** Scored past sessions a router needs before they start it sooner than its own sessions would. */
+  pastSessionsNeeded: z.number().int().nonnegative(),
+  /**
+   * Whether scoring can start: the organization-wide Jev key a run pays with
+   * resolves. Null while a job runs, since none can start until it ends.
+   */
+  payer: z.union([AutoRoutingScorerStateSchema, z.null()]),
+  /** The organization's newest backfills, newest first: what scanning and scoring did. */
+  history: z.array(
+    z.object({
+      id: z.string().uuid(),
+      status: RoutingBackfillStatusSchema,
+      phase: RoutingBackfillPhaseSchema,
+      createdAt: z.date(),
+      completedAt: z.date().nullable(),
+      /** Who started it; null when it started on its own or the user is gone. */
+      startedByName: z.string().nullable(),
+      /** Past sessions the scan found in its window. */
+      foundSessions: z.number().int().nonnegative(),
+      /** Sessions this job scored; null for a scan that was never scored. */
+      scoredSessions: z.number().int().nonnegative().nullable(),
+      spentCostUsd: z.number(),
+      maxCostUsd: z.number().nullable(),
+      error: z.string().nullable(),
+    }),
+  ),
 });
 export type AutoRoutingBackfillResponse = z.infer<
   typeof AutoRoutingBackfillResponseSchema

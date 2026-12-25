@@ -1,6 +1,7 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
 import {
   type QueryClient,
+  queryOptions,
   useMutation,
   useQuery,
   useQueryClient,
@@ -35,10 +36,9 @@ export const ATTACH_NOTES: Record<
   Exclude<BatteryMatches["attach"], "ready">,
   string
 > = {
-  unsynced:
-    "Sync the server's tools first: the battery attaches to their prefix.",
+  unsynced: "Sync this server's tools first.",
   conflicting:
-    "This server cannot take a battery: one of its tool prefixes holds a double underscore, which an alias cannot target.",
+    "This server cannot take a battery: a tool name prefix contains a double underscore.",
 };
 
 export const batteryMatchesQueryKey = (catalogId: string) => [
@@ -51,8 +51,8 @@ export const batteryMatchesQueryKey = (catalogId: string) => [
  * included battery with its status, servers and credential rows, the aliases
  * no battery declares, the composition's last error and a held GitHub pull.
  */
-export function usePolicyDeclarations() {
-  return useQuery(policyDeclarationsQuery);
+export function usePolicyDeclarations(enabled = true) {
+  return useQuery({ ...policyDeclarationsQuery, enabled });
 }
 
 /** The composed document the runtime enforces: the root text with its batteries. */
@@ -60,28 +60,67 @@ export function useEffectivePolicy(
   enabled = true,
   refetchInterval: number | false = false,
 ) {
-  return useQuery({
-    queryKey: effectivePolicyQueryKey,
-    enabled,
-    refetchInterval,
-    queryFn: async () => {
-      const { data, error } =
-        await archestraApiSdk.getOpenappaEffectivePolicy();
+  return useQuery({ ...effectivePolicyQuery, enabled, refetchInterval });
+}
+
+export const effectivePolicyQuery = queryOptions({
+  queryKey: effectivePolicyQueryKey,
+  queryFn: async () => {
+    const { data, error } = await archestraApiSdk.getOpenappaEffectivePolicy();
+    throwOnApiError(error, { toastOnError: false });
+    return data ?? null;
+  },
+});
+
+/** The source TOML of one exact include in the current organization policy. */
+export function useBatteryPolicySource(
+  entry: string,
+  /**
+   * Read through the MCP server's own route, which takes access to the
+   * server in the registry rather than a Guardrails permission.
+   */
+  options: { serverRules?: boolean } = {},
+) {
+  return useQuery(batteryPolicySourceQuery(entry, options));
+}
+
+/** One include's source TOML, for a caller that fetches it on demand. */
+export function batteryPolicySourceQuery(
+  entry: string,
+  options: { serverRules?: boolean } = {},
+) {
+  const serverRules = options.serverRules === true;
+  return queryOptions({
+    queryKey: [
+      ...batteriesQueryKey,
+      serverRules ? "server-rules-source" : "policy-source",
+      entry,
+    ],
+    queryFn: async (): Promise<BatteryPolicySource> => {
+      const { data, error } = await (
+        serverRules
+          ? archestraApiSdk.getOpenappaServerRulesSource
+          : archestraApiSdk.getOpenappaBatteryPolicySource
+      )({
+        query: { entry },
+      });
       throwOnApiError(error, { toastOnError: false });
-      return data ?? null;
+      return answered(data);
     },
   });
 }
 
-/** The source TOML of one exact include in the current organization policy. */
-export function useBatteryPolicySource(entry: string) {
+/**
+ * The policy text a battery adds once the policy includes it, for one the
+ * organization can include: a look at it before any install.
+ */
+export function useBatterySource(name: string) {
   return useQuery({
-    queryKey: [...batteriesQueryKey, "policy-source", entry],
+    queryKey: [...batteriesQueryKey, "source", name],
     queryFn: async (): Promise<BatteryPolicySource> => {
-      const { data, error } =
-        await archestraApiSdk.getOpenappaBatteryPolicySource({
-          query: { entry },
-        });
+      const { data, error } = await archestraApiSdk.getOpenappaBatterySource({
+        path: { name },
+      });
       throwOnApiError(error, { toastOnError: false });
       return answered(data);
     },

@@ -10,10 +10,16 @@ import {
 import { WebClient, type WebClientOptions } from "@slack/web-api";
 import sharp from "sharp";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import { findManagedForCaller } from "@/auth/iac-managed-lock";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import logger from "@/logging";
-import { AgentModel, ChatOpsConfigModel, OrganizationModel } from "@/models";
+import {
+  AgentModel,
+  ChatOpsConfigModel,
+  OrganizationModel,
+  SlackAgentBotLabelModel,
+} from "@/models";
 import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import type {
   ChatOpsConnectionMode,
@@ -22,6 +28,7 @@ import type {
   SlackAppMigrationResult,
   SlackDbConfig,
 } from "@/types";
+import { grantAgentChannelTools } from "./agent-channel-tools";
 import { errorMessage } from "./utils";
 
 /**
@@ -111,8 +118,10 @@ class SlackAppFactory {
       params.appName ===
         slackHandleFor(await OrganizationModel.getAppName(), agent?.name ?? "");
 
+    // No code declared this app, so labels left from a removed bot go.
+    await SlackAgentBotLabelModel.syncLabels(params.agentId, []);
     // Saved disabled until installed: there is no bot token yet.
-    await ChatOpsConfigModel.saveSlackAgentBot({
+    const isNewBot = await ChatOpsConfigModel.saveSlackAgentBot({
       agentId: params.agentId,
       enabled: false,
       botToken: "",
@@ -127,6 +136,7 @@ class SlackAppFactory {
       handleFollowsAgent,
       ...(agent && { syncedAgentName: agent.name }),
     });
+    if (isNewBot) await grantAgentChannelTools(params.agentId);
     logger.info(
       { agentId: params.agentId, appId },
       "[SlackAppFactory] Created a Slack app for an agent bot",
@@ -286,18 +296,29 @@ class SlackAppFactory {
    *
    * Uses the given user's token, which only works on apps they collaborate
    * on. So it leaves alone the bots another person's token manages: Slack
-   * would refuse them, and their owner keeps them up to date.
+   * would refuse them, and their owner keeps them up to date. It leaves
+   * alone the bots managed as code too, unless a service account asks.
    */
-  async migrateExistingApps(
-    userId: string,
-  ): Promise<SlackAppMigrationResult[]> {
+  async migrateExistingApps(params: {
+    userId: string;
+    organizationId: string;
+  }): Promise<SlackAppMigrationResult[]> {
+    const { userId } = params;
     const token = await this.getAccessToken(userId);
     const main = await ChatOpsConfigModel.getSlackConfig();
     const bots = await ChatOpsConfigModel.getSlackAgentBots();
+    const managed = new Set(
+      await findManagedForCaller({
+        organizationId: params.organizationId,
+        kind: "slackAgentBot",
+        ids: bots.map((bot) => bot.agentId),
+      }),
+    );
     const targets: { appId: string; bot?: SlackAgentBotConfig }[] = [
       ...(main?.appId ? [{ appId: main.appId }] : []),
       ...bots.flatMap((bot) =>
         bot.appId &&
+        !managed.has(bot.agentId) &&
         (!bot.configTokenUserId || bot.configTokenUserId === userId)
           ? [{ appId: bot.appId, bot }]
           : [],
@@ -354,6 +375,15 @@ class SlackAppFactory {
         });
       }
     }
+    // Named in the result, so the person sees why their app was not updated.
+    for (const bot of bots)
+      if (bot.appId && managed.has(bot.agentId))
+        results.push({
+          appId: bot.appId,
+          agentId: bot.agentId,
+          ok: false,
+          error: "Managed as code, so only a service account can change it",
+        });
     return results;
   }
 

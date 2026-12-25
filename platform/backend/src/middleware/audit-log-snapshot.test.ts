@@ -988,13 +988,13 @@ describe("AUDIT_DECISIONS — compile-time + runtime invariants", () => {
         .model;
 
       const methodNames = Object.getOwnPropertyNames(model).filter(
-        // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+        // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
         (prop) => typeof (model as any)[prop] === "function",
       );
 
       const spies = methodNames.map((methodName) =>
         vi
-          // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+          // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
           .spyOn(model as any, methodName)
           .mockImplementation(() => Promise.resolve(null)),
       );

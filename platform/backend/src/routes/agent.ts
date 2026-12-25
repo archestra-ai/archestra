@@ -6,8 +6,8 @@ import {
   createCursorPaginatedResponseSchema,
   createPaginatedResponseSchema,
   DEFAULT_APP_NAME,
+  type EnvironmentDeployKind,
   getResourceForAgentType,
-  isModelSelectionComplete,
   PaginationQuerySchema,
   parseLabelsParam,
   ResourceAccessQuerySchema,
@@ -38,11 +38,13 @@ import type {
   AgentTypeListPermissionChecker,
   AgentTypePermissionChecker,
 } from "@/auth/agent-type-permissions";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { canUseAgent } from "@/auth/permission-gated";
 import { getSkillPermissionChecker } from "@/auth/skill-permissions";
 import { createPaginatedResult } from "@/database/utils/pagination";
 import { knowledgeSourceAccessControlService } from "@/knowledge-base";
 import {
+  AgentIdentityBindingModel,
   AgentLabelModel,
   AgentModel,
   AgentPinModel,
@@ -52,7 +54,6 @@ import {
   KnowledgeBaseModel,
   MemberModel,
   OrganizationModel,
-  ProjectModel,
 } from "@/models";
 import AgentSuggestedPromptModel from "@/models/agent-suggested-prompt";
 import { resourceAccessSelection } from "@/models/resource-permission-subject";
@@ -65,6 +66,12 @@ import {
   projectPolicyIndependentAvailableAgentSkills,
 } from "@/services/agent-activation-skills";
 import { getAgentCredentialReadiness } from "@/services/agent-credential-readiness";
+import {
+  applyAgentDelete,
+  authorizeAgentDelete,
+  deleteAgent,
+  LLM_PROXY_MANAGED_MESSAGE,
+} from "@/services/agent-deletion";
 import { serializeAgentForExport } from "@/services/agent-export";
 import { importAgentFromPayload } from "@/services/agent-import";
 import { agentKnowledgeSourceExclusionsService } from "@/services/agent-knowledge-source-exclusions";
@@ -76,17 +83,28 @@ import {
 } from "@/services/agent-network-policy";
 import { transferAgentOwnership } from "@/services/agent-ownership";
 import {
+  agentPairToCheck,
+  assertAgentConnectionModels,
   assertAgentRuntimeModelCompatibility,
   assertAgentRuntimeTiersExist,
   assertCanBindRuntimeCredentials,
+  assertCanEmailOrganizationCredentials,
+  canStoreAgentModelSelection,
   requireAgentRuntimePermission,
 } from "@/services/agent-runtime/agent-config-validation";
+import { populateAgentListSubscriptionAccounts } from "@/services/agent-runtime/agent-list-account";
+import {
+  agentCopyAccountLock,
+  applyAgentAccountWrite,
+  applyAgentRuntimeAccess,
+  assertAccountLockWrite,
+  withStoredAccountLock,
+} from "@/services/agent-runtime/agent-runtime-access";
 import { agentSkillAssignmentService } from "@/services/agent-skill-assignment";
 import { agentSubagentExclusionsService } from "@/services/agent-subagent-exclusions";
 import { agentToolExclusionsService } from "@/services/agent-tool-exclusions";
 import { restoreAgentVersion } from "@/services/agent-version-restore";
 import { findVisibleChatAgent } from "@/services/chat-agent-visibility";
-import { applyAgentModelPool } from "@/services/chat-model-pools";
 import { getObservedClaudeCodeToolTokenCount } from "@/services/claude-code-tool-token-count";
 import { getDocsSuggestedPrompts } from "@/services/docs-mcp-servers";
 import {
@@ -94,6 +112,8 @@ import {
   resolveDefaultEnvironmentForNewResource,
 } from "@/services/environments/environment";
 import { assertGitHubActionsAccessChange } from "@/services/github-actions-access";
+import { assertAgentHoldsNothingManaged } from "@/services/iac-managed-children";
+import { replaceAgentIdentityBindings } from "@/services/identity-providers/enterprise-managed/agent-identity";
 import { estimateMcpToolTokens } from "@/services/mcp-tool-token-estimate";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
@@ -124,6 +144,7 @@ import {
   ImportAgentResponseSchema,
   PaginatedAgentActivationSkillsResponseSchema,
   PatchAgentActivationSkillPolicySchema,
+  ReplaceAgentIdentityBindingsSchema,
   RetiredSharingUpdateFieldSchema,
   SelectAgentSchema,
   SuggestedPromptInputSchema,
@@ -417,6 +438,10 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
           userId: user.id,
         });
       }
+      await populateAgentListSubscriptionAccounts({
+        agents: result.data,
+        organizationId,
+      });
       return reply.send(result);
     },
   );
@@ -792,12 +817,20 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Cannot create an agent in another organization",
         );
       }
+      if (body.runtime !== undefined) {
+        body.runtime = await applyAgentRuntimeAccess({
+          organizationId,
+          userId: user.id,
+          runtime: withStoredAccountLock({
+            runtime: body.runtime,
+            previous: null,
+          }),
+        });
+      }
       await requireAgentRuntimePermission({
         agentType,
         runtime: body.runtime,
         isAdmin: checker.isAdmin(agentType),
-        userId: user.id,
-        organizationId,
       });
       await assertAgentRuntimeTiersExist({
         runtime: body.runtime,
@@ -808,6 +841,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         previous: null,
         next: body.runtime,
+      });
+      await assertCanEmailOrganizationCredentials({
+        organizationId,
+        userId: user.id,
+        previous: null,
+        change: body,
       });
 
       // Validate knowledgeBaseIds if provided
@@ -842,12 +881,30 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
-      await applyAgentModelPool(body, { organizationId, userId: user.id });
-      // A model and its API key are a pair: persist both or neither.
+      const { runtimeConnection } = await applyAgentAccountWrite({
+        organizationId,
+        userId: user.id,
+        previous: null,
+        runtime: body.runtime ?? null,
+        account: body,
+      });
+      await assertAccountLockWrite({
+        organizationId,
+        userId: user.id,
+        previous: null,
+        runtime: body.runtime ?? null,
+        account: body,
+      });
+      // A model and its API key are a pair: persist both or neither. An
+      // Agent Runtime agent may store its API key alone, which leaves the
+      // model to each person; on a runtime that fixes its agents'
+      // connection, a model alone runs on it.
       if (
-        !isModelSelectionComplete({
+        !canStoreAgentModelSelection({
           modelId: body.modelId,
-          apiKeyId: body.llmApiKeyId,
+          llmApiKeyId: body.llmApiKeyId,
+          runtime: body.runtime,
+          runtimeConnection,
         })
       ) {
         throw new ApiError(
@@ -864,6 +921,14 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         userId: user.id,
         selectsModel: true,
+        runtimeConnection,
+      });
+      await assertAgentConnectionModels({
+        runtime: body.runtime,
+        agent: { llmApiKeyId: body.llmApiKeyId ?? null },
+        runtimeConnection,
+        organizationId,
+        userId: user.id,
       });
 
       const environmentId = await resolveNewAgentEnvironmentId({
@@ -878,6 +943,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         organizationId,
         environmentId,
+        resource: environmentDeployKindFor(agentType),
       });
       await assertCanWriteAgentNetworkPolicy({
         userId: user.id,
@@ -979,6 +1045,70 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       return reply.send(agent);
     },
   );
+
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  fastify.get(
+    "/api/agents/:id/identity-bindings",
+    {
+      schema: {
+        operationId: RouteId.GetAgentIdentityBindings,
+        description:
+          "Get the identities an agent acts as at identity providers",
+        tags: ["Agents"],
+        params: z.object({ id: UuidIdSchema }),
+        response: constructResponseSchema(ReplaceAgentIdentityBindingsSchema),
+      },
+    },
+    async ({ params: { id }, user, organizationId }, reply) => {
+      await requireReadableAgent({ id, userId: user.id, organizationId });
+      return reply.send({
+        bindings: await AgentIdentityBindingModel.findForAgent(id),
+      });
+    },
+  );
+
+  fastify.put(
+    "/api/agents/:id/identity-bindings",
+    {
+      schema: {
+        operationId: RouteId.ReplaceAgentIdentityBindings,
+        description:
+          "Replace the identities an agent acts as at identity providers. Changing them requires identityProvider:update.",
+        tags: ["Agents"],
+        params: z.object({ id: UuidIdSchema }),
+        body: ReplaceAgentIdentityBindingsSchema,
+        response: constructResponseSchema(ReplaceAgentIdentityBindingsSchema),
+      },
+    },
+    async ({ params: { id }, body, user, organizationId }, reply) => {
+      const agent = await requireReadableAgent({
+        id,
+        userId: user.id,
+        organizationId,
+      });
+      const checker = await getAgentTypePermissionChecker({
+        userId: user.id,
+        organizationId,
+      });
+      checker.require(agent.agentType, { action: "update", scope: agent.id });
+      await assertNotManaged({
+        organizationId,
+        kind: "agent",
+        ids: [agent.id],
+      });
+      return reply.send({
+        bindings: await replaceAgentIdentityBindings({
+          organizationId,
+          userId: user.id,
+          agentId: agent.id,
+          bindings: body.bindings,
+        }),
+      });
+    },
+  );
+  // SPDX-SnippetEnd
 
   fastify.get(
     "/api/agents/:id/default-suggested-prompts",
@@ -1304,12 +1434,19 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
+      // The copy starts without the source's account lock and key (the model
+      // drops them), so copying needs no more than using the runtime. Its
+      // lock follows what a new agent of the caller's on that runtime would
+      // store.
+      const accountLock = await agentCopyAccountLock({
+        organizationId,
+        userId: user.id,
+        runtime: sourceAgent.runtime,
+      });
       await requireAgentRuntimePermission({
         agentType: sourceAgent.agentType,
         runtime: sourceAgent.runtime,
         isAdmin: checker.isAdmin(sourceAgent.agentType),
-        userId: user.id,
-        organizationId,
       });
 
       // The copy is the caller's own Agent, so the credentials it reads are
@@ -1320,6 +1457,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         previous: null,
         next: sourceAgent.runtime,
       });
+      await assertCanEmailOrganizationCredentials({
+        organizationId,
+        userId: user.id,
+        previous: null,
+        change: sourceAgent,
+      });
 
       // Delegate cloning logic to the model
       const clonedAgent = await AgentModel.cloneAgent({
@@ -1328,6 +1471,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         scope: "personal",
         teams: [],
         initialGrants,
+        accountLock,
       });
 
       return reply.send(clonedAgent);
@@ -1478,6 +1622,8 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const { tools, catalogIdsByName } = await buildAgentMcpToolList({
         agent,
         tokenAuth: { userId: user.id, organizationId },
+        // A harness that takes files is offered every tool.
+        includeFileTools: true,
       });
       const organization = await OrganizationModel.getById(organizationId);
       const serverName = resolveMcpClientServerName({
@@ -1534,37 +1680,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, user, organizationId }, reply) => {
-      // Fetch agent first to determine its type, then enforce type-specific RBAC
-      const agent = await AgentModel.findById(id, user.id, true);
-      if (!agent) {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      // Defense-in-depth: never allow cross-organization access, even for
-      // admins. AgentModel.findById is not org-scoped.
-      if (agent.organizationId !== organizationId) {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      const checker = await getAgentTypePermissionChecker({
-        userId: user.id,
-        organizationId,
-      });
-
-      // Check read permission (return 404 to avoid leaking existence)
-      try {
-        checker.require(agent.agentType, { action: "read", scope: agent.id });
-      } catch {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      // Non-admin: enforce scope/team-based visibility like GetAgent does
-      if (!checker.isAdmin(agent.agentType)) {
-        const filteredAgent = await AgentModel.findById(id, user.id, false);
-        if (!filteredAgent) {
-          throw new ApiError(404, "Agent not found");
-        }
-      }
+      await requireAgentReadAccess({ id, user, organizationId });
 
       return reply.send(await agentToolExclusionsService.getExclusions(id));
     },
@@ -1586,38 +1702,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, body, user, organizationId }, reply) => {
-      // Fetch agent to determine its type for permission check
-      const agent = await AgentModel.findById(id, user.id, true);
-      if (!agent) {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      // Defense-in-depth: never allow cross-organization access, even for
-      // admins. AgentModel.findById is not org-scoped.
-      if (agent.organizationId !== organizationId) {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      const checker = await getAgentTypePermissionChecker({
-        userId: user.id,
-        organizationId,
-      });
-
-      // Editing exclusions requires the same permission as agent update
-      // (return 404 to avoid leaking existence)
-      try {
-        checker.require(agent.agentType, { action: "update", scope: agent.id });
-      } catch {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      // Requires an update grant on this agent, like UpdateAgent does
-      requireAgentModifyPermission({
-        agentId: agent.id,
-        action: "update",
-        checker,
-        agentType: agent.agentType,
-      });
+      await requireAgentEditable({ id, user, organizationId });
 
       return reply.send(
         await agentToolExclusionsService.replaceExclusions({
@@ -1644,37 +1729,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, user, organizationId }, reply) => {
-      // Fetch agent first to determine its type, then enforce type-specific RBAC
-      const agent = await AgentModel.findById(id, user.id, true);
-      if (!agent) {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      // Defense-in-depth: never allow cross-organization access, even for
-      // admins. AgentModel.findById is not org-scoped.
-      if (agent.organizationId !== organizationId) {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      const checker = await getAgentTypePermissionChecker({
-        userId: user.id,
-        organizationId,
-      });
-
-      // Check read permission (return 404 to avoid leaking existence)
-      try {
-        checker.require(agent.agentType, { action: "read", scope: agent.id });
-      } catch {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      // Non-admin: enforce scope/team-based visibility like GetAgent does
-      if (!checker.isAdmin(agent.agentType)) {
-        const filteredAgent = await AgentModel.findById(id, user.id, false);
-        if (!filteredAgent) {
-          throw new ApiError(404, "Agent not found");
-        }
-      }
+      await requireAgentReadAccess({ id, user, organizationId });
 
       return reply.send(await agentSubagentExclusionsService.getExclusions(id));
     },
@@ -1696,38 +1751,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, body, user, organizationId }, reply) => {
-      // Fetch agent to determine its type for permission check
-      const agent = await AgentModel.findById(id, user.id, true);
-      if (!agent) {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      // Defense-in-depth: never allow cross-organization access, even for
-      // admins. AgentModel.findById is not org-scoped.
-      if (agent.organizationId !== organizationId) {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      const checker = await getAgentTypePermissionChecker({
-        userId: user.id,
-        organizationId,
-      });
-
-      // Editing exclusions requires the same permission as agent update
-      // (return 404 to avoid leaking existence)
-      try {
-        checker.require(agent.agentType, { action: "update", scope: agent.id });
-      } catch {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      // Requires an update grant on this agent, like UpdateAgent does
-      requireAgentModifyPermission({
-        agentId: agent.id,
-        action: "update",
-        checker,
-        agentType: agent.agentType,
-      });
+      await requireAgentEditable({ id, user, organizationId });
 
       return reply.send(
         await agentSubagentExclusionsService.replaceExclusions({
@@ -1777,7 +1801,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, body, user, organizationId }, reply) => {
-      await requireAgentUpdateAccess({ id, user, organizationId });
+      await requireAgentEditable({ id, user, organizationId });
       return reply.send(
         await agentKnowledgeSourceExclusionsService.replaceExclusions({
           agentId: id,
@@ -1868,6 +1892,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
             environmentId: resolvedEnvironmentId,
             organizationId,
             userId: user.id,
+            resource: "agent",
           });
         }
         enabled = await isArchestraToolAvailableToAgent({
@@ -1889,6 +1914,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
           environmentId: resolvedEnvironmentId,
           organizationId,
           userId: user.id,
+          resource: "agent",
         });
         enabled =
           (await OrganizationModel.getById(organizationId))
@@ -2042,7 +2068,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.UpdateAgentSkills,
         description:
-          "Replace the skills this gateway publishes over MCP (full replace of the assigned set) and set Auto mode",
+          "Replace the skills this gateway publishes over MCP (full replace of the assigned set), set Auto mode, and optionally replace the upstream MCP skills it republishes",
         tags: ["Agents"],
         params: z.object({
           id: UuidIdSchema,
@@ -2204,13 +2230,24 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
         throw error;
       }
+      await assertNotManaged({ organizationId, kind: "agent", ids: [id] });
+      // Only a body that sets the runtime carries one: assigning `undefined`
+      // would leave a `runtime` key with nothing to save.
+      if (body.runtime !== undefined) {
+        body.runtime = await applyAgentRuntimeAccess({
+          organizationId,
+          userId: user.id,
+          runtime: withStoredAccountLock({
+            runtime: body.runtime,
+            previous: existingAgent.runtime,
+          }),
+          previous: existingAgent.runtime,
+        });
+      }
       await requireAgentRuntimePermission({
         agentType: existingAgent.agentType,
         runtime: body.runtime,
         isAdmin: checker.isAdmin(existingAgent.agentType),
-        userId: user.id,
-        organizationId,
-        previous: existingAgent.runtime,
       });
       await assertAgentRuntimeTiersExist({
         runtime: body.runtime,
@@ -2221,6 +2258,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         previous: existingAgent.runtime,
         next: body.runtime,
+      });
+      await assertCanEmailOrganizationCredentials({
+        organizationId,
+        userId: user.id,
+        previous: existingAgent,
+        change: body,
       });
 
       // Who can reach the agent is not editable here: access lives in the
@@ -2271,7 +2314,21 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
-      await applyAgentModelPool(body, { organizationId, userId: user.id });
+      const { runtimeConnection } = await applyAgentAccountWrite({
+        organizationId,
+        userId: user.id,
+        previous: existingAgent,
+        runtime: body.runtime,
+        builtIn: existingAgent.builtInAgentConfig !== null,
+        account: body,
+      });
+      await assertAccountLockWrite({
+        organizationId,
+        userId: user.id,
+        previous: existingAgent,
+        runtime: body.runtime,
+        account: body,
+      });
 
       // Built-in agent guard: restrict which fields can be modified
       let updateData: typeof body;
@@ -2288,6 +2345,9 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
           ...(body.modelPoolId !== undefined && {
             modelPoolId: body.modelPoolId,
           }),
+          // Labels carry the IaC lock, so a built-in agent's model and key
+          // can be managed as code like any other agent's.
+          ...(body.labels !== undefined && { labels: body.labels }),
         };
       } else {
         // `builtInAgentConfig` is server-owned and a trust attribute (drives
@@ -2309,9 +2369,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ? body.llmApiKeyId
             : existingAgent.llmApiKeyId;
         if (
-          !isModelSelectionComplete({
+          !canStoreAgentModelSelection({
             modelId: mergedModelId,
-            apiKeyId: mergedApiKeyId,
+            llmApiKeyId: mergedApiKeyId,
+            runtime:
+              body.runtime !== undefined ? body.runtime : existingAgent.runtime,
+            runtimeConnection,
           })
         ) {
           throw new ApiError(
@@ -2329,20 +2392,32 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         await assertAgentRuntimeModelCompatibility({
           runtime:
             body.runtime !== undefined ? body.runtime : existingAgent.runtime,
-          agent: {
-            llmApiKeyId:
-              body.llmApiKeyId !== undefined
-                ? body.llmApiKeyId
-                : existingAgent.llmApiKeyId,
-            modelId:
-              body.modelId !== undefined ? body.modelId : existingAgent.modelId,
-          },
+          agent: agentPairToCheck({
+            sent: body,
+            stored: existingAgent,
+            runtimeConnection,
+          }),
           organizationId,
           userId: user.id,
           // A body that names neither keeps the agent's pair: an image or
           // limits change does not choose a model.
           selectsModel:
             body.modelId !== undefined || body.llmApiKeyId !== undefined,
+          runtimeConnection,
+        });
+        await assertAgentConnectionModels({
+          runtime:
+            body.runtime !== undefined ? body.runtime : existingAgent.runtime,
+          previous: existingAgent.runtime,
+          agent: {
+            llmApiKeyId:
+              body.llmApiKeyId !== undefined
+                ? body.llmApiKeyId
+                : existingAgent.llmApiKeyId,
+          },
+          runtimeConnection,
+          organizationId,
+          userId: user.id,
         });
       }
 
@@ -2351,6 +2426,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
           userId: user.id,
           organizationId,
           environmentId: body.environmentId,
+          resource: environmentDeployKindFor(existingAgent.agentType),
         });
       }
       await assertCanWriteAgentNetworkPolicy({
@@ -2416,6 +2492,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const outcome = await runBulk({
         ids: body.ids,
+        uuidIds: true,
         logLabel: "agents bulk delete",
         notFoundMessage: "Agent not found",
         unexpectedMessage: "Could not delete this agent",
@@ -2426,42 +2503,13 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ).map((agent) => [agent.id, agent]),
           ),
         describe: (agent) => agent.name,
-        authorize: (agent) => {
-          if (agent.agentType === "llm_proxy") {
-            throw new ApiError(400, LLM_PROXY_MANAGED_MESSAGE);
-          }
-          try {
-            checker.require(agent.agentType, {
-              action: "delete",
-              scope: agent.id,
-            });
-          } catch {
-            throw new ApiError(404, "Agent not found");
-          }
-          requireAgentModifyPermission({
-            agentId: agent.id,
-            action: "delete",
+        authorize: (agent) =>
+          authorizeAgentDelete({
+            agent,
+            isBuiltIn: agent.isBuiltIn,
             checker,
-            agentType: agent.agentType,
-          });
-          if (agent.isBuiltIn) {
-            throw new ApiError(403, "Built-in agents cannot be deleted");
-          }
-          if (agent.isPersonalGateway) {
-            throw new ApiError(403, "Personal MCP gateways cannot be deleted.");
-          }
-        },
-        applyEach: async (_agent, id) => {
-          const deleted = await AgentModel.delete(id);
-          if (!deleted) {
-            throw new ApiError(404, "Agent not found");
-          }
-          if (_agent.networkPolicy) {
-            syncAgentNetworkRuntimes({ agentId: id, organizationId });
-          }
-          await MemberModel.clearDefaultAgent(id);
-          await ProjectModel.clearDefaultAgent(id);
-        },
+          }),
+        applyEach: (agent) => applyAgentDelete({ agent, organizationId }),
         audit: {
           target: request,
           snapshot: async (ids) => ({
@@ -2491,66 +2539,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, user, organizationId }, reply) => {
-      // Fetch agent to determine its type for permission check. The
-      // organization fence comes first so a foreign row — the LLM Proxy
-      // included — reads as plain 404 rather than classifying itself.
-      const agent = await AgentModel.findById(id, user.id, true);
-      if (!agent || agent.organizationId !== organizationId) {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      if (agent.agentType === "llm_proxy") {
-        throw new ApiError(400, LLM_PROXY_MANAGED_MESSAGE);
-      }
-
-      // Check delete permission for this agent's type (return 404 to avoid leaking existence)
-      const checker = await getAgentTypePermissionChecker({
-        userId: user.id,
-        organizationId,
-      });
-      try {
-        checker.require(agent.agentType, { action: "delete", scope: agent.id });
-      } catch {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      // Requires a delete grant on this agent
-      requireAgentModifyPermission({
-        agentId: agent.id,
-        action: "delete",
-        checker,
-        agentType: agent.agentType,
-      });
-
-      // Prevent deletion of built-in agents
-      if (agent.builtInAgentConfig) {
-        throw new ApiError(403, "Built-in agents cannot be deleted");
-      }
-
-      // Prevent deletion of a user's personal MCP gateway
-      if (agent.isPersonalGateway) {
-        throw new ApiError(403, "Personal MCP gateways cannot be deleted.");
-      }
-
-      const success = await AgentModel.delete(id);
-
-      if (!success) {
-        throw new ApiError(404, "Agent not found");
-      }
-      if (agent.networkPolicy) {
-        syncAgentNetworkRuntimes({ agentId: id, organizationId });
-      }
-
-      // Members who chose this agent as their personal default, and projects
-      // pinning it, are shown "no default" from here on, so clear both sets of
-      // rows to match. Left set, restoring the agent would silently re-pin
-      // owners who were last told the pin was gone. Neither blocks the delete:
-      // every chat still resolves (organization default, then the member's own
-      // personal chat agent), which is what made the old "Cannot delete a
-      // default agent" refusal a dead end.
-      await MemberModel.clearDefaultAgent(id);
-      await ProjectModel.clearDefaultAgent(id);
-
+      await deleteAgent({ id, organizationId, userId: user.id });
       return reply.send({ success: true });
     },
   );
@@ -2598,6 +2587,8 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         agentType: agent.agentType,
       });
 
+      // Not locked: the trash is out of the code's hands, and a restored
+      // agent carries its label, and so the lock, again.
       const conflictMessage = await AgentModel.getRestoreConflictMessage(agent);
       if (conflictMessage) {
         throw new ApiError(409, conflictMessage);
@@ -2660,6 +2651,11 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, LLM_PROXY_MANAGED_MESSAGE);
       }
 
+      // Not locked itself: a deleted agent is out of the code's hands
+      // (`terraform destroy` leaves it in the trash). What it takes with it
+      // may not be. Only a trashed agent is asked: a live one is a 404 below.
+      if (deletedAgent)
+        await assertAgentHoldsNothingManaged({ organizationId, agentId: id });
       const purged = await AgentModel.purge(id, organizationId);
       if (!purged) {
         throw new ApiError(404, "Agent not found");
@@ -3037,6 +3033,15 @@ function getPermittedAgentTypesForList(params: {
 }
 
 /**
+ * The kind an agent counts as when it is deployed into an environment: MCP
+ * gateways are granted separately from agents, and every other type deploys
+ * as an agent.
+ */
+function environmentDeployKindFor(agentType: AgentType): EnvironmentDeployKind {
+  return agentType === "mcp_gateway" ? "mcpGateway" : "agent";
+}
+
+/**
  * The environment a new agent binds to. An explicit value in the body wins
  * (including a deliberate null, which means the default environment); omitting
  * the field defers to the org's configured landing environment for the agent's
@@ -3074,11 +3079,11 @@ async function requireAgentReadAccess(params: {
   id: string;
   user: { id: string };
   organizationId: string;
-}): Promise<Agent> {
+}) {
   const { id, user, organizationId } = params;
 
-  const agent = await AgentModel.findById(id, user.id, true);
-  // findById is not org-scoped, so check it here: an admin must not reach
+  const agent = await AgentModel.findByIdForAccess(id, user.id);
+  // The access lookup is not org-scoped, so check it here: an admin must not reach
   // across organizations either.
   if (!agent || agent.organizationId !== organizationId) {
     throw new ApiError(404, "Agent not found");
@@ -3096,8 +3101,13 @@ async function requireAgentReadAccess(params: {
   }
 
   if (!checker.isAdmin(agent.agentType)) {
-    const filteredAgent = await AgentModel.findById(id, user.id, false);
-    if (!filteredAgent) {
+    const hasAccess = await AgentTeamModel.userHasAgentAccess({
+      userId: user.id,
+      agentId: id,
+      isAgentAdmin: false,
+      agentAccessContext: agent,
+    });
+    if (!hasAccess) {
       throw new ApiError(404, "Agent not found");
     }
   }
@@ -3116,10 +3126,10 @@ async function requireAgentUpdateAccess(params: {
   id: string;
   user: { id: string };
   organizationId: string;
-}): Promise<Agent> {
+}) {
   const { id, user, organizationId } = params;
 
-  const agent = await AgentModel.findById(id, user.id, true);
+  const agent = await AgentModel.findByIdForAccess(id, user.id);
   if (!agent || agent.organizationId !== organizationId) {
     throw new ApiError(404, "Agent not found");
   }
@@ -3140,6 +3150,25 @@ async function requireAgentUpdateAccess(params: {
     action: "update",
     checker,
     agentType: agent.agentType,
+  });
+  return agent;
+}
+
+/**
+ * `requireAgentUpdateAccess` for routes that change the agent: also refuses an
+ * interactive caller when the agent is managed as code (`auth/iac-managed-lock.ts`).
+ * Reads that need update access (the eligible-skills view) keep the plain gate.
+ */
+async function requireAgentEditable(params: {
+  id: string;
+  user: { id: string };
+  organizationId: string;
+}) {
+  const agent = await requireAgentUpdateAccess(params);
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "agent",
+    ids: [agent.id],
   });
   return agent;
 }
@@ -3173,7 +3202,7 @@ async function requireAgentSkillWriteAccess(params: {
   user: { id: string };
   organizationId: string;
 }): Promise<void> {
-  await requireAgentUpdateAccess(params);
+  await requireAgentEditable(params);
 }
 
 /**
@@ -3182,13 +3211,6 @@ async function requireAgentSkillWriteAccess(params: {
  */
 const AGENT_READ_FORBIDDEN_MESSAGE =
   "You don't have permission to view agents. This requires read access to at least one agent type (agents or MCP gateways).";
-
-/**
- * 400 copy for generic agent CRUD aimed at an `llm_proxy` row. The LLM Proxy
- * has its own management surface, so these routes never touch it.
- */
-const LLM_PROXY_MANAGED_MESSAGE =
-  "The LLM Proxy is managed on the LLM Proxy page.";
 
 const AgentRosterQuerySchema = z.object({
   agentType: z

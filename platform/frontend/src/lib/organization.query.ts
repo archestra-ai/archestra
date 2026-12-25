@@ -13,13 +13,16 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import type { Invitation } from "better-auth/plugins/organization";
-import { useRouter } from "next/navigation";
 import { useContext, useMemo } from "react";
 import { toast } from "sonner";
 import { awaitBootstrapSeed, useSession } from "@/lib/auth/auth.query";
 import { usePermissionSources } from "@/lib/auth/permission-sources.query";
 import { authClient } from "@/lib/clients/auth/auth-client";
-import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
+import { useRouter } from "@/lib/navigation";
+import {
+  flushPersistedQueryCache,
+  PERSISTED_QUERY_META,
+} from "@/lib/query-persistence";
 import { isDocumentSeedFresh } from "@/lib/shell-deferral";
 import { environmentKeys } from "./environment.query";
 import { parseRoleAssignmentBlocked } from "./role-assignment-blocked";
@@ -29,7 +32,7 @@ import {
   handleApiError,
   throwOnApiError,
   toApiError,
-} from "./utils";
+} from "./utils/api";
 
 export const appearanceKeys = {
   all: ["appearance"] as const,
@@ -65,6 +68,8 @@ export function useAppearanceSettings(enabled = true) {
  * Query key factory for organization-related queries
  */
 export const organizationKeys = {
+  mcpRuntimeTiers: () =>
+    [...organizationKeys.all, "mcp-runtime-tiers"] as const,
   agentRuntimeTiers: () =>
     [...organizationKeys.all, "agent-runtime-tiers"] as const,
   defaultModelRuntimeDependents: (modelId?: string | null) =>
@@ -82,6 +87,8 @@ export const organizationKeys = {
   activeMemberRole: (organizationId: string | undefined) =>
     [...organizationKeys.activeOrg(), "member-role", organizationId] as const,
   details: () => [...organizationKeys.all, "details"] as const,
+  detailsWithImages: () =>
+    [...organizationKeys.all, "details", "with-images"] as const,
   defaultModel: () => [...organizationKeys.all, "default-model"] as const,
   onboardingStatus: () =>
     [...organizationKeys.all, "onboarding-status"] as const,
@@ -366,7 +373,9 @@ export function useOrganization(
     queryFn: async ({ client }) => {
       const seed = await awaitBootstrapSeed(client);
       if (seed?.organization) return seed.organization;
-      const { data, error } = await archestraApiSdk.getOrganization();
+      const { data, error } = await archestraApiSdk.getOrganization({
+        query: { images: "omit" },
+      });
       throwOnApiError(error, { toastOnError: false });
       return data;
     },
@@ -396,12 +405,18 @@ export function useOrganization(
  * What "Organization default" runs on, readable by every member: the default
  * model, or the trio auto routing routes it across.
  */
-export function useOrganizationDefaultModelSummary(enabled = true) {
+export function useOrganizationDefaultModelSummary(
+  enabled = true,
+  forChat = false,
+) {
   return useQuery({
-    queryKey: organizationKeys.defaultModel(),
+    queryKey: forChat
+      ? [...organizationKeys.defaultModel(), "chat"]
+      : organizationKeys.defaultModel(),
     queryFn: async () => {
-      const { data, error } =
-        await archestraApiSdk.getOrganizationDefaultModel();
+      const { data, error } = await archestraApiSdk.getOrganizationDefaultModel(
+        forChat ? { query: { forChat: "true" } } : undefined,
+      );
       throwOnApiError(error, { toastOnError: false });
       return data ?? null;
     },
@@ -435,6 +450,27 @@ export function useOrganizationOnboardingStatus(enabled: boolean) {
 }
 
 /**
+ * The organization with its logos and favicon, for the page that edits them.
+ * Read fresh on every mount: the other settings mutations do not keep this
+ * copy current.
+ */
+export function useOrganizationWithImages(enabled = true) {
+  return useQuery({
+    queryKey: organizationKeys.detailsWithImages(),
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.getOrganization();
+      throwOnApiError(error, { toastOnError: false });
+      return data;
+    },
+    enabled,
+    retry: false,
+    throwOnError: false,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+}
+
+/**
  * Update appearance settings
  */
 export function useUpdateAppearanceSettings(
@@ -459,6 +495,10 @@ export function useUpdateAppearanceSettings(
     onSuccess: (updatedOrganization, variables) => {
       if (!updatedOrganization) return;
       queryClient.setQueryData(organizationKeys.details(), updatedOrganization);
+      queryClient.setQueryData(
+        organizationKeys.detailsWithImages(),
+        updatedOrganization,
+      );
       queryClient.setQueryData(appearanceKeys.public(), {
         theme: updatedOrganization.theme,
         customFont: updatedOrganization.customFont,
@@ -519,6 +559,9 @@ export function useUpdateSecuritySettings(
       if (!updatedOrganization) return;
       queryClient.setQueryData(organizationKeys.details(), updatedOrganization);
       queryClient.invalidateQueries({ queryKey: ["config"] });
+      // Each blob provider reports whether file storage writes to it.
+      // The literal key: blob-provider.query imports this module.
+      queryClient.invalidateQueries({ queryKey: ["blob-providers"] });
       toast.success(onSuccessMessage);
     },
   });
@@ -727,6 +770,8 @@ export function useUpdateConnectionSettings(
     onSuccess: (updatedOrganization) => {
       if (!updatedOrganization) return;
       queryClient.setQueryData(organizationKeys.details(), updatedOrganization);
+      // A refresh immediately after Save must not restore the old visibility.
+      flushPersistedQueryCache(queryClient);
       toast.success(onSuccessMessage);
     },
   });
@@ -1030,6 +1075,7 @@ export type PendingSignupMember = {
   role: string;
   provider: string | null;
   invitationId: string | null;
+  scimProvisioned: boolean;
 };
 
 /**
@@ -1076,6 +1122,43 @@ export function useDeletePendingSignupMember() {
         queryKey: organizationKeys.memberSignupStatus(),
       });
       toast.success("Pending member removed");
+    },
+  });
+}
+
+/** MCP tiers are independent from Agent Runtime tiers. */
+export function useMcpRuntimeTiers(enabled = true) {
+  return useQuery({
+    queryKey: organizationKeys.mcpRuntimeTiers(),
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.getMcpRuntimeTiers();
+      throwOnApiError(error);
+      return data ?? null;
+    },
+    enabled,
+  });
+}
+export function useSaveMcpRuntimeTiers() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (
+      body: archestraApiTypes.UpdateMcpRuntimeTiersData["body"],
+    ) => {
+      const { data, error } = await archestraApiSdk.updateMcpRuntimeTiers({
+        body,
+      });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: organizationKeys.mcpRuntimeTiers(),
+      });
+      // Renames update catalog selections; size changes mark installations for reinstall.
+      for (const key of ["mcp-catalog", "mcp-servers", "mcp-registry"]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+      toast.success("MCP runtime tiers saved");
     },
   });
 }

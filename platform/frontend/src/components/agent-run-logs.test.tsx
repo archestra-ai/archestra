@@ -19,9 +19,19 @@ import type { AgentRun } from "@/lib/agent-runtime.query";
 
 const socket = vi.hoisted(() => {
   const handlers = new Map<string, (message: ServerWebSocketMessage) => void>();
+  const connectionHandlers = new Set<(connected: boolean) => void>();
   return {
     handlers,
+    connectionHandlers,
+    setConnected: (connected: boolean) => {
+      for (const handler of connectionHandlers) handler(connected);
+    },
+    onConnectionChange: vi.fn((handler: (connected: boolean) => void) => {
+      connectionHandlers.add(handler);
+      return () => connectionHandlers.delete(handler);
+    }),
     connect: vi.fn(),
+    isConnected: vi.fn(() => true),
     send: vi.fn(),
     subscribe: vi.fn(
       (type: string, handler: (message: ServerWebSocketMessage) => void) => {
@@ -49,11 +59,19 @@ import {
 } from "./agent-run-logs";
 
 vi.mock("sonner");
+const copied = vi.hoisted(() => [] as string[]);
+vi.mock("@/lib/clipboard", () => ({
+  copyToClipboard: async (text: string) => {
+    copied.push(text);
+  },
+}));
 
 describe("AgentRunLogs", () => {
   beforeEach(() => {
     socket.handlers.clear();
+    socket.connectionHandlers.clear();
     socket.connect.mockClear();
+    socket.isConnected.mockReturnValue(true);
     socket.send.mockClear();
     socket.subscribe.mockClear();
     playbackContents.length = 0;
@@ -124,6 +142,49 @@ describe("AgentRunLogs", () => {
       "text/plain",
       "application/json",
     ]);
+  });
+
+  it("puts a complete recording's copy button in a compact playback bar", async () => {
+    vi.mocked(toast.success).mockClear();
+    render(<AgentRunLogs run={completedRun} compact />);
+    emit({
+      type: "agent_run_logs",
+      payload: { runId: "task-1", logs: "done\n" },
+    });
+    emit({
+      type: "agent_run_logs_ended",
+      payload: { runId: "task-1", source: "full", truncated: false },
+    });
+
+    expect(screen.queryByText("Complete terminal recording")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Recording start" }),
+    ).toBeNull();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Copy output" }));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Output copied"),
+    );
+    expect(copied).toContain("done\n");
+  });
+
+  it("keeps the status bar of a compact recording that is only partly loaded", () => {
+    render(<AgentRunLogs run={completedRun} compact />);
+    emit({
+      type: "agent_run_logs",
+      payload: { runId: "task-1", logs: "tail\n" },
+    });
+    emit({
+      type: "agent_run_logs_ended",
+      payload: { runId: "task-1", source: "full", omittedBytes: 4096 },
+    });
+
+    expect(
+      screen.getByRole("button", { name: /Load full recording/ }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Copy output" })).toBeNull();
   });
 
   it("loads omitted output before downloading logs", async () => {
@@ -406,6 +467,49 @@ describe("AgentRunLogs", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("subscribes again after a reconnect and replaces the output with the replay", () => {
+    vi.useFakeTimers();
+    try {
+      render(<AgentRunLogs run={{ ...completedRun, endedAt: null }} />);
+      const subscribe = {
+        type: "subscribe_agent_run_logs",
+        payload: { runId: "task-1" },
+      };
+      expect(socket.send).toHaveBeenCalledTimes(1);
+      expect(socket.send).toHaveBeenLastCalledWith(subscribe);
+      emit({
+        type: "agent_run_logs",
+        payload: { runId: "task-1", logs: "ab" },
+      });
+      act(() => vi.advanceTimersByTime(100));
+      // The server forgets the subscription with the socket that held it.
+      act(() => socket.setConnected(false));
+      act(() => socket.setConnected(true));
+      expect(socket.send).toHaveBeenCalledTimes(2);
+      expect(socket.send).toHaveBeenLastCalledWith(subscribe);
+      // The new subscription replays from the start: it is not appended.
+      emit({
+        type: "agent_run_logs",
+        payload: { runId: "task-1", logs: "abc" },
+      });
+      act(() => vi.advanceTimersByTime(100));
+      expect(screen.getByTestId("terminal-playback")).toHaveTextContent(
+        /^abc$/,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not subscribe twice when the socket first opens", () => {
+    socket.isConnected.mockReturnValue(false);
+    render(<AgentRunLogs run={{ ...completedRun, endedAt: null }} />);
+    // The client sends the queued subscription itself when the socket opens.
+    socket.isConnected.mockReturnValue(true);
+    act(() => socket.setConnected(true));
+    expect(socket.send).toHaveBeenCalledTimes(1);
   });
 
   it("renders all received transcript chunks and labels a complete recording", () => {

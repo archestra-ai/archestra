@@ -10,6 +10,10 @@ import {
 import type { RuntimeIdentitySnapshot } from "@/models/proxy-request-context";
 import { scopedSessionId } from "@/openappa/actor";
 import type { OpenAppaSession } from "@/openappa/service";
+import {
+  agentRunGatewayTokenId,
+  isAgentRunGatewayToken,
+} from "@/services/agent-runtime/runtime-contract";
 import { type AgentRunActorKind, type AgentRunRecord, ApiError } from "@/types";
 import type { AgentWorkspace } from "@/types/agent-workspace";
 
@@ -34,6 +38,7 @@ const RUNTIME_BINDING_ENV = "ARCHESTRA_AGENT_RUNTIME_BINDING";
 
 const BINDING_DOMAIN = "archestra.runtime-identity.v1";
 const BINDING_VERSION = 1;
+const MAX_SESSION_DEPTH = 64;
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -83,6 +88,7 @@ type RuntimeBindingClaims = {
 };
 
 type GatewayTokenActor = {
+  tokenId?: string | null;
   userId?: string;
   teamId?: string | null;
   isOrganizationToken: boolean;
@@ -131,9 +137,55 @@ export function runtimeOpenAppaSession(params: {
     organization_id: params.organizationId,
     caller_id: callerId,
     session_id: scopedSessionId(callerId, params.workloadName),
+    presenter: "runtime",
     // parentId is already a full session id. Do not scope it again.
     ...(params.parentId ? { parent_id: params.parentId } : {}),
   };
+}
+
+/**
+ * Whether `sessionId` is the OpenAPPA session of a persisted workspace in the
+ * organization: only a request carrying that run's binding may open it.
+ */
+export async function isRuntimeWorkspaceSession(params: {
+  organizationId: string;
+  sessionId: string;
+}): Promise<boolean> {
+  return (await workspaceOfRootSession(params)) !== null;
+}
+
+/**
+ * The workspace whose run opened this session or one of its ancestors, or
+ * null when no run did. The session's own lineage decides, never the
+ * credential of the request at hand.
+ */
+export async function runtimeWorkspaceOfSession(params: {
+  organizationId: string;
+  sessionId: string;
+  /** Used only for a session that has no stored parent yet. */
+  parentId?: string;
+}): Promise<AgentWorkspace | null> {
+  const { organizationId } = params;
+  const visited = new Set<string>();
+  let sessionId: string | null | undefined = params.sessionId;
+  while (sessionId && !visited.has(sessionId)) {
+    if (visited.size >= MAX_SESSION_DEPTH)
+      throw new ApiError(409, "This session is nested too deeply");
+    const workspace = await workspaceOfRootSession({
+      organizationId,
+      sessionId,
+    });
+    if (workspace) return workspace;
+    visited.add(sessionId);
+    const storedParent = await OpenAppaSessionModel.parentId({
+      organizationId,
+      sessionId,
+    });
+    sessionId =
+      storedParent ??
+      (sessionId === params.sessionId ? params.parentId : undefined);
+  }
+  return null;
 }
 
 /**
@@ -353,7 +405,9 @@ export async function resolveGatewayRuntimeSession(params: {
   runTaskId?: string;
   now?: number;
 }): Promise<GatewayRuntimeDecision> {
-  if (params.token.userId) return { kind: "none" };
+  // A user credential vouches for no run, except the one a run was issued.
+  if (params.token.userId && !isAgentRunGatewayToken(params.token))
+    return { kind: "none" };
   if (!params.bindingToken) return { kind: "none" };
   const claims = readRuntimeBinding({
     token: params.bindingToken,
@@ -382,7 +436,12 @@ export async function resolveGatewayRuntimeSession(params: {
   }
   const run = await AgentRunModel.findByTaskId(claims.taskId);
   const workspace = await AgentWorkspaceModel.findById(claims.workspaceId);
-  if (!run || !workspace) {
+  if (
+    !run ||
+    !workspace ||
+    (params.token.userId &&
+      params.token.tokenId !== agentRunGatewayTokenId(run.id))
+  ) {
     return { kind: "reject", message: "Invalid runtime binding" };
   }
   const identity = associationFrom(workspace, run);
@@ -473,6 +532,27 @@ export async function stampRuntimeBinding(params: {
   }
   params.spec.secretEnv[RUNTIME_BINDING_ENV] = token;
   delete params.spec.env[RUNTIME_BINDING_ENV];
+}
+
+async function workspaceOfRootSession(params: {
+  organizationId: string;
+  sessionId: string;
+}): Promise<AgentWorkspace | null> {
+  // A workspace's session is always scoped to its actor; an unscoped one is none.
+  const scope = params.sessionId.lastIndexOf("|");
+  if (scope < 0) return null;
+  const workspace = await AgentWorkspaceModel.findByWorkloadName(
+    params.sessionId.slice(scope + 1),
+  );
+  if (workspace?.organizationId !== params.organizationId) return null;
+  const root = runtimeOpenAppaSession({
+    organizationId: workspace.organizationId,
+    workspaceId: workspace.id,
+    workloadName: workspace.workloadName,
+    actorKind: workspace.actorKind,
+    actorId: workspace.actorId,
+  });
+  return root.session_id === params.sessionId ? workspace : null;
 }
 
 async function associationForCurrentTurn(

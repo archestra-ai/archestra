@@ -66,6 +66,32 @@ describe("getCatalogAssignmentGate", () => {
     expect(gate.unavailable).toBe(false);
   });
 
+  // A desktop MCP server runs on each caller's own computer: the assigning
+  // caller's connections say nothing about it.
+  it("never reads a desktop MCP server as not connected", () => {
+    const gate = getCatalogAssignmentGate({
+      hasDiscoveredTools: true,
+      hasResolvableInstall: false,
+      isEnvIncompatible: false,
+      isDesktop: true,
+    });
+
+    expect(gate).toEqual({ disabled: false, unavailable: false });
+  });
+
+  it("refuses a desktop MCP server no computer has read the tools of, in its own words", () => {
+    const gate = getCatalogAssignmentGate({
+      hasDiscoveredTools: false,
+      hasResolvableInstall: false,
+      isEnvIncompatible: false,
+      isDesktop: true,
+    });
+
+    expect(gate.disabled).toBe(true);
+    expect(gate.disabledReason).toBe("Not connected from a device yet");
+    expect(gate.unavailable).toBe(false);
+  });
+
   it("refuses an environment-incompatible catalog with a named-environment reason", () => {
     const gate = getCatalogAssignmentGate({
       hasDiscoveredTools: true,
@@ -447,6 +473,14 @@ describe("isCatalogInEnvironment", () => {
     expect(isCatalogInEnvironment(env("env-a", "builtin"), "env-b")).toBe(true);
     expect(isCatalogInEnvironment(env(null, "builtin"), "env-a")).toBe(true);
   });
+
+  it("matches an environment the catalog is shared with, and no other", () => {
+    const shared = { ...env("env-a"), sharedEnvironmentIds: ["env-b"] };
+    expect(isCatalogInEnvironment(shared, "env-b")).toBe(true);
+    expect(isCatalogInEnvironment(shared, "env-c")).toBe(false);
+    // Default is never a share target.
+    expect(isCatalogInEnvironment(shared, null)).toBe(false);
+  });
 });
 
 describe("isCatalogInAppEnvironment", () => {
@@ -466,6 +500,12 @@ describe("isCatalogInAppEnvironment", () => {
   it("still rejects a different non-default environment", () => {
     expect(isCatalogInAppEnvironment(env("env-a"), "env-b")).toBe(false);
     expect(isCatalogInAppEnvironment(env("env-a"), null)).toBe(false);
+  });
+
+  it("accepts a catalog shared with the app's environment only", () => {
+    const shared = { ...env("env-a"), sharedEnvironmentIds: ["env-b"] };
+    expect(isCatalogInAppEnvironment(shared, "env-b")).toBe(true);
+    expect(isCatalogInAppEnvironment(shared, "env-c")).toBe(false);
   });
 });
 
@@ -769,33 +809,36 @@ describe("buildBulkToolUpdate", () => {
     ["an app", { serverType: "app" }, "cat-app"],
     ["the Playwright catalog", {}, PLAYWRIGHT_MCP_CATALOG_ID],
     ["an explicit dynamic selection", {}, "cat-dyn"],
-  ])("binds %s dynamically and clears any pinned server", (_label, item, id) => {
-    const result = buildBulkToolUpdate({
-      targetAgentId: AGENT,
-      pendingChanges: [
-        // A stale pin is carried in for the first two: a late-bound mode must
-        // clear it rather than carry it over.
-        pending(
-          id,
-          ["t1"],
-          id === "cat-dyn" ? DYNAMIC_CREDENTIAL_VALUE : "srv-stale",
-          item,
-        ),
-      ],
-      assignedToolsByCatalog: new Map(),
-      isNewAgent: false,
-    });
+  ])(
+    "binds %s dynamically and clears any pinned server",
+    (_label, item, id) => {
+      const result = buildBulkToolUpdate({
+        targetAgentId: AGENT,
+        pendingChanges: [
+          // A stale pin is carried in for the first two: a late-bound mode must
+          // clear it rather than carry it over.
+          pending(
+            id,
+            ["t1"],
+            id === "cat-dyn" ? DYNAMIC_CREDENTIAL_VALUE : "srv-stale",
+            item,
+          ),
+        ],
+        assignedToolsByCatalog: new Map(),
+        isNewAgent: false,
+      });
 
-    expect(result.assignments).toEqual([
-      {
-        agentId: AGENT,
-        toolId: "t1",
-        mcpServerId: null,
-        resolveAtCallTime: true,
-        credentialResolutionMode: "dynamic",
-      },
-    ]);
-  });
+      expect(result.assignments).toEqual([
+        {
+          agentId: AGENT,
+          toolId: "t1",
+          mcpServerId: null,
+          resolveAtCallTime: true,
+          credentialResolutionMode: "dynamic",
+        },
+      ]);
+    },
+  );
 
   it("uses the enterprise-managed mode only when the binding is dynamic", () => {
     const enterprise = { enterpriseManagedConfig: { some: "config" } };

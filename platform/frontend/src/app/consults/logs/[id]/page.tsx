@@ -1,10 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import { ConsultDetailPage } from "./page.client";
 
-export default async function ConsultDetailPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const id = (await params).id;
+export default function ConsultDetailPageServer() {
+  const { id } = useParams<{ id: string }>();
   return <ConsultDetailPage id={id} />;
 }

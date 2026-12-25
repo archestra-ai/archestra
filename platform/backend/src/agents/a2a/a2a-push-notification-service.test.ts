@@ -1,3 +1,4 @@
+import { lookup } from "node:dns/promises";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   A2AContextModel,
@@ -6,6 +7,8 @@ import {
 } from "@/models";
 import { A2AProtocolTaskState } from "./a2a-protocol";
 import { a2aPushNotificationService } from "./a2a-push-notification-service";
+
+vi.mock("node:dns/promises", () => ({ lookup: vi.fn() }));
 
 /**
  * `fetch` is the process boundary here — the outbound HTTP call to a
@@ -16,6 +19,10 @@ const fetchMock = vi.fn();
 
 beforeEach(() => {
   fetchMock.mockReset();
+  vi.mocked(lookup).mockReset();
+  vi.mocked(lookup).mockResolvedValue([
+    { address: "8.8.8.8", family: 4 },
+  ] as never);
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -69,6 +76,8 @@ describe("A2A push notification delivery", () => {
     expect(init.headers["X-A2A-Notification-Token"]).toBe("corr-1");
     // A redirect would carry those credentials to an unvalidated host.
     expect(init.redirect).toBe("manual");
+    expect(init.dispatcher).toBeDefined();
+    expect(init.dispatcher.closed).toBe(true);
     expect(JSON.parse(init.body).statusUpdate.status.state).toBe(
       A2AProtocolTaskState.Completed,
     );
@@ -150,6 +159,26 @@ describe("A2A push notification delivery", () => {
 
   test("a task with no webhooks makes no outbound call", async () => {
     const task = await makeTask();
+
+    await a2aPushNotificationService.deliver({
+      taskId: task.id,
+      event: event(task.id, task.contextId),
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("refuses a hostname whose DNS answers include a private address", async () => {
+    const task = await makeTask();
+    await A2APushNotificationConfigModel.create({
+      taskId: task.id,
+      url: "https://hooks.example.com/a2a",
+    });
+    vi.mocked(lookup).mockResolvedValue([
+      { address: "8.8.8.8", family: 4 },
+      { address: "192.168.1.1", family: 4 },
+    ] as never);
+    fetchMock.mockResolvedValue({ ok: true, status: 200 });
 
     await a2aPushNotificationService.deliver({
       taskId: task.id,

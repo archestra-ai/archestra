@@ -1,7 +1,6 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import {
@@ -14,9 +13,10 @@ import {
   useMcpToolCalls,
   useSessionMcpToolCalls,
 } from "@/lib/mcp/mcp-tool-call.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { McpToolCallDetailPage } from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");

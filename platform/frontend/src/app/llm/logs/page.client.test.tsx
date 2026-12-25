@@ -1,11 +1,11 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppIconLogo, useAppName } from "@/lib/hooks/use-app-name";
 import { useInteractionSessions } from "@/lib/interactions/interaction.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import LlmProxyLogsPage from "./page.client";
 
@@ -63,7 +63,7 @@ vi.mock("@/lib/agent-options.query", () => ({
   },
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/organization.query");
@@ -116,6 +116,8 @@ function makeSessionSummary(
     interactionId: null,
     requestCount: 1,
     failedOverCount: 0,
+    failedRequestCount: 0,
+    chatErrorCount: 0,
     totalInputTokens: 100,
     totalOutputTokens: 50,
     totalCacheReadTokens: 0,
@@ -214,6 +216,35 @@ describe("LlmProxyLogsPage proxy filter", () => {
     expect(push).toHaveBeenCalledWith("/llm/logs?profileId=p1", {
       scroll: false,
     });
+  });
+
+  it("finds the session holding a run when the search is a run ID", () => {
+    const runId = "0f8c2a51-7d3e-4b8a-9c41-2e6f5a7b9d10";
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams({ search: runId }) as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    vi.mocked(useInteractionSessions).mockReturnValue({
+      data: {
+        data: [makeSessionSummary({ sessionId: "conversation-of-the-run" })],
+        pagination: makePagination(),
+      },
+      isFetching: false,
+    } as unknown as ReturnType<typeof useInteractionSessions>);
+
+    render(<LlmProxyLogsPage />);
+
+    // The ID goes to the server as one that may name a session or a run.
+    const query = vi.mocked(useInteractionSessions).mock.lastCall?.[0];
+    expect(query?.sessionOrRunId).toBe(runId);
+    expect(query?.sessionId).toBeUndefined();
+    expect(
+      screen.getByPlaceholderText("Search logs by session or run ID"),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Enter a valid session or run ID"),
+    ).not.toBeInTheDocument();
   });
 
   it("presents session context and usage without separate source and details columns", () => {

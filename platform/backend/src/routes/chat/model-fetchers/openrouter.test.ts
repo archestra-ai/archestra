@@ -15,6 +15,28 @@ describe("fetchOpenrouterModels", () => {
     mockFetch.mockReset();
   });
 
+  test("leaves out batch-only variants", async () => {
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            data: [
+              { id: "openai/gpt-5.4", created: 1715367049 },
+              { id: "openai/gpt-5.4:batch", created: 1715367049 },
+            ],
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ data: [] }),
+      });
+
+    const models = await fetchOpenrouterModels("test-api-key");
+
+    expect(models.map((model) => model.id)).toEqual(["openai/gpt-5.4"]);
+  });
+
   test("fetches generation and embedding models with bearer auth and extra headers", async () => {
     mockFetch
       .mockResolvedValueOnce({
@@ -48,7 +70,6 @@ describe("fetchOpenrouterModels", () => {
       },
     );
 
-    expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(mockFetch).toHaveBeenNthCalledWith(
       1,
       "https://openrouter.example/api/v1/models",
@@ -132,7 +153,49 @@ describe("fetchOpenrouterModels", () => {
     await expect(fetchOpenrouterModels("invalid-key")).rejects.toThrow(
       "Failed to fetch OpenRouter models: 401",
     );
-    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  test("lists decision models by their decisions output modality", async () => {
+    const empty = { ok: true, json: () => Promise.resolve({ data: [] }) };
+    mockFetch
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            data: [
+              {
+                id: "typesafe/jev-1.14",
+                name: "TypeSafe: Jev 1.14",
+                architecture: {
+                  input_modalities: ["text", "image"],
+                  output_modalities: ["decisions"],
+                },
+              },
+            ],
+          }),
+      });
+
+    const models = await fetchOpenrouterModels(
+      "test-api-key",
+      "https://openrouter.example/api/v1",
+    );
+
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      3,
+      "https://openrouter.example/api/v1/models?output_modalities=decisions",
+      expect.anything(),
+    );
+    expect(models).toEqual([
+      expect.objectContaining({
+        id: "typesafe/jev-1.14",
+        capabilities: expect.objectContaining({
+          outputModalities: ["decisions"],
+          authoritative: true,
+        }),
+      }),
+    ]);
   });
 
   test("captures pricing, context length and tool calling from /models", async () => {

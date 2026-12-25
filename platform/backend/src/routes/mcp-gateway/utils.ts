@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import {
+  AGENT_TOOL_PREFIX,
+  CONNECT_OAUTH_SCOPE,
   ARCHESTRA_MCP_CATALOG_ID,
   ARCHESTRA_TOOL_GROUPS,
   extractMcpExecutedAs,
@@ -19,6 +21,7 @@ import {
   OAUTH_TOKEN_ID_PREFIX,
   parseFullToolName,
   platformExecutedAs,
+  SELF_FORK_TOOL_NAME,
   TOOL_ASK_USER_SHORT_NAME,
   TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
@@ -59,7 +62,9 @@ import {
   filterToolNamesByPermission,
   getAgentTools,
   getArchestraMcpTools,
+  getListedAgentTools,
   getSkillDelegationTools,
+  loadsSubagentsProgressively,
 } from "@/archestra-mcp-server";
 import {
   getUnassignedDiscoverableTools,
@@ -71,6 +76,7 @@ import {
   structuredToolErrorResult,
 } from "@/archestra-mcp-server/helpers";
 import { isOpenappaTool } from "@/archestra-mcp-server/openappa";
+import { resolveRunToolTarget } from "@/archestra-mcp-server/run-tool-target";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import { callerOf, canUseAgent } from "@/auth/permission-gated";
 import type { RequestLookups } from "@/auth/request-lookups";
@@ -84,6 +90,14 @@ import mcpClient, {
   McpServerStoppedError,
   type TokenAuthContext,
 } from "@/clients/mcp-client";
+import type { McpElicitationHandler } from "@/clients/mcp-elicitation";
+import { BuiltInFileAnswer } from "@/clients/mcp-files/built-in-files";
+import {
+  holdsFileShapedUpload,
+  redactFileShapedData,
+  schemaDeclaresFileInput,
+  withoutFileArguments,
+} from "@/clients/mcp-files/file-input";
 import { isToolRejectedForMcpHeaders } from "@/clients/mcp-param-headers";
 import config from "@/config";
 import logger from "@/logging";
@@ -101,12 +115,16 @@ import {
   UserTokenModel,
 } from "@/models";
 import { findAgentAccessContextById } from "@/models/agent-access-context";
-import ServiceAccountModel from "@/models/service-account";
+import ServiceAccountModel, {
+  type VerifiedServiceAccountToken,
+} from "@/models/service-account";
 import { metrics } from "@/observability";
 import {
   ATTR_MCP_IS_ERROR_RESULT,
   startActiveMcpSpan,
 } from "@/observability/tracing";
+import { isOpenappaFailure } from "@/openappa/failure";
+import { checkedWithPersonalKey } from "@/openappa/personal-connection";
 import { openappaEnabled, openappaYellEnabled } from "@/openappa/service";
 import { sanitizeGeminiToolSchema } from "@/routes/proxy/adapters/gemini-schema";
 import { isAnyAgentRuntimeBackendDriverEnabled } from "@/services/agent-runtime/backends";
@@ -114,7 +132,7 @@ import {
   AGENT_RUNTIME_OAUTH_CLIENT_ID,
   isAgentRunGatewayToken,
 } from "@/services/agent-runtime/runtime-contract";
-import { skillsSurfaceEnabled } from "@/services/agent-skill-resolution";
+import { callerUsesImplicitLoadBalancedRunStarter } from "@/services/agent-subagent-exclusions";
 import {
   agentToolExclusionsService,
   isToolIdentityExcluded,
@@ -140,6 +158,8 @@ import { describeToolsForCaller } from "@/services/mcp-install-tool-descriptions
 import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { buildSkillDiscoveryPreview } from "@/services/skill-discovery-preview";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
+import { verifyServiceAccountBearer } from "@/services/workload-identity/federated-bearer";
 import { isPlatformSkillUri } from "@/skills/skill-uri";
 import {
   type AgentAccessContext,
@@ -155,6 +175,15 @@ import { ApiError } from "@/types/api";
 import { APP_LAUNCH_TOOL_NAME } from "@/types/app";
 import { deriveAuthMethod } from "@/utils/auth-method";
 import { estimateToolResultContentLength } from "@/utils/tool-result-preview";
+import {
+  answerBuiltInUploadRequest,
+  createBuiltInFiles,
+  inputResponsesBeforeUpload,
+  redactBuiltInFileArguments,
+} from "./built-in-files";
+import { cursorFormSchema } from "./cursor-forms";
+import { GatewayFileCall } from "./files";
+import { grokCanonicalToolName, grokToolName } from "./grok-tool-names";
 import {
   buildInputRequiredResult,
   clientSupportsInputRequest,
@@ -184,6 +213,7 @@ import {
   TASK_TTL_MS,
 } from "./tasks";
 import { refuseUndeclaredMcpToolCall } from "./undeclared-tool-call";
+import { FILE_UPLOAD_STATE_TTL_MS, readFilesDeclaration } from "./upload-store";
 
 export { deriveAuthMethod };
 
@@ -233,7 +263,8 @@ export type GatewayAuthFailureReason =
   | "no_email_claim"
   | "unknown_user"
   | "not_org_member"
-  | "no_gateway_access";
+  | "no_gateway_access"
+  | "account_deactivated";
 
 /** Outcome of gateway authentication: a result, or the reason there isn't one. */
 export type GatewayAuthOutcome =
@@ -250,7 +281,7 @@ export function describeGatewayAuthFailure(
 ): string {
   switch (reason) {
     case "idp_not_linked":
-      return `Invalid token for this profile. This gateway has no Identity Provider linked, so it cannot accept an external IdP JWT — link one to the gateway, or authenticate with an ${archestraMcpBranding.appName} token or OAuth.`;
+      return `Invalid token for this profile. This gateway has no Identity Provider linked, so it cannot accept an external IdP JWT — link one to the gateway, or authenticate with an ${archestraMcpBranding.appName} token or OAuth. A workload's own OIDC token works only when exactly one service account's federated credential trusts it.`;
     case "idp_misconfigured":
       return "Invalid token for this profile. The gateway's Identity Provider cannot be used to validate JWTs: it must be an OIDC provider with a client ID and a discoverable JWKS endpoint.";
     case "no_email_claim":
@@ -259,6 +290,8 @@ export function describeGatewayAuthFailure(
       return `Token validated, but its email does not match any ${archestraMcpBranding.appName} user.`;
     case "not_org_member":
       return "Token validated, but its user is not a member of this gateway's organization.";
+    case "account_deactivated":
+      return "Token validated, but its user was deactivated in the identity provider and cannot use the gateway.";
     case "no_gateway_access":
       return "Token validated, but the caller does not have access to this gateway. Ask an administrator to grant gateway access.";
     case "invalid_token":
@@ -339,11 +372,20 @@ export async function buildAgentMcpToolList(params: {
         | "tokenId"
         | "teamId"
         | "isOrganizationToken"
+        | "isUserToken"
         | "isExternalIdp"
         | "oauthClientId"
+        | "oauthExecution"
       >
     >;
   lookups?: RequestLookups;
+  /**
+   * Whether tools that take files (`x-mcp-file`) are listed as they are.
+   * Only a client of the File Uploads extension can fill such an argument,
+   * so for any other, which is the default, another server's file tool is
+   * left out and a built-in tool is shown without its file argument.
+   */
+  includeFileTools?: boolean;
 }): Promise<{
   tools: McpListTool[];
   unattestedTools: McpListTool[];
@@ -362,6 +404,11 @@ export async function buildAgentMcpToolList(params: {
   const archestraTools = getArchestraMcpTools();
   const archestraToolTitles = new Map(
     archestraTools.map((tool: Tool) => [tool.name, tool.title]),
+  );
+  // First match wins, as the `.find` it replaces: the branded list is rebuilt
+  // per call, so building it once per request is what keeps this cheap.
+  const archestraToolsByName = new Map(
+    dedupeToolsByName(archestraTools).map((tool) => [tool.name, tool]),
   );
 
   // Get MCP tools (from connected MCP servers + Archestra built-in tools)
@@ -404,7 +451,13 @@ export async function buildAgentMcpToolList(params: {
         !isToolRejectedForMcpHeaders({
           toolName: tool.name,
           inputSchema: tool.parameters,
-        }),
+        }) &&
+        // A built-in tool's file argument is optional: it is shown without
+        // it below. Another server's file tool is listed only to file
+        // clients, as that server itself lists it.
+        (params.includeFileTools ||
+          tool.catalogId === ARCHESTRA_MCP_CATALOG_ID ||
+          !schemaDeclaresFileInput(tool.parameters)),
     ),
     agentId,
     tokenAuth,
@@ -434,9 +487,12 @@ export async function buildAgentMcpToolList(params: {
       ? { advertiseUiTools: false, keepChatOnlyTools: true }
       : { advertiseUiTools: true, keepChatOnlyTools: false };
 
+  // Progressively loaded subagents are reached through search_tools/run_tool
+  // like progressively loaded tools, so those two are listed for either.
+  const subagentsProgressive = loadsSubagentsProgressively(agent);
   const implicitMetaTools =
-    agent.toolExposureMode === "search_and_run_only"
-      ? getImplicitArchestraMetaTools()
+    agent.toolExposureMode === "search_and_run_only" || subagentsProgressive
+      ? getImplicitArchestraMetaTools(archestraTools)
       : [];
 
   // Delegation tools resolve through the Auto/Custom subagent seam, not the
@@ -444,32 +500,53 @@ export async function buildAgentMcpToolList(params: {
   // no agent_tools rows at all, and exclusions/user access apply in both
   // modes. Drop the raw delegation rows and splice in the resolved surface so
   // the gateway advertises the same delegation set the dispatch path accepts.
-  // Compact external gateways expose delegation through search/run only.
-  // Do not expand a potentially large caller-scoped surface only to discard
-  // it below. Internal chat still uses it to decide which run controls to offer.
-  const resolveDelegations =
+  // With progressive subagent loading that surface is the caller's fork at
+  // most: the rest is found with search_tools, and is not read here at all.
+  const disallowOAuthApp = Boolean(
+    tokenAuth?.oauthExecution ||
+    (tokenAuth?.oauthClientId && !tokenAuth.isUserToken),
+  );
+  // Compact external gateways expose skill delegation through search/run only.
+  const resolveSkillDelegations =
     agent.toolExposureMode !== "search_and_run_only" ||
     agent.agentType === "agent";
-  const [delegationTools, skillDelegationTools] = resolveDelegations
-    ? await Promise.all([
-        getAgentTools({
+  const [delegationTools, skillDelegationTools] = await Promise.all([
+    getListedAgentTools({
+      agentId,
+      organizationId: agent.organizationId,
+      userId: callerUserId,
+      lookups: params.lookups,
+      disallowOAuthApp,
+      caller: agent,
+    }),
+    // Agent-designated skills surface as skill__<slug> delegation tools,
+    // resolved per calling user with the same env/access symmetry.
+    resolveSkillDelegations
+      ? getSkillDelegationTools({
           agentId,
           organizationId: agent.organizationId,
           userId: tokenAuth?.userId,
           lookups: params.lookups,
-        }),
-        // Agent-designated skills surface as skill__<slug> delegation tools,
-        // resolved per calling user with the same env/access symmetry.
-        getSkillDelegationTools({
-          agentId,
-          organizationId: agent.organizationId,
-          userId: tokenAuth?.userId,
-          lookups: params.lookups,
-        }),
-      ])
-    : [[], []];
+        })
+      : [],
+  ]);
+  const includeImplicitStartAgentRun =
+    await callerUsesImplicitLoadBalancedRunStarter({
+      agent,
+      actorUserId: callerUserId,
+      exclusionSets,
+      lookups: params.lookups,
+      disallowOAuthApp,
+    });
+  const implicitTaskStarterTools = includeImplicitStartAgentRun
+    ? getImplicitStartAgentRunTools(archestraTools)
+    : [];
+  // An internal chat whose subagents are loaded progressively can still
+  // delegate to them, so it keeps its run controls without listing any.
   const hasTaskStarter =
+    includeImplicitStartAgentRun ||
     delegationTools.length > 0 ||
+    (subagentsProgressive && agent.agentType === "agent") ||
     mcpTools.some(
       (tool) =>
         archestraMcpBranding.getToolShortName(tool.name) ===
@@ -480,12 +557,12 @@ export async function buildAgentMcpToolList(params: {
   // delegation; handlers still enforce actor ownership and RBAC.
   const implicitTaskControlTools =
     isAnyAgentRuntimeBackendDriverEnabled() || hasTaskStarter
-      ? getImplicitTaskControlTools()
+      ? getImplicitTaskControlTools(archestraTools)
       : [];
   // A thrown switch read must fail the list, not look like the switch is off.
   const deployment = await getGuardrailsDeployment();
   const remediesActive = deployment.active;
-  const implicitOpenAppaTools = getArchestraMcpTools().filter((tool) => {
+  const implicitOpenAppaTools = archestraTools.filter((tool) => {
     const shortName = archestraMcpBranding.getToolShortName(tool.name);
     if (APPA_IMPLICIT_TOOL_SHORT_NAMES.has(shortName ?? "")) {
       return remediesActive;
@@ -496,7 +573,7 @@ export async function buildAgentMcpToolList(params: {
     !isAgentRunGatewayToken(tokenAuth) || agent.accessAllTools;
   const implicitPolicyTools =
     openappaEnabled() && includeImplicitPolicyReads
-      ? getArchestraMcpTools().filter(
+      ? archestraTools.filter(
           (tool) =>
             isImplicitOpenAppaReadToolShortName(
               archestraMcpBranding.getToolShortName(tool.name),
@@ -507,13 +584,14 @@ export async function buildAgentMcpToolList(params: {
             ),
         )
       : [];
-  const implicitAskUserTools = getImplicitAskUserTools();
+  const implicitAskUserTools = getImplicitAskUserTools(archestraTools);
   const candidateTools = dedupeToolsByName(
     [
       ...mcpTools.filter(
         (tool) => !tool.delegateToAgentId && !tool.delegateToA2aConnectionId,
       ),
       ...implicitMetaTools.map(asBuiltInTool),
+      ...implicitTaskStarterTools.map(asBuiltInTool),
       ...implicitTaskControlTools.map(asBuiltInTool),
       ...implicitOpenAppaTools.map(asBuiltInTool),
       ...implicitPolicyTools.map(asBuiltInTool),
@@ -526,8 +604,9 @@ export async function buildAgentMcpToolList(params: {
           annotations: (tool.annotations ?? {}) as Record<string, unknown>,
           _meta: tool._meta,
         },
+        delegation: true,
       })),
-    ].map(toMcpListTool),
+    ].map((tool) => toMcpListTool(tool, archestraToolsByName)),
   );
 
   // Filter Archestra tools based on user RBAC permissions
@@ -542,6 +621,7 @@ export async function buildAgentMcpToolList(params: {
     internalChat: agent.agentType === "agent",
     advertiseUiResourceTools: surface.advertiseUiTools,
     autoToolMode: agent.accessAllTools,
+    subagentsProgressive,
     tools: candidateTools.filter((t) => permittedNames.has(t.name)),
   });
   const permittedTools = surface.keepChatOnlyTools
@@ -614,21 +694,43 @@ export async function buildAgentMcpToolList(params: {
   const listSkillsName = archestraMcpBranding.getToolName(
     TOOL_LIST_SKILLS_SHORT_NAME,
   );
+  const subagentSearchHint =
+    advertisesSearchTools && subagentsProgressive
+      ? await buildSubagentSearchHint({
+          agent,
+          // The assigned rows are already in hand, so an agent with no Manual
+          // subagent pays nothing to learn there is none to name.
+          hasAssignedSubagents: mcpTools.some(
+            (tool) => tool.delegateToAgentId || tool.delegateToA2aConnectionId,
+          ),
+          userId: callerUserId,
+          lookups: params.lookups,
+          disallowOAuthApp,
+        })
+      : null;
   const [kbToolDescription, searchToolsDescription, skillPreview] =
     await Promise.all([
-      buildKnowledgeSourcesDescription(
-        agentId,
-        tokenAuth?.organizationId
-          ? {
-              userId: callerUserId,
-              oauthClientId: tokenAuth.oauthClientId,
-              organizationId: tokenAuth.organizationId,
-            }
-          : undefined,
-        params.lookups,
-      ),
+      // Only the query_knowledge_sources entry reads this description.
+      permittedTools.some(
+        (tool) =>
+          archestraMcpBranding.getToolShortName(tool.name) ===
+          TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
+      )
+        ? buildKnowledgeSourcesDescription(
+            agentId,
+            tokenAuth?.organizationId
+              ? {
+                  userId: callerUserId,
+                  oauthClientId: tokenAuth.oauthClientId,
+                  organizationId: tokenAuth.organizationId,
+                }
+              : undefined,
+            params.lookups,
+          )
+        : null,
       advertisesSearchTools
         ? buildSearchToolsDescription({
+            archestraTools,
             mcpTools,
             advertisedToolNames: permittedTools.map((tool) => tool.name),
             availableBuiltInToolNames: candidateTools
@@ -640,6 +742,7 @@ export async function buildAgentMcpToolList(params: {
             organizationId: tokenAuth?.organizationId,
             prefetchedCatalogs: catalogsById,
             lookups: params.lookups,
+            subagentSearchHint,
           })
         : null,
       permittedTools.some((tool) => tool.name === listSkillsName) &&
@@ -681,7 +784,9 @@ export async function buildAgentMcpToolList(params: {
               : (appLaunchDescription(catalogId, name) ??
                 description ??
                 undefined),
-      inputSchema: parameters,
+      inputSchema: params.includeFileTools
+        ? parameters
+        : withoutFileArguments(parameters),
       ...advertisedOutputSchema(meta?.outputSchema),
       annotations: meta?.annotations || {},
       _meta: ALWAYS_LOADED_SHORT_NAMES.has(
@@ -738,6 +843,9 @@ export async function buildAgentMcpToolList(params: {
  * Creates an MCP server for the given agent.
  */
 export async function createAgentServer(params: {
+  grokToolNames?: boolean;
+  /** The client is Cursor, whose forms label a checkbox by its description. */
+  cursorForms?: boolean;
   openappaSession?: import("@/openappa/service").OpenAppaSession;
   /** External JSON-RPC execution identity, scoped by native remedy receipts. */
   currentToolCallId?: string;
@@ -756,6 +864,8 @@ export async function createAgentServer(params: {
     clientCapabilities?: unknown;
     /** Rounds already spent, read from a verified requestState. */
     round?: number;
+    /** Files extension: the upload session a verified requestState resumes. */
+    uploadSessionId?: string;
   };
 }): Promise<{ server: McpServer; agent: AgentInfo }> {
   const { agentId, tokenAuth, runId, mrtr } = params;
@@ -817,6 +927,9 @@ export async function createAgentServer(params: {
       agent,
       tokenAuth,
       lookups: params.lookups,
+      // The extension exists only in 2026-07-28, where each request declares it.
+      includeFileTools:
+        mrtrEnabled && readFilesDeclaration(mrtr?.clientCapabilities) !== null,
     });
     // Log tools/list request
     try {
@@ -826,12 +939,13 @@ export async function createAgentServer(params: {
         method: "tools/list",
         durationMs: Math.max(0, Date.now() - startedAt),
         toolCall: null,
-        // biome-ignore lint/suspicious/noExplicitAny: toolResult structure varies by method type
+        // oxlint-disable-next-line typescript/no-explicit-any -- toolResult structure varies by method type
         toolResult: { tools: unattestedTools } as any,
         userId: tokenAuth?.userId ?? null,
         runId: runId ?? null,
         authMethod: deriveAuthMethod(tokenAuth) ?? null,
         oauthClientId: tokenAuth?.oauthClientId ?? null,
+        serviceAccountId: tokenAuth?.serviceAccountId ?? null,
         source: tokenAuth?.source ?? null,
       });
       logger.info(
@@ -842,7 +956,12 @@ export async function createAgentServer(params: {
       logger.warn({ err: dbError }, "Failed to persist tools/list request:");
     }
 
-    return complete({ tools, ...buildPrivateListCacheHint() });
+    return complete({
+      tools: params.grokToolNames
+        ? tools.map((tool) => ({ ...tool, name: grokToolName(tool.name) }))
+        : tools,
+      ...buildPrivateListCacheHint(),
+    });
   });
 
   server.setRequestHandler(
@@ -853,27 +972,28 @@ export async function createAgentServer(params: {
         "MCP gateway read resource request received",
       );
 
-      // Skills (SEP-2640) are served from this platform's own database, never
-      // proxied upstream. This is the one part of the skills surface that is
+      // Skills (SEP-2640) are resolved by this platform, never proxied by
+      // URI: its own skills from its database, and the upstream skills a
+      // gateway republishes (skill://archestra/mcp/...) through the one
+      // installation the publication names, verified against the digests the
+      // gateway listed. This is the one part of the skills surface that is
       // an ordinary SDK request — the extension's own methods are intercepted
       // at the route in index.ts — so the branch lives here. The whole
       // skill://archestra authority is reserved in every state: with the
-      // surface disabled (flag off, backfill pending), the skill unexposed,
-      // or the URI malformed, it answers not-found rather than falling
+      // skill unexposed or the URI malformed, it answers not-found rather
+      // than falling
       // through, so an upstream server can never serve its own bytes under
       // the platform's prefix. Within the namespace an unexposed skill and a
       // nonexistent one still answer identically.
       if (isPlatformSkillUri(uri)) {
-        let skillResource: Awaited<ReturnType<typeof serveSkillResource>> =
-          null;
+        let skillResource: Awaited<ReturnType<typeof serveSkillResource>>;
         try {
-          if (skillsSurfaceEnabled()) {
-            skillResource = await serveSkillResource({
-              uri,
-              agentId,
-              callerUserId: tokenAuth?.userId ?? null,
-            });
-          }
+          skillResource = await serveSkillResource({
+            uri,
+            agentId,
+            callerUserId: tokenAuth?.userId ?? null,
+            tokenAuth,
+          });
         } catch (error) {
           logger.error(
             {
@@ -894,9 +1014,8 @@ export async function createAgentServer(params: {
         // The current revision's code for a missing resource: SEP-2164 retired
         // the MCP-specific -32002 in favor of JSON-RPC's Invalid Params, and
         // SEP-2640 pins unknown skill resources to the same code. Every reason
-        // for not-found — unexposed, deleted, never existed, malformed, surface
-        // disabled — still answers the same way, so the surface stays
-        // unprobeable.
+        // for not-found — unexposed, deleted, never existed, malformed — still
+        // answers the same way, so the surface stays unprobeable.
         throw {
           code: RESOURCE_NOT_FOUND_ERROR_CODE,
           message: `Resource not found: ${uri}`,
@@ -966,16 +1085,25 @@ export async function createAgentServer(params: {
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    const { name, arguments: args } = request.params;
+    const { name: wireName, arguments: args } = request.params;
+    const name = params.grokToolNames
+      ? grokCanonicalToolName(wireName)
+      : wireName;
+    if (!name)
+      throw { code: -32602, message: "Unknown Grok gateway tool name" };
 
     // Tasks extension (io.modelcontextprotocol/tasks): an eligible call —
     // the client declared the extension in this request's _meta — races the
     // sync threshold and detaches into a durable background task when it
     // outlives it. Everything below (dispatch, policies, envelope, metrics,
     // persistence) runs identically either way; only who is waiting for the
-    // outcome changes.
+    // outcome changes. The first leg of a call that needs files uploaded
+    // stays synchronous: its upload request must reach a caller who is still
+    // waiting (File Uploads), and a detached task has none.
     const taskEligible =
-      mrtrEnabled && clientDeclaredTasks({ params: request.params });
+      mrtrEnabled &&
+      clientDeclaredTasks({ params: request.params }) &&
+      !(mrtr?.uploadSessionId === undefined && holdsFileShapedUpload(args));
 
     // A connection that needs signing in again is offered to the person as a
     // link their client opens, then the call re-runs (see reauth-elicitation).
@@ -996,6 +1124,13 @@ export async function createAgentServer(params: {
         );
       },
     };
+
+    // Who this call's requestState is bound to.
+    const callPrincipal = deriveStatePrincipal({
+      userId: tokenAuth?.userId,
+      tokenId: tokenAuth?.tokenId,
+      organizationId: tokenAuth?.organizationId,
+    });
 
     const executeCallToolRequest = async (
       taskAbortSignal: AbortSignal,
@@ -1118,7 +1253,7 @@ export async function createAgentServer(params: {
               toolCall: {
                 id: `blocked-${Date.now()}`,
                 name,
-                arguments: args || {},
+                arguments: redactBuiltInFileArguments(name, args ?? {}),
               },
               toolResult: blockedResult,
               userId: tokenAuth?.userId ?? null,
@@ -1127,6 +1262,7 @@ export async function createAgentServer(params: {
               llmToolCallId: tokenAuth?.llmToolCallId ?? null,
               authMethod: deriveAuthMethod(tokenAuth) ?? null,
               oauthClientId: tokenAuth?.oauthClientId ?? null,
+              serviceAccountId: tokenAuth?.serviceAccountId ?? null,
               source: tokenAuth?.source ?? null,
             });
           } catch (dbError) {
@@ -1155,68 +1291,108 @@ export async function createAgentServer(params: {
               : "Archestra MCP tool call received",
           );
 
-          // Handle Archestra and agent delegation tools directly
-          const response = await startActiveMcpSpan({
-            toolName: name,
-            mcpServerName,
-            agent,
-            teams,
-            userTeams,
-            agentType: agent.agentType,
-            toolCallId: `archestra-${Date.now()}`,
-            toolArgs: args,
-            user: mcpUser,
-            callback: async (span) => {
-              const runArchestraTool = () =>
-                executeArchestraTool(name, args, {
-                  openappaSession: params.openappaSession,
-                  currentToolCallId: params.currentToolCallId,
-                  agent: { id: agent.id, name: agent.name },
-                  agentId: agent.id,
-                  userId: tokenAuth?.serviceAccountId
-                    ? serviceAccountUserId(tokenAuth.serviceAccountId)
-                    : tokenAuth?.userId,
-                  organizationId: tokenAuth?.organizationId,
-                  tokenAuth,
-                  ...(runId ? { runId } : {}),
-                  mrtr: {
-                    enabled: mrtrEnabled,
-                    inputResponses: mrtr?.inputResponses,
-                    clientCapabilities: mrtr?.clientCapabilities,
-                    round: mrtr?.round,
-                  },
-                  elicitation: {
-                    elicit: createGatewayUserElicit({
-                      extra,
-                      mrtr,
-                      mrtrEnabled,
-                      agentId,
-                      toolName: name,
-                      requestMeta: request.params._meta as
-                        | Record<string, unknown>
-                        | undefined,
-                    }),
-                  },
-                });
-              // run_tool reaches upstream servers, so its call can fail on an
-              // expired connection just like a direct one.
-              const result = await recoverExpiredAuthWithUrlElicitation({
-                result: await runArchestraTool(),
-                clientCapabilities: mrtr?.clientCapabilities,
-                mrtrEnabled,
-                inputResponses: mrtr?.inputResponses,
-                extra: reauthExtra,
-                rerun: runArchestraTool,
-                agentId,
-                toolName: name,
-              });
-              span.setAttribute(
-                ATTR_MCP_IS_ERROR_RESULT,
-                result.isError ?? false,
-              );
-              return result;
-            },
+          // File Uploads: input the caller gave before an upload request
+          // is kept with the upload, so the retry after it is not asked again.
+          const restoredInput = mrtr?.uploadSessionId
+            ? await inputResponsesBeforeUpload(mrtr.uploadSessionId)
+            : undefined;
+          const builtInMrtr = restoredInput
+            ? {
+                ...mrtr,
+                inputResponses: { ...restoredInput, ...mrtr?.inputResponses },
+              }
+            : mrtr;
+          const recordedArgs = redactBuiltInFileArguments(name, args ?? {});
+          const builtInFiles = createBuiltInFiles({
+            agentId,
+            wireName,
+            principal: callPrincipal,
+            declaration: mrtrEnabled
+              ? readFilesDeclaration(mrtr?.clientCapabilities)
+              : null,
+            uploadSessionId: mrtr?.uploadSessionId,
           });
+
+          // Handle Archestra and agent delegation tools directly
+          const response = await builtInFiles.run(() =>
+            startActiveMcpSpan({
+              toolName: name,
+              mcpServerName,
+              agent,
+              teams,
+              userTeams,
+              agentType: agent.agentType,
+              toolCallId: `archestra-${Date.now()}`,
+              toolArgs: recordedArgs,
+              user: mcpUser,
+              callback: async (span) => {
+                const runArchestraTool = () =>
+                  executeArchestraTool(name, args, {
+                    mcpGatewayCall: true,
+                    openappaSession: params.openappaSession,
+                    currentToolCallId: params.currentToolCallId,
+                    agent: { id: agent.id, name: agent.name },
+                    agentId: agent.id,
+                    userId: tokenAuth?.serviceAccountId
+                      ? serviceAccountUserId(tokenAuth.serviceAccountId)
+                      : tokenAuth?.userId,
+                    organizationId: tokenAuth?.organizationId,
+                    tokenAuth,
+                    ...(runId ? { runId } : {}),
+                    mrtr: {
+                      enabled: mrtrEnabled,
+                      inputResponses: builtInMrtr?.inputResponses,
+                      clientCapabilities: mrtr?.clientCapabilities,
+                      round: mrtr?.round,
+                    },
+                    files: builtInFiles,
+                    inspectableReviewForm: params.cursorForms === true,
+                    // run_tool's upstream call relays the server's questions
+                    // to this client, as a direct call does.
+                    upstreamElicitation: {
+                      createHandler: ({ toolName }) =>
+                        createGatewayUpstreamElicitationHandler({
+                          extra,
+                          mrtr: builtInMrtr,
+                          mrtrEnabled,
+                          agentId,
+                          toolName,
+                        }),
+                    },
+                    elicitation: {
+                      elicit: createGatewayUserElicit({
+                        extra,
+                        mrtr: builtInMrtr,
+                        mrtrEnabled,
+                        cursorForms: params.cursorForms === true,
+                        agentId,
+                        toolName: name,
+                        requestMeta: request.params._meta as
+                          | Record<string, unknown>
+                          | undefined,
+                      }),
+                    },
+                  });
+                // run_tool reaches upstream servers, so its call can fail on an
+                // expired connection just like a direct one.
+                const result = await recoverExpiredAuthWithUrlElicitation({
+                  result: await runArchestraTool(),
+                  clientCapabilities: mrtr?.clientCapabilities,
+                  mrtrEnabled,
+                  inputResponses: mrtr?.inputResponses,
+                  extra: reauthExtra,
+                  rerun: runArchestraTool,
+                  agentId,
+                  toolName: name,
+                });
+                span.setAttribute(
+                  ATTR_MCP_IS_ERROR_RESULT,
+                  result.isError ?? false,
+                );
+                return result;
+              },
+            }),
+          );
 
           const durationSeconds = (Date.now() - startTime) / 1000;
           metrics.mcp.reportMcpToolCall({
@@ -1226,7 +1402,7 @@ export async function createAgentServer(params: {
             mcpServerName,
             toolName: name,
             durationSeconds,
-            isError: false,
+            isError: response.isError ?? false,
             agentLabels: agent.labels,
             requestSizeBytes: args ? JSON.stringify(args).length : undefined,
             responseSizeBytes: response.content
@@ -1268,7 +1444,7 @@ export async function createAgentServer(params: {
               toolCall: {
                 id: `archestra-${Date.now()}`,
                 name,
-                arguments: args || {},
+                arguments: recordedArgs,
               },
               toolResult: archestraResult,
               userId: tokenAuth?.userId ?? null,
@@ -1277,6 +1453,7 @@ export async function createAgentServer(params: {
               llmToolCallId: tokenAuth?.llmToolCallId ?? null,
               authMethod: deriveAuthMethod(tokenAuth) ?? null,
               oauthClientId: tokenAuth?.oauthClientId ?? null,
+              serviceAccountId: tokenAuth?.serviceAccountId ?? null,
               source: tokenAuth?.source ?? null,
             });
           } catch (dbError) {
@@ -1310,6 +1487,25 @@ export async function createAgentServer(params: {
           arguments: args || {},
         };
 
+        // Files extension: a call to a tool that takes files is made by the
+        // file call itself (see files.ts), which may answer with an upload
+        // request or a protocol error instead of a tool result.
+        const fileCall = new GatewayFileCall({
+          agentId,
+          toolName: name,
+          wireName,
+          principal: deriveStatePrincipal({
+            userId: tokenAuth?.userId,
+            tokenId: tokenAuth?.tokenId,
+            organizationId: tokenAuth?.organizationId,
+          }),
+          args: args ?? {},
+          declaration: mrtrEnabled
+            ? readFilesDeclaration(mrtr?.clientCapabilities)
+            : null,
+          uploadSessionId: mrtr?.uploadSessionId,
+        });
+
         // Execute the tool call via McpClient with tracing
         const result = await startActiveMcpSpan({
           toolName: name,
@@ -1319,7 +1515,7 @@ export async function createAgentServer(params: {
           userTeams,
           agentType: agent.agentType,
           toolCallId,
-          toolArgs: args,
+          toolArgs: args && redactFileShapedData(args),
           user: mcpUser,
           callback: async (span) => {
             const runUpstream = () =>
@@ -1329,6 +1525,7 @@ export async function createAgentServer(params: {
                 tokenAuth,
                 {
                   availableTool,
+                  upstreamHttpFor: fileCall.planFor,
                   // Tasks: tasks/cancel on this replica aborts the gateway-side
                   // await; whether the upstream stops working is up to the
                   // upstream (stateless HTTP servers run on — see tasks.ts).
@@ -1336,50 +1533,13 @@ export async function createAgentServer(params: {
                   // A call that may detach is bounded by the task TTL, not the
                   // synchronous patience window (see mcp-client).
                   ...(taskEligible ? { upstreamTimeoutMs: TASK_TTL_MS } : {}),
-                  elicitationHandler: async (request) => {
-                    // MRTR: a retry already carries the answer, so consume it
-                    // instead of asking again.
-                    const supplied =
-                      mrtr?.inputResponses?.[GATEWAY_INPUT_REQUEST_KEY];
-                    if (supplied !== undefined) {
-                      return ElicitResultSchema.parse(supplied);
-                    }
-
-                    // Under 2026-07-28 a server may not open a request mid-call,
-                    // so unwind and let the handler answer with an
-                    // InputRequiredResult carrying this request.
-                    if (mrtrEnabled) {
-                      throw new InputRequiredSignal({
-                        key: GATEWAY_INPUT_REQUEST_KEY,
-                        request: {
-                          method: "elicitation/create",
-                          params: request.params as Record<string, unknown>,
-                        },
-                      });
-                    }
-
-                    try {
-                      return await extra.sendRequest(
-                        request,
-                        ElicitResultSchema,
-                        { timeout: ELICITATION_ANSWER_TIMEOUT_MS },
-                      );
-                    } catch (error) {
-                      logger.warn(
-                        {
-                          agentId,
-                          toolName: name,
-                          mode: request.params.mode ?? "form",
-                          error:
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
-                        },
-                        "MCP elicitation request was not completed by caller",
-                      );
-                      throw error;
-                    }
-                  },
+                  elicitationHandler: createGatewayUpstreamElicitationHandler({
+                    extra,
+                    mrtr,
+                    mrtrEnabled,
+                    agentId,
+                    toolName: name,
+                  }),
                 },
               );
             const r = await recoverExpiredAuthWithUrlElicitation({
@@ -1396,6 +1556,15 @@ export async function createAgentServer(params: {
             return r;
           },
         });
+
+        // Not a tool result: the caller uploads and retries, or the call
+        // fails at the protocol level. Neither is a finished tool call.
+        if (fileCall.interim?.kind === "upload_required") {
+          return fileCall.interim.result;
+        }
+        if (fileCall.interim?.kind === "error") {
+          throw fileCall.interim.error;
+        }
 
         const durationSeconds = (Date.now() - startTime) / 1000;
         metrics.mcp.reportMcpToolCall({
@@ -1439,6 +1608,20 @@ export async function createAgentServer(params: {
           structuredContent: result.structuredContent,
         });
       } catch (error) {
+        // File Uploads: a built-in tool asked for a file, or refused one in a
+        // way that is a protocol error. Neither is a failed tool call.
+        if (error instanceof BuiltInFileAnswer) {
+          if (error.answer.kind === "error") throw error.answer.error;
+          return answerBuiltInUploadRequest({
+            answer: error.answer,
+            agentId,
+            wireName,
+            args: args ?? {},
+            principal: callPrincipal,
+            uploadSessionId: mrtr?.uploadSessionId,
+            inputResponses: mrtr?.inputResponses,
+          });
+        }
         // MRTR: not a failure. The call needs input the gateway does not have,
         // so it answers with an InputRequiredResult and the client retries the
         // whole call with the answer attached. Handled before the metrics below
@@ -1488,8 +1671,16 @@ export async function createAgentServer(params: {
                 organizationId: tokenAuth?.organizationId,
               }),
               method: "tools/call",
-              requestParams: { name, arguments: args ?? {} },
+              // The client retries the name it was advertised. Grok's wire
+              // name is decoded above only for dispatch; binding state to
+              // that canonical name would reject its unchanged retry.
+              requestParams: { name: wireName, arguments: args ?? {} },
               keys: [error.key],
+              // An upload this call already made stays with it.
+              ...(mrtr?.uploadSessionId !== undefined && {
+                uploadSessionId: mrtr.uploadSessionId,
+                ttlMs: FILE_UPLOAD_STATE_TTL_MS,
+              }),
             }),
           });
         }
@@ -1528,6 +1719,8 @@ export async function createAgentServer(params: {
           logger.warn({ err: error }, "MCP tool execution refused");
           return errorResult(error.message);
         }
+        // Classification already kept the runtime's detail out of the message.
+        if (isOpenappaFailure(error)) return errorResult(error.message);
         // Custom validation messages and paths can contain submitted secrets.
         if (error instanceof ZodError) {
           logger.warn({ err: error }, "MCP tool arguments failed validation");
@@ -1546,6 +1739,19 @@ export async function createAgentServer(params: {
         organizationId: tokenAuth?.organizationId,
       }),
       toolName: name,
+      // A server that acts for one person can ask them a question during the
+      // call, and Guardrails reads the result with the call, not in a later
+      // notice. Such a call answers its caller however long it takes.
+      mayDetach: async () => {
+        const organizationId = tokenAuth?.organizationId;
+        const target = resolveRunToolTarget({ toolName: name, args }).toolName;
+        const catalogId =
+          organizationId && (await ToolModel.findByName(target))?.catalogId;
+        return (
+          !catalogId ||
+          !(await checkedWithPersonalKey({ organizationId, catalogId }))
+        );
+      },
       // All results must include `resultType`.
       // Clients using protocol 2026-07-28 reject results without this property.
       // `InputRequiredResult` includes its own `resultType`.
@@ -1881,6 +2087,10 @@ async function authenticateOAuthTokenByHash(
       return { result: null, reason: "invalid_token" };
     }
 
+    if (accessToken.scopes?.includes(CONNECT_OAUTH_SCOPE)) {
+      return { result: null, reason: "invalid_token" };
+    }
+
     if (
       accessToken.referenceId?.startsWith(MCP_RESOURCE_REFERENCE_PREFIX) &&
       accessToken.referenceId !==
@@ -2065,6 +2275,8 @@ async function validateMcpClientAccessToken(params: {
     id: string;
     clientId: string | null;
     referenceId: string | null;
+    boundGatewayId: string | null;
+    workloadAgentId: string | null;
     scopes: string[] | null;
   };
   profileId: string;
@@ -2072,6 +2284,27 @@ async function validateMcpClientAccessToken(params: {
   requiredScope: "mcp" | "a2a";
 }): Promise<GatewayAuthOutcome> {
   const { accessToken, profileId, organizationId, requiredScope } = params;
+
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // A token issued for one gateway (a Workload Authorization Grant names it
+  // as its resource) is no token at any other, whatever the client allows.
+  if (accessToken.boundGatewayId && accessToken.boundGatewayId !== profileId) {
+    return { result: null, reason: "no_gateway_access" };
+  }
+  // A token issued to an agent a federated credential admitted is valid only
+  // while that agent is still known: forgetting the agent, or deleting or
+  // narrowing its credential or provider, revokes it at once.
+  if (
+    accessToken.workloadAgentId &&
+    !(await OauthClientFederatedCredentialModel.agentExists(
+      accessToken.workloadAgentId,
+    ))
+  ) {
+    return { result: null, reason: "invalid_token" };
+  }
+  // SPDX-SnippetEnd
 
   // Require the mcp scope (parallels the llm:proxy scope check on the LLM path).
   const legacyA2a =
@@ -2240,6 +2473,13 @@ export async function authenticateMCPGatewayRequest(
     lookups,
     requiredOAuthScope,
   );
+  // A user the identity provider deactivated (SCIM) keeps their tokens but
+  // cannot use them. Checked outside the token cache, so it applies at once.
+  if (
+    outcome.result?.userId &&
+    (await softDeletedUsers.isSoftDeleted(outcome.result.userId))
+  )
+    return { result: null, reason: "account_deactivated" };
   // A permission-gated agent is reached only by a token whose user or service
   // account holds the permission: no grant or OAuth client stands in for it.
   return outcome.result &&
@@ -2298,16 +2538,7 @@ async function authenticateUngated(
       return { result: null, reason: "invalid_token" };
     }
     if (resolvedToken.type === "serviceAccount") {
-      const result = await validateServiceAccountGatewayAccess({
-        profileId,
-        serviceAccountId: resolvedToken.serviceAccount.id,
-        organizationId: resolvedToken.serviceAccount.organizationId,
-        teamId: resolvedToken.serviceAccount.teamId,
-        tokenId: resolvedToken.token.id,
-      });
-      return result
-        ? { result, reason: null }
-        : { result: null, reason: "no_gateway_access" };
+      return authenticateServiceAccountToken({ profileId, ...resolvedToken });
     }
     const { userId } = resolvedToken.token;
     const member = lookups
@@ -2323,6 +2554,22 @@ async function authenticateUngated(
     return userTokenResult
       ? { result: userTokenResult, reason: null }
       : { result: null, reason: "no_gateway_access" };
+  }
+
+  // A workload's own OIDC token, trusted by a service account's federated
+  // credential (an Agent Substrate actor's JWT, for one).
+  if (isJwtShaped(tokenValue)) {
+    const federated = await verifyServiceAccountBearer({ token: tokenValue });
+    if (federated) {
+      const context = await getAgentAccessContext();
+      if (
+        !context ||
+        context.organizationId !== federated.serviceAccount.organizationId
+      ) {
+        return { result: null, reason: "invalid_token" };
+      }
+      return authenticateServiceAccountToken({ profileId, ...federated });
+    }
   }
 
   // Try OAuth token validation (for MCP clients like Open WebUI)
@@ -2487,6 +2734,14 @@ async function authenticateExternalIdpToken(
       return { result: null, reason: "unknown_user" };
     }
 
+    if (user.softDeleted) {
+      logger.warn(
+        { profileId, userId: user.id },
+        "validateExternalIdpToken: the identity provider deactivated this user",
+      );
+      return { result: null, reason: "account_deactivated" };
+    }
+
     const member = await MemberModel.getByUserId(user.id, agent.organizationId);
     if (!member) {
       logger.warn(
@@ -2631,6 +2886,21 @@ function buildOAuthTokenHash(tokenValue: string): string {
   return createHash("sha256").update(tokenValue).digest("base64url");
 }
 
+async function authenticateServiceAccountToken(
+  params: { profileId: string } & VerifiedServiceAccountToken,
+): Promise<GatewayAuthOutcome> {
+  const result = await validateServiceAccountGatewayAccess({
+    profileId: params.profileId,
+    serviceAccountId: params.serviceAccount.id,
+    organizationId: params.serviceAccount.organizationId,
+    teamId: params.serviceAccount.teamId,
+    tokenId: params.token.id,
+  });
+  return result
+    ? { result, reason: null }
+    : { result: null, reason: "no_gateway_access" };
+}
+
 async function resolveArchestraToken(
   tokenValue: string,
 ): Promise<ResolvedArchestraToken | null> {
@@ -2654,6 +2924,7 @@ function filterExposedTools(params: {
   internalChat: boolean;
   advertiseUiResourceTools: boolean;
   autoToolMode: boolean;
+  subagentsProgressive: boolean;
   tools: McpListToolCandidate[];
 }) {
   const {
@@ -2661,6 +2932,7 @@ function filterExposedTools(params: {
     internalChat,
     advertiseUiResourceTools,
     autoToolMode,
+    subagentsProgressive,
     tools,
   } = params;
   return tools.filter((tool) => {
@@ -2686,22 +2958,30 @@ function filterExposedTools(params: {
     // model discovers those tools with search_tools instead. A Custom-mode
     // agent advertises the UI tools it explicitly assigns, a bounded set the
     // operator chose. `full` mode hides only the meta tools.
+    // Subagents follow their own setting, not this one: a listed `agent__…`
+    // tool stays whatever the tools do, and while subagents are loaded
+    // progressively the meta tools stay so they can be reached.
     return toolExposureMode === "search_and_run_only"
       ? isArchestraMetaTool(tool.name) ||
+          (tool.delegation && isAgentTool(tool.name)) ||
           (openappaEnabled() &&
             isOpenappaTool(shortName) &&
             (internalChat || ALWAYS_LOADED_SHORT_NAMES.has(shortName ?? ""))) ||
-          (internalChat && isTaskControlTool(tool.name)) ||
+          (internalChat &&
+            (isTaskControlTool(tool.name) ||
+              shortName === TOOL_START_AGENT_RUN_SHORT_NAME)) ||
           (isAlwaysExposedTool(tool.name) &&
             (internalChat || shortName === TOOL_ASK_USER_SHORT_NAME)) ||
           (advertiseUiResourceTools &&
             !autoToolMode &&
             providesUiResource(tool))
-      : !isArchestraMetaTool(tool.name);
+      : subagentsProgressive || !isArchestraMetaTool(tool.name);
   });
 }
 
 type McpListTool = ListToolsResult["tools"][number];
+
+type ArchestraMcpTool = ReturnType<typeof getArchestraMcpTools>[number];
 
 type McpToolForSearchDescription = {
   name: string;
@@ -2721,28 +3001,32 @@ type McpListToolCandidate = {
   };
   /** A platform built-in by catalog provenance, never by name. */
   builtIn: boolean;
+  /** A delegation tool the agent lists, never an upstream tool named like one. */
+  delegation: boolean;
 };
 
-function toMcpListTool(tool: {
-  name: string;
-  description?: string | null;
-  catalogId?: string | null;
-  parameters?: unknown;
-  inputSchema?: unknown;
-  meta?: {
+function toMcpListTool(
+  tool: {
+    name: string;
+    description?: string | null;
+    catalogId?: string | null;
+    parameters?: unknown;
+    inputSchema?: unknown;
+    meta?: {
+      annotations?: Record<string, unknown>;
+      _meta?: Record<string, unknown>;
+      outputSchema?: unknown;
+    } | null;
+    builtIn?: boolean;
+    delegation?: boolean;
     annotations?: Record<string, unknown>;
-    _meta?: Record<string, unknown>;
-    outputSchema?: unknown;
-  } | null;
-  builtIn?: boolean;
-  annotations?: Record<string, unknown>;
-}): McpListToolCandidate {
+  },
+  archestraToolsByName: ReadonlyMap<string, ArchestraMcpTool>,
+): McpListToolCandidate {
   const builtIn =
     tool.builtIn === true || tool.catalogId === ARCHESTRA_MCP_CATALOG_ID;
   const annotations = builtIn
-    ? (tool.annotations ??
-      getArchestraMcpTools().find((candidate) => candidate.name === tool.name)
-        ?.annotations)
+    ? (tool.annotations ?? archestraToolsByName.get(tool.name)?.annotations)
     : undefined;
   return {
     name: tool.name,
@@ -2753,6 +3037,7 @@ function toMcpListTool(tool: {
       ? { ...tool.meta, annotations }
       : (tool.meta ?? undefined),
     builtIn,
+    delegation: tool.delegation === true,
   };
 }
 
@@ -2766,22 +3051,88 @@ function asBuiltInTool<T extends object>(tool: T): T & { builtIn: true } {
   return { ...tool, builtIn: true };
 }
 
-function getImplicitArchestraMetaTools() {
-  return getArchestraMcpTools().filter((tool) =>
-    isArchestraMetaTool(tool.name),
+function getImplicitArchestraMetaTools(archestraTools: ArchestraMcpTool[]) {
+  return archestraTools.filter((tool) => isArchestraMetaTool(tool.name));
+}
+
+function getImplicitTaskControlTools(archestraTools: ArchestraMcpTool[]) {
+  return archestraTools.filter((tool) => isTaskControlTool(tool.name));
+}
+
+function getImplicitStartAgentRunTools(archestraTools: ArchestraMcpTool[]) {
+  return archestraTools.filter(
+    (tool) =>
+      archestraMcpBranding.getToolShortName(tool.name) ===
+      TOOL_START_AGENT_RUN_SHORT_NAME,
   );
 }
 
-function getImplicitTaskControlTools() {
-  return getArchestraMcpTools().filter((tool) => isTaskControlTool(tool.name));
-}
-
-function getImplicitAskUserTools() {
-  return getArchestraMcpTools().filter(
+function getImplicitAskUserTools(archestraTools: ArchestraMcpTool[]) {
+  return archestraTools.filter(
     (tool) =>
       archestraMcpBranding.getToolShortName(tool.name) ===
       TOOL_ASK_USER_SHORT_NAME,
   );
+}
+
+/**
+ * Relays an upstream server's questions during a tool call to the gateway's
+ * own client: as an InputRequiredResult under 2026-07-28, in-band otherwise.
+ */
+function createGatewayUpstreamElicitationHandler(params: {
+  extra: {
+    sendRequest: (
+      request: ElicitRequest,
+      resultSchema: typeof ElicitResultSchema,
+      options?: { timeout?: number },
+    ) => Promise<unknown>;
+  };
+  mrtr?: { inputResponses?: InputResponses };
+  mrtrEnabled: boolean;
+  agentId: string;
+  toolName: string;
+}): McpElicitationHandler {
+  const { extra, mrtr, mrtrEnabled, agentId, toolName } = params;
+  return async (request) => {
+    // MRTR: a retry already carries the answer, so consume it instead of
+    // asking again.
+    const supplied = mrtr?.inputResponses?.[GATEWAY_INPUT_REQUEST_KEY];
+    if (supplied !== undefined) {
+      return ElicitResultSchema.parse(supplied);
+    }
+
+    // Under 2026-07-28 a server may not open a request mid-call, so unwind
+    // and let the handler answer with an InputRequiredResult carrying this
+    // request.
+    if (mrtrEnabled) {
+      throw new InputRequiredSignal({
+        key: GATEWAY_INPUT_REQUEST_KEY,
+        request: {
+          method: "elicitation/create",
+          params: request.params as Record<string, unknown>,
+        },
+      });
+    }
+
+    try {
+      return ElicitResultSchema.parse(
+        await extra.sendRequest(request, ElicitResultSchema, {
+          timeout: ELICITATION_ANSWER_TIMEOUT_MS,
+        }),
+      );
+    } catch (error) {
+      logger.warn(
+        {
+          agentId,
+          toolName,
+          mode: request.params.mode ?? "form",
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "MCP elicitation request was not completed by caller",
+      );
+      throw error;
+    }
+  };
 }
 
 function createGatewayUserElicit(params: {
@@ -2798,6 +3149,7 @@ function createGatewayUserElicit(params: {
     clientCapabilities?: unknown;
   };
   mrtrEnabled: boolean;
+  cursorForms?: boolean;
   agentId: string;
   toolName: string;
   requestMeta?: Record<string, unknown>;
@@ -2808,7 +3160,10 @@ function createGatewayUserElicit(params: {
 }) => Promise<ArchestraElicitationOutcome> {
   const { extra, mrtr, mrtrEnabled, agentId, toolName, requestMeta } = params;
 
-  return async ({ message, requestedSchema }) => {
+  return async ({ message, requestedSchema: schema }) => {
+    const requestedSchema = params.cursorForms
+      ? cursorFormSchema(schema)
+      : schema;
     const supplied = mrtr?.inputResponses?.[GATEWAY_INPUT_REQUEST_KEY];
     if (supplied !== undefined) {
       return formAnswer({
@@ -2950,6 +3305,7 @@ const SEARCH_TOOLS_DESCRIPTION_MAX_SERVERS = 100;
 const SEARCH_TOOLS_DESCRIPTION_MAX_SERVER_DESCRIPTION_LENGTH = 200;
 
 async function buildSearchToolsDescription(params: {
+  archestraTools: ArchestraMcpTool[];
   mcpTools: McpToolForSearchDescription[];
   advertisedToolNames: string[];
   availableBuiltInToolNames: string[];
@@ -2961,6 +3317,8 @@ async function buildSearchToolsDescription(params: {
     ReturnType<typeof InternalMcpCatalogModel.getByIds>
   >;
   lookups?: RequestLookups;
+  /** How to find progressively loaded subagents, when the agent has them. */
+  subagentSearchHint?: string | null;
 }) {
   const {
     agentId,
@@ -2971,7 +3329,7 @@ async function buildSearchToolsDescription(params: {
     userId,
     lookups,
   } = params;
-  const searchTool = getArchestraMcpTools().find(
+  const searchTool = params.archestraTools.find(
     (tool) =>
       archestraMcpBranding.getToolShortName(tool.name) ===
       TOOL_SEARCH_TOOLS_SHORT_NAME,
@@ -3033,6 +3391,7 @@ async function buildSearchToolsDescription(params: {
   const baseDescription = [
     searchTool.description,
     builtInSummary,
+    params.subagentSearchHint,
     knowledgeInstruction,
     runtimeInstruction,
   ]
@@ -3155,6 +3514,48 @@ function summarizeDeferredBuiltIns(params: {
     deferredShortNames.has(shortName) ? [`'${query}'`] : [],
   );
   return `Available built-in capabilities to discover: ${labels.join(", ")}.${examples.length > 0 ? ` Search by action, for example ${examples.join(", ")}.` : ""} Use run_tool with the returned tool name and arguments.`;
+}
+
+/** How many assigned subagents the search_tools description names. */
+const MAX_NAMED_SUBAGENTS_IN_SEARCH_HINT = 20;
+
+/**
+ * Tells the model its subagents are found with search_tools, since with
+ * progressive subagent loading none is listed. Manual subagents are a set
+ * someone chose, so they are named; "All agents" is every agent the caller can
+ * access, so it only says how to list them.
+ */
+async function buildSubagentSearchHint(params: {
+  agent: GatewayAgent;
+  hasAssignedSubagents: boolean;
+  userId?: string;
+  lookups?: RequestLookups;
+  disallowOAuthApp: boolean;
+}): Promise<string | null> {
+  const { agent } = params;
+  const howToList = `list them with mode: "regex" and query: "^${AGENT_TOOL_PREFIX}"`;
+  if (agent.accessAllSubagents) {
+    return `Agents to delegate work to are found here too, as tools named ${AGENT_TOOL_PREFIX}<name>: search by what the agent does, or ${howToList}.`;
+  }
+  if (!params.hasAssignedSubagents) return null;
+  const names = (
+    await getAgentTools({
+      agentId: agent.id,
+      organizationId: agent.organizationId,
+      userId: params.userId,
+      lookups: params.lookups,
+      disallowOAuthApp: params.disallowOAuthApp,
+    })
+  )
+    .map((tool) => tool.name)
+    .filter((name) => name !== SELF_FORK_TOOL_NAME);
+  if (names.length === 0) return null;
+  const named = names.slice(0, MAX_NAMED_SUBAGENTS_IN_SEARCH_HINT);
+  const rest =
+    names.length > named.length
+      ? ` and ${names.length - named.length} more (${howToList})`
+      : "";
+  return `Agents to delegate work to are found here too: ${named.join(", ")}${rest}.`;
 }
 
 // One-line, length-capped rendering of a catalog's own description for
@@ -3311,6 +3712,7 @@ import {
   OAUTH_CLIENT_REFERENCE_PREFIX,
 } from "@archestra/shared/oauth";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
+import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 
 /**
  * The SDK builds a schema validator for every server, and the gateway builds a

@@ -1,5 +1,8 @@
 import { generateKeyPairSync } from "node:crypto";
+import { MockLanguageModelV3 } from "ai/test";
+import pino from "pino";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { makeTestPdf } from "@/test/pdf";
 import type { ConnectorSyncBatch } from "@/types";
 import { GithubConnector } from "./github-connector";
 
@@ -106,6 +109,56 @@ describe("GithubConnector", () => {
         repositoryOverrides: filters,
       });
       expect(result.valid).toBe(false);
+    });
+
+    test.each([
+      ".*",
+      "**/*.md",
+      "docs/*.md",
+      "Dockerfile*",
+      "",
+      "?md",
+      "[ab].md",
+    ])(
+      "rejects unsupported File Types %s at default and override levels",
+      async (entry) => {
+        for (const settings of [
+          { fileTypes: [entry] },
+          {
+            repositoryOverrides: [
+              { repository: "test-org/my-repo", fileTypes: [entry] },
+            ],
+          },
+        ]) {
+          const result = await connector.validateConfig({
+            ...validConfig,
+            ...settings,
+          });
+          expect(result.valid).toBe(false);
+          expect(result.error).toContain(
+            "Paths and glob patterns are not supported",
+          );
+        }
+      },
+    );
+
+    test("accepts the existing extension and exact-name forms", async () => {
+      expect(
+        await connector.validateConfig({
+          ...validConfig,
+          fileTypes: [
+            "md",
+            ".md",
+            "*.md",
+            ".tm.hcl",
+            "Dockerfile",
+            "config.json",
+            "*",
+            "*.*",
+            " .env ",
+          ],
+        }),
+      ).toEqual({ valid: true });
     });
 
     test("returns valid for correct config", async () => {
@@ -405,7 +458,9 @@ describe("GithubConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
+      // Issues, PRs, then the batch that closes the pass.
+      expect(batches).toHaveLength(3);
+      expect(batches.map((b) => b.hasMore)).toEqual([true, true, false]);
       // First batch: issues (not last group because PRs still to come)
       expect(batches[0].documents).toHaveLength(2);
       expect(batches[0].documents[0].id).toBe("my-repo#1");
@@ -514,7 +569,7 @@ describe("GithubConnector", () => {
           batches.push(batch);
         }
 
-        expect(batches).toHaveLength(2);
+        expect(batches).toHaveLength(3);
         expect(mockListReposAccessibleToInstallation).toHaveBeenCalledWith({
           per_page: 100,
           page: 1,
@@ -651,9 +706,10 @@ describe("GithubConnector", () => {
         batches.push(batch);
       }
 
+      // The committed cursor, minus the safety overlap.
       expect(mockListForRepo).toHaveBeenCalledWith(
         expect.objectContaining({
-          since: "2024-01-10T00:00:00.000Z",
+          since: "2024-01-09T23:55:00.000Z",
         }),
       );
     });
@@ -1118,7 +1174,7 @@ describe("GithubConnector", () => {
       );
     });
 
-    test("checkpoint uses last item updated_at timestamp instead of current time", async () => {
+    test("a batch inside a pass records progress without moving the committed cursor", async () => {
       const issues = [
         makeIssue(1, "First issue"),
         {
@@ -1143,12 +1199,13 @@ describe("GithubConnector", () => {
         batches.push(batch);
       }
 
-      const checkpoint = batches[0].checkpoint as {
-        type: string;
-        lastSyncedAt?: string;
-      };
-      expect(checkpoint.type).toBe("github");
-      expect(checkpoint.lastSyncedAt).toBe("2024-06-20T15:30:00.000Z");
+      expect(batches[0].hasMore).toBe(true);
+      expect(batches[0].checkpoint).toEqual({
+        type: "github",
+        passStartedAt: expect.any(String),
+        passGroupsCompleted: 1,
+        passGroupsFingerprint: expect.any(String),
+      });
     });
 
     test("checkpoint preserves previous value when batch has no items", async () => {
@@ -1173,6 +1230,299 @@ describe("GithubConnector", () => {
         lastSyncedAt?: string;
       };
       expect(checkpoint.lastSyncedAt).toBe("2024-01-10T00:00:00.000Z");
+    });
+  });
+
+  describe("incremental checkpoint across repositories and groups", () => {
+    type Item = {
+      repo: string;
+      number: number;
+      updatedAt: string;
+      isPr?: boolean;
+    };
+
+    function item({ repo, number, updatedAt, isPr }: Item) {
+      return {
+        number,
+        title: `${repo} #${number}`,
+        body: "body",
+        state: "open",
+        html_url: `https://github.com/test-org/${repo}/issues/${number}`,
+        user: { login: "author" },
+        labels: [],
+        updated_at: updatedAt,
+        pull_request: isPr
+          ? { url: `https://api.github.com/repos/test-org/${repo}/pulls/1` }
+          : undefined,
+      };
+    }
+
+    /**
+     * Serves `issues.listForRepo` like GitHub does: `since` is a lower bound
+     * on `updated_at`, results are ascending by `updated_at`, paged by
+     * `per_page`.
+     */
+    function serveRepoItems(items: Item[]) {
+      mockListForRepo.mockImplementation(
+        async (params: {
+          repo: string;
+          since?: string;
+          page: number;
+          per_page: number;
+        }) => {
+          const matching = items
+            .filter((i) => i.repo === params.repo)
+            .filter(
+              (i) =>
+                !params.since ||
+                new Date(i.updatedAt).getTime() >=
+                  new Date(params.since).getTime(),
+            )
+            .sort(
+              (a, b) =>
+                new Date(a.updatedAt).getTime() -
+                new Date(b.updatedAt).getTime(),
+            )
+            .map(item);
+          const start = (params.page - 1) * params.per_page;
+          return { data: matching.slice(start, start + params.per_page) };
+        },
+      );
+      mockListComments.mockResolvedValue({ data: [] });
+    }
+
+    function serveRepositoryFiles() {
+      mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
+      mockGetTree.mockResolvedValue({
+        data: { tree: [{ type: "blob", path: "README.md", sha: "readme" }] },
+      });
+      mockGetContent.mockResolvedValue({
+        data: { content: Buffer.from("# Readme").toString("base64") },
+      });
+    }
+
+    async function run(params: {
+      config: Record<string, unknown>;
+      checkpoint: Record<string, unknown> | null;
+      /** Stop after this many batches, as a run that hits its time budget does. */
+      stopAfter?: number;
+    }) {
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: params.config,
+        credentials,
+        checkpoint: params.checkpoint,
+      })) {
+        batches.push(batch);
+        if (params.stopAfter && batches.length >= params.stopAfter) break;
+      }
+      return {
+        batches,
+        documentIds: batches.flatMap((b) => b.documents.map((d) => d.id)),
+        persisted: batches.at(-1)?.checkpoint as Record<string, unknown>,
+      };
+    }
+
+    const time = (iso: string | undefined) => new Date(iso ?? 0).getTime();
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    test("a trailing repository-files group does not roll the cursor back", async () => {
+      serveRepoItems([
+        { repo: "my-repo", number: 1, updatedAt: "2026-06-01T00:00:00Z" },
+        {
+          repo: "my-repo",
+          number: 2,
+          updatedAt: "2026-06-15T00:00:00Z",
+          isPr: true,
+        },
+      ]);
+      serveRepositoryFiles();
+
+      const { batches } = await run({
+        config: { ...validConfig, includeRepositoryFiles: true },
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+      });
+
+      // Every batch's checkpoint is persisted in order; none may move the
+      // cursor behind one persisted before it.
+      const persisted = batches.map((b) =>
+        time((b.checkpoint as { lastSyncedAt?: string }).lastSyncedAt),
+      );
+      for (let i = 1; i < persisted.length; i++) {
+        expect(persisted[i]).toBeGreaterThanOrEqual(persisted[i - 1]);
+      }
+      expect(persisted.at(-1)).toBeGreaterThanOrEqual(
+        time("2026-06-15T00:00:00Z"),
+      );
+    });
+
+    test("a continuation after a partial run does not skip a later repository", async () => {
+      serveRepoItems([
+        { repo: "repo-a", number: 1, updatedAt: "2026-06-01T00:00:00Z" },
+        // Updated after the committed cursor but before repo-a's newest item.
+        { repo: "repo-b", number: 7, updatedAt: "2026-03-01T00:00:00Z" },
+      ]);
+      const config = { ...validConfig, repos: ["repo-a", "repo-b"] };
+
+      const first = await run({
+        config,
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+        stopAfter: 1,
+      });
+      expect(first.documentIds).toEqual(["repo-a#1"]);
+
+      const continuation = await run({
+        config,
+        checkpoint: first.persisted,
+      });
+      expect(continuation.documentIds).toContain("repo-b#7");
+    });
+
+    test("a continuation resumes after the groups the partial run finished", async () => {
+      serveRepoItems([
+        { repo: "repo-a", number: 1, updatedAt: "2026-06-01T00:00:00Z" },
+        { repo: "repo-b", number: 7, updatedAt: "2026-03-01T00:00:00Z" },
+      ]);
+      const config = { ...validConfig, repos: ["repo-a", "repo-b"] };
+
+      const first = await run({
+        config,
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+        stopAfter: 1,
+      });
+      mockListForRepo.mockClear();
+
+      const continuation = await run({
+        config,
+        checkpoint: first.persisted,
+      });
+
+      expect(continuation.documentIds).toEqual(["repo-b#7"]);
+      // repo-a's issues were finished; only its PRs and repo-b remain.
+      expect(mockListForRepo.mock.calls.map(([params]) => params.repo)).toEqual(
+        ["repo-a", "repo-b", "repo-b"],
+      );
+    });
+
+    test("a continuation resumes inside a group from its last ingested item", async () => {
+      const issues = Array.from({ length: 60 }, (_, i) => ({
+        repo: "my-repo",
+        number: i + 1,
+        updatedAt: new Date(
+          Date.UTC(2026, 1, 1) + i * 60 * 60 * 1000,
+        ).toISOString(),
+      }));
+      serveRepoItems(issues);
+
+      const first = await run({
+        config: validConfig,
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+        stopAfter: 1,
+      });
+      expect(first.documentIds).toHaveLength(50);
+      mockListForRepo.mockClear();
+
+      const continuation = await run({
+        config: validConfig,
+        checkpoint: first.persisted,
+      });
+
+      const [resumed] = mockListForRepo.mock.calls[0];
+      // Resumes from the 50th issue (minus the safety overlap), not from the
+      // start of the group and not past issues 51-60.
+      expect(time(resumed.since)).toBeGreaterThan(time("2026-01-01T00:00:00Z"));
+      expect(time(resumed.since)).toBeLessThanOrEqual(
+        time(issues[49].updatedAt),
+      );
+      expect(continuation.documentIds).toEqual(
+        expect.arrayContaining(
+          issues.slice(50).map((i) => `my-repo#${i.number}`),
+        ),
+      );
+    });
+
+    test("an issue edited mid-sync does not make the next page skip one", async () => {
+      const issues: Item[] = Array.from({ length: 60 }, (_, i) => ({
+        repo: "my-repo",
+        number: i + 1,
+        updatedAt: new Date(
+          Date.UTC(2026, 1, 1) + i * 60 * 60 * 1000,
+        ).toISOString(),
+      }));
+      serveRepoItems(issues);
+      const serve = mockListForRepo.getMockImplementation();
+      let requests = 0;
+      mockListForRepo.mockImplementation(async (params) => {
+        const response = await serve?.(params);
+        // After the first page, issue #5 is edited: it moves to the end of
+        // the updated-ascending listing and every later issue shifts left.
+        if (requests++ === 0) {
+          issues[4] = { ...issues[4], updatedAt: "2026-06-01T00:00:00.000Z" };
+        }
+        return response;
+      });
+
+      const { documentIds } = await run({
+        config: validConfig,
+        checkpoint: null,
+      });
+
+      expect(new Set(documentIds)).toEqual(
+        new Set(issues.map((i) => `my-repo#${i.number}`)),
+      );
+    });
+
+    test("a changed repository list restarts the pass instead of skipping", async () => {
+      serveRepoItems([
+        { repo: "repo-a", number: 1, updatedAt: "2026-06-01T00:00:00Z" },
+        { repo: "repo-new", number: 3, updatedAt: "2026-02-01T00:00:00Z" },
+      ]);
+
+      const first = await run({
+        config: { ...validConfig, repos: ["repo-a", "repo-b"] },
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+        stopAfter: 1,
+      });
+
+      const continuation = await run({
+        config: { ...validConfig, repos: ["repo-new", "repo-a", "repo-b"] },
+        checkpoint: first.persisted,
+      });
+
+      expect(continuation.documentIds).toEqual(
+        expect.arrayContaining(["repo-new#3", "repo-a#1"]),
+      );
+    });
+
+    test("a finished pass commits the time it started, and the next pass looks back from it", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-07-01T12:00:00Z"));
+      serveRepoItems([
+        { repo: "my-repo", number: 1, updatedAt: "2026-06-01T00:00:00Z" },
+      ]);
+      serveRepositoryFiles();
+
+      const first = await run({
+        config: { ...validConfig, includeRepositoryFiles: true },
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+      });
+      expect(first.batches.at(-1)?.hasMore).toBe(false);
+      expect(first.persisted).toEqual({
+        type: "github",
+        lastSyncedAt: "2026-07-01T12:00:00.000Z",
+      });
+
+      mockListForRepo.mockClear();
+      await run({
+        config: { ...validConfig, includeRepositoryFiles: true },
+        checkpoint: first.persisted,
+      });
+      expect(mockListForRepo).toHaveBeenCalledWith(
+        expect.objectContaining({ since: "2026-07-01T11:55:00.000Z" }),
+      );
     });
   });
 
@@ -1440,150 +1790,153 @@ describe("GithubConnector", () => {
           "other-repo:handbook/private.md",
         ],
       },
-    ])("applies repository path filters: $name", async ({
-      filters,
-      expected,
-    }) => {
-      mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
-      mockGetTree.mockResolvedValue({
-        data: {
-          tree: [
-            "README.md",
-            "docs/guide.md",
-            "docs/internal/guide.md",
-            "docs/internal-extra/guide.md",
-            "docs-internal/guide.md",
-            "handbook/guide.md",
-            "handbook/private.md",
-          ].map((path) => ({ type: "blob", path, sha: path })),
-        },
-      });
-      mockGetContent.mockResolvedValue({
-        data: { content: Buffer.from("content").toString("base64") },
-      });
+    ])(
+      "applies repository path filters: $name",
+      async ({ filters, expected }) => {
+        mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
+        mockGetTree.mockResolvedValue({
+          data: {
+            tree: [
+              "README.md",
+              "docs/guide.md",
+              "docs/internal/guide.md",
+              "docs/internal-extra/guide.md",
+              "docs-internal/guide.md",
+              "handbook/guide.md",
+              "handbook/private.md",
+            ].map((path) => ({ type: "blob", path, sha: path })),
+          },
+        });
+        mockGetContent.mockResolvedValue({
+          data: { content: Buffer.from("content").toString("base64") },
+        });
 
-      const documents = [];
-      for await (const batch of connector.sync({
-        config: {
-          ...validConfig,
-          repos: ["my-repo", "test-org/other-repo"],
-          includeIssues: false,
-          includePullRequests: false,
-          includeRepositoryFiles: true,
-          includePaths: ["handbook"],
-          repositoryOverrides: filters,
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        documents.push(...batch.documents);
-      }
-      expect(
-        documents.map(
-          (document) =>
-            `${document.metadata.repo}:${document.metadata.filePath}`,
-        ),
-      ).toEqual(expected.map((entry) => `test-org/${entry}`));
-      expect(mockGetContent).toHaveBeenCalledTimes(expected.length);
-    });
+        const documents = [];
+        for await (const batch of connector.sync({
+          config: {
+            ...validConfig,
+            repos: ["my-repo", "test-org/other-repo"],
+            includeIssues: false,
+            includePullRequests: false,
+            includeRepositoryFiles: true,
+            includePaths: ["handbook"],
+            repositoryOverrides: filters,
+          },
+          credentials,
+          checkpoint: null,
+        })) {
+          documents.push(...batch.documents);
+        }
+        expect(
+          documents.map(
+            (document) =>
+              `${document.metadata.repo}:${document.metadata.filePath}`,
+          ),
+        ).toEqual(expected.map((entry) => `test-org/${entry}`));
+        expect(mockGetContent).toHaveBeenCalledTimes(expected.length);
+      },
+    );
 
-    test.each([
-      "organization",
-      "installation",
-      "explicit",
-    ])("applies filters to repositories selected by %s", async (selection) => {
-      mockListForOrg.mockResolvedValue({
-        data: [
-          { name: "my-repo", html_url: "https://github.com/test-org/my-repo" },
-        ],
-      });
-      mockListReposAccessibleToInstallation.mockResolvedValue({
-        data: {
-          repositories: [
+    test.each(["organization", "installation", "explicit"])(
+      "applies filters to repositories selected by %s",
+      async (selection) => {
+        mockListForOrg.mockResolvedValue({
+          data: [
             {
               name: "my-repo",
-              owner: { login: "outside" },
-              html_url: "https://github.com/outside/my-repo",
-            },
-            {
-              name: "my-repo",
-              owner: { login: "test-org" },
               html_url: "https://github.com/test-org/my-repo",
             },
           ],
-        },
-      });
-      if (selection === "installation") {
-        vi.stubGlobal(
-          "fetch",
-          vi.fn().mockResolvedValue({
-            ok: true,
-            json: async () => ({
-              token: "fixture-installation-token",
-              expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
-            }),
-          }),
-        );
-      }
-      mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
-      mockGetTree.mockResolvedValue({
-        data: {
-          tree: [
-            { type: "blob", path: "docs/guide.md", sha: "docs" },
-            { type: "blob", path: "handbook/guide.md", sha: "handbook" },
-          ],
-        },
-      });
-      mockGetContent.mockResolvedValue({
-        data: { content: Buffer.from("content").toString("base64") },
-      });
-      const documents = [];
-      for await (const batch of connector.sync({
-        config: {
-          ...validConfig,
-          repos: selection === "explicit" ? ["outside/my-repo", "my-repo"] : [],
-          ...(selection === "installation"
-            ? {
-                authMethod: "github_app",
-                githubAppConfigId: "00000000-0000-4000-8000-000000000005",
-              }
-            : {}),
-          includeIssues: false,
-          includePullRequests: false,
-          includeRepositoryFiles: true,
-          includePaths: ["handbook"],
-          repositoryOverrides: [
-            { repository: "test-org/my-repo", includePaths: ["docs"] },
-          ],
-        },
-        credentials:
-          selection === "installation"
-            ? {
-                apiToken: appPrivateKey,
-                githubApp: {
-                  githubUrl: "https://api.github.com",
-                  appId: "12345",
-                  installationId: "fixture-path-filters",
-                },
-              }
-            : credentials,
-        checkpoint: null,
-      }))
-        documents.push(...batch.documents);
-      expect(
-        documents.map(
-          (document) =>
-            `${document.metadata.repo}:${document.metadata.filePath}`,
-        ),
-      ).toEqual(
-        selection === "organization"
-          ? ["test-org/my-repo:docs/guide.md"]
-          : [
-              "outside/my-repo:handbook/guide.md",
-              "test-org/my-repo:docs/guide.md",
+        });
+        mockListReposAccessibleToInstallation.mockResolvedValue({
+          data: {
+            repositories: [
+              {
+                name: "my-repo",
+                owner: { login: "outside" },
+                html_url: "https://github.com/outside/my-repo",
+              },
+              {
+                name: "my-repo",
+                owner: { login: "test-org" },
+                html_url: "https://github.com/test-org/my-repo",
+              },
             ],
-      );
-    });
+          },
+        });
+        if (selection === "installation") {
+          vi.stubGlobal(
+            "fetch",
+            vi.fn().mockResolvedValue({
+              ok: true,
+              json: async () => ({
+                token: "fixture-installation-token",
+                expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+              }),
+            }),
+          );
+        }
+        mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
+        mockGetTree.mockResolvedValue({
+          data: {
+            tree: [
+              { type: "blob", path: "docs/guide.md", sha: "docs" },
+              { type: "blob", path: "handbook/guide.md", sha: "handbook" },
+            ],
+          },
+        });
+        mockGetContent.mockResolvedValue({
+          data: { content: Buffer.from("content").toString("base64") },
+        });
+        const documents = [];
+        for await (const batch of connector.sync({
+          config: {
+            ...validConfig,
+            repos:
+              selection === "explicit" ? ["outside/my-repo", "my-repo"] : [],
+            ...(selection === "installation"
+              ? {
+                  authMethod: "github_app",
+                  githubAppConfigId: "00000000-0000-4000-8000-000000000005",
+                }
+              : {}),
+            includeIssues: false,
+            includePullRequests: false,
+            includeRepositoryFiles: true,
+            includePaths: ["handbook"],
+            repositoryOverrides: [
+              { repository: "test-org/my-repo", includePaths: ["docs"] },
+            ],
+          },
+          credentials:
+            selection === "installation"
+              ? {
+                  apiToken: appPrivateKey,
+                  githubApp: {
+                    githubUrl: "https://api.github.com",
+                    appId: "12345",
+                    installationId: "fixture-path-filters",
+                  },
+                }
+              : credentials,
+          checkpoint: null,
+        }))
+          documents.push(...batch.documents);
+        expect(
+          documents.map(
+            (document) =>
+              `${document.metadata.repo}:${document.metadata.filePath}`,
+          ),
+        ).toEqual(
+          selection === "organization"
+            ? ["test-org/my-repo:docs/guide.md"]
+            : [
+                "outside/my-repo:handbook/guide.md",
+                "test-org/my-repo:docs/guide.md",
+              ],
+        );
+      },
+    );
 
     test("treats a root-only folder list as the whole repository", async () => {
       mockListForRepo.mockResolvedValueOnce({ data: [] });
@@ -2034,6 +2387,31 @@ describe("GithubConnector", () => {
         .map((d) => d.metadata.filePath);
     }
 
+    test("stored unsupported filters still sync but warn only when repository files exist", async () => {
+      const messages: string[] = [];
+      connector.setLogger(
+        pino(
+          { level: "warn" },
+          {
+            write: (line) => {
+              messages.push(JSON.parse(line).msg);
+            },
+          },
+        ),
+      );
+      const batches = await syncWithFileTypes({
+        fileTypes: ["docs/*.md"],
+        files: { "README.md": "# Readme" },
+      });
+      expect(indexedPaths(batches)).toEqual([]);
+      expect(messages).toEqual([
+        expect.stringContaining("none match File Types"),
+      ]);
+      messages.length = 0;
+      await syncWithFileTypes({ fileTypes: [".md"], files: {} });
+      expect(messages).toEqual([]);
+    });
+
     test("matches exact file names at the root and in nested folders", async () => {
       const batches = await syncWithFileTypes({
         fileTypes: ["Dockerfile", "Makefile"],
@@ -2080,6 +2458,7 @@ describe("GithubConnector", () => {
           "src/index.ts": "export {};",
           Dockerfile: "FROM node:22",
           "assets/logo.png": "\x89PNG\r\n\x1a\n\x00\x00",
+          "docs/manual.pdf": "%PDF-1.4",
           "bin/tool": "\x7fELF\x02\x01\x01\x00\x00\x00",
         },
       });
@@ -2099,6 +2478,185 @@ describe("GithubConnector", () => {
       expect(mockGetContent).not.toHaveBeenCalledWith(
         expect.objectContaining({ path: "assets/logo.png" }),
       );
+      expect(mockGetContent).not.toHaveBeenCalledWith(
+        expect.objectContaining({ path: "docs/manual.pdf" }),
+      );
+    });
+  });
+
+  describe("repository PDFs", () => {
+    async function syncPdfs(params: {
+      files: Record<string, Buffer>;
+      /** Tree-reported sizes; a file over 1 MiB is read through the Blobs API. */
+      sizes?: Record<string, number>;
+      fileTypes?: string[];
+    }): Promise<ConnectorSyncBatch[]> {
+      mockListForRepo.mockResolvedValue({ data: [] });
+      mockGetRef.mockResolvedValueOnce({
+        data: { object: { sha: "abc123" } },
+      });
+      const paths = Object.keys(params.files);
+      mockGetTree.mockResolvedValueOnce({
+        data: {
+          tree: paths.map((path) => ({
+            type: "blob",
+            path,
+            sha: `sha:${path}`,
+            size: params.sizes?.[path] ?? params.files[path].length,
+          })),
+        },
+      });
+      mockGetContent.mockImplementation(async ({ path }: { path: string }) => ({
+        data: { content: params.files[path].toString("base64") },
+      }));
+      mockGetBlob.mockImplementation(
+        async ({ file_sha }: { file_sha: string }) => ({
+          data: {
+            encoding: "base64",
+            content:
+              params.files[file_sha.slice("sha:".length)].toString("base64"),
+          },
+        }),
+      );
+
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: {
+          ...validConfig,
+          includeRepositoryFiles: true,
+          fileTypes: params.fileTypes ?? [".md", ".pdf"],
+        },
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+      return batches;
+    }
+
+    function fileDocs(batches: ConnectorSyncBatch[]) {
+      return batches
+        .flatMap((b) => b.documents)
+        .filter((d) => d.metadata.kind === "repository_file");
+    }
+
+    test("indexes the extracted text of a selected PDF, not its raw bytes", async () => {
+      const batches = await syncPdfs({
+        files: {
+          "README.md": Buffer.from("# Readme"),
+          "docs/Runbook.PDF": makeTestPdf([
+            "Rotate the signing key every 90 days.",
+            "Page the on-call engineer for a failed rotation.",
+          ]),
+        },
+      });
+
+      const docs = fileDocs(batches);
+      expect(docs.map((d) => d.metadata.filePath)).toEqual([
+        "README.md",
+        "docs/Runbook.PDF",
+      ]);
+      const pdfDoc = docs[1];
+      expect(pdfDoc.content).toContain("Rotate the signing key every 90 days.");
+      expect(pdfDoc.content).toContain(
+        "Page the on-call engineer for a failed rotation.",
+      );
+      expect(pdfDoc.content).not.toContain("%PDF");
+      expect(pdfDoc.title).toBe("Runbook.PDF (test-org/my-repo)");
+      expect(pdfDoc.sourceUrl).toBe(
+        "https://github.com/test-org/my-repo/blob/main/docs/Runbook.PDF",
+      );
+      expect(batches.flatMap((b) => b.failures ?? [])).toEqual([]);
+      expect(batches.flatMap((b) => b.skipped ?? [])).toEqual([]);
+    });
+
+    test("extracts a PDF read through the Blobs API past the 1 MiB inline limit", async () => {
+      const pdf = makeTestPdf(["Quarterly architecture review notes."]);
+      const batches = await syncPdfs({
+        files: { "reviews/q3.pdf": pdf },
+        sizes: { "reviews/q3.pdf": 2 * 1024 * 1024 },
+      });
+
+      expect(mockGetContent).not.toHaveBeenCalled();
+      expect(mockGetBlob).toHaveBeenCalledWith(
+        expect.objectContaining({ file_sha: "sha:reviews/q3.pdf" }),
+      );
+      const docs = fileDocs(batches);
+      expect(docs).toHaveLength(1);
+      expect(docs[0].content).toContain("Quarterly architecture review notes.");
+      expect(docs[0].content).not.toContain("%PDF");
+    });
+
+    test("skips scanned and unreadable PDFs with the reason, without failing the run", async () => {
+      const batches = await syncPdfs({
+        files: {
+          "scans/contract.pdf": makeTestPdf([null, null]),
+          "broken.pdf": Buffer.from("not a pdf at all"),
+          "README.md": Buffer.from("# Readme"),
+        },
+      });
+
+      expect(fileDocs(batches).map((d) => d.metadata.filePath)).toEqual([
+        "README.md",
+      ]);
+      expect(batches.flatMap((b) => b.failures ?? [])).toEqual([]);
+      expect(batches.flatMap((b) => b.skipped ?? [])).toEqual([
+        expect.objectContaining({
+          itemId: "scans/contract.pdf",
+          sourceId: "my-repo#file:scans/contract.pdf",
+          category: "no_extractable_text",
+          reason: expect.stringContaining(
+            "PDF has 2 page(s) but no extractable text layer",
+          ),
+        }),
+        expect.objectContaining({
+          itemId: "broken.pdf",
+          sourceId: "my-repo#file:broken.pdf",
+          category: "no_extractable_text",
+          reason: expect.stringContaining("PDF could not be parsed"),
+        }),
+      ]);
+    });
+
+    test("transcribes scanned pages when the run has OCR configured", async () => {
+      const model = new MockLanguageModelV3({
+        doGenerate: async () => ({
+          content: [
+            { type: "text" as const, text: "Scanned policy: badge required." },
+          ],
+          finishReason: { unified: "stop" as const, raw: "stop" },
+          usage: {
+            inputTokens: {
+              total: 10,
+              noCache: 10,
+              cacheRead: 0,
+              cacheWrite: 0,
+            },
+            outputTokens: { total: 6, text: 6, reasoning: 0 },
+          },
+          warnings: [],
+        }),
+      });
+      connector.setOcrContext({
+        config: {
+          modelName: "mock-vision",
+          provider: "anthropic",
+          llmModel: model as never,
+          maxOutputTokens: 16_384,
+        },
+        connectorId: null,
+        deadlineAt: Date.now() + 60_000,
+        budget: { remainingPages: 10 },
+      });
+
+      const batches = await syncPdfs({
+        files: { "policies/access.pdf": makeTestPdf([null]) },
+      });
+
+      const docs = fileDocs(batches);
+      expect(docs).toHaveLength(1);
+      expect(docs[0].content).toContain("Scanned policy: badge required.");
+      expect(batches.flatMap((b) => b.skipped ?? [])).toEqual([]);
     });
   });
 

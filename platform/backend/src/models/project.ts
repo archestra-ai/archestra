@@ -21,6 +21,7 @@ import {
 } from "@/database/soft-delete";
 import type { ConversationOrigin, InsertProject, Project } from "@/types";
 import { ProjectLabelModel } from "./entity-labels";
+import { ownerColumnValues } from "./principal-owner";
 import ProjectAccessModel from "./project-access";
 import ProjectAppModel from "./project-app";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
@@ -46,7 +47,8 @@ class ProjectModel {
     const rows = await db
       .update(schema.projectsTable)
       .set({
-        userId: params.ownerId,
+        ownerUserId: params.ownerId,
+        ownerServiceAccountId: null,
 
         updatedAt: new Date(),
       })
@@ -78,9 +80,16 @@ class ProjectModel {
       // The access policy is written with the row it governs, so a failure
       // cannot leave a project nobody can reach.
       return await withDbTransaction(async (tx) => {
+        const { userId, ...values } = project;
+        const owner = ownerColumnValues(userId);
         const [row] = await tx
           .insert(schema.projectsTable)
-          .values({ ...project, slug })
+          .values({
+            ...values,
+            ownerUserId: owner.userId,
+            ownerServiceAccountId: owner.serviceAccountId,
+            slug,
+          })
           .returning();
         if (!row) throw new Error("failed to insert project");
         // SPDX-SnippetBegin
@@ -156,7 +165,8 @@ class ProjectModel {
           .insert(schema.projectsTable)
           .values({
             organizationId: params.organizationId,
-            userId: params.userId,
+            // Only a person has chats, so only a person converts one.
+            ownerUserId: params.userId,
             name: params.name,
             description: params.description,
             icon: params.icon,

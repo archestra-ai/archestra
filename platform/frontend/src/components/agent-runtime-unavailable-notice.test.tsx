@@ -26,8 +26,7 @@ const server = setupServer(
     return HttpResponse.json({
       agentSandbox: {
         installed: false,
-        missingResources: ["sandboxclaims.extensions.agents.x-k8s.io"],
-        message: "The Agent Sandbox controller is not installed.",
+        message: "Configure the orchestrator to enable it.",
       },
     });
   }),
@@ -63,19 +62,21 @@ describe("Agent Runtime unavailable notice", () => {
   it("toggles the diagnostic disclosure state", async () => {
     renderNotice();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Some agent options are unavailable. The Agent Sandbox controller is not installed.",
+      "Some agent options are unavailable. Agent Runtime has no Kubernetes cluster to run on.",
     );
     const toggle = await screen.findByRole("button", { name: "Show details" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(toggle);
-    expect(screen.getByText(/Missing API resources/)).toHaveTextContent(
-      "sandboxclaims.extensions.agents.x-k8s.io",
-    );
+    expect(
+      screen.getByText("Configure the orchestrator to enable it."),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
     expect(
       screen.getByRole("button", { name: "Show details" }),
     ).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText(/Missing API resources/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Configure the orchestrator to enable it."),
+    ).toBeInTheDocument();
   });
 
   it("does not inspect the cluster or expose diagnostics to members", () => {
@@ -89,13 +90,12 @@ describe("Agent Runtime unavailable notice", () => {
     expect(inspectCluster).not.toHaveBeenCalled();
   });
 
-  it("shows the inspection failure without inventing missing resources", async () => {
+  it("shows why the cluster could not be inspected", async () => {
     server.use(
       http.get(`${API_ORIGIN}/api/k8s/capabilities`, () =>
         HttpResponse.json({
           agentSandbox: {
             installed: false,
-            missingResources: [],
             message: "Kubernetes capabilities could not be inspected.",
           },
         }),
@@ -108,6 +108,5 @@ describe("Agent Runtime unavailable notice", () => {
     expect(
       screen.getByText("Kubernetes capabilities could not be inspected."),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Missing API resources/)).not.toBeInTheDocument();
   });
 });

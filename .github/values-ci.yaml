@@ -49,8 +49,6 @@ archestra:
   # Environment variables for e2e testing
   env:
     ENABLE_E2E_TEST_ENDPOINTS: "true"
-    # Beta features on, so the K8s e2e jobs cover idle hibernation.
-    ARCHESTRA_BETA: "true"
     ARCHESTRA_ANALYTICS: disabled
     # LLM Proxy base URLs (for LLM proxy routes)
     # Each provider uses a distinct path prefix to avoid WireMock stub conflicts
@@ -107,10 +105,6 @@ archestra:
     ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED: "true"
     ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING: "true"
     ARCHESTRA_ENTERPRISE_LICENSE_KNOWLEDGE_BASE_ACTIVATED: "true"
-    ARCHESTRA_ENTERPRISE_LICENSE_AI_SECURITY_ACTIVATED: "true"
-    # BETA: auto-sync-permissions connectors — required by the
-    # knowledge-permission-sync e2e spec (off by default).
-    ARCHESTRA_KNOWLEDGE_BASE_AUTO_SYNC_PERMISSIONS_ENABLED: "true"
     # Enable test MCP server seeding
     ENABLE_TEST_MCP_SERVER: "true"
     # Disable better-auth rate limit for e2e tests
@@ -141,16 +135,6 @@ archestra:
   orchestrator:
     # The shortest accepted idle window keeps negative assertions meaningful.
     mcpIdleHibernationSeconds: 120
-    kubernetes:
-      networkPolicy:
-        # Enable SSRF protection for e2e testing
-        create: true
-        additionalEgressRules:
-          # Allow MCP server pods to reach Keycloak for JWT validation (e2e tests)
-          - to:
-              - podSelector:
-                  matchLabels:
-                    app.kubernetes.io/name: keycloak
 
   # Use NodePort service type to expose services on fixed ports
   service:

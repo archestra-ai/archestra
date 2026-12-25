@@ -10,8 +10,10 @@ import {
   exportExternalConsults,
   externalConsultAccess,
   findExternalConsult,
+  listExternalConsultSources,
   listExternalConsults,
 } from "@/services/openappa-external-consults";
+import { listGuardrailEvents } from "@/services/openappa-guardrail-events";
 import { ApiError, constructResponseSchema } from "@/types";
 import {
   type ExternalConsult,
@@ -19,7 +21,12 @@ import {
   ExternalConsultOutcomeSchema,
   ExternalConsultRoleSchema,
   ExternalConsultSchema,
+  ExternalConsultSourceSchema,
 } from "@/types/openappa-external-consults";
+import {
+  GuardrailLogAgentSchema,
+  OpenAppaYellSchema,
+} from "@/types/openappa-yell";
 
 const JSONL_ROW_CAP = 10_000;
 const ExportFormatSchema = z.enum(["json", "jsonl"]);
@@ -60,14 +67,135 @@ const QuerySchema = z
   })
   .merge(CursorQuerySchema);
 
+const EventsQuerySchema = z
+  .object({
+    agentId: z
+      .uuid()
+      .optional()
+      .describe(
+        "Only consults whose request came through this agent, and yells it raised",
+      ),
+    userId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Only yells raised in this user's sessions; leaves consults out",
+      ),
+    type: z
+      .enum(["all", "consult", "yell"])
+      .default("all")
+      .describe("Which records: consults, yells, or both in one timeline"),
+    search: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe(
+        "Case-insensitive substring of a consult's external name or session ID, or of a yell's report",
+      ),
+    from: z.iso
+      .datetime()
+      .optional()
+      .describe("Recorded on or after this time (ISO 8601)"),
+    to: z.iso
+      .datetime()
+      .optional()
+      .describe("Recorded on or before this time (ISO 8601)"),
+    outcome: ExternalConsultOutcomeSchema.optional().describe(
+      "Only consults with this outcome; leaves yells out",
+    ),
+    externalName: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Only consults of this external; leaves yells out"),
+    yellStatus: z
+      .enum(["all", "unresolved", "resolved"])
+      .default("all")
+      .describe("Only yells in this state; leaves consults out unless `all`"),
+  })
+  .merge(CursorQuerySchema);
+
+const GuardrailEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("consult"),
+    consult: ExternalConsultSchema,
+    agent: GuardrailLogAgentSchema.nullable().describe(
+      "The agent the consult's request came through, when one was recorded and still exists",
+    ),
+  }),
+  z.object({ type: z.literal("yell"), yell: OpenAppaYellSchema }),
+]);
+
 const routes: FastifyPluginAsyncZod = async (app) => {
+  app.get(
+    "/api/openappa/guardrail-events",
+    {
+      schema: {
+        operationId: RouteId.GetOpenappaGuardrailEvents,
+        description:
+          "What Guardrails recorded in the active organization, newest first: its consults of external services and the yells agents raised, in one timeline. `guardrailsLog:read` returns the consults and yells of the caller's own sessions; `guardrailsLog:admin` returns every one in the organization. A consult is served as the consults export serves it.",
+        tags: ["OpenAPPA"],
+        querystring: EventsQuerySchema,
+        response: constructResponseSchema(
+          createCursorPaginatedResponseSchema(GuardrailEventSchema),
+        ),
+      },
+    },
+    async ({ query, user, organizationId }, reply) => {
+      const { limit, cursor, from, to, ...rest } = query;
+      const page = await listGuardrailEvents({
+        organizationId,
+        userId: user.id,
+        query: {
+          ...rest,
+          from: from ? new Date(from) : undefined,
+          to: to ? new Date(to) : undefined,
+        },
+        limit,
+        cursor,
+      });
+      return reply.send({
+        data: page.data.map((event) =>
+          event.type === "consult"
+            ? { ...event, consult: toExport(event.consult) }
+            : event,
+        ),
+        pagination: page.pagination,
+      });
+    },
+  );
+  app.get(
+    "/api/openappa/external-consult-sources",
+    {
+      schema: {
+        operationId: RouteId.GetOpenappaExternalConsultSources,
+        description:
+          "The externals Guardrails consulted in the active organization, by name, each with the role and backend it was asked in: the choices of the Guardrails log's source filter. `guardrailsLog:read` returns those of the caller's own sessions; `guardrailsLog:admin` those of every session.",
+        tags: ["OpenAPPA"],
+        response: constructResponseSchema(
+          z.object({ data: z.array(ExternalConsultSourceSchema) }),
+        ),
+      },
+    },
+    async ({ user, organizationId }, reply) => {
+      const access = await externalConsultAccess({
+        userId: user.id,
+        organizationId,
+      });
+      return reply.send({
+        data: await listExternalConsultSources({ organizationId, access }),
+      });
+    },
+  );
   app.get(
     "/api/openappa/external-consults",
     {
       schema: {
         operationId: RouteId.GetOpenappaExternalConsults,
         description:
-          "Export the external consults Guardrails recorded in the active organization, newest first. `log:read` returns the consults of the caller's own sessions. `log:admin` returns every consult in the organization. An audience source's consult names people, so its `request`, `answer`, `rawResponse` and `diagnostics` are null for a caller without `member:read`. Byte fields are base64.",
+          "Export the external consults Guardrails recorded in the active organization, newest first. `guardrailsLog:read` returns the consults of the caller's own sessions. `guardrailsLog:admin` returns every consult in the organization. An audience source's consult names people, so its `request`, `answer`, `rawResponse` and `diagnostics` are null for a caller without `member:read`. Byte fields are base64.",
         tags: ["OpenAPPA"],
         querystring: QuerySchema,
         response: constructResponseSchema(

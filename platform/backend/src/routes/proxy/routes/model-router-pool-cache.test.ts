@@ -1,6 +1,5 @@
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
-import config from "@/config";
 import { createFastifyInstance } from "@/fastify-instance";
 import InteractionModel from "@/models/interaction";
 import ModelModel from "@/models/model";
@@ -14,7 +13,6 @@ import { drainBackgroundWork } from "@/utils/background-work";
 import routes from "./model-router";
 
 setupTestCacheManager();
-// biome-ignore lint/correctness/useHookAtTopLevel: lifecycle helper
 const server = useMswServer();
 
 for (const stream of [false, true]) {
@@ -26,7 +24,6 @@ for (const stream of [false, true]) {
         makeSecret,
         makeLlmProviderApiKey,
       }) => {
-        config.llmProxy.modelPoolsEnabled = true;
         const org = await makeOrganization();
         const agent = await makeAgent({
           organizationId: org.id,

@@ -1,6 +1,7 @@
 import { and, desc, eq, gt, isNull, or } from "drizzle-orm";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import logger from "@/logging";
+import type { SiteNotificationTone } from "@/types/site-notification";
 
 class SiteNotificationModel {
   static async getById(id: string) {
@@ -77,6 +78,10 @@ class SiteNotificationModel {
       content: string;
       expiresAt?: Date;
       isActive?: boolean;
+      dismissible?: boolean;
+      tone?: SiteNotificationTone;
+      linkText?: string | null;
+      linkUrl?: string | null;
     },
     tx?: Transaction,
   ) {
@@ -94,6 +99,10 @@ class SiteNotificationModel {
         content: data.content,
         expiresAt: data.expiresAt ?? null,
         isActive: data.isActive ?? true,
+        dismissible: data.dismissible ?? true,
+        tone: data.tone ?? "info",
+        linkText: data.linkText ?? null,
+        linkUrl: data.linkUrl ?? null,
         createdAt: now,
         updatedAt: now,
       })
@@ -107,6 +116,10 @@ class SiteNotificationModel {
       content?: string;
       expiresAt?: Date | null;
       isActive?: boolean;
+      dismissible?: boolean;
+      tone?: SiteNotificationTone;
+      linkText?: string | null;
+      linkUrl?: string | null;
     },
   ) {
     logger.debug(

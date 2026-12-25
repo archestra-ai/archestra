@@ -69,22 +69,19 @@ describe("Azure SDK routing normalization", () => {
     expect(getAzureProxyIngress(other)).toBeUndefined();
   });
 
-  test.each([
-    "%2Fother",
-    "%5Cother",
-    "%2e%2e",
-    "%00bad",
-    "%invalid",
-  ])("rejects invalid segment %s without throwing during route lookup", (segment) => {
-    const request = requestFor("");
-    rewriteAzureProxyUrl(
-      request.raw,
-      `/v1/azure/openai/deployments/${segment}/chat/completions`,
-    );
-    expect(() => prepareAzureProxyIngress(request)).toThrow(
-      "single valid path segment",
-    );
-  });
+  test.each(["%2Fother", "%5Cother", "%2e%2e", "%00bad", "%invalid"])(
+    "rejects invalid segment %s without throwing during route lookup",
+    (segment) => {
+      const request = requestFor("");
+      rewriteAzureProxyUrl(
+        request.raw,
+        `/v1/azure/openai/deployments/${segment}/chat/completions`,
+      );
+      expect(() => prepareAzureProxyIngress(request)).toThrow(
+        "single valid path segment",
+      );
+    },
+  );
 
   test.each([
     "api-version=one&api-version=two",

@@ -10,7 +10,6 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import type { OnChangeFn, RowSelectionState } from "@tanstack/react-table";
 import { AlertTriangle, CheckCircle2, Route, Trash2 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -58,7 +57,6 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { TablePagination } from "@/components/ui/table-pagination";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import {
   setOAuthCatalogId,
   setOAuthMcpServerId,
@@ -67,6 +65,7 @@ import {
   setOAuthState,
   setOAuthTeamId,
 } from "@/lib/auth/oauth-session";
+import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useEnvironments } from "@/lib/environment.query";
 import { useBulkCardSelection } from "@/lib/hooks/use-bulk-card-selection";
@@ -89,6 +88,12 @@ import {
   useMcpServersForCatalogs,
 } from "@/lib/mcp/mcp-registry.query";
 import {
+  attentionCatalogIds,
+  attentionRankTiers,
+  type McpServerAttentionFacet,
+  type McpServerIssue,
+} from "@/lib/mcp/mcp-server-issues";
+import {
   type McpDeploymentFeedState,
   useBulkUninstallMcpServers,
   useMcpDeploymentStatuses,
@@ -96,16 +101,19 @@ import {
   useReauthenticateMcpServer,
   useReinstallMcpServer,
 } from "@/lib/mcp/mcp-server.query";
-import {
-  attentionCatalogIds,
-  attentionRankTiers,
-  type McpServerAttentionFacet,
-  type McpServerIssue,
-} from "@/lib/mcp/mcp-server-issues";
 import { buildRemoteInstallCredentialPayload } from "@/lib/mcp/remote-install-payload";
 import { useCanReauthenticateInputsReady } from "@/lib/mcp/use-can-reauthenticate";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
-import { resolveCatalogEnvironmentLabel } from "./catalog-environment-label";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import {
+  resolveCatalogEnvironmentLabel,
+  resolveSharedEnvironmentNames,
+} from "./catalog-environment-label";
+import {
+  type BulkRemoveKind,
+  bulkRemoveCopy,
+  bulkRemoveKindOf,
+} from "./desktop-mcp-install";
 import {
   LocalServerInstallDialog,
   type LocalServerInstallResult,
@@ -120,6 +128,7 @@ import {
   type RegistryListItem,
 } from "./mcp-server-card";
 import { McpServerTable } from "./mcp-server-table";
+import { mcpServerVariant, runsInEnvironment } from "./mcp-server-type";
 import {
   emptyRegistryFilters,
   FILTER_GROUPS,
@@ -371,9 +380,9 @@ export function InternalMCPCatalog() {
   // Optional &scope=personal|team|org (and &team={teamId} for team scope)
   // pre-target the connection — used by the item detail page's add-connection
   // actions. Owned by the shared install hook.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only trigger on searchParams changes, installFromSearchParams is a stable callback
   useEffect(() => {
     install.installFromSearchParams();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only trigger on searchParams changes, installFromSearchParams is a stable callback
   }, [searchParams]);
 
   // Deep-link: handle ?reauth={catalogId} with optional ?server={serverId}.
@@ -384,7 +393,6 @@ export function InternalMCPCatalog() {
   // (Next integrates history updates with the router), so the hook sees the
   // param; deleting the reauth param first makes the re-fired effect
   // early-return instead of looping.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run only on searchParams and issue-index changes; router/pathname are stable, and handleDeepLinkReauth is recreated each render but only called inline here, so it is not a dependency
   useEffect(() => {
     const reauthCatalogIdParam = searchParams.get(
       MCP_CATALOG_REAUTH_QUERY_PARAM,
@@ -420,6 +428,7 @@ export function InternalMCPCatalog() {
         issueIndex?.servers.find((server) => server.id === serverIdParam),
       );
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- run only on searchParams and issue-index changes; router/pathname are stable, and handleDeepLinkReauth is recreated each render but only called inline here, so it is not a dependency
   }, [searchParams, issueIndex, isIssueIndexError]);
 
   // Called to re-authenticate a highlighted credential in-place (preserves tool assignments)
@@ -944,7 +953,10 @@ export function InternalMCPCatalog() {
     serverAttentionTiers,
     liveAttentionTiers,
   ]);
-  const pageItems = registryPage?.data ?? [];
+  const pageItems = useMemo(
+    () => registryPage?.data ?? [],
+    [registryPage?.data],
+  );
   // While a search settles (the pause before the request, then the request
   // itself), the rows already on screen narrow by name at once, with the
   // same match the server applies; the server's page replaces them when it
@@ -1020,12 +1032,12 @@ export function InternalMCPCatalog() {
     for (const it of pageItems) {
       map.set(
         it.id,
-        it.serverType === "builtin"
-          ? null
-          : (resolveCatalogEnvironmentLabel({
+        runsInEnvironment(it.serverType)
+          ? (resolveCatalogEnvironmentLabel({
               environmentId: it.environmentId,
               environments: environments ?? [],
-            }) ?? null),
+            }) ?? null)
+          : null,
       );
     }
     return map;
@@ -1043,6 +1055,13 @@ export function InternalMCPCatalog() {
         environments: environments ?? [],
       });
       if (label) set.add(label);
+      // A server shared with an environment is listed under it too, as the
+      // filter matches it there.
+      for (const name of resolveSharedEnvironmentNames({
+        sharedEnvironmentIds: it.sharedEnvironmentIds,
+        environments: environments ?? [],
+      }))
+        set.add(name);
     }
     return [...set].sort().map((value) => ({ value, label: value }));
   }, [issueIndex, environments]);
@@ -1078,9 +1097,9 @@ export function InternalMCPCatalog() {
     );
     const currentUserHasPersonalInstallation = Boolean(
       currentUserId &&
-        catalogServers.some(
-          (server) => server.ownerId === currentUserId && !server.teamId,
-        ),
+      catalogServers.some(
+        (server) => server.ownerId === currentUserId && !server.teamId,
+      ),
     );
     const currentUserLocalServerInstallation = currentUserId
       ? localServers.find((server) => server.ownerId === currentUserId)
@@ -1102,6 +1121,8 @@ export function InternalMCPCatalog() {
   const handleTableInstall = withFullItem((item: CatalogItem) => {
     if (item.serverType === "remote") return install.installRemote(item);
     if (isPlaywrightCatalogItem(item.id)) return;
+    // Runs on the user's computer: its own dialog, never the self-hosted one.
+    if (item.serverType === "desktop_mcp") return install.installDesktop(item);
     return install.installLocal(item);
   });
 
@@ -1156,8 +1177,8 @@ export function InternalMCPCatalog() {
   const hasLabelFilters = parsedLabels && Object.keys(parsedLabels).length > 0;
   const hasActiveFilters = Boolean(
     ownershipFilters.hasActiveScopeFilters ||
-      searchQueryFromUrl.trim() ||
-      hasLabelFilters,
+    searchQueryFromUrl.trim() ||
+    hasLabelFilters,
   );
   // A selected attention facet is the list's current view, not an applied
   // control within the bar. Keep it in place when clearing the narrower
@@ -1305,7 +1326,18 @@ export function InternalMCPCatalog() {
             // The shell stays: a refused or failed request must not take the
             // search box and filters with it, or nobody could undo it.
             isPageError ? (
-              <InlineNotice variant="error">
+              <InlineNotice
+                variant="error"
+                action={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void refetchPage()}
+                  >
+                    Try again
+                  </Button>
+                }
+              >
                 <AlertTriangle />
                 <span className="font-medium">
                   MCP servers could not be loaded
@@ -1313,14 +1345,6 @@ export function InternalMCPCatalog() {
                 <InlineNoticeText>
                   Change the filters or try again.
                 </InlineNoticeText>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="ml-auto"
-                  onClick={() => void refetchPage()}
-                >
-                  Try again
-                </Button>
               </InlineNotice>
             ) : null
           ) : selectedFacet ? (
@@ -1693,6 +1717,18 @@ function McpServerCatalogSection({
   const selectedCount = allMatchingSelected
     ? (allMatching?.data.length ?? selectableTotal)
     : selectedRows.size;
+  // What the selection is, for the words of the bulk action: desktop MCP
+  // servers are removed from a computer, not uninstalled.
+  const { data: selectionIndex } = useMcpRegistryIssueIndex();
+  const { data: selectionSession } = useSession();
+  const selectedRemoveKinds = selectedToUninstall.map((server) =>
+    bulkRemoveKindOf({
+      serverId: server.id,
+      servers: selectionIndex?.servers,
+      catalogItems: selectionIndex?.catalogItems,
+      viewerId: selectionSession?.user?.id,
+    }),
+  );
   const pageSelectableIds = items.filter(canSelect).map((item) => item.id);
   const selectAllMatching: SelectAllMatching = {
     total: selectableTotal,
@@ -1717,13 +1753,7 @@ function McpServerCatalogSection({
     const serverInfo = getServerInfo(item);
     return (
       <McpServerCard
-        variant={
-          item.serverType === "builtin"
-            ? "builtin"
-            : item.serverType === "remote"
-              ? "remote"
-              : "local"
-        }
+        variant={mcpServerVariant(item.serverType)}
         key={item.id}
         item={item}
         installedServer={serverInfo.installedServer}
@@ -1756,6 +1786,7 @@ function McpServerCatalogSection({
       <McpServerBulkActions
         count={selectedCount}
         selectedToUninstall={selectedToUninstall}
+        removeKinds={selectedRemoveKinds}
         clearSelection={clearSelection}
         busy={
           allMatchingSelected && (isAllMatchingFetching || isAllMatchingError)
@@ -1811,18 +1842,22 @@ function McpServerCatalogSection({
 function McpServerBulkActions({
   count,
   selectedToUninstall,
+  removeKinds,
   clearSelection,
   busy,
   selectAllMatching,
 }: {
   count: number;
   selectedToUninstall: Array<{ id: string; name: string }>;
+  /** What removing each of them means, in the order of the list. */
+  removeKinds: BulkRemoveKind[];
   clearSelection: () => void;
   busy: boolean;
   selectAllMatching: SelectAllMatching;
 }) {
   const [bulkUninstallOpen, setBulkUninstallOpen] = useState(false);
   const bulkUninstall = useBulkUninstallMcpServers();
+  const copy = bulkRemoveCopy(removeKinds);
 
   return (
     <>
@@ -1839,15 +1874,13 @@ function McpServerBulkActions({
           size="sm"
           disabled={selectedToUninstall.length === 0}
           tooltip={
-            selectedToUninstall.length === 0
-              ? "None of the selected servers are installed."
-              : undefined
+            selectedToUninstall.length === 0 ? copy.noneReason : undefined
           }
           onClick={() => setBulkUninstallOpen(true)}
         >
           <Trash2 className="h-4 w-4" />
           <span>
-            Uninstall
+            {copy.action}
             {countSuffix(selectedToUninstall.length, count)}
           </span>
         </PermissionButton>
@@ -1857,18 +1890,16 @@ function McpServerBulkActions({
         <DeleteConfirmDialog
           open={bulkUninstallOpen}
           onOpenChange={setBulkUninstallOpen}
-          title="Uninstall MCP servers"
-          description={`Uninstall ${selectedToUninstall.length} ${
-            selectedToUninstall.length === 1 ? "server" : "servers"
-          }? Agents using their tools lose access.`}
+          title={copy.title}
+          description={copy.description}
           isPending={bulkUninstall.isPending}
           onConfirm={() => {
             bulkUninstall.mutate(selectedToUninstall, {
               onSuccess: (outcome) => {
                 reportBulkOutcome({
                   outcome,
-                  verb: "Uninstalled",
-                  failureVerb: "uninstall",
+                  verb: copy.verb,
+                  failureVerb: copy.failureVerb,
                   noun: "server",
                 });
                 setBulkUninstallOpen(false);
@@ -1876,8 +1907,8 @@ function McpServerBulkActions({
               },
             });
           }}
-          confirmLabel="Uninstall servers"
-          pendingLabel="Uninstalling..."
+          confirmLabel={copy.confirm}
+          pendingLabel={copy.confirming}
         />
       )}
     </>

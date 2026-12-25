@@ -12,6 +12,7 @@ import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model
 import ModelModel from "@/models/model";
 import OrganizationModel from "@/models/organization";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import SecretModel from "@/models/secret";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 import { ApiError } from "@/types";
@@ -80,10 +81,10 @@ import { anthropicWorkloadIdentity } from "@/clients/anthropic-workload-identity
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
 import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
 import { testProviderApiKey } from "@/routes/chat/model-fetchers/registry";
+import { validateProviderAllowed } from "@/services/llm-provider-api-key";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { encodeXaiSubscriptionCredential } from "@/services/xai-subscription-credentials";
-import { validateProviderAllowed } from "./llm-provider-api-keys";
 
 const mockAnthropicWifIsEnabled = vi.mocked(
   anthropicWorkloadIdentity.isEnabled,
@@ -102,28 +103,34 @@ describe("validateProviderAllowed", () => {
   test("throws error when creating Gemini API key with Vertex AI enabled", () => {
     mockIsVertexAiEnabled.mockReturnValue(true);
 
-    expect(() => validateProviderAllowed("gemini")).toThrow(ApiError);
-    expect(() => validateProviderAllowed("gemini")).toThrow(
+    expect(() => validateProviderAllowed("gemini", true)).toThrow(ApiError);
+    expect(() => validateProviderAllowed("gemini", true)).toThrow(
       "Cannot create Gemini API key: Vertex AI is configured",
     );
+  });
+
+  test("allows a keyless Gemini connection with Vertex AI enabled", () => {
+    mockIsVertexAiEnabled.mockReturnValue(true);
+
+    expect(() => validateProviderAllowed("gemini", false)).not.toThrow();
   });
 
   test("allows Gemini API key creation when Vertex AI is disabled", () => {
     mockIsVertexAiEnabled.mockReturnValue(false);
 
-    expect(() => validateProviderAllowed("gemini")).not.toThrow();
+    expect(() => validateProviderAllowed("gemini", true)).not.toThrow();
   });
 
   test("allows OpenAI API key creation regardless of Vertex AI status", () => {
     mockIsVertexAiEnabled.mockReturnValue(true);
 
-    expect(() => validateProviderAllowed("openai")).not.toThrow();
+    expect(() => validateProviderAllowed("openai", true)).not.toThrow();
   });
 
   test("allows Anthropic API key creation regardless of Vertex AI status", () => {
     mockIsVertexAiEnabled.mockReturnValue(true);
 
-    expect(() => validateProviderAllowed("anthropic")).not.toThrow();
+    expect(() => validateProviderAllowed("anthropic", true)).not.toThrow();
   });
 });
 
@@ -153,9 +160,8 @@ async function createApp(orgId: string, currentUser: User) {
     (request as typeof request & { user: User }).user = currentUser;
   });
 
-  const { default: llmProviderApiKeyRoutes } = await import(
-    "./llm-provider-api-keys"
-  );
+  const { default: llmProviderApiKeyRoutes } =
+    await import("./llm-provider-api-keys");
   const { default: organizationRoutes } = await import("./organization");
   await app.register(llmProviderApiKeyRoutes);
   await app.register(organizationRoutes);
@@ -228,6 +234,75 @@ describe("GET /api/llm-provider-api-keys/available", () => {
     expect(getBestModelSpy).not.toHaveBeenCalled();
   });
 
+  test("includeKeyId stays within the current organization", async ({
+    makeOrganization,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const other = await makeOrganization();
+    await makeMember(user.id, other.id);
+    const secret = await makeSecret();
+    const key = await makeLlmProviderApiKey(other.id, secret.id, {
+      userId: user.id,
+    });
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/llm-provider-api-keys/available?includeKeyId=${key.id}`,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual([]);
+  });
+
+  test("only keys the caller can edit include connection settings in lists and details", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const settings = {
+      baseUrl: "https://discovery.example.test",
+      inferenceBaseUrl: "https://inference.example.test",
+      extraHeaders: { "x-example": "sample-value" },
+      azureIdentity: { tenantId: crypto.randomUUID() },
+    };
+    const hidden = {
+      secretId: null,
+      baseUrl: null,
+      inferenceBaseUrl: null,
+      extraHeaders: null,
+      azureIdentity: null,
+    };
+    const expected = [];
+    for (const access of ["use", "edit", "own"] as const) {
+      const secret = await makeSecret();
+      const key = await makeLlmProviderApiKey(organizationId, secret.id, {
+        provider: "azure",
+        ...(access === "own"
+          ? { userId: user.id }
+          : { access: { users: [user.id], preset: access } }),
+      });
+      await LlmProviderApiKeyModel.update(key.id, settings);
+      const row = {
+        id: key.id,
+        ...(access === "use" ? hidden : { ...settings, secretId: secret.id }),
+      };
+      expected.push(expect.objectContaining(row));
+      const detail = await app.inject({
+        method: "GET",
+        url: `/api/llm-provider-api-keys/${key.id}`,
+      });
+      expect(detail.statusCode).toBe(200);
+      expect(detail.json()).toMatchObject(row);
+    }
+    for (const url of [
+      "/api/llm-provider-api-keys",
+      "/api/llm-provider-api-keys/available",
+    ]) {
+      const response = await app.inject({ method: "GET", url });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(expect.arrayContaining(expected));
+    }
+  });
+
   test("includeKeyId carries subscription metadata for another user's SuperGrok key", async ({
     makeSecret,
     makeUser,
@@ -284,6 +359,10 @@ describe("GET /api/llm-provider-api-keys/available", () => {
       provider: "xai",
       userId: owner.id,
       name: "Owner xAI Key",
+      baseUrl: "https://example.test",
+    });
+    await LlmProviderApiKeyModel.update(ownerKey.id, {
+      extraHeaders: { "x-example": "custom-setting" },
     });
 
     const response = await app.inject({
@@ -295,7 +374,14 @@ describe("GET /api/llm-provider-api-keys/available", () => {
     const includedKey = response
       .json()
       .find((key: { id: string }) => key.id === ownerKey.id);
-    expect(includedKey).toMatchObject({ isAgentKey: true });
+    expect(includedKey).toMatchObject({
+      name: "Owner xAI Key",
+      isAgentKey: true,
+      secretId: null,
+      baseUrl: null,
+      extraHeaders: null,
+    });
+    expect(response.body).not.toContain("custom-setting");
     expect(includedKey.subscriptionKind ?? null).toBeNull();
   });
 });
@@ -572,6 +658,55 @@ describe("LLM Provider API Keys CRUD", () => {
       "System API keys cannot be deleted",
     );
     expect(await LlmProviderApiKeyModel.findById(systemKey.id)).not.toBeNull();
+  });
+
+  test.for([
+    ["an API key value", { apiKey: "sk-override" }],
+    ["a base URL", { baseUrl: "https://example.com/v1" }],
+    ["extra headers", { extraHeaders: { "x-test": "1" } }],
+  ] as const)(
+    "refuses to give a system API key %s",
+    async ([_label, payload]) => {
+      const systemKey = await LlmProviderApiKeyModel.createSystemKey({
+        organizationId,
+        name: "System Gemini",
+        provider: "gemini",
+      });
+
+      const response = await app.inject({
+        method: "PATCH",
+        url: `/api/llm-provider-api-keys/${systemKey.id}`,
+        payload,
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toBe(
+        "System API keys are configured through environment variables; their credentials and connection settings cannot be changed",
+      );
+      const stored = await LlmProviderApiKeyModel.findById(systemKey.id);
+      expect(stored?.secretId).toBeNull();
+      expect(stored?.baseUrl).toBeNull();
+      expect(stored?.extraHeaders).toBeNull();
+    },
+  );
+
+  test("renames a system API key", async () => {
+    const systemKey = await LlmProviderApiKeyModel.createSystemKey({
+      organizationId,
+      name: "System Gemini",
+      provider: "gemini",
+    });
+
+    const response = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${systemKey.id}`,
+      payload: { name: "Vertex AI" },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect((await LlmProviderApiKeyModel.findById(systemKey.id))?.name).toBe(
+      "Vertex AI",
+    );
   });
 
   test("deleting a key backing the organization's OCR configuration clears that setting", async () => {
@@ -1170,6 +1305,283 @@ describe("LLM Provider API Keys CRUD", () => {
         extraHeaders: null,
       }),
     );
+  });
+
+  test("stores a keyless Azure connection's identity and validates with it", async () => {
+    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
+    const azureIdentity = {
+      tenantId: "11111111-1111-1111-1111-111111111111",
+      clientId: "22222222-2222-2222-2222-222222222222",
+      subscriptionId: "33333333-3333-3333-3333-333333333333",
+    };
+
+    const createResponse = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "Azure Third Party Tenant",
+        provider: "azure",
+        baseUrl: "https://third-party.openai.azure.com/openai",
+        azureIdentity,
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(200);
+    const createdKey = createResponse.json();
+    expect(createdKey).toMatchObject({ secretId: null, azureIdentity });
+    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "azure", apiKey: "", azureIdentity }),
+    );
+    mockTestProviderApiKey.mockClear();
+
+    // Changing the identity alone validates the connection again, with it.
+    const nextIdentity = {
+      clientId: "44444444-4444-4444-4444-444444444444",
+    };
+    const updateResponse = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${createdKey.id}`,
+      payload: { azureIdentity: nextIdentity },
+    });
+
+    expect(updateResponse.statusCode).toBe(200);
+    expect(updateResponse.json()).toMatchObject({
+      azureIdentity: nextIdentity,
+    });
+    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "azure",
+        apiKey: "",
+        baseUrl: "https://third-party.openai.azure.com/openai",
+        azureIdentity: nextIdentity,
+      }),
+    );
+
+    const clearResponse = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${createdKey.id}`,
+      payload: { azureIdentity: null },
+    });
+    expect(clearResponse.statusCode).toBe(200);
+    expect(clearResponse.json()).toMatchObject({ azureIdentity: null });
+  });
+
+  test.each([
+    {
+      name: "a connection with an API key",
+      payload: { provider: "azure", apiKey: "azure-api-key" },
+      message: "cannot be combined with an API key",
+    },
+    {
+      name: "another provider",
+      payload: { provider: "openai", apiKey: "sk-test" },
+      message: "only be set on an Azure AI Foundry connection",
+    },
+  ])("refuses an Azure identity on $name", async ({ payload, message }) => {
+    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "Identity Refused",
+        baseUrl: "https://my-resource.openai.azure.com/openai",
+        azureIdentity: { clientId: "22222222-2222-2222-2222-222222222222" },
+        ...payload,
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain(message);
+    expect(mockTestProviderApiKey).not.toHaveBeenCalled();
+  });
+
+  test("stores a keyless Gemini connection's Vertex AI settings and validates with them", async () => {
+    mockIsVertexAiEnabled.mockReturnValue(true);
+    const vertexAiSettings = {
+      project: "second-project-123",
+      location: "europe-west4",
+      workloadIdentityProvider:
+        "//iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/aks-pool/providers/aks-provider",
+      serviceAccount: "vertex@second-project-123.iam.gserviceaccount.com",
+    };
+
+    const createResponse = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "Vertex AI Second Project",
+        provider: "gemini",
+        vertexAiSettings,
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(200);
+    const createdKey = createResponse.json();
+    expect(createdKey).toMatchObject({ secretId: null, vertexAiSettings });
+    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "gemini",
+        apiKey: "",
+        vertexAiSettings,
+      }),
+    );
+    mockTestProviderApiKey.mockClear();
+
+    // Changing the settings alone validates the connection again, with them.
+    const nextSettings = { project: "third-project-456" };
+    const updateResponse = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${createdKey.id}`,
+      payload: { vertexAiSettings: nextSettings },
+    });
+
+    expect(updateResponse.statusCode).toBe(200);
+    expect(updateResponse.json()).toMatchObject({
+      vertexAiSettings: nextSettings,
+    });
+    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "gemini",
+        apiKey: "",
+        vertexAiSettings: nextSettings,
+      }),
+    );
+
+    // Emptied settings clear the column: the connection uses the deployment's.
+    const clearResponse = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${createdKey.id}`,
+      payload: { vertexAiSettings: {} },
+    });
+    expect(clearResponse.statusCode).toBe(200);
+    expect(clearResponse.json()).toMatchObject({ vertexAiSettings: null });
+  });
+
+  test("creates a keyless Gemini connection on the deployment's own Vertex AI settings", async () => {
+    mockIsVertexAiEnabled.mockReturnValue(true);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: { name: "Vertex AI Default", provider: "gemini" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      secretId: null,
+      vertexAiSettings: null,
+    });
+    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "gemini", apiKey: "" }),
+    );
+  });
+
+  test("refuses a Gemini connection that fails Vertex AI validation", async () => {
+    mockIsVertexAiEnabled.mockReturnValue(true);
+    mockTestProviderApiKey.mockRejectedValueOnce(
+      new Error("Permission 'aiplatform.endpoints.predict' denied"),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "Vertex AI Wrong Project",
+        provider: "gemini",
+        vertexAiSettings: { project: "no-access-project" },
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain(
+      "Vertex AI validation failed",
+    );
+    expect(response.json().error.message).toContain(
+      "aiplatform.endpoints.predict",
+    );
+  });
+
+  test.each([
+    {
+      name: "a Gemini API key",
+      vertexEnabled: true,
+      payload: { provider: "gemini", apiKey: "AIza-test" },
+      message: "Cannot create Gemini API key",
+    },
+    {
+      name: "another provider",
+      vertexEnabled: true,
+      payload: { provider: "openai", apiKey: "sk-test" },
+      message: "can only be set on a Gemini connection",
+    },
+    {
+      name: "a deployment without Vertex AI",
+      vertexEnabled: false,
+      payload: { provider: "gemini", apiKey: "AIza-test" },
+      message: "does not run on Vertex AI",
+    },
+  ])(
+    "refuses Vertex AI settings on $name",
+    async ({ vertexEnabled, payload, message }) => {
+      mockIsVertexAiEnabled.mockReturnValue(vertexEnabled);
+
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/llm-provider-api-keys",
+        payload: {
+          name: "Vertex Settings Refused",
+          vertexAiSettings: { project: "second-project-123" },
+          ...payload,
+        },
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toContain(message);
+      expect(mockTestProviderApiKey).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    {
+      name: "a malformed project",
+      vertexAiSettings: { project: "Not A Project" },
+    },
+    {
+      name: "a provider that is not a workload identity pool provider",
+      vertexAiSettings: {
+        workloadIdentityProvider: "https://attacker.example.com/token",
+      },
+    },
+    {
+      name: "a service account outside Google Cloud",
+      vertexAiSettings: {
+        workloadIdentityProvider:
+          "projects/123456789/locations/global/workloadIdentityPools/aks-pool/providers/aks-provider",
+        serviceAccount: "someone@example.com",
+      },
+    },
+    {
+      name: "a service account without a workload identity provider",
+      vertexAiSettings: {
+        serviceAccount: "vertex@second-project-123.iam.gserviceaccount.com",
+      },
+    },
+  ])("rejects $name", async ({ vertexAiSettings }) => {
+    mockIsVertexAiEnabled.mockReturnValue(true);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "Vertex Settings Invalid",
+        provider: "gemini",
+        vertexAiSettings,
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(mockTestProviderApiKey).not.toHaveBeenCalled();
   });
 
   test("creates a keyless Anthropic key when Workload Identity Federation is configured", async () => {
@@ -1924,6 +2336,13 @@ describe("POST /api/llm-provider-api-keys/:id/reconnect", () => {
       ],
     });
 
+    const available = await app.inject({
+      method: "GET",
+      url: `/api/llm-provider-api-keys/available?includeKeyId=${ownKey.id}`,
+    });
+    expect(available.json()).toContainEqual(
+      expect.objectContaining({ id: ownKey.id, secretId: null }),
+    );
     const read = await app.inject({
       method: "GET",
       url: `/api/llm-provider-api-keys/${ownKey.id}`,
@@ -2020,6 +2439,62 @@ describe("POST /api/llm-provider-api-keys/:id/reconnect", () => {
     expect(secretManager().updateSecret).toHaveBeenCalledWith(secret.id, {
       apiKey: "gho_fresh",
     });
+  });
+
+  test("refuses to reconnect a GitHub Copilot sign-in once personal subscriptions are off", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const secret = await makeSecret({ secret: { apiKey: "gho_old" } });
+    const key = await makeLlmProviderApiKey(organizationId, secret.id, {
+      provider: "github-copilot",
+      userId: memberUser.id,
+    });
+    await OrganizationModel.patch(organizationId, {
+      modelProviderOverrides: {
+        "github-copilot": { plans: { personal: { hidden: true } } },
+      },
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/llm-provider-api-keys/${key.id}/reconnect`,
+      payload: { apiKey: "gho_fresh" },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain("turned off");
+    const { secretManager } = await import("@/secrets-manager");
+    expect(secretManager().updateSecret).not.toHaveBeenCalled();
+  });
+
+  test("refuses to reconnect a ChatGPT sign-in once ChatGPT is off", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const secret = await makeSecret({ secret: { apiKey: storedCredential } });
+    const key = await makeLlmProviderApiKey(organizationId, secret.id, {
+      provider: "openai",
+      userId: memberUser.id,
+    });
+    await OrganizationModel.patch(organizationId, {
+      modelProviderOverrides: {
+        openai: { plans: { personal: { hidden: true } } },
+      },
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/llm-provider-api-keys/${key.id}/reconnect`,
+      payload: { apiKey: freshCredential },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain(
+      "ChatGPT is turned off for this organization",
+    );
+    const { secretManager } = await import("@/secrets-manager");
+    expect(secretManager().updateSecret).not.toHaveBeenCalled();
   });
 
   test("404s for another user's personal key", async ({
@@ -2212,6 +2687,370 @@ describe("LLM Provider API Keys — providers the organization turned off", () =
       url: `/api/llm-provider-api-keys/${keyId}`,
     });
     expect(removal.statusCode).toBe(200);
+  });
+});
+
+describe("LLM Provider API Keys — GitHub Copilot plans the organization turned off", () => {
+  let app: FastifyInstanceWithZod;
+  let organizationId: string;
+  let user: User;
+
+  beforeEach(async ({ makeOrganization, makeUser, makeMember }) => {
+    vi.clearAllMocks();
+    setupAdminApp();
+    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
+    mockAnthropicWifIsEnabled.mockReturnValue(false);
+
+    const organization = await makeOrganization();
+    organizationId = organization.id;
+    user = await makeUser();
+    await makeMember(user.id, organizationId, { role: "admin" });
+
+    app = await createApp(organizationId, user);
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  const turnOffPlan = async (plan: "personal" | "enterprise") => {
+    const response = await app.inject({
+      method: "PATCH",
+      url: "/api/organization/integration-settings",
+      payload: {
+        modelProviderOverrides: {
+          "github-copilot": { plans: { [plan]: { hidden: true } } },
+        },
+      },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+  };
+
+  const createCopilotKey = () =>
+    app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "My Copilot",
+        provider: "github-copilot",
+        apiKey: "gho_personal_token",
+      },
+    });
+
+  test("refuses a personal Copilot sign-in once personal subscriptions are off", async () => {
+    await turnOffPlan("personal");
+
+    const response = await createCopilotKey();
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain(
+      "GitHub Copilot personal subscriptions are turned off",
+    );
+  });
+
+  test("still takes a personal Copilot sign-in when only enterprise plans are off", async () => {
+    await turnOffPlan("enterprise");
+
+    const response = await createCopilotKey();
+
+    expect(response.statusCode, response.body).toBe(200);
+  });
+
+  test("freezes an existing personal Copilot key once personal subscriptions are off, but keeps it deletable", async () => {
+    const created = await createCopilotKey();
+    expect(created.statusCode, created.body).toBe(200);
+    const keyId = created.json().id;
+
+    await turnOffPlan("personal");
+
+    const update = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${keyId}`,
+      payload: { name: "Renamed" },
+    });
+    expect(update.statusCode).toBe(400);
+
+    const removal = await app.inject({
+      method: "DELETE",
+      url: `/api/llm-provider-api-keys/${keyId}`,
+    });
+    expect(removal.statusCode).toBe(200);
+  });
+
+  test("leaves a personal Copilot key editable when only enterprise plans are off", async () => {
+    const created = await createCopilotKey();
+    const keyId = created.json().id;
+
+    await turnOffPlan("enterprise");
+
+    const update = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${keyId}`,
+      payload: { name: "Renamed" },
+    });
+    expect(update.statusCode, update.body).toBe(200);
+  });
+});
+
+describe("LLM Provider API Keys — API keys and personal subscriptions the organization turned off", () => {
+  let app: FastifyInstanceWithZod;
+  let organizationId: string;
+  let user: User;
+
+  const chatgptCredential = encodeOpenAiCodexCredential({
+    refreshToken: "rt-chatgpt",
+    accountId: "acc-chatgpt",
+  });
+  const superGrokCredential = encodeXaiSubscriptionCredential({
+    refreshToken: "rt-supergrok",
+    userId: "x-user-id",
+  });
+
+  beforeEach(async ({ makeOrganization, makeUser, makeMember }) => {
+    vi.clearAllMocks();
+    setupAdminApp();
+    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
+    mockAnthropicWifIsEnabled.mockReturnValue(false);
+
+    const organization = await makeOrganization();
+    organizationId = organization.id;
+    user = await makeUser();
+    await makeMember(user.id, organizationId, { role: "admin" });
+
+    app = await createApp(organizationId, user);
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  const turnOff = async (
+    provider: "openai" | "xai" | "anthropic",
+    plan: "apiKey" | "personal",
+  ) => {
+    const response = await app.inject({
+      method: "PATCH",
+      url: "/api/organization/integration-settings",
+      payload: {
+        modelProviderOverrides: {
+          [provider]: { plans: { [plan]: { hidden: true } } },
+        },
+      },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+  };
+
+  const createKey = (
+    provider: "openai" | "xai" | "anthropic",
+    apiKey: string,
+  ) =>
+    app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: { name: `${provider} key`, provider, apiKey },
+    });
+
+  test("refuses a ChatGPT sign-in once ChatGPT is off, and still takes OpenAI API keys", async () => {
+    await turnOff("openai", "personal");
+
+    const signIn = await createKey("openai", chatgptCredential);
+    expect(signIn.statusCode).toBe(400);
+    expect(signIn.json().error.message).toBe(
+      "ChatGPT is turned off for this organization. Ask an administrator to turn it on under Settings → LLM → Model providers.",
+    );
+
+    const apiKey = await createKey("openai", "sk-openai-allowed");
+    expect(apiKey.statusCode, apiKey.body).toBe(200);
+  });
+
+  test("refuses new OpenAI API keys once API keys are off, and still takes a ChatGPT sign-in", async () => {
+    await turnOff("openai", "apiKey");
+
+    const apiKey = await createKey("openai", "sk-openai-blocked");
+    expect(apiKey.statusCode).toBe(400);
+    expect(apiKey.json().error.message).toContain(
+      "OpenAI API keys are turned off for this organization",
+    );
+
+    const signIn = await createKey("openai", chatgptCredential);
+    expect(signIn.statusCode, signIn.body).toBe(200);
+  });
+
+  test("refuses a SuperGrok sign-in once SuperGrok is off, and still takes xAI API keys", async () => {
+    await turnOff("xai", "personal");
+
+    const signIn = await createKey("xai", superGrokCredential);
+    expect(signIn.statusCode).toBe(400);
+    expect(signIn.json().error.message).toContain("SuperGrok is turned off");
+
+    const apiKey = await createKey("xai", "xai-allowed");
+    expect(apiKey.statusCode, apiKey.body).toBe(200);
+  });
+
+  test("refuses new Anthropic API keys once API keys are off", async () => {
+    await turnOff("anthropic", "apiKey");
+
+    const response = await createKey("anthropic", "sk-ant-blocked");
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain(
+      "Anthropic API keys are turned off",
+    );
+  });
+
+  test("refuses Anthropic OAuth tokens (sk-ant-oat) once Claude Code is off, and still takes Anthropic API keys", async () => {
+    await turnOff("anthropic", "personal");
+
+    const oauth = await createKey("anthropic", "sk-ant-oat01-personal-token");
+    expect(oauth.statusCode).toBe(400);
+    expect(oauth.json().error.message).toContain("Claude Code is turned off");
+
+    const apiKey = await createKey("anthropic", "sk-ant-api03-company-key");
+    expect(apiKey.statusCode, apiKey.body).toBe(200);
+
+    const replaceWithOauth = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${apiKey.json().id}`,
+      payload: { apiKey: "sk-ant-oat01-sneaked-in" },
+    });
+    expect(replaceWithOauth.statusCode).toBe(400);
+    expect(replaceWithOauth.json().error.message).toContain(
+      "Claude Code is turned off",
+    );
+  });
+
+  test("freezes an existing Anthropic OAuth token once Claude Code is off, allows rotating it to an enabled API key, and keeps it deletable", async () => {
+    const created = await createKey("anthropic", "sk-ant-oat01-existing");
+    expect(created.statusCode, created.body).toBe(200);
+    const keyId = created.json().id;
+
+    await turnOff("anthropic", "personal");
+
+    const metadataUpdate = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${keyId}`,
+      payload: { name: "Renamed" },
+    });
+    expect(metadataUpdate.statusCode).toBe(400);
+    expect(metadataUpdate.json().error.message).toContain(
+      "Claude Code is turned off",
+    );
+
+    const rotateToApiKey = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${keyId}`,
+      payload: { apiKey: "sk-ant-api03-rotated-company-key" },
+    });
+    expect(rotateToApiKey.statusCode, rotateToApiKey.body).toBe(200);
+
+    const removal = await app.inject({
+      method: "DELETE",
+      url: `/api/llm-provider-api-keys/${keyId}`,
+    });
+    expect(removal.statusCode).toBe(200);
+  });
+
+  test("freezes an existing API key once API keys are off, but keeps it deletable", async () => {
+    const created = await createKey("openai", "sk-openai-existing");
+    expect(created.statusCode, created.body).toBe(200);
+    const keyId = created.json().id;
+
+    await turnOff("openai", "apiKey");
+
+    const update = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${keyId}`,
+      payload: { name: "Renamed" },
+    });
+    expect(update.statusCode).toBe(400);
+
+    const removal = await app.inject({
+      method: "DELETE",
+      url: `/api/llm-provider-api-keys/${keyId}`,
+    });
+    expect(removal.statusCode).toBe(200);
+  });
+
+  test("leaves an API key editable when only the personal subscription is off", async () => {
+    const created = await createKey("xai", "xai-existing");
+    const keyId = created.json().id;
+
+    await turnOff("xai", "personal");
+
+    const update = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${keyId}`,
+      payload: { name: "Renamed" },
+    });
+    expect(update.statusCode, update.body).toBe(200);
+  });
+
+  test("freezes an existing ChatGPT sign-in once ChatGPT is off", async () => {
+    const created = await createKey("openai", chatgptCredential);
+    expect(created.statusCode, created.body).toBe(200);
+    const keyId = created.json().id;
+
+    await turnOff("openai", "personal");
+
+    const update = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${keyId}`,
+      payload: { name: "Renamed" },
+    });
+    expect(update.statusCode).toBe(400);
+    expect(update.json().error.message).toContain("ChatGPT is turned off");
+  });
+
+  test("reports plan='personal' for Anthropic OAuth keys and plan='apiKey' for Anthropic API keys across list, available, and get-by-id", async () => {
+    const oauthCreated = await createKey("anthropic", "sk-ant-oat01-listed");
+    expect(oauthCreated.statusCode, oauthCreated.body).toBe(200);
+    const oauthId = oauthCreated.json().id;
+
+    const apiKeyCreated = await createKey("anthropic", "sk-ant-api03-listed");
+    expect(apiKeyCreated.statusCode, apiKeyCreated.body).toBe(200);
+    const apiKeyId = apiKeyCreated.json().id;
+
+    for (const url of [
+      "/api/llm-provider-api-keys",
+      "/api/llm-provider-api-keys/available",
+    ]) {
+      const response = await app.inject({ method: "GET", url });
+      expect(response.statusCode, response.body).toBe(200);
+      const keys = response.json() as Array<{ id: string; plan?: string }>;
+      expect(keys.find((k) => k.id === oauthId)?.plan).toBe("personal");
+      expect(keys.find((k) => k.id === apiKeyId)?.plan).toBe("apiKey");
+    }
+
+    const singleOauth = await app.inject({
+      method: "GET",
+      url: `/api/llm-provider-api-keys/${oauthId}`,
+    });
+    expect(singleOauth.statusCode, singleOauth.body).toBe(200);
+    expect(singleOauth.json().plan).toBe("personal");
+
+    const singleApiKey = await app.inject({
+      method: "GET",
+      url: `/api/llm-provider-api-keys/${apiKeyId}`,
+    });
+    expect(singleApiKey.statusCode, singleApiKey.body).toBe(200);
+    expect(singleApiKey.json().plan).toBe("apiKey");
+  });
+
+  test("findPlan falls back to the stored plan when reading an Anthropic secret fails", async () => {
+    const created = await createKey("anthropic", "sk-ant-oat01-vault-fallback");
+    expect(created.statusCode, created.body).toBe(200);
+    const key = created.json();
+
+    vi.spyOn(SecretModel, "findById").mockRejectedValueOnce(
+      new Error("secret store unavailable"),
+    );
+
+    const plan = await LlmProviderApiKeyModel.findPlan({
+      id: key.id,
+      provider: "anthropic",
+      secretId: key.secretId,
+    });
+    expect(plan).toBe("apiKey");
   });
 });
 

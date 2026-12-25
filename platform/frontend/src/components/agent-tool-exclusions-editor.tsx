@@ -371,7 +371,6 @@ export const AgentToolExclusionsEditor = forwardRef<
     initial: initialPayload ?? EMPTY_EXCLUSIONS,
     current: currentPayload,
   };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: initialKey/currentKey are content keys that re-fire the report when the payloads (rebuilt each render, read via ref) actually change
   useEffect(() => {
     if (!initialized) return;
     onStateChange?.(latestStateRef.current);

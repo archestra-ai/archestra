@@ -25,7 +25,6 @@ describe("credential object grants", () => {
   let organizationId: string;
   let caretakerRoleId: string;
   let mine: RuntimeCredentialDefinition;
-  let theirs: RuntimeCredentialDefinition;
 
   beforeEach(
     async ({ makeOrganization, makeUser, makeMember, makeCustomRole }) => {
@@ -58,7 +57,7 @@ describe("credential object grants", () => {
           initialGrants: [],
         });
       mine = await create("mine");
-      theirs = await create("theirs");
+      await create("theirs");
 
       app = createFastifyInstance();
       app.addHook("onRequest", async (request) => {

@@ -1,32 +1,44 @@
 "use client";
 
-import { Download, Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { ArrowLeftRight, Layers, Megaphone } from "lucide-react";
+import { useCallback, useMemo } from "react";
+import { z } from "zod";
 import { useLogsHeaderAction } from "@/app/_parts/logs-section-layout";
+import { yellHref } from "@/app/openappa/_parts/yell-row";
+import { AgentSelector } from "@/components/agent-selector";
 import {
   CollectionFilters,
   FilterBar,
   FilterSelect,
+  filterControlClass,
 } from "@/components/filter-bar";
 import { QueryLoadError } from "@/components/query-load-error";
 import { SearchInput } from "@/components/search-input";
 import { TimeRangePicker } from "@/components/time-range-picker/time-range-picker";
-import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
+import { UserFilterSelect } from "@/components/user-client-filter-selects";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
+import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useAppName } from "@/lib/hooks/use-app-name";
 import { useCursorPagination } from "@/lib/hooks/use-cursor-pagination";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDateTimeRangePicker } from "@/lib/hooks/use-date-time-range-picker";
+import { useRouter } from "@/lib/navigation";
+import { useResolveOpenAppaYell } from "@/lib/openappa-yells.query";
 import {
-  type ExternalConsultFilters,
   type ExternalConsultOutcome,
-  useExportExternalConsults,
-  useExternalConsults,
+  type ExternalConsultSource,
+  type GuardrailEventFilters,
+  useExternalConsultSources,
+  useGuardrailEvents,
 } from "@/lib/openappa/external-consults.query";
-import { buildConsultColumns } from "./consult-columns";
-import { type ConsultView, toConsultView } from "./consult-details";
+import { backendLabel } from "./consult-columns";
+import { toConsultView } from "./consult-details";
 import { ALL_OUTCOMES, OUTCOME_LABEL } from "./consult-outcome-badge";
+import {
+  buildGuardrailLogColumns,
+  type GuardrailLogRow,
+} from "./guardrail-log-columns";
 
 export function ConsultsTable() {
   const { searchParams, updateQueryParams: updateUrlParams } =
@@ -63,35 +75,91 @@ export function ConsultsTable() {
   );
   useLogsHeaderAction(timeRangePicker);
 
-  const filters: ExternalConsultFilters = {
+  const type = parseType(searchParams.get("type"));
+  const agentFilter = parseAgentId(searchParams.get("agentId"));
+  const userFilter = searchParams.get("userId") || ALL_VALUE;
+  const filters: GuardrailEventFilters = {
+    type: type === ALL_VALUE ? undefined : type,
+    // Consults and yells both name an agent. A yell's user and state, and a
+    // consult's source and outcome, apply only once the list holds that one
+    // kind. Each filter shows exactly when it applies.
+    agentId: agentFilter !== ALL_VALUE ? agentFilter : undefined,
+    userId:
+      type === "yell" && userFilter !== ALL_VALUE ? userFilter : undefined,
     search: searchParams.get("search") || undefined,
-    outcome: parseOutcome(searchParams.get("outcome")),
+    externalName:
+      type === "consult"
+        ? searchParams.get("externalName") || undefined
+        : undefined,
+    outcome:
+      type === "consult"
+        ? parseOutcome(searchParams.get("outcome"))
+        : undefined,
+    yellStatus:
+      type === "yell"
+        ? parseYellStatus(searchParams.get("yellStatus"))
+        : undefined,
     from: dateTimePicker.startDateParam,
     to: dateTimePicker.endDateParam,
   };
+  const { data: canResolve } = useHasPermissions({ guardrailsLog: ["read"] });
+  const { data: canSeeAllLogs } = useHasPermissions({
+    guardrailsLog: ["admin"],
+  });
+  const { data: sources } = useExternalConsultSources();
+  const appName = useAppName();
+  const sourceOptions = useMemo(
+    () =>
+      buildSourceOptions({
+        sources: sources ?? [],
+        selected: filters.externalName,
+        appName,
+      }),
+    [sources, filters.externalName, appName],
+  );
+  const resolve = useResolveOpenAppaYell();
 
   const {
     data: response,
     isFetching,
     isLoadingError,
     refetch,
-  } = useExternalConsults({
+  } = useGuardrailEvents({
     filters,
     limit: cursorPagination.pageSize,
     cursor: cursorPagination.cursor,
   });
-  const exportConsults = useExportExternalConsults();
 
   const rows = useMemo(
-    () => (response?.data ?? []).map(toConsultView),
+    () =>
+      (response?.data ?? []).map((event): GuardrailLogRow =>
+        event.type === "consult"
+          ? {
+              kind: "consult",
+              id: event.consult.id,
+              view: toConsultView(event.consult),
+              agent: event.agent,
+            }
+          : { kind: "yell", id: event.yell.id, yell: event.yell },
+      ),
     [response],
   );
+  const { mutate: resolveYell, isPending: resolving } = resolve;
   const columns = useMemo(
     () =>
-      buildConsultColumns(
-        Math.max(1, ...rows.map((row) => row.consult.durationMs ?? 0)),
-      ),
-    [rows],
+      buildGuardrailLogColumns({
+        maxMs: Math.max(
+          1,
+          ...rows.map((row) =>
+            row.kind === "consult" ? (row.view.consult.durationMs ?? 0) : 0,
+          ),
+        ),
+        canResolve: canResolve === true,
+        resolving,
+        onResolve: (yell) =>
+          resolveYell({ id: yell.id, resolved: !yell.resolvedAt }),
+      }),
+    [rows, canResolve, resolving, resolveYell],
   );
   const paginationMeta = response?.pagination;
 
@@ -102,8 +170,13 @@ export function ConsultsTable() {
   const clearFilters = useCallback(() => {
     dateTimePicker.clearDateRange();
     updateUrlParams({
+      type: null,
       search: null,
+      externalName: null,
       outcome: null,
+      yellStatus: null,
+      agentId: null,
+      userId: null,
       startDate: null,
       endDate: null,
     });
@@ -112,7 +185,7 @@ export function ConsultsTable() {
   if (isLoadingError) {
     return (
       <QueryLoadError
-        title="Couldn't load Guardrails consults"
+        title="Couldn't load the Guardrails log"
         onRetry={() => refetch()}
       />
     );
@@ -127,56 +200,147 @@ export function ConsultsTable() {
           search={
             <SearchInput
               paramName="search"
-              placeholder="Service or session ID"
+              placeholder="Service, session ID or report"
               paginationMode="cursor"
               isLoading={isFetching}
             />
           }
-          tuckActionsWhenCompact
-          actions={
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={exportConsults.isPending}
-              onClick={() => exportConsults.mutate(filters)}
-            >
-              {exportConsults.isPending ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Download className="size-4" />
-              )}
-              <span>Export JSONL</span>
-            </Button>
-          }
         >
           <FilterSelect
-            value={filters.outcome ?? ALL_VALUE}
+            value={type}
             onValueChange={(value) => {
-              updateUrlParams({ outcome: value === ALL_VALUE ? null : value });
+              updateUrlParams({
+                type: value === ALL_VALUE ? null : value,
+                // A filter that the new type hides is dropped with it.
+                ...(value !== "consult"
+                  ? { outcome: null, externalName: null }
+                  : {}),
+                ...(value !== "yell" ? { yellStatus: null, userId: null } : {}),
+              });
             }}
-            placeholder="Filter by outcome"
-            items={OUTCOME_OPTIONS}
+            ariaLabel="Record type"
+            placeholder="Filter by type"
+            showSearch={false}
+            items={TYPE_OPTIONS}
             inactiveValue={ALL_VALUE}
           />
+          {type === "consult" && (
+            <FilterSelect
+              value={
+                filters.externalName === undefined
+                  ? ALL_VALUE
+                  : sourceValue(filters.externalName)
+              }
+              onValueChange={(value) => {
+                updateUrlParams({
+                  externalName: value.startsWith(SOURCE_PREFIX)
+                    ? value.slice(SOURCE_PREFIX.length)
+                    : null,
+                });
+              }}
+              ariaLabel="Source"
+              placeholder="Filter by source"
+              searchPlaceholder="Search sources..."
+              items={sourceOptions}
+              inactiveValue={ALL_VALUE}
+            />
+          )}
+          {type === "consult" && (
+            <FilterSelect
+              value={filters.outcome ?? ALL_VALUE}
+              onValueChange={(value) => {
+                updateUrlParams({
+                  outcome: value === ALL_VALUE ? null : value,
+                  yellStatus: null,
+                  userId: null,
+                });
+              }}
+              placeholder="Filter by consult outcome"
+              items={OUTCOME_OPTIONS}
+              inactiveValue={ALL_VALUE}
+            />
+          )}
+          <AgentSelector
+            mode="single"
+            flat
+            compactTrigger
+            remote={{ filters: { excludeBuiltIn: false } }}
+            value={agentFilter}
+            onValueChange={(value) =>
+              updateUrlParams({
+                agentId: value === ALL_VALUE ? null : value,
+              })
+            }
+            sentinelOption={{ value: ALL_VALUE, label: "All Agents" }}
+            placeholder="Filter by Agent"
+            searchPlaceholder="Search agents…"
+            emptyMessage="No agents found."
+            className={filterControlClass({
+              active: agentFilter !== ALL_VALUE,
+            })}
+          />
+          {type === "yell" && canSeeAllLogs && (
+            <UserFilterSelect
+              value={userFilter}
+              onValueChange={(value) =>
+                updateUrlParams({
+                  userId: value === ALL_VALUE ? null : value,
+                  outcome: null,
+                  externalName: null,
+                })
+              }
+              source="members"
+            />
+          )}
+          {type === "yell" && (
+            <FilterSelect
+              value={filters.yellStatus ?? ALL_VALUE}
+              onValueChange={(value) => {
+                updateUrlParams({
+                  yellStatus: value === ALL_VALUE ? null : value,
+                  outcome: null,
+                  externalName: null,
+                });
+              }}
+              ariaLabel="Yell status"
+              placeholder="Filter by yell status"
+              showSearch={false}
+              items={YELL_STATUS_OPTIONS}
+              inactiveValue={ALL_VALUE}
+            />
+          )}
         </FilterBar>
       </CollectionFilters>
 
-      <DataTable<ConsultView, unknown>
+      <DataTable<GuardrailLogRow, unknown>
         columns={columns}
         fixedWidthColumnIds={["status", "latency", "time"]}
         flexibleColumnIds={["service", "tool"]}
         data={rows}
+        getRowId={(row) => `${row.kind}:${row.id}`}
         hideSelectedCount
         cursorPagination={cursorPagination.tableState(paginationMeta)}
         manualPagination
         isLoading={isFetching}
         hasActiveFilters={hasFilters}
-        emptyMessage="No Guardrails consults recorded yet. Annotator and authority calls will appear here as they happen."
-        filteredEmptyMessage="No consults match your filters"
+        emptyMessage="Nothing recorded yet. Guardrails consults of external services and yells from agents appear here as they happen."
+        filteredEmptyMessage="Nothing matches your filters"
         onClearFilters={clearFilters}
         // A consult opens on its own page, which leads on to the session
         // trace it happened in when that session was logged.
-        onRowClick={(row) => router.push(`/consults/logs/${row.consult.id}`)}
+        onRowClick={(row, event) => {
+          // A yell's shortcuts and actions act on their own.
+          if (
+            row.kind === "yell" &&
+            (event.target as HTMLElement).closest("a, button")
+          )
+            return;
+          router.push(
+            row.kind === "consult"
+              ? `/consults/logs/${row.id}`
+              : yellHref(row.id),
+          );
+        }}
       />
     </div>
   );
@@ -187,12 +351,129 @@ export function ConsultsTable() {
 const ALL_VALUE = "all";
 
 const OUTCOME_OPTIONS = [
-  { value: ALL_VALUE, label: "All outcomes" },
+  { value: ALL_VALUE, label: "All consult outcomes" },
   ...ALL_OUTCOMES.map((outcome) => ({
     value: outcome,
     label: OUTCOME_LABEL[outcome],
   })),
 ];
+
+/**
+ * "All sources", then each external consults asked, by name, with how it
+ * was asked as the Source column shows it. A source picked in the URL that
+ * the list lacks still shows as picked.
+ */
+function buildSourceOptions(params: {
+  sources: ExternalConsultSource[];
+  selected: string | undefined;
+  appName: string;
+}) {
+  const kinds = new Map<string, string[]>();
+  for (const source of params.sources) {
+    // Title case, as the Source column's capitalized role reads.
+    const role = source.role
+      .split("_")
+      .map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`)
+      .join(" ");
+    const kind = `${role} via ${backendLabel(source.backend, params.appName)}`;
+    const known = kinds.get(source.externalName) ?? [];
+    if (!known.includes(kind)) known.push(kind);
+    kinds.set(source.externalName, known);
+  }
+  if (params.selected && !kinds.has(params.selected))
+    kinds.set(params.selected, []);
+  return [
+    { value: ALL_VALUE, label: "All sources" },
+    ...[...kinds].map(([name, kind]) => {
+      const hint = kind.join(", ");
+      return {
+        value: sourceValue(name),
+        label: name,
+        searchText: `${name} ${hint}`,
+        content: (
+          <span className="min-w-0">
+            <span className="block truncate">{name}</span>
+            {hint ? (
+              <span className="block truncate text-xs text-muted-foreground">
+                {hint}
+              </span>
+            ) : null}
+          </span>
+        ),
+        selectedContent: <span className="truncate">{name}</span>,
+      };
+    }),
+  ];
+}
+
+// A source's option value, which "All sources" cannot collide with even for
+// a service named `all`.
+const SOURCE_PREFIX = "source:";
+
+function sourceValue(externalName: string) {
+  return `${SOURCE_PREFIX}${externalName}`;
+}
+
+const TYPE_OPTIONS = [
+  {
+    value: ALL_VALUE,
+    label: "Consults and yells",
+    hint: "Everything Guardrails recorded",
+    icon: Layers,
+  },
+  {
+    value: "consult",
+    label: "Consults",
+    hint: "Requests to external services",
+    icon: ArrowLeftRight,
+  },
+  {
+    value: "yell",
+    label: "Yells",
+    hint: "Reports agents raised about blocks",
+    icon: Megaphone,
+  },
+].map(({ icon: Icon, hint, ...option }) => ({
+  ...option,
+  searchText: `${option.label} ${hint}`,
+  content: (
+    <span className="flex items-center gap-2.5">
+      <Icon className="size-4 shrink-0" />
+      <span className="min-w-0">
+        <span className="block">{option.label}</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {hint}
+        </span>
+      </span>
+    </span>
+  ),
+  // The trigger keeps to one line.
+  selectedContent: (
+    <span className="flex items-center gap-2">
+      <Icon className="size-4 shrink-0" />
+      <span>{option.label}</span>
+    </span>
+  ),
+}));
+
+const YELL_STATUS_OPTIONS = [
+  { value: ALL_VALUE, label: "All yell statuses" },
+  { value: "unresolved", label: "Unresolved yells" },
+  { value: "resolved", label: "Resolved yells" },
+];
+
+function parseType(value: string | null) {
+  return value === "consult" || value === "yell" ? value : ALL_VALUE;
+}
+
+function parseAgentId(value: string | null) {
+  const parsed = z.uuid().safeParse(value);
+  return parsed.success ? parsed.data : ALL_VALUE;
+}
+
+function parseYellStatus(value: string | null) {
+  return value === "unresolved" || value === "resolved" ? value : undefined;
+}
 
 function parseOutcome(
   value: string | null,

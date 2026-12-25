@@ -19,16 +19,31 @@ const mockUseLlmProviderApiKey = vi.fn();
 const mockLlmProviderApiKeyForm = vi.fn();
 const mockUseAllVirtualApiKeys = vi.fn();
 const mockUseOauthClients = vi.fn();
+const mockUseMyClaudeCodeAccount = vi.fn();
 const mockDeleteApiKey = vi.fn();
-const { useDataTableQueryParamsMock, updateQueryParamsMock } = vi.hoisted(
-  () => ({
+const mockUpdateApiKey = vi.fn();
+const mockSavePermissions = vi.fn();
+const { useDataTableQueryParamsMock, updateQueryParamsMock, setFiltersMock } =
+  vi.hoisted(() => ({
     useDataTableQueryParamsMock: vi.fn(),
     updateQueryParamsMock: vi.fn(),
-  }),
-);
+    setFiltersMock: vi.fn(),
+  }));
+
+/** What the URL hook hands the page and the table for a given URL. */
+function urlState(query = "") {
+  return {
+    searchParams: new URLSearchParams(query),
+    updateQueryParams: updateQueryParamsMock,
+    setFilters: setFiltersMock,
+    pageIndex: 0,
+    pageSize: 10,
+    setPagination: vi.fn(),
+  };
+}
 
 vi.mock("@/app/_parts/use-settings-area-access");
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props
@@ -52,7 +67,7 @@ vi.mock("@/components/page-layout", () => ({
   ),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/auth/auth.query");
 
@@ -70,7 +85,22 @@ vi.mock("@/lib/llm-provider-api-keys.query", () => ({
   useLlmProviderApiKeys: (...args: unknown[]) =>
     mockUseLlmProviderApiKeys(...args),
   useUpdateLlmProviderApiKey: () => ({
-    mutateAsync: vi.fn(),
+    mutateAsync: mockUpdateApiKey,
+    isPending: false,
+  }),
+}));
+
+vi.mock("@/lib/claude-code-account.query", () => ({
+  useMyClaudeCodeAccount: (...args: unknown[]) =>
+    mockUseMyClaudeCodeAccount(...args),
+  useMyClaudeCodeSignIn: () => ({
+    mutate: vi.fn(),
+    reset: vi.fn(),
+    isPending: false,
+    isError: false,
+  }),
+  useDisconnectMyClaudeCodeAccount: () => ({
+    mutate: vi.fn(),
     isPending: false,
   }),
 }));
@@ -168,6 +198,19 @@ vi.mock("@/components/llm-provider-api-key-form", () => ({
     return null;
   },
   deserializeExtraHeaders: () => [],
+  deserializeAzureIdentity: () => ({
+    tenantId: "",
+    clientId: "",
+    subscriptionId: "",
+  }),
+  deserializeVertexAiSettings: () => ({
+    project: "",
+    location: "",
+    workloadIdentityProvider: "",
+    serviceAccount: "",
+  }),
+  serializeAzureIdentity: () => null,
+  serializeVertexAiSettings: () => null,
   PROVIDER_CONFIG: {
     anthropic: { icon: "/anthropic.svg", name: "Anthropic" },
     gemini: { icon: "/gemini.svg", name: "Gemini" },
@@ -229,14 +272,15 @@ vi.mock("@/components/ui/data-table", () => ({
   }) => {
     const select = columns.find((column) => column.id === "select");
     const actions = columns.find((column) => column.id === "actions");
-    // The Access cell is rendered too: it is the only column besides actions
-    // whose contents are asserted, and dropping it would let a blank
-    // ownership cell pass unnoticed.
+    const status = columns.find((column) => column.accessorKey === "secretId");
     const access = columns.find((column) => column.accessorKey === "scope");
+    const provider = columns.find(
+      (column) => column.accessorKey === "provider",
+    );
     return (
       <div data-loading={isLoading}>
         {data.map((row) => (
-          <div key={row.id}>
+          <div key={row.id} data-testid={`provider-key-row-${row.id}`}>
             <span>{row.name}</span>
             {select?.cell?.({
               row: {
@@ -247,7 +291,9 @@ vi.mock("@/components/ui/data-table", () => ({
               },
               table: {},
             } as never)}
+            {provider?.cell?.({ row: { original: row } })}
             {access?.cell?.({ row: { original: row } })}
+            {status?.cell?.({ row: { original: row } })}
             {actions?.cell?.({ row: { original: row } })}
           </div>
         ))}
@@ -275,17 +321,36 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogBody: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
-  DialogForm: ({ children }: { children: React.ReactNode }) => (
-    <form>{children}</form>
-  ),
+  DialogForm: ({
+    children,
+    onSubmit,
+  }: {
+    children: React.ReactNode;
+    onSubmit?: React.FormEventHandler<HTMLFormElement>;
+  }) => <form onSubmit={onSubmit}>{children}</form>,
   DialogStickyFooter: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
 }));
 
-vi.mock("@/components/resource-access-section", () => ({
-  ResourceAccessSection: () => null,
-}));
+vi.mock("@/components/resource-access-section", async () => {
+  const { useEffect } = await import("react");
+  return {
+    // Registers its save with the dialog, as the real section does, so a
+    // test can see whether the dialog's Save commits the access edits.
+    ResourceAccessSection: ({
+      registerSave,
+    }: {
+      registerSave?: (save: (() => Promise<void>) | null) => void;
+    }) => {
+      useEffect(() => {
+        registerSave?.(mockSavePermissions);
+        return () => registerSave?.(null);
+      }, [registerSave]);
+      return null;
+    },
+  };
+});
 
 vi.mock("@/components/ui/permission-button", () => ({
   // `permissions`/`tooltip` are the component's own; everything else (notably
@@ -324,9 +389,9 @@ vi.mock("@/components/ui/select", () => ({
 }));
 vi.mock("@/lib/entity-labels.query");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import ApiKeysPage from "./page";
 
@@ -336,10 +401,7 @@ describe("ApiKeysPage", () => {
     vi.mocked(useSession).mockReturnValue({
       data: { user: { id: "viewer" } },
     } as ReturnType<typeof useSession>);
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams(),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState());
     vi.mocked(usePathname).mockReturnValue("/llm/model-providers");
     vi.mocked(useRouter).mockReturnValue({
       replace: vi.fn(),
@@ -368,13 +430,45 @@ describe("ApiKeysPage", () => {
       data: { data: [], pagination: { total: 0 } },
       isPending: false,
     });
+    mockUseMyClaudeCodeAccount.mockReturnValue({
+      data: { state: "disconnected" },
+      isPending: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+  });
+
+  it("shows the status of shared keys without a secret ID", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: ["vault", "database", "none"].map((storage) => ({
+        id: storage,
+        name: storage,
+        provider: "openai",
+        scope: "org",
+        secretId: null,
+        secretStorageType: storage,
+      })),
+      isPending: false,
+    });
+
+    render(<ApiKeysPage />);
+    for (const storage of ["vault", "database"]) {
+      expect(
+        screen.getByTestId(`provider-key-row-${storage}`),
+      ).toHaveTextContent("Configured");
+    }
+    expect(screen.getByTestId("provider-key-row-none")).toHaveTextContent(
+      "Not configured",
+    );
   });
 
   it("opens a subscription sign-in linked from an Agent catalog flow", async () => {
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams("connect=chatgpt"),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState("connect=chatgpt"));
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
       isPending: false,
@@ -390,91 +484,79 @@ describe("ApiKeysPage", () => {
     );
   });
 
-  it.each(
-    SUBSCRIPTION_CREDENTIAL_KINDS,
-  )("opens the %s recovery flow for the current user only", async (kind) => {
-    const { provider, displayName } = SUBSCRIPTION_CREDENTIALS[kind];
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useSession).mockReturnValue({
-      data: { user: { id: "viewer" } },
-    } as ReturnType<typeof useSession>);
-    mockUseLlmProviderApiKeys.mockReturnValue({
-      data: [
-        {
-          id: "other-key",
-          provider,
-          scope: "personal",
-          userId: "other",
-          subscriptionKind: kind,
-        },
-        {
-          id: "own-key",
-          provider,
-          scope: "personal",
-          userId: "viewer",
-          subscriptionKind: kind,
-        },
-      ],
-      isPending: false,
-    });
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams(`reconnect=${kind}&search=kept`),
-      updateQueryParams: updateQueryParamsMock,
-    });
-    const { rerender } = render(<ApiKeysPage />);
-    expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
-      `Reconnect ${displayName}`,
-    );
-    expect(screen.getByTestId("create-dialog")).toHaveTextContent("own-key");
-    expect(screen.getByTestId("create-dialog")).not.toHaveTextContent(
-      "other-key",
-    );
-    fireEvent.click(
-      within(screen.getByTestId("create-dialog")).getByRole("button", {
-        name: "Cancel",
-      }),
-    );
-    expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-    expect(vi.mocked(useRouter)().replace).toHaveBeenCalledWith(
-      "/llm/model-providers?search=kept",
-      { scroll: false },
-    );
-    rerender(<ApiKeysPage />);
-    expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-  });
+  it.each(SUBSCRIPTION_CREDENTIAL_KINDS)(
+    "opens the %s recovery flow for the current user only",
+    async (kind) => {
+      const { provider, displayName } = SUBSCRIPTION_CREDENTIALS[kind];
+      vi.mocked(useHasPermissions).mockReturnValue({
+        data: true,
+        isPending: false,
+      } as ReturnType<typeof useHasPermissions>);
+      vi.mocked(useSession).mockReturnValue({
+        data: { user: { id: "viewer" } },
+      } as ReturnType<typeof useSession>);
+      mockUseLlmProviderApiKeys.mockReturnValue({
+        data: [
+          {
+            id: "other-key",
+            provider,
+            scope: "personal",
+            userId: "other",
+            subscriptionKind: kind,
+          },
+          {
+            id: "own-key",
+            provider,
+            scope: "personal",
+            userId: "viewer",
+            subscriptionKind: kind,
+          },
+        ],
+        isPending: false,
+      });
+      useDataTableQueryParamsMock.mockReturnValue(
+        urlState(`reconnect=${kind}&search=kept`),
+      );
+      const { rerender } = render(<ApiKeysPage />);
+      expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
+        `Reconnect ${displayName}`,
+      );
+      expect(screen.getByTestId("create-dialog")).toHaveTextContent("own-key");
+      expect(screen.getByTestId("create-dialog")).not.toHaveTextContent(
+        "other-key",
+      );
+      fireEvent.click(
+        within(screen.getByTestId("create-dialog")).getByRole("button", {
+          name: "Cancel",
+        }),
+      );
+      expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
+      expect(vi.mocked(useRouter)().replace).toHaveBeenCalledWith(
+        "/llm/model-providers?search=kept",
+        { scroll: false },
+      );
+      rerender(<ApiKeysPage />);
+      expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
+    },
+  );
 
   it("ignores unknown recovery kinds and opens self-service sign-in without key-read permission", async () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: false,
       isPending: false,
     } as ReturnType<typeof useHasPermissions>);
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams("reconnect=unknown"),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState("reconnect=unknown"));
     const { rerender } = render(<ApiKeysPage />);
     expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams("reconnect=chatgpt"),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState("reconnect=chatgpt"));
     rerender(<ApiKeysPage />);
     expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
       "Sign in with ChatGPT",
     );
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams(),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState());
     rerender(<ApiKeysPage />);
     expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams("reconnect=chatgpt"),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState("reconnect=chatgpt"));
     rerender(<ApiKeysPage />);
     expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
       "Sign in with ChatGPT",
@@ -482,10 +564,9 @@ describe("ApiKeysPage", () => {
   });
 
   it("opens an organization-wide key for the provider a link names", async () => {
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams("create=jev&access=organization"),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(
+      urlState("create=jev&access=organization"),
+    );
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
       isPending: false,
@@ -507,24 +588,45 @@ describe("ApiKeysPage", () => {
     );
   });
 
-  it.each([
-    "create=xai",
-    "reconnect=x-premium",
-  ])("does not open a hidden provider from %s", (query) => {
+  it("opens an organization-wide key on any provider when a link names none", async () => {
+    useDataTableQueryParamsMock.mockReturnValue(
+      urlState("create=any&access=organization"),
+    );
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
       isPending: false,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useOrganization).mockReturnValue({
-      data: { modelProviderOverrides: { xai: { hidden: true } } },
-    } as unknown as ReturnType<typeof useOrganization>);
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams(query),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    } as unknown as ReturnType<typeof useHasPermissions>);
+
     render(<ApiKeysPage />);
-    expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
+
+    expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
+      JSON.stringify({
+        initialGrants: [
+          {
+            subject: { type: "organization", id: "*" },
+            actions: ["read", "use"],
+            name: "Everyone in the organization",
+          },
+        ],
+      }),
+    );
   });
+
+  it.each(["create=xai", "reconnect=x-premium"])(
+    "does not open a hidden provider from %s",
+    (query) => {
+      vi.mocked(useHasPermissions).mockReturnValue({
+        data: true,
+        isPending: false,
+      } as ReturnType<typeof useHasPermissions>);
+      vi.mocked(useOrganization).mockReturnValue({
+        data: { modelProviderOverrides: { xai: { hidden: true } } },
+      } as unknown as ReturnType<typeof useOrganization>);
+      useDataTableQueryParamsMock.mockReturnValue(urlState(query));
+      render(<ApiKeysPage />);
+      expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
+    },
+  );
 
   it("still offers subscriptions to a member who cannot read keys", () => {
     // Their key query never runs, so the cards must state the offer rather than
@@ -541,17 +643,19 @@ describe("ApiKeysPage", () => {
   });
 
   it("clears an active label filter with the other table filters", () => {
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams(
-        "search=claude&provider=anthropic&labels=stage%3Aproduction",
-      ),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    useDataTableQueryParamsMock.mockReturnValue(
+      urlState("search=claude&provider=anthropic&labels=stage%3Aproduction"),
+    );
 
     render(<ApiKeysPage />);
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
 
-    expect(updateQueryParamsMock).toHaveBeenCalledWith({
+    // Through the filter writer, which also returns to the first page.
+    expect(setFiltersMock).toHaveBeenCalledWith({
       search: null,
       provider: null,
       labels: null,
@@ -592,6 +696,32 @@ describe("ApiKeysPage", () => {
     expect(personalCards().getAllByText("Not connected")).toHaveLength(4);
   });
 
+  it("offers Retry, not Connect, on every subscription card while the keys cannot be read", () => {
+    const refetch = vi.fn();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      isError: true,
+      isLoadingError: true,
+      refetch,
+    });
+
+    render(<ApiKeysPage />);
+
+    expect(
+      personalCards().getAllByText("Could not check connection"),
+    ).toHaveLength(4);
+    expect(personalCards().queryByText("Connect")).not.toBeInTheDocument();
+    fireEvent.click(
+      personalCards().getAllByRole("button", { name: "Retry" })[0],
+    );
+    expect(refetch).toHaveBeenCalled();
+  });
+
   it("hides a subscription whose provider the organization turned off", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
@@ -609,6 +739,68 @@ describe("ApiKeysPage", () => {
     expect(personalCards().getAllByText("Connect")).toHaveLength(3);
   });
 
+  it("drops only ChatGPT when its personal subscription is off, and names a renamed subscription", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { personal: { hidden: true } } },
+          xai: { plans: { personal: { displayName: "Company Grok" } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+
+    render(<ApiKeysPage />);
+
+    expect(personalCards().queryByText("ChatGPT")).toBeNull();
+    expect(personalCards().getByText("Company Grok")).toBeInTheDocument();
+    expect(personalCards().queryByText("SuperGrok")).toBeNull();
+    expect(personalCards().getAllByText("Connect")).toHaveLength(3);
+  });
+
+  it("keeps a ChatGPT sign-in in the table once ChatGPT is off", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { personal: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: [
+        {
+          id: "chatgpt-key",
+          name: "My ChatGPT",
+          provider: "openai",
+          scope: "personal",
+          subscriptionKind: "chatgpt",
+        },
+        {
+          id: "openai-api-key",
+          name: "Team OpenAI",
+          provider: "openai",
+          scope: "org",
+          subscriptionKind: null,
+        },
+      ],
+      isPending: false,
+    });
+
+    render(<ApiKeysPage />);
+
+    // No card stands for it now, so the table keeps it deletable.
+    expect(screen.getByText("My ChatGPT")).toBeInTheDocument();
+    expect(personalCards().queryByText("My ChatGPT")).toBeNull();
+    expect(screen.getByText("Team OpenAI")).toBeInTheDocument();
+  });
+
   it("offers no enterprise plan when the organization turned GitHub Copilot off", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
@@ -621,6 +813,76 @@ describe("ApiKeysPage", () => {
     render(<ApiKeysPage />);
 
     expect(screen.queryByText("Enterprise plans")).toBeNull();
+  });
+
+  it("drops only the personal GitHub Copilot card when personal subscriptions are off", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          "github-copilot": { plans: { personal: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+
+    render(<ApiKeysPage />);
+
+    expect(personalCards().queryByText("GitHub Copilot")).toBeNull();
+    expect(personalCards().getAllByText("Connect")).toHaveLength(3);
+    expect(screen.getByText("Enterprise plans")).toBeInTheDocument();
+  });
+
+  it("drops only the enterprise plans when they are off, keeping the personal card", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          "github-copilot": { plans: { enterprise: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+
+    render(<ApiKeysPage />);
+
+    expect(screen.queryByText("Enterprise plans")).toBeNull();
+    expect(personalCards().getByText("GitHub Copilot")).toBeInTheDocument();
+  });
+
+  it("moves a connected enterprise plan into the table once enterprise plans are off", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          "github-copilot": { plans: { enterprise: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: [
+        {
+          id: "copilot-plan-key",
+          name: "Org Copilot plan",
+          provider: "github-copilot",
+          scope: "org",
+          isGithubAppKey: true,
+        },
+      ],
+      isPending: false,
+    });
+
+    render(<ApiKeysPage />);
+
+    // No card stands for it now, so the table keeps it deletable.
+    expect(screen.getByText("Org Copilot plan")).toBeInTheDocument();
   });
 
   it("keeps a turned-off provider's connected subscription key in the table", () => {
@@ -828,12 +1090,62 @@ describe("ApiKeysPage", () => {
     });
     const formProps = mockLlmProviderApiKeyForm.mock.lastCall?.[0] as {
       existingKey: { subscriptionKind?: string | null };
+      credentialMode?: string;
+      allowedProviders?: string[];
       form: { getValues: (name: string) => unknown };
     };
     expect(formProps.existingKey.subscriptionKind).toBe("x-premium");
     await waitFor(() => {
       expect(formProps.form.getValues("authMethod")).toBe("subscription");
     });
+    // Managed like it was connected: the sign-in flow on its own provider,
+    // with no API key tab or provider picker. (This suite stubs the dialog
+    // frame, so its "Manage SuperGrok" title is checked where it renders.)
+    expect(formProps.credentialMode).toBe("subscription");
+    expect(formProps.allowedProviders).toEqual(["xai"]);
+  });
+
+  it("edits who can reach a system key without touching its credentials", async () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("edit=system-gemini") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    mockUseLlmProviderApiKey.mockReturnValue({
+      data: {
+        id: "system-gemini",
+        name: "System Gemini",
+        provider: "gemini",
+        scope: "org",
+        isSystem: true,
+        secretId: null,
+        baseUrl: null,
+        inferenceBaseUrl: null,
+        extraHeaders: null,
+        teamId: null,
+        userId: null,
+        isPrimary: false,
+      },
+    });
+    mockSavePermissions.mockResolvedValue(undefined);
+
+    render(<ApiKeysPage />);
+
+    expect(
+      await screen.findByText("Configured through environment variables"),
+    ).toBeInTheDocument();
+    expect(mockLlmProviderApiKeyForm).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(mockSavePermissions).toHaveBeenCalledTimes(1);
+    });
+    expect(mockUpdateApiKey).not.toHaveBeenCalled();
   });
 
   it("points both 'View all' links at the credentials of the key being deleted", async () => {
@@ -1039,7 +1351,11 @@ describe("ApiKeysPage", () => {
     } as unknown as ReturnType<typeof useHasPermissions>);
     render(<ApiKeysPage />);
 
-    fireEvent.click(screen.getAllByText("Connect")[3]);
+    fireEvent.click(
+      within(
+        screen.getByTestId(`${E2eTestId.SubscriptionProviderCard}-x-premium`),
+      ).getByRole("button", { name: "Connect" }),
+    );
 
     expect(screen.getByTestId("create-dialog")).toHaveTextContent(
       "Sign in with Grok",
@@ -1047,6 +1363,178 @@ describe("ApiKeysPage", () => {
     expect(screen.getByTestId("create-dialog")).toHaveTextContent(
       "Connect your SuperGrok subscription",
     );
+  });
+
+  it("includes a Claude Code card in Personal subscriptions when Agent Runtime is enabled", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useFeature).mockImplementation(
+      (feature) => (feature === "agentRuntime") as never,
+    );
+
+    render(<ApiKeysPage />);
+
+    const cardOrder = Array.from(
+      screen
+        .getByTestId(E2eTestId.SubscriptionProviderCards)
+        .querySelectorAll('[data-testid^="subscription-provider-card-"]'),
+    ).map((el) => el.getAttribute("data-testid"));
+    expect(cardOrder).toEqual([
+      `${E2eTestId.SubscriptionProviderCard}-claude-code`,
+      `${E2eTestId.SubscriptionProviderCard}-chatgpt`,
+      `${E2eTestId.SubscriptionProviderCard}-github-copilot`,
+      `${E2eTestId.SubscriptionProviderCard}-x-premium`,
+      `${E2eTestId.SubscriptionProviderCard}-microsoft-365-copilot`,
+    ]);
+    const claudeCard = within(
+      screen.getByTestId(`${E2eTestId.SubscriptionProviderCard}-claude-code`),
+    );
+    expect(claudeCard.getByText("Claude Code")).toBeInTheDocument();
+    expect(claudeCard.getByRole("button", { name: "Connect" })).toBeVisible();
+    expect(personalCards().getAllByText("Connect")).toHaveLength(5);
+  });
+
+  it("keeps Personal subscriptions visible for Claude Code even when every other subscription provider is hidden", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useFeature).mockImplementation(
+      (feature) => (feature === "agentRuntime") as never,
+    );
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { hidden: true },
+          "github-copilot": { hidden: true },
+          "microsoft-365-copilot": { hidden: true },
+          xai: { hidden: true },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+
+    render(<ApiKeysPage />);
+
+    expect(personalCards().getByText("Claude Code")).toBeInTheDocument();
+    expect(personalCards().getAllByText("Connect")).toHaveLength(1);
+  });
+
+  it("hides an unconnected Claude Code card when Anthropic is turned off", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useFeature).mockImplementation(
+      (feature) => (feature === "agentRuntime") as never,
+    );
+    vi.mocked(useOrganization).mockReturnValue({
+      data: { modelProviderOverrides: { anthropic: { hidden: true } } },
+    } as unknown as ReturnType<typeof useOrganization>);
+
+    render(<ApiKeysPage />);
+
+    expect(personalCards().queryByText("Claude Code")).toBeNull();
+    expect(personalCards().getAllByText("Connect")).toHaveLength(4);
+  });
+
+  it("hides an unconnected Claude Code card when only Claude Code is turned off, keeping Anthropic API keys", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useFeature).mockImplementation(
+      (feature) => (feature === "agentRuntime") as never,
+    );
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          anthropic: { plans: { personal: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+
+    render(<ApiKeysPage />);
+
+    expect(personalCards().queryByText("Claude Code")).toBeNull();
+  });
+
+  it("badges a listed Anthropic OAuth key as turned off when only Claude Code is off", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          anthropic: { plans: { personal: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: [
+        {
+          id: "anthropic-oauth-key",
+          name: "My Claude OAuth Key",
+          provider: "anthropic",
+          plan: "personal",
+          subscriptionKind: null,
+          scope: "personal",
+        },
+        {
+          id: "anthropic-api-key",
+          name: "Company Anthropic Key",
+          provider: "anthropic",
+          plan: "apiKey",
+          subscriptionKind: null,
+          scope: "org",
+        },
+      ],
+      isPending: false,
+    });
+
+    render(<ApiKeysPage />);
+
+    const oauthRow = screen.getByTestId("provider-key-row-anthropic-oauth-key");
+    const apiRow = screen.getByTestId("provider-key-row-anthropic-api-key");
+    expect(within(oauthRow).getByText("Turned off")).toBeInTheDocument();
+    expect(within(apiRow).queryByText("Turned off")).not.toBeInTheDocument();
+  });
+
+  it("keeps a connected Claude Code subscription disconnectable without provider-key read permission while hiding provider API keys", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: false,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useFeature).mockImplementation(
+      (feature) => (feature === "agentRuntime") as never,
+    );
+    vi.mocked(useOrganization).mockReturnValue({
+      data: { modelProviderOverrides: { anthropic: { hidden: true } } },
+    } as unknown as ReturnType<typeof useOrganization>);
+    mockUseMyClaudeCodeAccount.mockReturnValue({
+      data: { state: "connected", expiresAt: "2027-06-15T00:00:00.000Z" },
+      isPending: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<ApiKeysPage />);
+
+    const claudeCard = within(
+      screen.getByTestId(`${E2eTestId.SubscriptionProviderCard}-claude-code`),
+    );
+    expect(claudeCard.getByText("Connected")).toBeVisible();
+    expect(
+      claudeCard.getByRole("button", { name: "Disconnect" }),
+    ).toBeVisible();
+    expect(screen.queryByText("Enterprise plans")).not.toBeInTheDocument();
+    expect(screen.queryByText("Provider API keys")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId(E2eTestId.ChatApiKeysTable),
+    ).not.toBeInTheDocument();
   });
 });
 

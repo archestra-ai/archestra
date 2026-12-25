@@ -45,9 +45,8 @@ describe("internal MCP catalog — team-scope RBAC", () => {
 
     const { default: routes } = await import("./internal-mcp-catalog");
     await app.register(routes);
-    const { default: permissionRoutes } = await import(
-      "./resource-permission/resource-permission.routes"
-    );
+    const { default: permissionRoutes } =
+      await import("./resource-permission/resource-permission.routes");
     await app.register(permissionRoutes);
   });
 
@@ -266,7 +265,7 @@ describe("internal MCP catalog — team-scope RBAC", () => {
     await makeMember(editor.id, organizationId, { role: EDITOR_ROLE_NAME });
     const teamA = await makeTeam(organizationId, admin.id);
     const teamB = await makeTeam(organizationId, admin.id);
-    await makeTeamMember(teamA.id, editor.id, { role: MEMBER_ROLE_NAME }); // editor belongs to A only
+    await makeTeamMember(teamA.id, editor.id); // editor belongs to A only
 
     const item = await makeInternalMcpCatalog({
       ...remotePayload(),
@@ -318,7 +317,7 @@ describe("internal MCP catalog — team-scope RBAC", () => {
     const editor = await makeUser();
     await makeMember(editor.id, organizationId, { role: EDITOR_ROLE_NAME });
     const team = await makeTeam(organizationId, admin.id);
-    await makeTeamMember(team.id, editor.id, { role: ADMIN_ROLE_NAME });
+    await makeTeamMember(team.id, editor.id, { manages: true });
 
     const item = await makeInternalMcpCatalog({
       ...remotePayload(),

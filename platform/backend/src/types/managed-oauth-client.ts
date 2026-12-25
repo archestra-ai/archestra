@@ -7,6 +7,15 @@ import {
 } from "./llm-oauth-client";
 
 export const MANAGED_OAUTH_CLIENT_METADATA_TYPE = "managed_oauth_client";
+
+/**
+ * Which trace the spans of an A2A run started by this client belong to:
+ * - `session`: the trace of the run's session, as for every other caller.
+ * - `caller`: the trace the client names in its request's `traceparent`
+ *   header. A request without a valid one is traced by session.
+ */
+export const A2aTraceModeSchema = z.enum(["session", "caller"]);
+export type A2aTraceMode = z.infer<typeof A2aTraceModeSchema>;
 /** Legacy registrations keep their identifiers and configuration on upgrade. */
 export const ManagedOauthClientMetadataSchema = z.object({
   type: z.enum([
@@ -23,12 +32,19 @@ export const ManagedOauthClientMetadataSchema = z.object({
   billingTeamId: z.string().nullable().default(null),
   /** Model pools the client may call by name; see `mayUseModelPool`. */
   modelPoolIds: z.array(z.string().uuid()).default([]),
+  /** Auto routers the client may call by name; see `authOnRouter`. */
+  autoRouterIds: z.array(z.string().uuid()).default([]),
+  a2aTraceMode: A2aTraceModeSchema.default("session"),
 });
 export const ManagedOauthClientSchema = LlmOauthClientSchema.extend({
+  a2aTraceMode: A2aTraceModeSchema,
+  /** An emoji, a logo id or an image, shown beside the name. */
+  icon: z.string().nullable(),
   scopes: z.array(OAuthClientScopeSchema),
   allowedGatewayIds: z.array(z.string().uuid()),
   includeFutureProviders: z.boolean(),
   modelPoolIds: z.array(z.string().uuid()),
+  autoRouterIds: z.array(z.string().uuid()),
 });
 export const ManagedOauthClientWithSecretSchema =
   ManagedOauthClientSchema.extend({ clientSecret: z.string() });

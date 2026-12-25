@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => ({ replace }),
   useSearchParams: () =>
     new URLSearchParams({

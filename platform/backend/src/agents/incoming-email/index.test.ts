@@ -25,16 +25,22 @@ vi.mock("@/auth");
 
 import { executeA2AMessage } from "@/agents/a2a-executor";
 import { userHasPermission } from "@/auth";
+import config from "@/config";
 import db, { schema } from "@/database";
+import { UserModel } from "@/models";
+import IncomingEmailSubscriptionModel from "@/models/incoming-email-subscription";
 import ProcessedEmailModel from "@/models/processed-email";
-import { beforeEach, describe, expect, test } from "@/test";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
+import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { grantEverywhere } from "@/test/wildcard-grants";
 import type { AgentRuntime, IncomingEmail } from "@/types";
 import { MAX_EMAIL_BODY_SIZE } from "./constants";
 import {
   buildEmailSessionId,
+  cleanupEmailProvider,
   createEmailProvider,
   processIncomingEmail,
+  renewEmailSubscriptionIfNeeded,
   tryMarkEmailAsProcessed,
 } from "./index";
 import { OutlookEmailProvider } from "./outlook-provider";
@@ -683,6 +689,86 @@ describe("processIncomingEmail", () => {
     // Agent never ran, and the marker stays so redelivery is deduplicated away.
     expect(vi.mocked(executeA2AMessage)).not.toHaveBeenCalled();
     expect(await ProcessedEmailModel.isProcessed(email.messageId)).toBe(true);
+  });
+});
+
+describe("renewEmailSubscriptionIfNeeded", () => {
+  const HOUR = 60 * 60 * 1000;
+  const originalConfig = { ...config.agents.incomingEmail };
+  const signed = vi.spyOn(
+    OutlookEmailProvider.prototype,
+    "isSubscriptionSigned",
+  );
+  const renew = vi.spyOn(OutlookEmailProvider.prototype, "renewSubscription");
+  const removeAll = vi.spyOn(
+    OutlookEmailProvider.prototype,
+    "deleteAllGraphSubscriptions",
+  );
+  const create = vi.spyOn(OutlookEmailProvider.prototype, "createSubscription");
+
+  beforeEach(async () => {
+    await cleanupEmailProvider();
+    Object.assign(config.agents.incomingEmail, {
+      provider: "outlook",
+      outlook: {
+        tenantId: "tenant",
+        clientId: "client",
+        clientSecret: "secret",
+        mailboxAddress: "agents@example.com",
+      },
+    });
+    signed.mockReset().mockResolvedValue(true);
+    renew.mockReset().mockResolvedValue(new Date());
+    removeAll.mockReset().mockResolvedValue(0);
+    create
+      .mockReset()
+      .mockResolvedValue({} as Awaited<ReturnType<typeof create>>);
+  });
+
+  afterEach(() => {
+    Object.assign(config.agents.incomingEmail, originalConfig);
+  });
+
+  const subscriptionExpiringIn = (ms: number) =>
+    IncomingEmailSubscriptionModel.create({
+      subscriptionId: "sub-1",
+      provider: "outlook",
+      webhookUrl: "https://example.com/hook",
+      clientState: "state",
+      expiresAt: new Date(Date.now() + ms),
+    });
+
+  test("renews a subscription that is running out", async () => {
+    await subscriptionExpiringIn(11 * HOUR);
+    await renewEmailSubscriptionIfNeeded();
+    expect(renew).toHaveBeenCalledWith("sub-1");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test("leaves a fresh subscription alone", async () => {
+    await subscriptionExpiringIn(20 * HOUR);
+    await renewEmailSubscriptionIfNeeded();
+    expect(renew).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test("replaces a subscription whose notifications are not signed", async () => {
+    signed.mockResolvedValue(false);
+    await subscriptionExpiringIn(60 * HOUR);
+    await renewEmailSubscriptionIfNeeded();
+    expect(create).toHaveBeenCalledWith("https://example.com/hook");
+  });
+
+  test("sets up a recently lapsed subscription again", async () => {
+    await subscriptionExpiringIn(-2 * HOUR);
+    await renewEmailSubscriptionIfNeeded();
+    expect(create).toHaveBeenCalledWith("https://example.com/hook");
+  });
+
+  test("leaves a long-lapsed subscription dead", async () => {
+    await subscriptionExpiringIn(-30 * 24 * HOUR);
+    await renewEmailSubscriptionIfNeeded();
+    expect(create).not.toHaveBeenCalled();
   });
 });
 
@@ -1990,6 +2076,71 @@ describe("processIncomingEmail security modes", () => {
       expect.objectContaining({
         message: "Public mode test",
       }),
+    );
+  });
+
+  test("rejects email from a sender the identity provider deactivated, even in public mode", async ({
+    makeUser,
+    makeOrganization,
+    makeTeam,
+  }) => {
+    const user = await makeUser({ email: "deactivated@company.com" });
+    const org = await makeOrganization();
+    const team = await makeTeam(org.id, user.id);
+
+    const agent = await createTestInternalAgent(org.id, {
+      incomingEmailEnabled: true,
+      incomingEmailSecurityMode: "public",
+    });
+    const agentId = agent.id;
+
+    await db
+      .insert(schema.agentTeamsTable)
+      .values({ agentId, teamId: team.id });
+
+    const mockProvider = {
+      providerId: "outlook",
+      displayName: "Outlook",
+      isConfigured: () => true,
+      initialize: vi.fn(),
+      generateEmailAddress: vi.fn(),
+      getEmailDomain: () => "test.com",
+      parseWebhookNotification: vi.fn(),
+      validateWebhookRequest: vi.fn(),
+      handleValidationChallenge: vi.fn(),
+      cleanup: vi.fn(),
+      extractPromptIdFromEmail: () => agentId,
+    } as unknown as OutlookEmailProvider;
+
+    const email = (messageId: string): IncomingEmail => ({
+      messageId,
+      toAddress: `agents+agent-${agentId}@test.com`,
+      fromAddress: "Deactivated@Company.com",
+      subject: "Test",
+      body: "Deactivated sender test",
+      receivedAt: new Date(),
+    });
+
+    await UserModel.setSoftDeleted({
+      userId: user.id,
+      softDeleted: new Date(),
+    });
+    softDeletedUsers.invalidate(user.id);
+    await expect(
+      processIncomingEmail(email("test-deactivated-sender-1"), mockProvider),
+    ).rejects.toThrow(
+      "The sender's account was deactivated in the identity provider",
+    );
+    expect(vi.mocked(executeA2AMessage)).not.toHaveBeenCalled();
+
+    await UserModel.setSoftDeleted({ userId: user.id, softDeleted: null });
+    softDeletedUsers.invalidate(user.id);
+    await processIncomingEmail(
+      email("test-deactivated-sender-2"),
+      mockProvider,
+    );
+    expect(vi.mocked(executeA2AMessage)).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "Deactivated sender test" }),
     );
   });
 

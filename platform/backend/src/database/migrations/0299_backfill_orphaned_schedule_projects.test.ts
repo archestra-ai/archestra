@@ -41,7 +41,7 @@ async function insertTrigger(params: {
       messageTemplate: "run the daily digest",
       cronExpression: "0 9 * * *",
       timezone: "UTC",
-      actorUserId: params.actorUserId,
+      actingUserId: params.actorUserId,
     })
     .returning();
   return trigger;
@@ -150,7 +150,7 @@ describe("0299 migration: backfill orphaned schedule projects", () => {
       .insert(schema.projectsTable)
       .values({
         organizationId: org.id,
-        userId: user.id,
+        ownerUserId: user.id,
         name: "Existing Project",
         slug: "existing-project",
       })

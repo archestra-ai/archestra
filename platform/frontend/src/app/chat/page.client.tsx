@@ -6,6 +6,7 @@ import {
   ChatExternalMcpSkillMetadataSchema,
   type ChatMessageFeedback,
   type ChatSkillMetadata,
+  providerRequiresPerUserCredential,
   type ThinkingEffortSetting,
   toPlaceholderTitle,
 } from "@archestra/shared";
@@ -18,8 +19,6 @@ import {
   PaperclipIcon,
   Plus,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   startTransition,
   useCallback,
@@ -64,6 +63,7 @@ import { ProviderAuthRequiredCard } from "@/components/chat/provider-auth-requir
 import type { RightPanelTab } from "@/components/chat/right-side-panel";
 import { StreamTimeoutWarning } from "@/components/chat/stream-timeout-warning";
 import { useChatApps } from "@/components/chat/use-chat-apps";
+import Link from "@/components/link";
 import { LoadingState } from "@/components/loading";
 import { getScheduledRunChatState } from "@/components/scheduled-tasks/schedule-run-state";
 import { MobileScheduleRuns } from "@/components/scheduled-tasks/schedule-runs-panel";
@@ -88,21 +88,22 @@ import {
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Version } from "@/components/version";
 import {
+  runtimePreflightDisabledReason,
+  useAgentRuntimePreflight,
+  useStartAgentRun,
+} from "@/lib/agent-runtime.query";
+import {
   useAgentDefaultSuggestedPrompts,
   useChatAgents,
   useDefaultAgentId,
   useProfile,
 } from "@/lib/agent.query";
-import {
-  runtimePreflightDisabledReason,
-  useAgentRuntimePreflight,
-  useStartAgentRun,
-} from "@/lib/agent-runtime.query";
 import { trackEvent } from "@/lib/analytics";
-import { useApp } from "@/lib/app.query";
 import { afterNextPaint } from "@/lib/app-interactive";
+import { useApp } from "@/lib/app.query";
 import {
   useHasPermissions,
+  usePermissionsRevalidatingOnMount,
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
@@ -118,6 +119,19 @@ import {
   clearAllAppDiagnostics,
   drainAppDiagnostics,
 } from "@/lib/chat/app-diagnostics-store";
+import { autoModelChoice, autoRouterIdOfChoice } from "@/lib/chat/auto-model";
+import { chatMessageQueue } from "@/lib/chat/chat-message-queue";
+import { useSetChatMessageFeedback } from "@/lib/chat/chat-message.query";
+import { useForkConversation } from "@/lib/chat/chat-share.query";
+import { classifyChatSubmitAction } from "@/lib/chat/chat-submit-action";
+import {
+  applyFeedbackToMessages,
+  conversationStorageKeys,
+  getConversationDisplayTitle,
+  getManualCompactionSkippedMessage,
+  getMessageFeedback,
+  mergePersistedMessageMetadata,
+} from "@/lib/chat/chat-utils";
 import {
   fetchAgentMcpTools,
   fetchConversationEnabledTools,
@@ -133,18 +147,6 @@ import {
   useUpdateConversation,
   useUpdateConversationEnabledTools,
 } from "@/lib/chat/chat.query";
-import { useSetChatMessageFeedback } from "@/lib/chat/chat-message.query";
-import { chatMessageQueue } from "@/lib/chat/chat-message-queue";
-import { useForkConversation } from "@/lib/chat/chat-share.query";
-import { classifyChatSubmitAction } from "@/lib/chat/chat-submit-action";
-import {
-  applyFeedbackToMessages,
-  conversationStorageKeys,
-  getConversationDisplayTitle,
-  getManualCompactionSkippedMessage,
-  getMessageFeedback,
-  mergePersistedMessageMetadata,
-} from "@/lib/chat/chat-utils";
 import { isConversationShared } from "@/lib/chat/conversation-sharing";
 import { resolveEnabledToolIds } from "@/lib/chat/enabled-tools-selection";
 import {
@@ -184,6 +186,8 @@ import {
 } from "@/lib/config/connectivity";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useIsMobile } from "@/lib/hooks/use-mobile";
+import { useOpenApp } from "@/lib/hooks/use-open-app";
+import { useOrganizationDefaultModel } from "@/lib/hooks/use-organization-default-model";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { useStableCallback } from "@/lib/hooks/use-stable-callback";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
@@ -194,20 +198,24 @@ import {
   useLlmProviderApiKeys,
 } from "@/lib/llm-provider-api-keys.query";
 import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { useProject, useProjectFiles } from "@/lib/projects/projects.query";
 import { useResourcePermissions } from "@/lib/resource-permissions.query";
 import { useScheduleTriggerRun } from "@/lib/schedule-trigger.query";
-import { useSkill, useSkillsPaginated } from "@/lib/skills/skill.query";
+import { useSkill, useSkillsList } from "@/lib/skills/skill.query";
 import { cn } from "@/lib/utils/tailwind";
 import { ViewTransition } from "@/lib/view-transition";
+import { appToReopenAsEncryptedChat } from "./app-chat-reopen";
 import {
   buildCreateConversationInput,
+  inheritedChatModelChoice,
   isAutoSendHandoffInProgress,
   resolveChatModelState,
   resolvePreferredModelForProvider,
 } from "./chat-initial-state";
 import { composerMorph } from "./composer-morph";
+import { rereadAfterFirstKey } from "./first-key-reread";
 import {
   AppsPanelContent,
   BrowserPanel,
@@ -372,6 +380,10 @@ export function ChatPageContent({
     useHasPermissions({
       agent: ["read"],
     });
+  // The map this page opens on may have been cached under a role the viewer
+  // no longer holds: a refusal read from it stands only once the server has
+  // repeated it, and the page waits on a spinner until then.
+  const isPermissionsRevalidating = usePermissionsRevalidatingOnMount();
   // Unknown while the session and its permissions load: the page renders
   // optimistically (on a session cookie) before either answers, and assumes
   // the common case until told otherwise rather than flashing a refusal.
@@ -457,8 +469,11 @@ export function ChatPageContent({
   const providerCatalog = useModelProviderCatalog();
   const startAgentRunMutation = useStartAgentRun();
   // Fetch profiles and models for initial chat (no conversation)
-  const { modelsByProvider, isPending: isModelsLoading } =
-    useLlmModelsByProvider({ enabled: canUseProviderSettings });
+  const {
+    modelsByProvider,
+    isPending: isModelsLoading,
+    isFetching: isModelsFetching,
+  } = useLlmModelsByProvider({ enabled: canUseProviderSettings });
   const canLoadApiKeys = hasChatAccess && canUseProviderSettings;
   const {
     data: chatApiKeys = [],
@@ -509,6 +524,17 @@ export function ChatPageContent({
     ],
   });
 
+  const initialModelLink = searchParams.get("modelId");
+  const isInitialModelLinkPending =
+    !!initialModelLink &&
+    canUseProviderSettings &&
+    (isModelsLoading ||
+      isLoadingUsableApiKeys ||
+      (isModelsFetching &&
+        !Object.values(modelsByProvider).some((models) =>
+          models.some((model) => model.dbId === initialModelLink),
+        )));
+
   // Shared new-chat initialization (agent/model/key resolution + persistence).
   const {
     agentId: initialAgentId,
@@ -518,6 +544,8 @@ export function ChatPageContent({
     apiKeyId: initialApiKeyId,
     provider: initialProvider,
     modelSource: initialModelSource,
+    hasModelOverride: hasInitialModelOverride,
+    isUrlModelSelectionPending,
     setApiKeyId: setInitialApiKeyId,
     thinkingEffort: initialThinkingEffort,
     setThinkingEffort: setInitialThinkingEffort,
@@ -534,14 +562,23 @@ export function ChatPageContent({
     modelsByProvider,
     chatApiKeys: usableChatApiKeys,
     urlAgentId: searchParams.get("agentId"),
-    urlModelId: searchParams.get("modelId"),
+    urlModelId: initialModelLink,
     projectDefaultAgentId: newChatProject?.defaultAgent?.id ?? null,
     canUseSavedAgent: canSeeAgentPicker === true,
     isPermissionResolving: isAgentPickerPermissionLoading,
     isOrgLoading,
     isProjectLoading: !!newChatProjectId && isNewChatProjectPending,
-    isApiKeysLoading: isLoadingUsableApiKeys,
+    isApiKeysLoading: isLoadingUsableApiKeys || isInitialModelLinkPending,
     routeConversationId,
+  });
+  const isInitialModelSelectionPending =
+    isInitialModelLinkPending || isUrlModelSelectionPending;
+  // Which auto routers can be picked, and which one the organization default
+  // runs on, which a new chat on an agent without a model of its own starts
+  // on. While its router cannot route, a chat on one shows the normal tier it
+  // runs on.
+  const organizationDefaultModel = useOrganizationDefaultModel({
+    forChat: true,
   });
   const initialRuntimeCandidate =
     internalAgents.find((agent) => agent.id === initialAgentId) ??
@@ -552,16 +589,33 @@ export function ChatPageContent({
   const [initialModelPoolChoice, setInitialModelPoolChoice] = useState<
     string | null | undefined
   >(undefined);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new agent or chat starts from the agent's pool again
   useEffect(() => {
     setInitialModelPoolChoice(undefined);
   }, [initialAgentId, routeConversationId]);
-  const initialModelPoolId =
-    initialModelPoolChoice !== undefined
-      ? initialModelPoolChoice
-      : initialModelSource === "agent"
-        ? (initialRuntimeCandidate?.modelPoolId ?? null)
-        : null;
+  // The agent's own router, or the organization default's for an agent with
+  // no model of its own; only a router that can route right now.
+  const offeredAutoRouterId = (id: string | null | undefined) =>
+    id &&
+    organizationDefaultModel.autoRouters.some((router) => router.id === id)
+      ? id
+      : null;
+  const followsInitialModelDefaults =
+    initialModelPoolChoice === undefined && !hasInitialModelOverride;
+  const initialModelPoolId = followsInitialModelDefaults
+    ? inheritedChatModelChoice(
+        initialRuntimeCandidate,
+        organizationDefaultModel,
+      )
+    : (initialModelPoolChoice ?? null);
+  const initialAutoUnavailableReason =
+    organizationDefaultModel.autoRouters.find(
+      (router) => router.id === autoRouterIdOfChoice(initialModelPoolId),
+    )?.unavailableReason;
+  const initialModelUnavailableReason =
+    initialAutoUnavailableReason ??
+    (!followsInitialModelDefaults && !initialModelPoolId && !initialModel
+      ? "Choose a model for this connection."
+      : null);
   const initialRuntimeAgent =
     runtimeEnabled && initialRuntimeCandidate?.runtime
       ? initialRuntimeCandidate
@@ -659,9 +713,8 @@ export function ChatPageContent({
   // composer's agent is the initial agent — so the same environment filter
   // (forAgentId) applies here; a cross-environment skill resolves
   // "unavailable" rather than prefilling a token the composer can't parse.
-  const urlSkillCommandsQuery = useSkillsPaginated(
+  const urlSkillCommandsQuery = useSkillsList(
     {
-      limit: 100,
       forAgentId: initialAgentId ?? undefined,
       includeContent: false,
     },
@@ -699,8 +752,8 @@ export function ChatPageContent({
     const action = resolveUrlSkillAction({
       skill: urlSkillQuery.data ?? null,
       isError: urlSkillQuery.isError,
-      skillCommands: urlSkillCommandsQuery.data?.data
-        ? buildSkillCommands(urlSkillCommandsQuery.data.data)
+      skillCommands: urlSkillCommandsQuery.data
+        ? buildSkillCommands(urlSkillCommandsQuery.data)
         : [],
     });
     if (action.kind === "prefill") {
@@ -766,8 +819,8 @@ export function ChatPageContent({
           name: urlExternalMcpSkillName,
           serverName: urlExternalMcpServerName,
         },
-        skillCommands: urlSkillCommandsQuery.data?.data
-          ? buildSkillCommands(urlSkillCommandsQuery.data.data)
+        skillCommands: urlSkillCommandsQuery.data
+          ? buildSkillCommands(urlSkillCommandsQuery.data)
           : [],
       }),
       displayName: urlExternalMcpSkillDisplayName,
@@ -841,7 +894,6 @@ export function ChatPageContent({
 
   // App render diagnostics are conversation-scoped: drop any leftovers when
   // switching conversations so they never attach to an unrelated send.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deliberately re-runs on conversation switch
   useEffect(() => {
     clearAllAppDiagnostics();
   }, [conversationId]);
@@ -1021,6 +1073,13 @@ export function ChatPageContent({
   const activeSelectionAgent = conversationId
     ? conversationAgent
     : initialAgent;
+  const initialPoolSelected = Boolean(
+    initialModelPoolId && !autoRouterIdOfChoice(initialModelPoolId),
+  );
+  const conversationPoolSelected = Boolean(conversation?.modelPoolId);
+  const activePoolSelected = conversationId
+    ? conversationPoolSelected
+    : initialPoolSelected;
   const suggestionPreview = resolveSuggestionPreview(
     initialSuggestedPrompts,
     hoveredSuggestionPrompt,
@@ -1051,6 +1110,10 @@ export function ChatPageContent({
   // Unknown while the usable list loads, so the visible list (restored on
   // refresh) still decides the first paint.
   const hasAnyApiKey =
+    // A configured pool can supply a shared key through agent access even
+    // when the viewer has no directly granted keys of their own.
+    activePoolSelected ||
+    Boolean(conversationId ? conversation?.autoRouterId : initialModelPoolId) ||
     // Until the permissions and then the keys arrive, keep the composer: the
     // no-provider screen shows only once the list has said there are none.
     // "No data yet", not "fetching": the render that enables the queries is
@@ -1065,10 +1128,12 @@ export function ChatPageContent({
         // until the roster has answered.
         Boolean(selectedAgentSummary?.llmApiKeyId) ||
         (hasChatAccess && isLoadingAgents)));
-  const isAgentSubscriptionMetadataPending = Boolean(
-    (selectedAgentSummary && !selectedAgentDetail) ||
+  const isAgentSubscriptionMetadataPending =
+    !activePoolSelected &&
+    Boolean(
+      (selectedAgentSummary && !selectedAgentDetail) ||
       (activeSelectionAgent?.llmApiKeyId && isActiveAgentCredentialPending),
-  );
+    );
   // An unconnected per-user subscription is stored as a null conversation
   // model/key pair. In that state the agent's pinned model remains the effective
   // UI selection until the viewer connects or deliberately chooses an override.
@@ -1109,6 +1174,7 @@ export function ChatPageContent({
       needsConnect: agentRequiresPerUserConnect({
         agent: initialAgent,
         selectedModelId: initialModel,
+        modelPoolSelected: initialPoolSelected,
         selectedModel: chatModels.find((m) => m.dbId === initialModel),
         requiresPerUserCredential: activeAgentSubscription.requiresConnection,
         isCredentialConnected: activeAgentSubscription.isConnected,
@@ -1117,13 +1183,20 @@ export function ChatPageContent({
       provider: initialAgent?.resolvedLlmProvider,
       agentName: initialAgent?.name,
     };
-  }, [initialAgent, initialModel, chatModels, activeAgentSubscription]);
+  }, [
+    initialAgent,
+    initialModel,
+    initialPoolSelected,
+    chatModels,
+    activeAgentSubscription,
+  ]);
 
   const conversationPerUserConnect = useMemo(() => {
     return {
       needsConnect: agentRequiresPerUserConnect({
         agent: conversationAgent,
         selectedModelId: conversationModelId,
+        modelPoolSelected: conversationPoolSelected,
         selectedModel: chatModels.find((m) => m.dbId === conversationModelId),
         requiresPerUserCredential: activeAgentSubscription.requiresConnection,
         isCredentialConnected: activeAgentSubscription.isConnected,
@@ -1135,6 +1208,7 @@ export function ChatPageContent({
   }, [
     conversationAgent,
     conversationModelId,
+    conversationPoolSelected,
     chatModels,
     activeAgentSubscription,
   ]);
@@ -1270,39 +1344,54 @@ export function ChatPageContent({
   chatModelsRef.current = chatModels;
   const conversationRef = useRef(conversation);
   conversationRef.current = conversation;
+  const conversationAgentProviderRef = useRef(
+    conversationAgent?.resolvedLlmProvider,
+  );
+  conversationAgentProviderRef.current = conversationAgent?.resolvedLlmProvider;
   // Picking a model also pins the API key it runs through: a conversation
-  // stores the (model, key) pair as a unit, so a model is never persisted
-  // without its key. Keep the conversation's current key when it serves the
-  // model's provider, otherwise use a key the viewer may use for that provider.
-  const handleModelChange = useCallback((modelId: string) => {
-    const conv = conversationRef.current;
-    if (!conv) return;
-    const model = chatModelsRef.current.find((m) => m.dbId === modelId);
-    const chatApiKeyId = resolveConversationKeyForModel({
-      currentKeyId: conv.chatApiKeyId,
-      // A stored (model, key) pair shares one provider, so the current
-      // model tells which provider the agent's own key serves.
-      currentModelProvider: chatModelsRef.current.find(
-        (m) => m.dbId === conv.modelId,
-      )?.provider,
-      agentApiKeyId: conv.agent?.llmApiKeyId,
-      modelProvider: model?.provider,
-      usableKeys: usableChatApiKeysRef.current,
-    });
-    subscriptionDebug("model change", {
-      source: "conversation-model-selector",
-      conversationId: conv.id,
-      previousModelId: conv.modelId,
-      previousChatApiKeyId: conv.chatApiKeyId,
-      nextModelId: modelId,
-      nextChatApiKeyId: chatApiKeyId,
-    });
-    updateConversationMutateRef.current({
-      id: conv.id,
-      modelId,
-      chatApiKeyId,
-    });
-  }, []);
+  // stores the (model, key) pair as a unit. A personal model clears the key
+  // and uses the viewer's own connection at send time.
+  const handleModelChange = useCallback(
+    (modelId: string, automatic?: true, personal?: true) => {
+      const conv = conversationRef.current;
+      if (!conv) return;
+      const model = chatModelsRef.current.find((m) => m.dbId === modelId);
+      const chatApiKeyId = personal
+        ? null
+        : resolveConversationKeyForModel({
+            currentKeyId: conv.chatApiKeyId,
+            // A stored (model, key) pair shares one provider, so the current
+            // model tells which provider the agent's own key serves.
+            currentModelProvider:
+              chatModelsRef.current.find((m) => m.dbId === conv.modelId)
+                ?.provider ??
+              conversationAgentProviderRef.current ??
+              undefined,
+            agentApiKeyId: conv.agent?.llmApiKeyId,
+            modelProvider: model?.provider,
+            modelApiKeyIds: model?.requiresUserConnection
+              ? undefined
+              : model?.apiKeyIds,
+            usableKeys: usableChatApiKeysRef.current,
+          });
+      subscriptionDebug("model change", {
+        source: "conversation-model-selector",
+        conversationId: conv.id,
+        previousModelId: conv.modelId,
+        previousChatApiKeyId: conv.chatApiKeyId,
+        nextModelId: modelId,
+        nextChatApiKeyId: chatApiKeyId,
+      });
+      updateConversationMutateRef.current({
+        id: conv.id,
+        modelId,
+        chatApiKeyId,
+        strictModelSelection:
+          !automatic && !personal && !model?.requiresUserConnection,
+      });
+    },
+    [],
+  );
 
   // The composer's own state is the one source for the depth. Finishing a
   // message invalidates the conversation query, so the row cannot hold an
@@ -1344,7 +1433,6 @@ export function ChatPageContent({
 
   // A different chat has its own depth; carrying this one's pick across would
   // show the wrong value and send it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on conversation switch — conversationId is the trigger, not a read
   useEffect(() => {
     setPendingThinkingEffortState(null);
   }, [conversationId]);
@@ -1390,8 +1478,14 @@ export function ChatPageContent({
     (newProvider: SupportedProvider, apiKeyId: string) => {
       if (!conversation) return;
 
+      const personal =
+        providerRequiresPerUserCredential(newProvider) &&
+        !usableChatApiKeysRef.current.find((key) => key.id === apiKeyId)
+          ?.isGithubAppKey;
       const preferredModel = resolvePreferredModelForProvider({
         provider: newProvider,
+        apiKeyId,
+        allowPersonalModels: personal,
         modelsByProvider,
       });
       subscriptionDebug("provider credential change", {
@@ -1405,12 +1499,7 @@ export function ChatPageContent({
           id: conversation.id,
           chatApiKeyId: apiKeyId,
           modelId: preferredModel.modelId,
-        });
-      } else {
-        // No models for this provider yet, still update the key
-        updateConversationMutateRef.current({
-          id: conversation.id,
-          chatApiKeyId: apiKeyId,
+          strictModelSelection: !personal,
         });
       }
     },
@@ -1422,10 +1511,12 @@ export function ChatPageContent({
   const handleConversationModelPoolChange = useCallback(
     (modelPoolId: string | null) => {
       if (!conversation) return;
-      updateConversationMutateRef.current({
-        id: conversation.id,
-        modelPoolId,
-      });
+      const autoRouterId = autoRouterIdOfChoice(modelPoolId);
+      updateConversationMutateRef.current(
+        autoRouterId
+          ? { id: conversation.id, autoRouterId }
+          : { id: conversation.id, modelPoolId },
+      );
     },
     [conversation],
   );
@@ -1694,6 +1785,23 @@ export function ChatPageContent({
   // an oversight view never briefly flashes an editable composer before we know.
   const isResolvingOversightApp =
     oversightAppId !== null && oversightApp.isPending;
+  // Opening an app creates its chat at once, so the new-chat lock never shows
+  // for it. Until the user writes, the chat is only the app's opening render,
+  // so the composer keeps the lock and turning it on reopens the same app as a
+  // new encrypted chat. The unencrypted one is an app-open draft, which the
+  // sidebar hides until someone writes in it.
+  const appToReopenEncrypted = useMemo(
+    () => appToReopenAsEncryptedChat({ conversation, messages, apps: mcpApps }),
+    [conversation, messages, mcpApps],
+  );
+  const { open: openApp } = useOpenApp();
+  const reopenAppAsEncryptedChat = useStableCallback(
+    (encryptedChat: boolean) => {
+      if (encryptedChat && appToReopenEncrypted) {
+        void openApp(appToReopenEncrypted, { encryptedChat: true });
+      }
+    },
+  );
   const sendMessage = chatSession?.sendMessage;
   const regenerateUserMessage = chatSession?.regenerateUserMessage;
   const isAwaitingScheduledStream =
@@ -1732,7 +1840,6 @@ export function ChatPageContent({
       directSendPendingRef.current = false;
     }
   }, [status]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on conversation switch — the body writes a ref, so conversationId is a trigger, not a read
   useEffect(() => {
     directSendPendingRef.current = false;
   }, [conversationId]);
@@ -1860,7 +1967,10 @@ export function ChatPageContent({
       ? undefined
       : chatSession?.error;
   const addToolApprovalResponse = chatSession?.addToolApprovalResponse;
-  const optimisticToolCalls = chatSession?.optimisticToolCalls ?? [];
+  const optimisticToolCalls = useMemo(
+    () => chatSession?.optimisticToolCalls ?? [],
+    [chatSession?.optimisticToolCalls],
+  );
   const browserToolCallIds = useMemo(
     () =>
       collectBrowserToolCallIds({
@@ -2506,6 +2616,11 @@ export function ChatPageContent({
   }, [organization?.playwrightMcpEnabled]);
   const isRightPanelOpen =
     isArtifactOpen || isBrowserPanelVisible || isAppsTabOpen || isRunsTabOpen;
+  // On mobile an open app shares the screen with the thread instead of
+  // replacing it: the user chats with the app, so hiding the replies would
+  // leave a composer that sends into a thread nobody can see.
+  const isMobileAppSplit =
+    isMobile && isRightPanelOpen && activeRightTab === "apps";
 
   // Keep the active-tab tracker in sync with which panel is actually shown,
   // so closing+reopening restores the user's last view.
@@ -2640,6 +2755,7 @@ export function ChatPageContent({
     ) => {
       if (
         createConversationMutation.isPending ||
+        isInitialModelSelectionPending ||
         isAgentSubscriptionMetadataPending
       ) {
         return false;
@@ -2647,6 +2763,7 @@ export function ChatPageContent({
 
       const input = buildCreateConversationInput({
         agentId: initialAgentId,
+        followDefaults: followsInitialModelDefaults,
         modelId: initialModel,
         chatApiKeyId: initialApiKeyId,
         modelPoolId: initialModelPoolId,
@@ -2691,6 +2808,8 @@ export function ChatPageContent({
       initialModel,
       initialApiKeyId,
       initialModelPoolId,
+      followsInitialModelDefaults,
+      isInitialModelSelectionPending,
       isEncryptedChatDraft,
       initialThinkingEffort,
       isAgentSubscriptionMetadataPending,
@@ -2940,7 +3059,12 @@ export function ChatPageContent({
     // Skip if conversation already exists
     if (conversationId) return;
 
-    if (!initialAgentId || isAgentSubscriptionMetadataPending) return;
+    if (
+      !initialAgentId ||
+      isInitialModelSelectionPending ||
+      isAgentSubscriptionMetadataPending
+    )
+      return;
     // Skip if mutation is already in progress
     if (createConversationMutation.isPending) return;
 
@@ -2974,6 +3098,7 @@ export function ChatPageContent({
     initialUserPrompt,
     conversationId,
     initialAgentId,
+    isInitialModelSelectionPending,
     isAgentSubscriptionMetadataPending,
     createInitialConversation,
     selectConversation,
@@ -3064,8 +3189,15 @@ export function ChatPageContent({
     organizationSettings: ["update"],
   });
   const [firstKeyAdded, setFirstKeyAdded] = useState(false);
+  // The cached org and key list are from before the key was added, and adding
+  // a key can set the org default on the server (a first OpenRouter key does).
+  // Read both again before deciding on the step: otherwise its model picker
+  // opens on stale data and closes when the next org poll sees the default.
+  const [isRereadingAfterFirstKey, setIsRereadingAfterFirstKey] =
+    useState(false);
   const showDefaultModelStep =
     firstKeyAdded &&
+    !isRereadingAfterFirstKey &&
     canSetDefaultModel === true &&
     Boolean(organization) &&
     !organization?.defaultModelId;
@@ -3075,6 +3207,7 @@ export function ChatPageContent({
   useEffect(() => {
     if (
       firstKeyAdded &&
+      !isRereadingAfterFirstKey &&
       !isDefaultModelPermissionPending &&
       !isOrgLoading &&
       (!canSetDefaultModel || !organization || organization.defaultModelId)
@@ -3084,6 +3217,7 @@ export function ChatPageContent({
     }
   }, [
     firstKeyAdded,
+    isRereadingAfterFirstKey,
     isDefaultModelPermissionPending,
     isOrgLoading,
     canSetDefaultModel,
@@ -3092,7 +3226,11 @@ export function ChatPageContent({
   ]);
   const handleFirstKeyAdded = useCallback(() => {
     setFirstKeyAdded(true);
-  }, []);
+    setIsRereadingAfterFirstKey(true);
+    void rereadAfterFirstKey(queryClient).finally(() =>
+      setIsRereadingAfterFirstKey(false),
+    );
+  }, [queryClient]);
   const finishFirstRunOnboarding = useCallback(() => {
     setFirstKeyAdded(false);
     router.push("/chat");
@@ -3101,6 +3239,7 @@ export function ChatPageContent({
   // If user lacks permission to read agents, show access denied
   // Must check before loading state since disabled queries stay in pending state
   if (!conversationId && canReadAgent === false) {
+    if (isPermissionsRevalidating) return <LoadingState variant="fill" />;
     return (
       <Empty className="h-full">
         <EmptyHeader>
@@ -3150,7 +3289,11 @@ export function ChatPageContent({
   // First-run step 2: after the first key exists, set the org default model on
   // the same onboarding backdrop before the composer opens. Checked before the
   // no-key branch so it wins the moment a key is added (before the keys query
-  // has refetched), rather than flashing the add-key screen again.
+  // has refetched), rather than flashing the add-key screen again. While the
+  // org and keys are read again, a loading state holds that place.
+  if (firstKeyAdded && isRereadingAfterFirstKey) {
+    return <LoadingState variant="fill" />;
+  }
   if (showDefaultModelStep) {
     return <DefaultModelOnboardingStep onDone={finishFirstRunOnboarding} />;
   }
@@ -3160,6 +3303,11 @@ export function ChatPageContent({
     // A runtime agent chats without a key, and the config says whether the
     // runtime is on: until it does, an empty key list is not yet the answer.
     if (!config) return <LoadingState variant="fill" />;
+    // Without the grants the key lists are never asked for, so "no keys" is
+    // the permission map's answer, not the server's.
+    if (isPermissionsRevalidating && !canLoadApiKeys) {
+      return <LoadingState variant="fill" />;
+    }
     return <NoApiKeySetup onKeyAdded={handleFirstKeyAdded} />;
   }
 
@@ -3317,18 +3465,22 @@ export function ChatPageContent({
         {selectedAgentSummary &&
           (selectedAgentQuery.isError ||
             (selectedAgentQuery.isSuccess && !selectedAgentQuery.data)) && (
-            <InlineNotice variant="error">
+            <InlineNotice
+              variant="error"
+              action={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void selectedAgentQuery.refetch()}
+                >
+                  Retry
+                </Button>
+              }
+            >
               <AlertTriangle />
               <InlineNoticeText>
                 Could not load the selected agent’s settings.
               </InlineNoticeText>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void selectedAgentQuery.refetch()}
-              >
-                Retry
-              </Button>
             </InlineNotice>
           )}
         <div className="flex flex-1 min-h-0">
@@ -3338,7 +3490,12 @@ export function ChatPageContent({
 
               {/* Mobile: Inline artifact/browser panel below header */}
               {isRightPanelOpen && (
-                <div className="flex-1 flex flex-col min-h-0 overflow-hidden md:hidden">
+                <div
+                  className={cn(
+                    "flex flex-col min-h-0 overflow-hidden md:hidden",
+                    isMobileAppSplit ? "flex-[3]" : "flex-1",
+                  )}
+                >
                   {activeRightTab === "runs" && scheduledRun && (
                     <MobileScheduleRuns
                       triggerId={scheduledRun.triggerId}
@@ -3390,14 +3547,18 @@ export function ChatPageContent({
 
               {conversationId ? (
                 <>
-                  {/* Chat content - hidden on mobile when panels are open.
+                  {/* Chat content - hidden on mobile when a panel is open,
+                      except an app, which splits the screen with it.
                       The ViewTransition eases the thread in when the splash
                       (or another page) hands off to a conversation. */}
                   <ViewTransition enter="chat-thread-enter" default="none">
                     <div
                       className={cn(
-                        "flex-1 min-h-0 relative",
-                        isRightPanelOpen && "hidden md:block",
+                        "min-h-0 relative",
+                        isMobileAppSplit ? "flex-[2] border-t" : "flex-1",
+                        isRightPanelOpen &&
+                          !isMobileAppSplit &&
+                          "hidden md:block",
                       )}
                     >
                       {isReadOnlyConversation && isScheduledRunInProgress ? (
@@ -3626,6 +3787,12 @@ export function ChatPageContent({
                               contextWindow={contextWindow}
                               lastCompaction={contextCompaction?.lastCompaction}
                               inputModalities={selectedModelInputModalities}
+                              encryptedChat={false}
+                              onEncryptedChatChange={
+                                appToReopenEncrypted
+                                  ? reopenAppAsEncryptedChat
+                                  : undefined
+                              }
                               agentLlmApiKeyId={
                                 conversation?.agent?.llmApiKeyId ?? null
                               }
@@ -3687,13 +3854,21 @@ export function ChatPageContent({
                               onThinkingEffortChange={
                                 handleThinkingEffortChange
                               }
-                              modelPoolId={conversation?.modelPoolId ?? null}
+                              modelPoolId={
+                                offeredAutoRouterId(conversation?.autoRouterId)
+                                  ? autoModelChoice(
+                                      conversation?.autoRouterId ?? "",
+                                    )
+                                  : (conversation?.modelPoolId ?? null)
+                              }
                               onModelPoolChange={
                                 handleConversationModelPoolChange
                               }
                               agentRequiresPerUserConnect={
                                 isApplyingAgentSelection ||
                                 isAgentSubscriptionMetadataPending ||
+                                conversationPoolSelected ||
+                                !!conversation?.autoRouterId ||
                                 conversationModelSource === "agent" ||
                                 conversationPerUserConnect.needsConnect
                               }
@@ -3743,8 +3918,7 @@ export function ChatPageContent({
                      below is excluded — it carries its own shared name and
                      morphs to the bottom-anchored composer instead. */
                 <ViewTransition exit="chat-splash-exit" default="none">
-                  {/* biome-ignore lint/a11y/noStaticElementInteractions: click-to-focus container */}
-                  {/* biome-ignore lint/a11y/useKeyWithClickEvents: click-to-focus container */}
+                  {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- click-to-focus container */}
                   <div
                     className="relative flex-1 flex flex-col min-h-0"
                     onClick={(e) => {
@@ -3848,7 +4022,11 @@ export function ChatPageContent({
                                   />
                                 )}
                               {isInitialRuntimeMode &&
-                                runtimePreflight.data?.ready === false && (
+                                runtimePreflight.data != null &&
+                                (!runtimePreflight.data.ready ||
+                                  runtimePreflight.data.missing.length > 0 ||
+                                  runtimePreflight.data.misconfigured.length >
+                                    0) && (
                                   <AgentRuntimeCredentialPrompt
                                     agentId={initialAgentId ?? ""}
                                     missing={[
@@ -3861,6 +4039,27 @@ export function ChatPageContent({
                                     }
                                     incompatible={
                                       runtimePreflight.data.incompatible
+                                    }
+                                    accountError={
+                                      runtimePreflight.data.accountError
+                                    }
+                                    accountErrorFromChoice={
+                                      runtimePreflight.data
+                                        .accountErrorFromChoice
+                                    }
+                                    accountErrorFromModel={
+                                      runtimePreflight.data
+                                        .accountErrorFromModel
+                                    }
+                                    accountErrorFromConnection={
+                                      runtimePreflight.data
+                                        .accountErrorFromConnection
+                                    }
+                                    companyAccountIsPlan={
+                                      runtimePreflight.data.companyAccountIsPlan
+                                    }
+                                    missingSubscription={
+                                      runtimePreflight.data.missingSubscription
                                     }
                                     onConnected={() =>
                                       runtimePreflight.refetch()
@@ -3890,18 +4089,22 @@ export function ChatPageContent({
                                   : "ready"
                               }
                               selectedModel={initialModel}
-                              onModelChange={(modelId) => {
-                                setInitialModelPoolChoice(null);
-                                handleInitialModelChange(modelId);
+                              onModelChange={(modelId, automatic, personal) => {
+                                if (!automatic) setInitialModelPoolChoice(null);
+                                handleInitialModelChange(
+                                  modelId,
+                                  automatic,
+                                  personal,
+                                );
                               }}
                               agentId={newChatAgentId}
                               currentProvider={initialProvider}
                               textareaRef={textareaRef}
                               initialApiKeyId={initialApiKeyId}
                               onApiKeyChange={setInitialApiKeyId}
-                              onProviderChange={(provider) => {
+                              onProviderChange={(provider, keyId) => {
                                 setInitialModelPoolChoice(null);
-                                handleInitialProviderChange(provider);
+                                handleInitialProviderChange(provider, keyId);
                               }}
                               allowFileUploads={
                                 organization?.allowChatFileUploads ?? false
@@ -3928,9 +4131,11 @@ export function ChatPageContent({
                               sendDisabled={
                                 isLoadingAgents ||
                                 isLoadingApiKeys ||
+                                isInitialModelSelectionPending ||
                                 !initialAgentId ||
                                 (!isInitialRuntimeMode &&
-                                  isAgentSubscriptionMetadataPending) ||
+                                  (isAgentSubscriptionMetadataPending ||
+                                    !!initialModelUnavailableReason)) ||
                                 (isInitialRuntimeMode &&
                                   (runtimePreflight.isPending ||
                                     runtimePreflight.data?.ready !== true))
@@ -3938,7 +4143,8 @@ export function ChatPageContent({
                               disabledReason={
                                 isLoadingAgents
                                   ? "Loading agents…"
-                                  : isLoadingApiKeys
+                                  : isLoadingApiKeys ||
+                                      isInitialModelSelectionPending
                                     ? "Loading model providers…"
                                     : !initialAgentId
                                       ? "No agent is available to you"
@@ -3948,7 +4154,8 @@ export function ChatPageContent({
                                           )
                                         : isAgentSubscriptionMetadataPending
                                           ? "Checking the agent's credentials…"
-                                          : undefined
+                                          : (initialModelUnavailableReason ??
+                                            undefined)
                               }
                               subscriptionConnectRequired={
                                 initialPerUserConnect.needsConnect
@@ -3980,6 +4187,8 @@ export function ChatPageContent({
                               onModelPoolChange={setInitialModelPoolChoice}
                               agentRequiresPerUserConnect={
                                 isAgentSubscriptionMetadataPending ||
+                                initialPoolSelected ||
+                                hasInitialModelOverride ||
                                 initialModelSource === "agent" ||
                                 initialPerUserConnect.needsConnect
                               }

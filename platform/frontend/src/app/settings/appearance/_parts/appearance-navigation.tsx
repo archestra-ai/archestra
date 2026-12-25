@@ -1,34 +1,9 @@
 "use client";
 
-import { MessageSquare, PanelTop, Type } from "lucide-react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { SectionSubnavLink } from "@/components/section-nav";
+import Link from "@/components/link";
+import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { APPEARANCE_PAGES } from "./appearance-pages";
-
-export function AppearanceSubnav() {
-  const pathname = usePathname();
-  return (
-    <div className="flex flex-col gap-0.5 pb-1">
-      {APPEARANCE_PAGES.map((page, index) => {
-        const Icon = ICONS[index];
-        return (
-          <SectionSubnavLink
-            key={page.id}
-            href={`/settings/appearance/${page.id}`}
-            active={
-              pathname.endsWith(`/${page.id}`) ||
-              (page.id === "branding" && pathname === "/settings/appearance")
-            }
-            icon={<Icon className="size-4" />}
-            label={page.label}
-          />
-        );
-      })}
-    </div>
-  );
-}
 
 export function AppearancePagesRow() {
   const pathname = usePathname();
@@ -60,5 +35,3 @@ export function AppearancePagesRow() {
     </nav>
   );
 }
-
-const ICONS = [Type, MessageSquare, PanelTop];

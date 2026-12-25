@@ -4,7 +4,6 @@ import {
   ARCHESTRA_MCP_CATALOG_ID,
   type archestraApiTypes,
   isBuiltInCatalogId,
-  isPlaywrightCatalogItem,
 } from "@archestra/shared";
 import {
   AlertTriangle,
@@ -17,24 +16,20 @@ import {
   Trash2,
   XIcon,
 } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ConnectorTypeIcon } from "@/app/knowledge/knowledge-bases/_parts/connector-icons";
 import { excludedSubagentsSummary } from "@/components/agent-form.utils";
 import { AgentIcon } from "@/components/agent-icon";
 import { AgentIconPicker } from "@/components/agent-icon-picker";
 import { agentConfigureHref } from "@/components/agent-pages/agent-page-config";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { platformOwnedStyles } from "@/components/scope-vocabulary";
 import { SystemPromptEditor } from "@/components/system-prompt-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogClose } from "@/components/ui/dialog";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import {
@@ -49,27 +44,20 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useSwitchAgentAccess, useUpdateProfile } from "@/lib/agent.query";
-import { useAgentKnowledgeSourceExclusions } from "@/lib/agent-knowledge-source-exclusions.query";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useAgentSubagentExclusions } from "@/lib/agent-subagent-exclusions.query";
-import { useAgentToolExclusions } from "@/lib/agent-tool-exclusions.query";
 import {
   useAgentDelegations,
-  useAllProfileTools,
   useRemoveAgentDelegation,
-  useUpdateAgentServerTools,
 } from "@/lib/agent-tools.query";
+import { useSwitchAgentAccess, useUpdateProfile } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
-import { useAllCatalogTools } from "@/lib/mcp/internal-mcp-catalog.query";
-import { useMcpCatalogDirectory } from "@/lib/mcp/mcp-registry.query";
-import { useMcpRegistryRowsByIds } from "@/lib/mcp/use-mcp-registry-rows-by-ids";
 import { cn } from "@/lib/utils/tailwind";
 import { AgentReachBrowser } from "./agent-reach-browser";
-import { summarizeAllToolAccess } from "./all-access.utils";
 import { connectorLabel as connectorTypeLabel } from "./connector-label";
+import { useAgentToolServers } from "./use-agent-tool-servers";
+import { useAllToolAccess } from "./use-all-tool-access";
 import { QuickEditFooter } from "./view-header";
 
 type Agent = archestraApiTypes.GetAgentResponses["200"];
@@ -153,27 +141,30 @@ export function AgentSettingsView({
         }}
       >
         {notice && (
-          <InlineNotice variant="error" role="alert">
-            <AlertTriangle />
-            <InlineNoticeBody>
-              <span className="font-medium">{notice.title}</span>
-              <InlineNoticeText>{notice.message}</InlineNoticeText>
-            </InlineNoticeBody>
-            <div className="ml-auto flex items-center gap-1">
-              {notice.onRetry && (
-                <Button variant="outline" size="xs" onClick={notice.onRetry}>
-                  Try again
+          <InlineNotice
+            variant="error"
+            role="alert"
+            action={
+              <>
+                {notice.onRetry && (
+                  <Button variant="outline" size="xs" onClick={notice.onRetry}>
+                    Try again
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Dismiss"
+                  onClick={onDismissNotice}
+                >
+                  <XIcon />
                 </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Dismiss"
-                onClick={onDismissNotice}
-              >
-                <XIcon />
-              </Button>
-            </div>
+              </>
+            }
+          >
+            <AlertTriangle />
+            <span className="font-medium">{notice.title}</span>
+            <InlineNoticeText>{notice.message}</InlineNoticeText>
           </InlineNotice>
         )}
 
@@ -186,28 +177,32 @@ export function AgentSettingsView({
             maxHeight={260}
           />
           {instructionsDirty ? (
-            <InlineNotice role="status">
+            <InlineNotice
+              role="status"
+              action={
+                <>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={onDiscardInstructions}
+                    disabled={isSavingInstructions}
+                  >
+                    Discard
+                  </Button>
+                  <Button
+                    size="xs"
+                    onClick={onSaveInstructions}
+                    disabled={isSavingInstructions}
+                  >
+                    <span>{isSavingInstructions ? "Saving…" : "Save"}</span>
+                  </Button>
+                </>
+              }
+            >
               <AlertTriangle />
               <span className="font-medium">
                 Unsaved changes to instructions
               </span>
-              <div className="ml-auto flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={onDiscardInstructions}
-                  disabled={isSavingInstructions}
-                >
-                  Discard
-                </Button>
-                <Button
-                  size="xs"
-                  onClick={onSaveInstructions}
-                  disabled={isSavingInstructions}
-                >
-                  <span>{isSavingInstructions ? "Saving…" : "Save"}</span>
-                </Button>
-              </div>
             </InlineNotice>
           ) : instructionsJustSaved ? (
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -350,7 +345,6 @@ function SettingsHeader({ agent }: { agent: Agent }) {
   const [draftName, setDraftName] = useState(agent.name);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: agent.id resets the draft when switching agents
   useEffect(() => {
     setDraftName(agent.name);
     setIsRenaming(false);
@@ -469,82 +463,16 @@ function ToolsSection({
   onAddTools: () => void;
   onChooseTools: (catalog: { id: string }) => void;
 }) {
-  const { data: catalogItems = [] } = useMcpCatalogDirectory();
-  const { data: assignedToolsData, isPending } = useAllProfileTools({
-    filters: { agentId },
-    skipPagination: true,
-    includeToolDetails: false,
-    enabled: !!agentId,
-  });
-  const { catalogName: builtInCatalogName } = useArchestraMcpIdentity();
-  const serverTools = useUpdateAgentServerTools();
-  const [removeErrors, setRemoveErrors] = useState<Record<string, string>>({});
-
-  const assignedByCatalog = useMemo(() => {
-    const map = new Map<
-      string,
-      { toolIds: string[]; hasStaticCredential: boolean }
-    >();
-    for (const assignment of assignedToolsData?.data ?? []) {
-      const catalogId = assignment.tool.catalogId;
-      if (!catalogId) continue;
-      const entry = map.get(catalogId) ?? {
-        toolIds: [],
-        hasStaticCredential: false,
-      };
-      entry.toolIds.push(assignment.tool.id);
-      if (assignment.credentialResolutionMode === "static") {
-        entry.hasStaticCredential = true;
-      }
-      map.set(catalogId, entry);
-    }
-    return map;
-  }, [assignedToolsData]);
-
-  // The newest addition first, so the row the user just added is in view.
-  const assignedCatalogs = useMemo(
-    () =>
-      catalogItems
-        .filter((catalog) => assignedByCatalog.has(catalog.id))
-        .sort(
-          (a, b) =>
-            Number(b.id === highlightCatalogId) -
-            Number(a.id === highlightCatalogId),
-        ),
-    [catalogItems, assignedByCatalog, highlightCatalogId],
-  );
-  // The registry row counts the tools its picker lists.
-  const assignedRows = useMcpRegistryRowsByIds([...assignedByCatalog.keys()], {
-    includeBuiltIn: true,
-    includeApps: true,
-  });
-  const toolCountByCatalog = useMemo(
-    () => new Map(assignedRows.data.map((row) => [row.id, row.toolCount])),
-    [assignedRows.data],
-  );
-
-  const removeServer = (catalogId: string) => {
-    const entry = assignedByCatalog.get(catalogId);
-    if (!entry) return;
-    setRemoveErrors(({ [catalogId]: _cleared, ...rest }) => rest);
-    serverTools.mutate(
-      {
-        agentId,
-        add: [],
-        remove: entry.toolIds,
-        builtIn: isBuiltInCatalogId(catalogId),
-      },
-      {
-        onError: (error) =>
-          setRemoveErrors((current) => ({
-            ...current,
-            [catalogId]: `Couldn't remove. ${error.message}`,
-          })),
-      },
-    );
-  };
-
-  const assignedToolCount = assignedToolsData?.data?.length ?? 0;
+  const {
+    isPending,
+    assignedByCatalog,
+    assignedCatalogs,
+    toolCountByCatalog,
+    builtInCatalogName,
+    removeErrors,
+    removeServer,
+    assignedToolCount,
+  } = useAgentToolServers({ agentId, highlightCatalogId });
 
   return (
     <section className="space-y-2">
@@ -670,46 +598,14 @@ function AllToolsSection({
   accessSwitch: ReactNode;
   editExclusionsHref: string | null;
 }) {
-  const { data: catalogItems = [] } = useMcpCatalogDirectory();
-  const { data: catalogTools, isPending: toolsPending } = useAllCatalogTools();
-  const { data: toolExclusions } = useAgentToolExclusions(agent.id);
-  const { data: canReadKnowledgeBase } = useHasPermissions({
-    knowledgeSource: ["read"],
-  });
-  const { data: sourceExclusions } = useAgentKnowledgeSourceExclusions(
-    canReadKnowledgeBase ? agent.id : undefined,
-  );
-  const { catalogName: builtInCatalogName } = useArchestraMcpIdentity();
-
-  const summary = useMemo(
-    () =>
-      summarizeAllToolAccess({
-        catalogs: catalogItems.map((catalog) =>
-          catalog.id === ARCHESTRA_MCP_CATALOG_ID
-            ? { ...catalog, name: builtInCatalogName }
-            : isPlaywrightCatalogItem(catalog.id)
-              ? { ...catalog, name: "Playwright" }
-              : catalog,
-        ),
-        tools: catalogTools ?? [],
-        excludedToolIds: toolExclusions?.excludedToolIds ?? [],
-        builtInCatalogIds: BUILT_IN_PREFILL_CATALOG_IDS,
-      }),
-    [catalogItems, catalogTools, toolExclusions, builtInCatalogName],
-  );
-
-  const excludedSources = new Set(sourceExclusions?.excludedConnectorIds ?? []);
-  const sources = allConnectors.filter(
-    (connector) => !excludedSources.has(connector.id),
-  );
-  const excludedText = [
-    summary.excluded,
-    excludedSources.size > 0
-      ? `${excludedSources.size} knowledge ${excludedSources.size === 1 ? "source" : "sources"} excluded`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const {
+    summary,
+    toolsPending,
+    canReadKnowledgeBase,
+    sources,
+    excludedParts,
+  } = useAllToolAccess({ agent, allConnectors });
+  const excludedText = excludedParts.join(" · ");
 
   return (
     <section className="space-y-2">
@@ -807,11 +703,6 @@ function AccessSwitch({
 }
 
 const REACH_LINE_SHOWN = 4;
-
-/** Switching to All pre-fills exclusions for this server's tools only. */
-const BUILT_IN_PREFILL_CATALOG_IDS: ReadonlySet<string> = new Set([
-  ARCHESTRA_MCP_CATALOG_ID,
-]);
 
 /**
  * One line of what an All-mode agent reaches: a stack of icons and a count of

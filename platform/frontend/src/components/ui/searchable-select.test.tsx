@@ -191,4 +191,32 @@ describe("SearchableSelect", () => {
 
     expect(onValueChange).toHaveBeenCalledWith("haiku");
   });
+
+  it("lists options under group headings and keeps footer actions while searching", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+
+    render(
+      <SearchableSelect
+        value=""
+        onValueChange={onValueChange}
+        placeholder="Virtual key"
+        items={[
+          { value: "mine", label: "My key", group: "Yours" },
+          { value: "team", label: "Team key", group: "Shared with you" },
+        ]}
+        footerItems={[{ value: "__create__", label: "Create new key" }]}
+      />,
+    );
+
+    await user.click(screen.getByRole("combobox"));
+    expect(screen.getByText("Yours")).toBeInTheDocument();
+    expect(screen.getByText("Shared with you")).toBeInTheDocument();
+
+    await user.type(screen.getByPlaceholderText("Search..."), "team");
+    expect(screen.queryByText("Yours")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "Create new key" }));
+
+    expect(onValueChange).toHaveBeenCalledWith("__create__");
+  });
 });

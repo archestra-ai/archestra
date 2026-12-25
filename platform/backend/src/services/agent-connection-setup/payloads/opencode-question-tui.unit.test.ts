@@ -117,33 +117,32 @@ test("explicit single-choice and typed replies use the native question SDK", asy
   typed.dispose();
 });
 
-test.each([
-  "Inspect",
-  "Allow",
-  "Deny",
-])("sends %s literally, never auto-approves Inspect", async (label) => {
-  const preview = "command: pwd\nCoverage: this call";
-  const f = await fixture(
-    `Run bash?\n\nCall preview (${preview.length} characters):\n${preview}`,
-    ["Inspect", "Allow", "Deny"],
-  );
-  expect(f.view().title).toContain(preview);
-  expect(f.view().options.map((option) => option.title)).toEqual([
-    "Inspect",
-    "Allow",
-    "Deny",
-    "Dismiss",
-  ]);
-  expect(f.view().options.some((option) => option.value === "custom")).toBe(
-    false,
-  );
-  await f.select(["Inspect", "Allow", "Deny"].indexOf(label));
-  expect(f.reply).toHaveBeenCalledExactlyOnceWith({
-    requestID: "question-1",
-    answers: [[label]],
-  });
-  f.dispose();
-});
+test.each(["Inspect", "Allow", "Deny"])(
+  "sends %s literally, never auto-approves Inspect",
+  async (label) => {
+    const preview = "command: pwd\nCoverage: this call";
+    const f = await fixture(
+      `Run bash?\n\nCall preview (${preview.length} characters):\n${preview}`,
+      ["Inspect", "Allow", "Deny"],
+    );
+    expect(f.view().title).toContain(preview);
+    expect(f.view().options.map((option) => option.title)).toEqual([
+      "Inspect",
+      "Allow",
+      "Deny",
+      "Dismiss",
+    ]);
+    expect(f.view().options.some((option) => option.value === "custom")).toBe(
+      false,
+    );
+    await f.select(["Inspect", "Allow", "Deny"].indexOf(label));
+    expect(f.reply).toHaveBeenCalledExactlyOnceWith({
+      requestID: "question-1",
+      answers: [[label]],
+    });
+    f.dispose();
+  },
+);
 
 test("pages the complete review, including hostile separators, before offering a decision", async () => {
   const preview =
@@ -175,37 +174,38 @@ test("pages the complete review, including hostile separators, before offering a
   f.dispose();
 });
 
-test.each([
-  "dismiss",
-  "escape",
-])("%s is rejection without a selected answer", async (action) => {
-  const f = await fixture();
-  if (action === "dismiss") await f.select("dismiss");
-  else {
-    f.dialog.clear();
-    await Promise.resolve();
-  }
-  expect(f.reject).toHaveBeenCalledExactlyOnceWith({ requestID: "question-1" });
-  expect(f.reply).not.toHaveBeenCalled();
-  f.dispose();
-});
+test.each(["dismiss", "escape"])(
+  "%s is rejection without a selected answer",
+  async (action) => {
+    const f = await fixture();
+    if (action === "dismiss") await f.select("dismiss");
+    else {
+      f.dialog.clear();
+      await Promise.resolve();
+    }
+    expect(f.reject).toHaveBeenCalledExactlyOnceWith({
+      requestID: "question-1",
+    });
+    expect(f.reply).not.toHaveBeenCalled();
+    f.dispose();
+  },
+);
 
-test.each([
-  "stale",
-  "cross-session",
-  "dispose",
-])("%s cannot answer a visible card", async (action) => {
-  const f = await fixture();
-  if (action === "stale") f.clearPending();
-  else if (action === "cross-session")
-    f.api.route.current.params.sessionID = "another";
-  else f.dispose();
-  if (action !== "dispose") await f.select(0);
-  await vi.advanceTimersByTimeAsync(200);
-  expect(f.reply).not.toHaveBeenCalled();
-  expect(f.reject).not.toHaveBeenCalled();
-  f.dispose();
-});
+test.each(["stale", "cross-session", "dispose"])(
+  "%s cannot answer a visible card",
+  async (action) => {
+    const f = await fixture();
+    if (action === "stale") f.clearPending();
+    else if (action === "cross-session")
+      f.api.route.current.params.sessionID = "another";
+    else f.dispose();
+    if (action !== "dispose") await f.select(0);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(f.reply).not.toHaveBeenCalled();
+    expect(f.reject).not.toHaveBeenCalled();
+    f.dispose();
+  },
+);
 
 test("duplicate selection sends one reply; a failed SDK request leaves native fallback", async () => {
   const f = await fixture();
@@ -257,14 +257,13 @@ test("review text cannot inject terminal controls or change displayed direction"
   f.dispose();
 });
 
-test.each([
-  { multiple: true },
-  { width: 40 },
-  { height: 15 },
-])("unsupported form or terminal keeps the native question: %j", async (settings) => {
-  const f = await fixture("Choose", ["One", "Two"], settings);
-  expect(f.dialog.open).toBe(false);
-  expect(f.reply).not.toHaveBeenCalled();
-  expect(f.reject).not.toHaveBeenCalled();
-  f.dispose();
-});
+test.each([{ multiple: true }, { width: 40 }, { height: 15 }])(
+  "unsupported form or terminal keeps the native question: %j",
+  async (settings) => {
+    const f = await fixture("Choose", ["One", "Two"], settings);
+    expect(f.dialog.open).toBe(false);
+    expect(f.reply).not.toHaveBeenCalled();
+    expect(f.reject).not.toHaveBeenCalled();
+    f.dispose();
+  },
+);

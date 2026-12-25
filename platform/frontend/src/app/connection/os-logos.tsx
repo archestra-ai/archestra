@@ -7,7 +7,8 @@ import type { ConnectPlatformOption } from "./platform.utils";
 const WINDOWS_PATH =
   "M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801";
 
-// Decorative: the adjacent text label already names the OS, so the marks are
+// Decorative: the text beside a mark names the OS (visible, or for screen
+// readers only where the mark stands in place of the name), so the marks are
 // hidden from assistive tech to avoid double-announcing.
 function Glyph({ path, className }: { path: string; className?: string }) {
   return (
@@ -22,6 +23,23 @@ function Glyph({ path, className }: { path: string; className?: string }) {
   );
 }
 
+/** Brand logo of one operating system. */
+export function OsLogo({
+  os,
+  className,
+}: {
+  os: "macos" | "linux" | "windows";
+  className?: string;
+}) {
+  const path =
+    os === "windows"
+      ? WINDOWS_PATH
+      : os === "macos"
+        ? siApple.path
+        : siLinux.path;
+  return <Glyph path={path} className={className} />;
+}
+
 /**
  * Brand logo(s) for a platform option. The combined macOS / Linux option shows
  * both marks; Windows shows its own.
@@ -34,12 +52,12 @@ export function OsLogos({
   className?: string;
 }) {
   if (platform === "windows") {
-    return <Glyph path={WINDOWS_PATH} className={className} />;
+    return <OsLogo os="windows" className={className} />;
   }
   return (
     <span className="inline-flex items-center gap-1">
-      <Glyph path={siApple.path} className={className} />
-      <Glyph path={siLinux.path} className={className} />
+      <OsLogo os="macos" className={className} />
+      <OsLogo os="linux" className={className} />
     </span>
   );
 }

@@ -9,8 +9,7 @@
  * A held answer goes back to the same child to revise; one that never
  * matches is withheld from the parent.
  *
- * Requires a stack booted with `ARCHESTRA_BETA=true` (the `openappa`
- * Playwright project).
+ * Runs in the `openappa` Playwright project.
  */
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
@@ -145,7 +144,7 @@ test.beforeAll(async ({ request, makeApiRequest, createAgent, syncModels }) => {
   ).json()) as { enabled: boolean; featureEnabled: boolean };
   expect(
     deployment.featureEnabled,
-    "the stack was booted without ARCHESTRA_BETA=true — the openappa Playwright project requires it",
+    "OpenAPPA is not active on this stack — the openappa Playwright project requires it",
   ).toBe(true);
   deploymentWasEnabled = deployment.enabled;
   if (!deployment.enabled) {
@@ -178,10 +177,17 @@ test.beforeAll(async ({ request, makeApiRequest, createAgent, syncModels }) => {
     });
     return id;
   };
-  const parentId = await create(`Attest parent ${suffix}`, {
-    accessAllSubagents: true,
-  });
+  const parentId = await create(`Attest parent ${suffix}`, {});
   const childId = await create(`Attest reader ${suffix}`, {});
+  // Assigned by hand, so the parent lists the reader as a tool of its own and
+  // the scripted model can call it directly. With "All agents" a subagent is
+  // reached through search_tools and run_tool instead.
+  await makeApiRequest({
+    request,
+    method: "post",
+    urlSuffix: `/api/agents/${parentId}/delegations`,
+    data: { targetAgentIds: [childId] },
+  });
   const readToolId = await findToolId(makeApiRequest, request, READ_TOOL);
   await makeApiRequest({
     request,

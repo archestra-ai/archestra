@@ -13,6 +13,7 @@ import mcpClient from "@/clients/mcp-client";
 import config from "@/config";
 import { McpServerToolDescriptionModel, ToolModel } from "@/models";
 import type { McpServerCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
+import { withAppFacingAuthErrorText } from "./mcp-app-auth-error.utils";
 import { RESOURCE_NOT_FOUND_ERROR_CODE } from "./mcp-gateway/protocol";
 import { normalizeToolInputSchema } from "./mcp-gateway/utils";
 
@@ -30,11 +31,17 @@ type McpListTool = ListToolsResult["tools"][number];
  * gate are enforced by the route before here.
  */
 export function createServerScopedServer(params: {
+  /** The deployment the connection reaches. */
   mcpServerId: string;
+  /**
+   * The install it belongs to: `mcpServerId` itself, or the install whose
+   * environment replica `mcpServerId` is.
+   */
+  installId: string;
   catalogId: string;
   caller: GatedCaller;
 }): { server: McpServer } {
-  const { mcpServerId, catalogId, caller } = params;
+  const { mcpServerId, installId, catalogId, caller } = params;
   const mcpServer = new McpServer(
     {
       name: `archestra-mcp-server-${mcpServerId}`,
@@ -56,9 +63,9 @@ export function createServerScopedServer(params: {
     // its tools the way that installation does.
     const ownDescriptions = (
       await McpServerToolDescriptionModel.findForPairs(
-        tools.map((tool) => ({ mcpServerId, toolId: tool.id })),
+        tools.map((tool) => ({ mcpServerId: installId, toolId: tool.id })),
       )
-    ).get(mcpServerId);
+    ).get(installId);
     const listed: McpListTool[] = tools.map((tool) => {
       const meta = tool.meta as {
         annotations?: McpListTool["annotations"];
@@ -106,12 +113,14 @@ export function createServerScopedServer(params: {
   server.setRequestHandler(
     CallToolRequestSchema,
     async ({ params: { name, arguments: args } }) =>
-      (await mcpClient.callToolForServer({
-        caller,
-        mcpServerId,
-        name,
-        arguments: args,
-      })) as CallToolResult,
+      withAppFacingAuthErrorText(
+        (await mcpClient.callToolForServer({
+          caller,
+          mcpServerId,
+          name,
+          arguments: args,
+        })) as CallToolResult,
+      ),
   );
 
   return { server: mcpServer };

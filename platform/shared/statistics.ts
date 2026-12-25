@@ -89,7 +89,11 @@ export function getStatisticsBucketIntervalMinutes(
 
     if (durationMinutes <= 2 * MINUTES_PER_HOUR) return 5;
     if (durationMinutes <= 48 * MINUTES_PER_HOUR) return MINUTES_PER_HOUR;
-    if (durationMinutes <= 30 * MINUTES_PER_DAY) return MINUTES_PER_DAY;
+    // Up to a whole calendar month (plus a daylight-saving hour) stays
+    // daily, so a month-to-date range keeps one point per day on its 31st.
+    if (durationMinutes <= 31 * MINUTES_PER_DAY + MINUTES_PER_HOUR) {
+      return MINUTES_PER_DAY;
+    }
     return MINUTES_PER_WEEK;
   }
 
@@ -210,3 +214,17 @@ const PRESET_TIMEFRAMES: Record<
   // only the order of magnitude is ever read off `bucketMinutes` here.
   all: { spanMinutes: null, bucketMinutes: MINUTES_PER_MONTH },
 };
+
+/**
+ * `interactions.reasoning_effort` of a generation request that set no
+ * reasoning effort, so the model's own default applied (see
+ * {@link ThinkingEffortSetting} for why that is not any one level).
+ */
+export const DEFAULT_REASONING_EFFORT = "default";
+
+/**
+ * The usage filter value for requests that recorded no reasoning effort:
+ * requests from before it was kept, and calls that are not generation
+ * requests.
+ */
+export const UNRECORDED_REASONING_EFFORT = "unrecorded";

@@ -1,11 +1,10 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, PackageX } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { getRequiredOAuthAppCredentialState } from "@archestra/shared";
+import { ArrowLeft, ArrowRight, Info, PackageX } from "lucide-react";
 import { useRef } from "react";
-import { OpenAppaChatButton } from "@/app/openappa/_parts/openappa-chat-button";
-import { AppaKeeperIcon } from "@/components/appa-keeper-icon";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
+import { OpenAppaIcon } from "@/components/openappa-icon";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { Badge } from "@/components/ui/badge";
@@ -17,10 +16,12 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WizardFooter } from "@/components/wizard-footer";
-import { useFeature } from "@/lib/config/config.query";
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { useCanModifyCatalogItem } from "../../_parts/catalog-edit-access";
 import {
   SETUP_STEPS,
   type SetupStepId,
@@ -36,6 +37,11 @@ import { EditCatalogContent } from "../../_parts/edit-catalog-dialog";
 import { IdleHibernationSection } from "../../_parts/idle-hibernation-section";
 // SPDX-SnippetEnd
 import type { CatalogItem } from "../../_parts/mcp-server-card";
+import { mcpServerTypeLabel } from "../../_parts/mcp-server-type";
+import {
+  SERVER_RULES_LABEL,
+  ServerRulesButton,
+} from "../../_parts/server-rules-launch";
 
 export function McpCatalogItemEditPage({ id }: { id: string }) {
   // The one item this page shows, by id, with its list figures (tool count,
@@ -44,7 +50,19 @@ export function McpCatalogItemEditPage({ id }: { id: string }) {
   // An app's backing entry is never listed in the registry; its id opens
   // nothing here, as it did when the page looked the item up in the list.
   const item = itemById && itemById.serverType !== "app" ? itemById : undefined;
-  const navigation = useSetupNavigation();
+  const { missingClientId, missingClientSecret } =
+    getRequiredOAuthAppCredentialState({
+      serverType: item?.serverType,
+      oauthConfig:
+        item?.awsIamConfig ||
+        item?.workloadGrantConfig ||
+        item?.enterpriseManagedConfig
+          ? undefined
+          : item?.oauthConfig,
+      hasSavedSecret: Boolean(item?.clientSecretId),
+    });
+  const needsOAuthClientCredentials = missingClientId || missingClientSecret;
+  const navigation = useSetupNavigation(needsOAuthClientCredentials);
 
   return (
     <PageLayout
@@ -60,7 +78,9 @@ export function McpCatalogItemEditPage({ id }: { id: string }) {
           <span className="flex min-w-0 items-center gap-2">
             <span className="min-w-0 truncate">Edit {item.name}</span>
             <Badge variant="secondary" className="capitalize font-normal">
-              {item.serverType}
+              {item.serverType === "desktop_mcp"
+                ? mcpServerTypeLabel(item.serverType)
+                : item.serverType}
             </Badge>
           </span>
         ) : (
@@ -104,7 +124,11 @@ export function McpCatalogItemEditPage({ id }: { id: string }) {
           </EmptyHeader>
         </Empty>
       ) : (
-        <SetupWizard item={item} navigation={navigation} />
+        <SetupWizard
+          item={item}
+          navigation={navigation}
+          needsOAuthClientCredentials={needsOAuthClientCredentials}
+        />
       )}
     </PageLayout>
   );
@@ -113,20 +137,31 @@ export function McpCatalogItemEditPage({ id }: { id: string }) {
 function SetupWizard({
   item,
   navigation,
+  needsOAuthClientCredentials,
 }: {
   item: CatalogItem;
   navigation: ReturnType<typeof useSetupNavigation>;
+  needsOAuthClientCredentials: boolean;
 }) {
   const router = useRouter();
   const { step, nextStep, prevStep, goToStep } = navigation;
 
   // Without a connection the test step's own Install button is the step's
   // single CTA — hide the Next button so the two don't compete.
+  // A desktop MCP installation waits until the MCP bridge on the user's
+  // computer runs the server, which can be later, so Next stays as the way on.
   const { target: testTarget } = useTestConnectionTarget(item);
-  const hideNext = step === "test" && !testTarget;
+  const hideNext =
+    step === "test" && !testTarget && item.serverType !== "desktop_mcp";
 
   const detailHref = `/mcp/registry/${item.id}`;
-  const openappaEnabled = useFeature("openappaEnabled") === true;
+  // The last step's Guardrails action is the one the server's page and the
+  // registry row offer its editors: Edit Guardrails, the server's own rules
+  // file through the APPA Keeper while MCP Guardrails Self-Service is on.
+  // A change through the whole policy would land in the root policy file
+  // instead, so there is no other launch here; the button shows nothing
+  // while self-service is off or its state is not known yet.
+  const { canModify } = useCanModifyCatalogItem(item);
   // Which of the configuration step's two submit buttons asked for the save
   // in flight: "Save" finishes on the server's page (one field changed is one
   // save, not a walk through the remaining steps), "Save & Continue" moves on
@@ -158,10 +193,33 @@ function SetupWizard({
             // returns to the server's page — once clean it just returns. The
             // step's own "Save & Continue" stays the primary CTA; Discard is
             // the secondary escape hatch.
-            footer={({ isDirty, isSaving, hasBlockingErrors, onReset }) => {
+            footer={({
+              isDirty,
+              isSaving,
+              hasBlockingErrors,
+              detailsOnly,
+              onReset,
+            }) => {
               const savingWith = isSaving ? saveIntentRef.current : null;
+              const cannotSetOAuthClientCredentials =
+                needsOAuthClientCredentials && detailsOnly;
               return (
-                <WizardFooter>
+                <WizardFooter
+                  notice={
+                    cannotSetOAuthClientCredentials ? (
+                      <InlineNotice variant="info">
+                        <Info aria-hidden="true" />
+                        <span className="font-medium">
+                          OAuth credentials needed
+                        </span>
+                        <InlineNoticeText>
+                          Ask someone who can change this server’s connection
+                          settings to add the Client ID and Client Secret.
+                        </InlineNoticeText>
+                      </InlineNotice>
+                    ) : undefined
+                  }
+                >
                   <div>
                     {(isDirty || isSaving) && (
                       <Button
@@ -219,7 +277,11 @@ function SetupWizard({
                       <Button
                         size="sm"
                         type="submit"
-                        disabled={hasBlockingErrors || isSaving}
+                        disabled={
+                          hasBlockingErrors ||
+                          isSaving ||
+                          cannotSetOAuthClientCredentials
+                        }
                         onClick={() => {
                           saveIntentRef.current = "continue";
                         }}
@@ -230,8 +292,20 @@ function SetupWizard({
                     ) : (
                       <Button
                         size="sm"
-                        type="button"
-                        onClick={() => goToStep("test")}
+                        type={
+                          needsOAuthClientCredentials &&
+                          !cannotSetOAuthClientCredentials
+                            ? "submit"
+                            : "button"
+                        }
+                        disabled={cannotSetOAuthClientCredentials}
+                        onClick={() => {
+                          if (needsOAuthClientCredentials) {
+                            saveIntentRef.current = "continue";
+                          } else {
+                            goToStep("test");
+                          }
+                        }}
                       >
                         <span>Test Connection</span>
                         <ArrowRight className="h-4 w-4" />
@@ -273,16 +347,11 @@ function SetupWizard({
             )
           ) : (
             <div className="flex items-center gap-2">
-              {openappaEnabled && (
-                <OpenAppaChatButton
-                  variant="outline"
-                  size="sm"
-                  promptKey="improveCoverage"
-                  target={{ kind: "mcp_server", id: item.id, name: item.name }}
-                >
-                  <AppaKeeperIcon />
-                  <span>Configure Guardrails with agent</span>
-                </OpenAppaChatButton>
+              {canModify && (
+                <ServerRulesButton variant="outline" size="sm" catalog={item}>
+                  <OpenAppaIcon />
+                  <span>{SERVER_RULES_LABEL}</span>
+                </ServerRulesButton>
               )}
               <Button size="sm" onClick={() => router.push(detailHref)}>
                 Finish
@@ -295,18 +364,22 @@ function SetupWizard({
   );
 }
 
-function useSetupNavigation() {
+function useSetupNavigation(needsOAuthClientCredentials: boolean) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const stepParam = searchParams.get("step");
-  const step: SetupStepId = SETUP_STEPS.some(
+  const requestedStep: SetupStepId = SETUP_STEPS.some(
     (candidate) => candidate.id === stepParam,
   )
     ? (stepParam as SetupStepId)
     : stepParam === "guardrails"
       ? "tools"
       : "configuration";
+  const step =
+    needsOAuthClientCredentials && requestedStep === "test"
+      ? "configuration"
+      : requestedStep;
   const stepIndex = SETUP_STEPS.findIndex((candidate) => candidate.id === step);
 
   return {

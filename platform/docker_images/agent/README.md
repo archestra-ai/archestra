@@ -20,39 +20,27 @@ All targets inherit the same tools from `agent-base`:
 | Capability | Included tools |
 | --- | --- |
 | Repository and PR work | Git, GitHub CLI 2.100.0, SSH client, jq, ripgrep |
-| Independent code review | Nitpicker, pinned to a revision with reviewer deadlines and OpenTelemetry support |
-| Browser automation and recording | Playwright 1.64.0, Chromium, shot-scraper 1.12 |
-| Media processing | FFmpeg/ffprobe, H.264 and AAC encoding, subtitle rendering, fonts |
-| Project tooling | Node.js 24, pnpm through corepack 0.36 (a repository's pinned `packageManager` version, else 11.28.7, which a pin elsewhere never replaces), Python 3, uv/uvx, Rust 1.93 with Cargo, C/C++ build tools, OpenSSL headers, pkg-config, tmux |
-| Local database | PostgreSQL 18 with pgvector, from the PostgreSQL project's Debian repository |
+| Project tooling | Node.js 24, pnpm through corepack 0.36 (a repository's pinned `packageManager` version, else 11.28.7, which a pin elsewhere never replaces), Python 3, uv/uvx, C/C++ build tools, OpenSSL headers, pkg-config, tmux |
 
-These are enough to run the Archestra platform itself from a checkout, without
-Docker or Kubernetes. The Rust toolchain is read-only; Cargo's registry and
-`cargo install` output go to `~/.cargo`. PostgreSQL ships without a cluster: an
-agent runs `initdb` under HOME, and the shared `/var/run/postgresql` socket
-directory lets `psql` connect without flags.
+Every catalog image is pulled onto a node before its first run, so the base
+keeps to what every coding agent uses. Browsers, media tools, databases and
+other language toolchains belong in an image built on this one (see
+[custom images](../../../docs/pages/agents/runtime/custom-images.md)), or the
+agent installs them under HOME, which persists with the workspace: `uv tool`,
+`pip --user`, rustup and `cargo install` all write there.
 
-`environment.md` tells the agent what this image installs, and that PostgreSQL
-is not running. Images built on this one inherit it, so it leaves out anything
-they can change, such as the user, sudo, Docker, or the working directory. Every maintained launcher
+`environment.md` tells the agent what this image installs. Images built on this
+one inherit it, so it leaves out anything they can change, such as the user,
+sudo, Docker, or the working directory. Every maintained launcher
 appends it to the Agent's instructions (`archestra-agent-instructions`), after
 the platform's own section on persistent files and forwarded ports. Update it
 whenever the image's tools change.
 
-Browser tools live in `/opt/agent-tools`, with their commands exposed on PATH.
-Python scripts importing Playwright can use `/opt/agent-tools/bin/python`;
-project-specific Python dependencies belong in their own virtual environment.
-The matching Chromium binaries live at `$PLAYWRIGHT_BROWSERS_PATH`
-(`/opt/playwright`), outside the writable home/workspace mounts. Projects using
-a different Playwright version must install its matching browser into a writable
-cache, or prepare it in a derived image.
-
-Skills supply Nitpicker configuration, review procedures, recording scripts,
-and delivery behavior. The image contains no repository selection, organization
+Skills supply review procedures, scripts and delivery behavior. The image contains no repository selection, organization
 prompts, promotion workflow, model credentials, or messaging destinations.
 Configure these on the Agent and load the relevant skills through its gateway.
-Sending generated media to Slack, email, or another service uses the Agent's
-authorized integrations; installing recording tools does not grant delivery access.
+Sending generated files to Slack, email, or another service uses the Agent's
+authorized integrations.
 
 A fresh runtime starts in `/home/node/workspace` without selecting or cloning a
 repository. Name the repository and setup procedure in the Agent's prompt,
@@ -203,6 +191,14 @@ Grok Build differs from the other clients in three ways:
   shows earlier `use_tool` calls as the gateway calls they made, and turns the
   model's gateway calls back into `use_tool` calls for Grok to run. The proxy
   sees the same wire as from Hermes; Grok runs the same tools as before.
+- Grok retries a refused model request once and then fails the turn, so the
+  adapter waits out the proxy's own refusals before Grok sees them: a
+  per-minute quota (429 `archestra_quota_exceeded`, unless the request alone
+  exceeds the quota), a replica draining for a rollout (503 with
+  `Retry-After`), and a proxy that does not answer. It honors `Retry-After`
+  (at most 60 s per wait) and gives up after 300 s in total
+  (`ARCHESTRA_GROK_LLM_RETRY_BUDGET_SECONDS`), then relays the refusal as
+  before. A provider's own 429 still goes straight to Grok.
 - Title, summary and suggestion calls use the Agent's model through the proxy.
   Telemetry, auto-update, remote configuration and xAI-hosted tools are off.
 - A turn the model itself ended early (output limit, request limit, refusal,
@@ -213,13 +209,16 @@ Grok Build differs from the other clients in three ways:
 
 Kimi Code differs from the other clients in these ways:
 
-- Kimi waits for its MCP catalog before its first model request, but a gateway
-  whose initialize or tools/list fails is only logged, and the turn runs
-  without the gateway's tools. `archestra-kimi-mcp` connects Kimi to the
+- Kimi waits for its MCP catalog before its first model request only up to
+  `[mcp] startup_wait_ms` (2 s by default); the launcher raises it to the
+  gateway server's 30 s startup timeout. A gateway whose initialize or
+  tools/list fails is only logged, and the turn runs without the gateway's
+  tools. `archestra-kimi-mcp` connects Kimi to the
   gateway over stdio, relays every message unchanged, and records the answer
-  Kimi's own catalog request received. The task is sent, and each prompt runs
-  (a `UserPromptSubmit` hook), only when that record shows the catalog loaded;
-  otherwise the run fails with `mcp_startup`.
+  Kimi's own catalog request received. Kimi opens a new session's MCP servers
+  only when the first prompt is sent, so the task is sent once the input box
+  shows, and each prompt runs (a `UserPromptSubmit` hook) only when that record
+  shows the catalog loaded; otherwise the run fails with `mcp_startup`.
 - Kimi shows the model a gateway tool as `mcp__archestra__<tool>`, with each
   run of underscores in a name part shortened to one (`archestra_yell`), and
   shortens names longer than 64 characters with a hash. Descriptions reach the

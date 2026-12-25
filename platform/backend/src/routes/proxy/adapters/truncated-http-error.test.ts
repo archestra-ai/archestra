@@ -65,47 +65,48 @@ describe("provider HTTP errors with unreadable bodies", () => {
   });
 
   describe.each(generationPaths)("$name", ({ open }) => {
-    test.each([
-      429, 500,
-    ])("preserves HTTP %i and does not retry a truncated error body", async (status) => {
-      let requests = 0;
-      server = createServer((_request, response) => {
-        requests++;
-        response.writeHead(status, {
-          "content-type": "application/json",
-          "content-length": "1000",
-          "retry-after": "30",
+    test.each([429, 500])(
+      "preserves HTTP %i and does not retry a truncated error body",
+      async (status) => {
+        let requests = 0;
+        server = createServer((_request, response) => {
+          requests++;
+          response.writeHead(status, {
+            "content-type": "application/json",
+            "content-length": "1000",
+            "retry-after": "30",
+          });
+          response.write('{"message":"partial');
+          // Let native fetch receive the HTTP status before truncating the body.
+          setTimeout(() => response.destroy(), 25);
         });
-        response.write('{"message":"partial');
-        // Let native fetch receive the HTTP status before truncating the body.
-        setTimeout(() => response.destroy(), 25);
-      });
-      await new Promise<void>((resolve) => {
-        server?.listen(0, "127.0.0.1", resolve);
-      });
-      const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        await new Promise<void>((resolve) => {
+          server?.listen(0, "127.0.0.1", resolve);
+        });
+        const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-      const error = await openUpstreamWithRetry({
-        open: () => open(baseUrl),
-        isRetryable: isRetryableUpstreamConnectionFailure,
-        shouldContinue: () => true,
-        delaysMs: [0, 0],
-      }).then(
-        () => {
-          throw new Error("Expected the provider request to fail");
-        },
-        (error: unknown) => error,
-      );
+        const error = await openUpstreamWithRetry({
+          open: () => open(baseUrl),
+          isRetryable: isRetryableUpstreamConnectionFailure,
+          shouldContinue: () => true,
+          delaysMs: [0, 0],
+        }).then(
+          () => {
+            throw new Error("Expected the provider request to fail");
+          },
+          (error: unknown) => error,
+        );
 
-      expect(error).toBeInstanceOf(Error);
-      const httpError = error as Error & {
-        status?: number;
-        statusCode?: number;
-      };
-      expect(httpError.status ?? httpError.statusCode).toBe(status);
-      expect(isRetryableUpstreamConnectionFailure(error)).toBe(false);
-      expect(requests).toBe(1);
-    });
+        expect(error).toBeInstanceOf(Error);
+        const httpError = error as Error & {
+          status?: number;
+          statusCode?: number;
+        };
+        expect(httpError.status ?? httpError.statusCode).toBe(status);
+        expect(isRetryableUpstreamConnectionFailure(error)).toBe(false);
+        expect(requests).toBe(1);
+      },
+    );
   });
 
   test("does not retry a first Bedrock exception event whose message names a connection reset", async () => {

@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useAllPermissions,
   useHasPermissions,
+  useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
 import { usePermissionSources } from "@/lib/auth/permission-sources.query";
@@ -12,12 +12,14 @@ import {
   useEnterpriseFeature,
   usePublicConfig,
 } from "@/lib/config/config.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useActiveMemberRole, useOrganization } from "@/lib/organization.query";
+import { teamEditGrants } from "@/lib/teams/team-access.test-data";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { useRotateUserToken, useUserToken } from "@/lib/user-token.query";
 import AccountProfilePage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/auth/permission-sources.query");
 vi.mock("@/lib/config/config.query");
@@ -57,6 +59,7 @@ function setSearch(query: string) {
 
 describe("AccountProfilePage", () => {
   beforeEach(() => {
+    vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants());
     vi.clearAllMocks();
     vi.mocked(useRouter).mockReturnValue({
       replace: vi.fn(),
@@ -94,7 +97,7 @@ describe("AccountProfilePage", () => {
       isPending: false,
     } as unknown as ReturnType<typeof useActiveMemberRole>);
     vi.mocked(useMyTeams).mockReturnValue({
-      data: [{ id: "t1", name: "Platform", myRole: "member", memberCount: 1 }],
+      data: [{ id: "t1", name: "Platform", memberCount: 1 }],
       isPending: false,
       isLoadingError: false,
       refetch: vi.fn(),

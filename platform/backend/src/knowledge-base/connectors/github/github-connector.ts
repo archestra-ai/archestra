@@ -2,10 +2,12 @@ import { Octokit } from "@octokit/rest";
 import type pino from "pino";
 import { LRUCacheManager } from "@/cache-manager";
 import { resolveInstallationToken } from "@/integrations/github/app-auth";
+import { extractPdfText } from "@/knowledge-base/pdf-ocr";
 import * as metrics from "@/observability/metrics";
 import type {
   ConnectorCredentials,
   ConnectorDocument,
+  ConnectorSkipCategory,
   ConnectorSyncBatch,
   DocumentPermissions,
   GithubCheckpoint,
@@ -19,11 +21,16 @@ import type {
 import { GithubConfigSchema } from "@/types";
 import {
   BaseConnector,
-  buildCheckpoint,
   extractErrorMessage,
   REQUEST_TIMEOUT_MS,
 } from "../base-connector";
+import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 import { ConnectorIdentityCache } from "../identity-cache";
+import { nextUpdatedSincePage } from "../overlapping-pages";
+import {
+  describePdfEmptyText,
+  describePdfExtractionWarning,
+} from "../pdf-utils";
 import { resolveGithubRepositorySettings } from "./github-repository-settings";
 
 const BATCH_SIZE = 50;
@@ -248,28 +255,34 @@ export class GithubConnector extends BaseConnector {
       return;
     }
 
-    // The final enabled group may precede repositories with every type disabled.
-    for (const [index, group] of groups.entries()) {
-      const isLastGroup = index === groups.length - 1;
-      if (group.kind === "files") {
-        yield* this.syncRepoFiles({
-          octokit,
-          config: group.config,
-          repo: group.repo,
-          checkpoint,
-          isLastGroup,
-        });
-      } else {
-        yield* this.syncRepoItems({
-          octokit,
-          config: group.config,
-          repo: group.repo,
-          checkpoint,
-          kind: group.kind,
-          isLastGroup,
-        });
-      }
-    }
+    // Every group is read from the same committed cursor, which only moves
+    // once all of them are ingested; see runGroupedPass.
+    yield* runGroupedPass({
+      type: "github",
+      checkpoint,
+      groups: groups.map((group) => ({
+        ...group,
+        key: `${group.repo.owner}/${group.repo.name}:${group.kind}`,
+      })),
+      syncGroup: (group, { updatedAfter }) =>
+        group.kind === "files"
+          ? this.syncRepoFiles({
+              octokit,
+              config: group.config,
+              repo: group.repo,
+            })
+          : this.syncRepoItems({
+              octokit,
+              config: group.config,
+              repo: group.repo,
+              kind: group.kind,
+              updatedAfter,
+            }),
+      flush: () => ({
+        failures: this.flushFailures(),
+        skipped: this.flushSkipped(),
+      }),
+    });
   }
 
   // ===== Private methods =====
@@ -278,13 +291,17 @@ export class GithubConnector extends BaseConnector {
     octokit: Octokit;
     config: GithubConfig;
     repo: GithubRepo;
-    checkpoint: GithubCheckpoint;
     kind: "issue" | "pr";
-    isLastGroup: boolean;
-  }): AsyncGenerator<ConnectorSyncBatch> {
-    const { octokit, config, repo, checkpoint, kind, isLastGroup } = params;
+    /** Lower bound on `updated_at`; GitHub lists ascending from it. */
+    updatedAfter: string | undefined;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { octokit, config, repo, kind, updatedAfter } = params;
+    // See nextUpdatedSincePage: re-query from the last item read rather than
+    // advancing page numbers, and skip items already read at that time.
+    let since = updatedAfter;
     let page = 1;
     let pageHasMore = true;
+    const seen = new Set<string>();
 
     this.log.debug(
       { repo: `${repo.owner}/${repo.name}`, kind },
@@ -309,9 +326,7 @@ export class GithubConnector extends BaseConnector {
           page,
           sort: "updated",
           direction: "asc",
-          ...(checkpoint.lastSyncedAt
-            ? { since: checkpoint.lastSyncedAt }
-            : {}),
+          ...(since ? { since } : {}),
         });
       } catch (err) {
         if (
@@ -338,6 +353,9 @@ export class GithubConnector extends BaseConnector {
       }
 
       const items = response.data.filter((item) => {
+        const version = `${item.number}@${item.updated_at}`;
+        if (seen.has(version)) return false;
+        seen.add(version);
         const isPr = !!item.pull_request;
         if (kind === "issue" && isPr) return false;
         if (kind === "pr" && !isPr) return false;
@@ -357,7 +375,14 @@ export class GithubConnector extends BaseConnector {
       }
 
       pageHasMore = response.data.length >= BATCH_SIZE;
-      page++;
+      const lastUpdatedAt = response.data.at(-1)?.updated_at;
+      if (pageHasMore && lastUpdatedAt) {
+        ({ since, page } = nextUpdatedSincePage({
+          since,
+          page,
+          lastUpdatedAt,
+        }));
+      }
 
       this.log.debug(
         {
@@ -365,22 +390,16 @@ export class GithubConnector extends BaseConnector {
           kind,
           itemCount: items.length,
           documentCount: documents.length,
-          hasMore: pageHasMore || !isLastGroup,
+          hasMore: pageHasMore,
         },
         "Batch fetched",
       );
 
-      const lastItem = items.length > 0 ? items[items.length - 1] : null;
-
       yield {
         documents,
         failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "github",
-          itemUpdatedAt: lastItem?.updated_at,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: pageHasMore || !isLastGroup,
+        // The whole page was processed, including items filtered out above.
+        lastItemUpdatedAt: response.data.at(-1)?.updated_at,
       };
     }
   }
@@ -388,10 +407,8 @@ export class GithubConnector extends BaseConnector {
     octokit: Octokit;
     config: GithubConfig;
     repo: GithubRepo;
-    checkpoint: GithubCheckpoint;
-    isLastGroup: boolean;
-  }): AsyncGenerator<ConnectorSyncBatch> {
-    const { octokit, config, repo, checkpoint, isLastGroup } = params;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { octokit, config, repo } = params;
     const repoFullName = `${repo.owner}/${repo.name}`;
     const fileTypeFilter = getFileTypeFilter(config);
     const indexedPathPrefixes = normalizePathPrefixes(
@@ -412,9 +429,6 @@ export class GithubConnector extends BaseConnector {
       "Starting repository file sync",
     );
 
-    let treeSha: string;
-    let branch: string;
-
     const branchCandidates = repo.defaultBranch
       ? [repo.defaultBranch]
       : FALLBACK_BRANCHES;
@@ -434,18 +448,12 @@ export class GithubConnector extends BaseConnector {
       yield {
         documents: [],
         failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "github",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: !isLastGroup,
       };
       return;
     }
 
-    branch = resolved.branch;
-    treeSha = resolved.sha;
+    const branch = resolved.branch;
+    const treeSha = resolved.sha;
 
     this.log.debug(
       { repo: repoFullName, branch, treeSha },
@@ -477,6 +485,16 @@ export class GithubConnector extends BaseConnector {
           sha: item.sha as string,
           size: item.size,
         }));
+
+      if (
+        treeItems.length === 0 &&
+        allItems.some((item) => item.type === "blob")
+      ) {
+        this.log.warn(
+          { repo: repoFullName, branch, fileCount: 0 },
+          "Repository contains files, but none match File Types and folder filters. Use extensions such as .md or *.md, exact names such as Dockerfile, or * for text files; glob paths are not supported.",
+        );
+      }
 
       // GitHub caps a recursive tree listing; past the cap it returns a partial
       // tree with `truncated: true`. Silently indexing a subset looks identical
@@ -510,12 +528,6 @@ export class GithubConnector extends BaseConnector {
       yield {
         documents: [],
         failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "github",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: !isLastGroup,
       };
       return;
     }
@@ -524,12 +536,6 @@ export class GithubConnector extends BaseConnector {
       yield {
         documents: [],
         failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "github",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: !isLastGroup,
       };
       return;
     }
@@ -567,25 +573,31 @@ export class GithubConnector extends BaseConnector {
         }
 
         await this.rateLimit();
-        const content = await this.safeItemFetch({
+        const bytes = await this.safeItemFetch({
           fetch: () => getFileContent(octokit, repo, file),
           fallback: null,
           itemId: file.path,
           resource: "file_content",
           itemUnavailable: true,
         });
+        if (bytes === null) continue;
 
-        if (content !== null && looksBinary(content)) {
+        const content = await this.readRepositoryFile({
+          repoFullName,
+          path: file.path,
+          bytes,
+        });
+        if (content.text === null) {
           this.trackSkipped({
             itemId: file.path,
             sourceId: githubFileSourceId(repo.name, file.path),
             name: file.path,
-            reason: "Binary file",
-            category: "unsupported_type",
+            reason: content.skipReason,
+            category: content.skipCategory,
           });
-        } else if (content !== null) {
+        } else {
           documents.push(
-            repositoryFileToDocument(file.path, content, repo, branch),
+            repositoryFileToDocument(file.path, content.text, repo, branch),
           );
         }
       }
@@ -603,7 +615,7 @@ export class GithubConnector extends BaseConnector {
           documentsIndexed: documents.length,
           failureCount: failures.length,
           skippedCount: skipped.length,
-          hasMore: hasMoreFiles || !isLastGroup,
+          hasMore: hasMoreFiles,
         },
         "Repository file batch completed",
       );
@@ -612,12 +624,6 @@ export class GithubConnector extends BaseConnector {
         documents,
         failures,
         skipped,
-        checkpoint: buildCheckpoint({
-          type: "github",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: hasMoreFiles || !isLastGroup,
       };
     }
   }
@@ -991,6 +997,62 @@ export class GithubConnector extends BaseConnector {
       page++;
     }
   }
+
+  /**
+   * Turn a fetched blob into indexable text. PDFs go through the shared PDF
+   * extractor (and the run's OCR pass for scanned pages) because their bytes
+   * are not text; every other selected file is read as UTF-8, and one that
+   * turns out to be binary is skipped.
+   */
+  private async readRepositoryFile(params: {
+    repoFullName: string;
+    path: string;
+    bytes: Buffer;
+  }): Promise<
+    | { text: string }
+    | {
+        text: null;
+        skipReason: string;
+        skipCategory: ConnectorSkipCategory;
+      }
+  > {
+    const { repoFullName, path, bytes } = params;
+
+    if (isPdfPath(path)) {
+      const extracted = await extractPdfText({
+        buffer: bytes,
+        filename: path,
+        ocr: this.ocrContext,
+      });
+      const warning = describePdfExtractionWarning(extracted);
+      if (warning) {
+        this.log.warn(
+          { repo: repoFullName, path, reason: warning },
+          "GitHub: PDF page extraction warning",
+        );
+      }
+      if (!extracted.text.trim()) {
+        return {
+          text: null,
+          skipReason:
+            describePdfEmptyText(extracted) ??
+            "PDF yielded no extractable text",
+          skipCategory: "no_extractable_text",
+        };
+      }
+      return { text: extracted.text };
+    }
+
+    const text = bytes.toString("utf-8");
+    if (looksBinary(text)) {
+      return {
+        text: null,
+        skipReason: "Binary file",
+        skipCategory: "unsupported_type",
+      };
+    }
+    return { text };
+  }
 }
 
 // ===== Module-level helpers =====
@@ -1100,6 +1162,17 @@ function validateGithubConfig(config: GithubConfig): string | null {
 
   if (config.authMethod === "github_app" && !config.githubAppConfigId) {
     return "GitHub App authentication requires githubAppConfigId";
+  }
+
+  for (const settings of [config, ...(config.repositoryOverrides ?? [])]) {
+    for (const raw of settings.fileTypes ?? []) {
+      const entry = raw.trim();
+      if (entry === "*" || entry === "*.*") continue;
+      const literal = entry.startsWith("*.") ? entry.slice(2) : entry;
+      if (!literal || literal === "." || /[*?[\]{}/\\]/.test(literal)) {
+        return "File Types accepts extensions such as .md or *.md, exact names such as Dockerfile, or * for all text files. Paths and glob patterns are not supported; use Folders to select directories.";
+      }
+    }
   }
 
   return null;
@@ -1295,11 +1368,11 @@ async function getItemComments(
   }));
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: GitHub API response types
+// oxlint-disable-next-line typescript/no-explicit-any -- GitHub API response types
 function shouldSkipItem(item: any, labelsToSkip?: string[]): boolean {
   if (!labelsToSkip || labelsToSkip.length === 0) return false;
   const itemLabels: string[] = (item.labels ?? []).map(
-    // biome-ignore lint/suspicious/noExplicitAny: GitHub label shape
+    // oxlint-disable-next-line typescript/no-explicit-any -- GitHub label shape
     (l: any) => (typeof l === "string" ? l : (l.name ?? "")),
   );
   return itemLabels.some((label) => labelsToSkip.includes(label));
@@ -1311,7 +1384,8 @@ const DEFAULT_REPOSITORY_FILE_EXTENSIONS = [".md", ".mdx", ".yaml", ".yml"];
  * Extensions that `*` leaves out without fetching: they are never text, and
  * fetching each one would spend the credential's hourly request budget only to
  * discard the result. Anything else that turns out to be binary is caught by
- * {@link looksBinary} after the fetch.
+ * {@link looksBinary} after the fetch. `.pdf` is here because `*` means text
+ * files; an explicit `.pdf` entry selects PDFs for text extraction.
  */
 const BINARY_FILE_EXTENSIONS = new Set([
   ".7z",
@@ -1453,11 +1527,15 @@ function isWithinIndexedPaths(path: string, prefixes: string[]): boolean {
 
 type RepositoryFile = { path: string; sha: string; size?: number };
 
+/**
+ * Download a repository file's raw bytes. Decoding is the caller's job: text
+ * files read as UTF-8, while PDFs must reach the extractor byte-for-byte.
+ */
 async function getFileContent(
   octokit: Octokit,
   repo: { owner: string; name: string },
   file: RepositoryFile,
-): Promise<string> {
+): Promise<Buffer> {
   if (file.size === undefined || file.size <= CONTENTS_API_MAX_FILE_BYTES) {
     const response = await octokit.rest.repos.getContent({
       owner: repo.owner,
@@ -1467,7 +1545,7 @@ async function getFileContent(
 
     const data = response.data;
     if ("content" in data && data.content) {
-      return Buffer.from(data.content, "base64").toString("utf-8");
+      return Buffer.from(data.content, "base64");
     }
   }
 
@@ -1485,7 +1563,11 @@ async function getFileContent(
   return Buffer.from(
     blob.data.content,
     blob.data.encoding === "base64" ? "base64" : "utf-8",
-  ).toString("utf-8");
+  );
+}
+
+function isPdfPath(path: string): boolean {
+  return path.toLowerCase().endsWith(".pdf");
 }
 
 function repositoryFileToDocument(
@@ -1510,7 +1592,7 @@ function repositoryFileToDocument(
 }
 
 function itemToDocument(
-  // biome-ignore lint/suspicious/noExplicitAny: GitHub API response types
+  // oxlint-disable-next-line typescript/no-explicit-any -- GitHub API response types
   item: any,
   comments: Array<{ author: string; body: string; date: string }>,
   repo: { owner: string; name: string; htmlUrl: string },
@@ -1538,7 +1620,7 @@ function itemToDocument(
       state: item.state,
       kind,
       labels: (item.labels ?? []).map(
-        // biome-ignore lint/suspicious/noExplicitAny: GitHub label shape
+        // oxlint-disable-next-line typescript/no-explicit-any -- GitHub label shape
         (l: any) => (typeof l === "string" ? l : (l.name ?? "")),
       ),
       author: item.user?.login,

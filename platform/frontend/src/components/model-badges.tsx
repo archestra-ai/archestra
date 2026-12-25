@@ -1,26 +1,5 @@
-import {
-  Clock,
-  Fingerprint,
-  Github,
-  Layers,
-  Sparkles,
-  Star,
-  User,
-} from "lucide-react";
-import { InlineTag } from "@/components/ui/inline-tag";
-
-/**
- * Marks a model from a per-user provider (e.g. GitHub Copilot): the same model
- * is available to everyone, but each member runs it on their own connected
- * account, so there's no single shared key behind it.
- */
-export function PerUserModelBadge() {
-  return (
-    <InlineTag icon={<User />} className="text-muted-foreground bg-muted">
-      per-user
-    </InlineTag>
-  );
-}
+import { Clock, Github, Layers, Sparkles } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 
 /**
  * Shown on a per-user provider model (e.g. GitHub Copilot) the viewer hasn't
@@ -29,38 +8,45 @@ export function PerUserModelBadge() {
  */
 export function ConnectAccountBadge() {
   return (
-    <InlineTag
-      icon={<Github />}
+    <Badge
+      variant="ghost"
+      size="xs"
       className="text-amber-700 dark:text-amber-400 bg-amber-100 dark:bg-amber-950"
     >
+      <Github />
       connect your account
-    </InlineTag>
+    </Badge>
   );
 }
 
 export function FreeModelBadge() {
   return (
-    <InlineTag
-      icon={<Sparkles />}
+    <Badge
+      variant="ghost"
+      size="xs"
       className="text-green-700 dark:text-green-400 bg-green-100 dark:bg-green-950"
     >
+      <Sparkles />
       free
-    </InlineTag>
+    </Badge>
   );
 }
 
 /** Marks a model a model pool serves, so requests for it fail over. */
 export function PooledModelBadge() {
   return (
-    <InlineTag icon={<Layers />} className="text-muted-foreground bg-muted">
+    <Badge variant="ghost" size="xs" className="text-muted-foreground bg-muted">
+      <Layers />
       pooled
-    </InlineTag>
+    </Badge>
   );
 }
 
 export function LatestModelBadge() {
   return (
-    <InlineTag className="text-muted-foreground bg-muted">latest</InlineTag>
+    <Badge variant="ghost" size="xs" className="text-muted-foreground bg-muted">
+      latest
+    </Badge>
   );
 }
 
@@ -70,17 +56,18 @@ export function LatestModelBadge() {
  */
 export function OldModelBadge() {
   return (
-    <InlineTag icon={<Clock />} className="text-muted-foreground bg-muted">
+    <Badge variant="ghost" size="xs" className="text-muted-foreground bg-muted">
+      <Clock />
       old
-    </InlineTag>
+    </Badge>
   );
 }
 
 export function UnknownCapabilitiesBadge() {
   return (
-    <InlineTag className="text-muted-foreground bg-muted">
+    <Badge variant="ghost" size="xs" className="text-muted-foreground bg-muted">
       capabilities unknown
-    </InlineTag>
+    </Badge>
   );
 }
 
@@ -92,9 +79,9 @@ export function UnknownCapabilitiesBadge() {
  */
 export function NoToolsBadge() {
   return (
-    <InlineTag className="text-muted-foreground bg-muted">
+    <Badge variant="ghost" size="xs" className="text-muted-foreground bg-muted">
       Tool calling not supported
-    </InlineTag>
+    </Badge>
   );
 }
 
@@ -110,46 +97,8 @@ export function NoToolsBadge() {
  */
 export function NotRecommendedForAgentsBadge() {
   return (
-    <InlineTag className="text-muted-foreground bg-muted">
+    <Badge variant="ghost" size="xs" className="text-muted-foreground bg-muted">
       Limited for complex tasks
-    </InlineTag>
+    </Badge>
   );
-}
-
-export function BestModelBadge() {
-  return (
-    <InlineTag
-      icon={<Star />}
-      className="text-purple-700 dark:text-purple-400 bg-purple-100 dark:bg-purple-950"
-    >
-      best
-    </InlineTag>
-  );
-}
-
-export function EmbeddingModelBadge() {
-  return (
-    <InlineTag
-      icon={<Fingerprint />}
-      className="text-cyan-700 dark:text-cyan-400 bg-cyan-100 dark:bg-cyan-950"
-    >
-      embedding
-    </InlineTag>
-  );
-}
-
-export function PriceSourceBadge({ source }: { source: string }) {
-  if (source === "custom") {
-    return (
-      <InlineTag className="text-blue-700 dark:text-blue-400 bg-blue-100 dark:bg-blue-950">
-        custom
-      </InlineTag>
-    );
-  }
-  if (source === "default") {
-    return (
-      <InlineTag className="text-muted-foreground bg-muted">default</InlineTag>
-    );
-  }
-  return null;
 }

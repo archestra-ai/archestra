@@ -15,7 +15,7 @@ const GITHUB = "batteries/github/appa.toml";
 
 describe("GET /api/openappa/trust-audience", () => {
   const ctx = useRouteTestApp(routes);
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   beforeEach(async ({ makeMember }) => {
     config.openappa.enabled = true;
     await makeMember(ctx.user.id, ctx.organizationId, {
@@ -23,7 +23,7 @@ describe("GET /api/openappa/trust-audience", () => {
     });
   });
   afterEach(() => {
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   });
 
   const view = async () => {
@@ -173,7 +173,7 @@ requires = { audience = { contains = ["@eng"] } }
     await saveRoot(content);
     // GitHub's audience sources are its multi-user target's, which deploys
     // where the sandbox runs its helpers and once its token is bound.
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     await bindOrganizationCredential({
       organizationId: ctx.organizationId,
       userId: ctx.user.id,

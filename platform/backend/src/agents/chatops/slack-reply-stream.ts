@@ -4,6 +4,11 @@ import { resolveRunToolTarget } from "@/archestra-mcp-server/run-tool-target";
 import logger from "@/logging";
 import type { ChatOpsReplyStream, ChatReplyOptions } from "@/types";
 import { CHATOPS_NO_REPLY_SENTINEL } from "./constants";
+import { isSlackMessageMissing } from "./slack-reply-target";
+import {
+  mightBeSlackRichReply,
+  parseSlackRichReplyFallback,
+} from "./slack-rich-reply";
 import { slackTaskText, toolArgumentsDetail } from "./slack-task-details";
 import { errorMessage, stripDuplicateAgentFooter } from "./utils";
 
@@ -17,12 +22,13 @@ type FinalReply = Pick<ChatReplyOptions, "text" | "footer" | "hint">;
  * The stream is a preview. The final reply the manager hands to `finish` is
  * authoritative: when it is the streamed text plus a tail, only the tail is
  * appended; when it differs (an inline thinking block, a rewritten launch
- * message, an echoed footer, or a reply too long for one message), the
- * streamed message is replaced with the ordinary rendering of the final reply.
+ * message, an echoed footer, a reply too long for one message, or a rich
+ * Block Kit reply), the streamed message is replaced with the ordinary
+ * rendering of the final reply.
  *
- * Every Slack call is best-effort. A stream that cannot start leaves `isLive`
- * false, so the manager posts the reply the ordinary way; one that breaks
- * midway is still replaced on `finish`.
+ * Every Slack call is best-effort. `finish` waits for pending sends before
+ * choosing whether to complete the streamed message or post the reply normally;
+ * one that breaks midway is still replaced on `finish`.
  */
 export class SlackReplyStream implements ChatOpsReplyStream {
   private ts: string | null = null;
@@ -43,12 +49,10 @@ export class SlackReplyStream implements ChatOpsReplyStream {
   private readonly tasksWithDetails = new Set<string>();
   /** Open tool calls paused on a human approval. */
   private readonly awaitingApproval = new Set<string>();
+  /** Text shown in earlier messages this stream ended (startNewMessage). */
+  private earlierText = "";
 
   constructor(private readonly deps: SlackReplyStreamDeps) {}
-
-  get isLive(): boolean {
-    return this.ts !== null && !this.closed;
-  }
 
   push(chunk: UIMessageChunk): void {
     if (this.closed || (this.broken && !this.ts)) return;
@@ -135,15 +139,31 @@ export class SlackReplyStream implements ChatOpsReplyStream {
 
   async finish(options: FinalReply): Promise<void> {
     if (this.closed) return;
-    await this.drain();
+    // A startStream may have created a message before returning its ts. Let
+    // it settle before deciding whether an ordinary reply is needed. If the
+    // reply finished before the first flush, keep the single-post fast path.
+    this.clearFlushTimer();
+    await this.sending;
+    if (this.closed || (await this.suppressDeletedReply(true))) return;
+    if (this.ts) await this.drain();
+    if (this.closed) return;
     this.closed = true;
+    this.queue = [];
 
-    const finalText = options.footer
-      ? stripDuplicateAgentFooter(options.text, options.footer)
-      : options.text;
+    const finalText = withoutEarlierText(
+      options.footer
+        ? stripDuplicateAgentFooter(options.text, options.footer)
+        : options.text,
+      this.earlierText,
+    );
+    // Text an earlier message already shows is not posted again.
+    const reply = this.earlierText ? { ...options, text: finalText } : options;
 
     if (!this.ts) {
-      await this.deps.postReply(options);
+      // Everything was said before the question: nothing is left to post.
+      if (!this.earlierText || reply.text.trim()) {
+        await this.deps.postReply(reply);
+      }
       return;
     }
     const ts = this.ts;
@@ -151,9 +171,11 @@ export class SlackReplyStream implements ChatOpsReplyStream {
     // Approval pauses stay pending; other unfinished calls close with a reason.
     const pausedTaskIds = [...this.awaitingApproval];
     const leftoverTasks = this.closeOpenTasks({ status: "pending" });
-    const tail = this.textDiverged
-      ? null
-      : appendableTail(this.shownText, finalText);
+    // A rich reply renders as blocks, which only a replacement can show.
+    const tail =
+      this.textDiverged || parseSlackRichReplyFallback(finalText) !== null
+        ? null
+        : appendableTail(this.shownText, finalText);
     if (!this.broken && tail !== null && this.deps.fitsOneMessage(finalText)) {
       try {
         await this.deps.client.chat.stopStream({
@@ -171,6 +193,7 @@ export class SlackReplyStream implements ChatOpsReplyStream {
             : {}),
           blocks: this.deps.buildTrailingBlocks(options),
         });
+        if (await this.suppressDeletedReply(true)) return;
         if (pausedTaskIds.length > 0) {
           await updatePausedTasks({
             client: this.deps.client,
@@ -183,6 +206,10 @@ export class SlackReplyStream implements ChatOpsReplyStream {
         }
         return;
       } catch (error) {
+        if (isSlackMessageMissing(error)) {
+          await this.removeReply();
+          return;
+        }
         logger.debug(
           { error: errorMessage(error), channelId: this.deps.channelId },
           "[SlackReplyStream] chat.stopStream failed; replacing the streamed message",
@@ -192,14 +219,40 @@ export class SlackReplyStream implements ChatOpsReplyStream {
 
     await this.stopQuietly(ts);
     try {
-      await this.deps.postReply(options, ts);
+      if ((await this.deps.postReply(reply, ts)) === false) {
+        await this.removeReply();
+      }
     } catch (error) {
+      if (isSlackMessageMissing(error)) {
+        await this.removeReply();
+        return;
+      }
       logger.warn(
         { error: errorMessage(error), channelId: this.deps.channelId },
         "[SlackReplyStream] Could not replace the streamed message; posting the reply anew",
       );
-      await this.deps.postReply(options);
+      if ((await this.deps.postReply(reply)) === false) {
+        await this.removeReply();
+      }
     }
+  }
+
+  async startNewMessage(): Promise<void> {
+    if (this.closed) return;
+    // Whatever the run wrote so far lands in the current message first.
+    await this.drain();
+    if (this.closed || !this.ts) return;
+    const ts = this.ts;
+    // Calls still open (the question itself) close as done here; their
+    // later results belong to a message that no longer shows them.
+    await this.stopQuietly(ts, this.closeOpenTasks({ status: "complete" }));
+    this.awaitingApproval.clear();
+    this.earlierText += this.shownText;
+    this.ts = null;
+    this.broken = false;
+    this.rawText = "";
+    this.shownText = "";
+    this.textDiverged = false;
   }
 
   async abandon(options: { keepContent: boolean }): Promise<void> {
@@ -270,14 +323,14 @@ export class SlackReplyStream implements ChatOpsReplyStream {
 
   /**
    * Move newly visible text into the send queue. Text is withheld while it
-   * could still turn out to be the agent's no-reply sentinel or an inline
-   * thinking block, and abandoned (left to `finish` to replace) once it grows
+   * could still turn out to be the agent's no-reply sentinel, an inline
+   * thinking block, or a rich reply's JSON envelope, and abandoned (left to `finish` to replace) once it grows
    * past what one Slack message can hold or stops extending what was shown.
    */
   private captureText(): void {
     if (this.textDiverged) return;
     const visible = visibleStreamText(this.rawText);
-    if (mightBeSilence(visible)) return;
+    if (mightBeSilence(visible) || mightBeSlackRichReply(visible)) return;
     if (!visible.startsWith(this.shownText)) {
       this.textDiverged = true;
       return;
@@ -323,9 +376,13 @@ export class SlackReplyStream implements ChatOpsReplyStream {
   }
 
   private async send(chunks: AnyChunk[]): Promise<void> {
-    if (this.broken) return;
+    if (this.broken || this.closed) return;
     const { client, channelId, threadTs, recipient } = this.deps;
     try {
+      if (!threadTs || (await this.suppressDeletedReply(!this.ts))) {
+        this.closed = true;
+        return;
+      }
       if (!this.ts) {
         const result = await client.chat.startStream({
           channel: channelId,
@@ -341,6 +398,7 @@ export class SlackReplyStream implements ChatOpsReplyStream {
         });
         if (!result.ts) throw new Error("chat.startStream returned no ts");
         this.ts = result.ts;
+        await this.suppressDeletedReply(true);
         return;
       }
       await client.chat.appendStream({
@@ -348,12 +406,47 @@ export class SlackReplyStream implements ChatOpsReplyStream {
         ts: this.ts,
         chunks: coalesceText(chunks),
       });
+      await this.suppressDeletedReply();
     } catch (error) {
+      if (isSlackMessageMissing(error)) {
+        this.closed = true;
+        this.clearFlushTimer();
+        this.queue = [];
+        await this.removeReply();
+        return;
+      }
       // stopped_by_user lands here too: the run is being aborted already.
       this.broken = true;
       logger.debug(
         { error: errorMessage(error), channelId, started: Boolean(this.ts) },
         "[SlackReplyStream] Streaming call failed; falling back to a posted reply",
+      );
+    }
+  }
+
+  private async suppressDeletedReply(verifySource = false): Promise<boolean> {
+    if (!this.deps.canReply || (await this.deps.canReply(verifySource))) {
+      return false;
+    }
+    this.closed = true;
+    this.clearFlushTimer();
+    this.queue = [];
+    await this.removeReply();
+    return true;
+  }
+
+  private async removeReply(): Promise<void> {
+    if (!this.ts) return;
+    await this.stopQuietly(this.ts);
+    try {
+      await this.deps.client.chat.delete({
+        channel: this.deps.channelId,
+        ts: this.ts,
+      });
+    } catch (error) {
+      logger.debug(
+        { error: errorMessage(error), channelId: this.deps.channelId },
+        "[SlackReplyStream] Could not remove a reply to a deleted message",
       );
     }
   }
@@ -441,6 +534,7 @@ interface SlackReplyStreamDeps {
   client: WebClient;
   channelId: string;
   threadTs: string;
+  canReply?: (verifySource?: boolean) => Promise<boolean>;
   /** Required by Slack when streaming outside a DM. */
   recipient?: { userId: string; teamId: string };
   /** Whether this text renders as a single Slack message. */
@@ -451,7 +545,7 @@ interface SlackReplyStreamDeps {
    * Post the reply the ordinary way; with `replaceTs`, its first message
    * replaces that one instead of posting a new one.
    */
-  postReply: (options: FinalReply, replaceTs?: string) => Promise<void>;
+  postReply: (options: FinalReply, replaceTs?: string) => Promise<boolean>;
 }
 
 type SlackBlock = NonNullable<
@@ -531,6 +625,17 @@ function appendableTail(shown: string, final: string): string | null {
   if (final.startsWith(shown)) return final.slice(shown.length);
   if (shown.trimEnd() === final) return "";
   return null;
+}
+
+/**
+ * The final reply without the text earlier messages already show. A reply
+ * that does not start with that text is kept whole.
+ */
+function withoutEarlierText(final: string, earlier: string): string {
+  const shown = earlier.trim();
+  if (!shown) return final;
+  const text = final.trimStart();
+  return text.startsWith(shown) ? text.slice(shown.length).trimStart() : final;
 }
 
 /** Merge adjacent markdown_text chunks so a flush carries one per run. */

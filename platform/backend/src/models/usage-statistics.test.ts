@@ -665,6 +665,147 @@ describe("UsageStatisticsModel.getLlmUsage", () => {
     expect(ownUsage.data.map((row) => row.userId)).toEqual([ada.id]);
   });
 
+  test("tells delegated requests apart and names who delegated them", async ({
+    makeOrganization,
+    makeAgent,
+    makeInteraction,
+  }) => {
+    const org = await makeOrganization();
+    const otherOrg = await makeOrganization();
+    const agent = (name: string, organizationId = org.id) =>
+      makeAgent({ organizationId, agentType: "agent", name });
+    const lead = await agent("Lead");
+    const planner = await agent("Planner");
+    const researcher = await agent("Researcher");
+    const foreign = await agent("Foreign", otherOrg.id);
+    const llmProxy = await AgentModel.getOrgLlmProxy(org.id);
+    const call = (
+      agentId: string,
+      externalAgentId: string | null,
+      cost: string,
+      createdAt = DAY_1,
+    ) =>
+      makeInteraction(agentId, {
+        externalAgentId,
+        type: "anthropic:messages",
+        model: "claude-sonnet",
+        cost,
+        inputTokens: 10,
+        outputTokens: 5,
+        createdAt,
+      });
+    // Requests carry the ids on their delegation path, root first.
+    await call(lead.id, lead.id, "1");
+    await call(researcher.id, researcher.id, "2");
+    await call(researcher.id, `${lead.id}:${researcher.id}`, "4");
+    await call(researcher.id, `${lead.id}:${researcher.id}`, "8", DAY_2);
+    await call(
+      researcher.id,
+      `${lead.id}:${planner.id}:${researcher.id}`,
+      "16",
+    );
+    await call(planner.id, `${lead.id}:${planner.id}`, "32");
+    // An agent that forks itself is its own parent.
+    await call(lead.id, `${lead.id}:${lead.id}`, "64");
+    // A client's own name for itself is not a delegation path.
+    await call(llmProxy.id, "team:billing-bot", "128");
+    await call(foreign.id, `${foreign.id}:${foreign.id}`, "256");
+
+    const usage = (
+      params: Partial<Parameters<typeof UsageStatisticsModel.getLlmUsage>[0]>,
+    ) =>
+      UsageStatisticsModel.getLlmUsage({
+        timeframe: RANGE,
+        organizationId: org.id,
+        pagination: PAGE,
+        groupBy: ["invocation"],
+        ...params,
+      });
+
+    const byInvocation = await usage({});
+    expect(
+      byInvocation.data.map((row) => [
+        row.invocation,
+        row.requests,
+        row.billedCost,
+      ]),
+    ).toEqual([
+      ["direct", 3, 131],
+      ["delegated", 5, 124],
+    ]);
+
+    const subagents = await usage({
+      groupBy: ["parentAgentId", "agentId"],
+      invocation: "delegated",
+    });
+    expect(
+      subagents.data.map((row) => [
+        row.parentAgentName,
+        row.agentName,
+        row.requests,
+        row.billedCost,
+        row.totalTokens,
+      ]),
+    ).toEqual([
+      ["Lead", "Lead", 1, 64, 15],
+      ["Lead", "Planner", 1, 32, 15],
+      ["Planner", "Researcher", 1, 16, 15],
+      ["Lead", "Researcher", 2, 12, 30],
+    ]);
+    expect(subagents.data.map((row) => row.parentAgentId)).toEqual([
+      lead.id,
+      lead.id,
+      planner.id,
+      lead.id,
+    ]);
+    expect(subagents.totals).toMatchObject({ requests: 5, billedCost: 124 });
+
+    const direct = await usage({
+      groupBy: ["parentAgentId"],
+      invocation: "direct",
+    });
+    expect(direct.data).toEqual([
+      expect.objectContaining({
+        parentAgentId: null,
+        parentAgentName: null,
+        requests: 3,
+      }),
+    ]);
+
+    // By root agent, a run's subagents count toward the agent that started it.
+    const byRoot = await usage({ groupBy: ["rootAgentId"] });
+    expect(
+      byRoot.data.map((row) => [
+        row.rootAgentId,
+        row.rootAgentName,
+        row.requests,
+        row.billedCost,
+      ]),
+    ).toEqual([
+      [llmProxy.id, llmProxy.name, 1, 128],
+      [lead.id, "Lead", 6, 125],
+      [researcher.id, "Researcher", 1, 2],
+    ]);
+
+    const daily = await usage({
+      groupBy: ["day", "rootAgentId", "agentId", "invocation"],
+      invocation: "delegated",
+    });
+    expect(
+      daily.data.map((row) => [
+        row.day,
+        row.rootAgentName,
+        row.agentName,
+        row.billedCost,
+      ]),
+    ).toEqual([
+      ["2026-10-01", "Lead", "Lead", 64],
+      ["2026-10-01", "Lead", "Planner", 32],
+      ["2026-10-01", "Lead", "Researcher", 20],
+      ["2026-10-02", "Lead", "Researcher", 8],
+    ]);
+  });
+
   test("team rows add up to the Teams view", async ({
     makeOrganization,
     makeUser,

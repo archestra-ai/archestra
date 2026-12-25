@@ -17,7 +17,6 @@ import { beforeEach, describe, expect, test, vi } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { type ArchestraContext, executeArchestraTool } from ".";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture, not a React hook
 const server = useMswServer();
 const CONNECT = `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}connect_guardrails_repository`;
 const SYNC = `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}sync_guardrails_repository`;
@@ -118,7 +117,8 @@ describe("connect_guardrails_repository", () => {
         repo: "example/existing-policy",
         path: "policies/appa.toml",
         ref: null,
-        interval: "1h",
+        // No schedule given: every 15 minutes, as in the settings.
+        interval: "15m",
         sourceCommit: commit,
         lastSyncError: null,
       },

@@ -353,7 +353,6 @@ export function BrowserPreviewContent({
   }, [settledInputs, drainInputQueue]);
 
   // Drop queued input when the session changes or disconnects
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reset queue when conversationId changes
   useEffect(() => {
     resetInputQueue();
   }, [conversationId, isConnected, resetInputQueue]);
@@ -377,7 +376,6 @@ export function BrowserPreviewContent({
   ]);
 
   // Reset the trigger ref when conversationId changes
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reset ref when conversationId changes
   useEffect(() => {
     initialNavigateTriggeredRef.current = false;
   }, [conversationId]);
@@ -611,7 +609,7 @@ export function BrowserPreviewContent({
             <div
               role="application"
               aria-label="Remote browser. Click to focus a field, then type. Shift+Tab to leave."
-              // biome-ignore lint/a11y/noNoninteractiveTabindex: role="application" surface must take focus to forward keystrokes to the remote browser
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- role="application" surface must take focus to forward keystrokes to the remote browser
               tabIndex={0}
               className="absolute inset-0 cursor-pointer outline-none"
               onClick={handleImageClick}

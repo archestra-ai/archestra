@@ -57,7 +57,11 @@ describe("dev feedback setup", () => {
       url: "/api/dev-feedback/setup",
     });
 
-    expect(response.json()).toEqual({ configured: false, channelName: null });
+    expect(response.json()).toEqual({
+      configured: false,
+      channelName: null,
+      agentName: null,
+    });
   });
 
   test("offers the chatops bots by their Slack name", async () => {
@@ -107,9 +111,11 @@ describe("dev feedback setup", () => {
       payload: { botId: "A1", channelId: slack.channel },
     });
 
+    // No chatops agent answers in the channel, so none to hand comments to.
     expect(saved.json()).toEqual({
       configured: true,
       channelName: "ui-feedback",
+      agentName: null,
     });
     expect(slack.channels[0].isMember).toBe(true);
     const comment = await ctx.app.inject({

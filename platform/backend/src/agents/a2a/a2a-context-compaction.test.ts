@@ -159,7 +159,7 @@ describe("applyA2AContextCompaction", () => {
     const recent = result.messages.slice(1);
     const lastRecentText = (
       recent.at(-1)?.content as { parts: Array<{ text: string }> }
-    ).parts[0].text;
+    )?.parts[0].text;
     expect(summarizeCalls[0].transcript).not.toContain(
       lastRecentText.slice(0, 8),
     );

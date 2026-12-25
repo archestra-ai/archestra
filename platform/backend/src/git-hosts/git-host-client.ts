@@ -1,5 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import { type GitHost, isCloudGitHost, TimeInMs } from "@archestra/shared";
+import {
+  GIT_HOST_RATE_LIMITED_CODE,
+  GIT_REPOSITORY_NOT_FOUND_CODE,
+  type GitHost,
+  type GitReadFailureCode,
+  isCloudGitHost,
+  TimeInMs,
+} from "@archestra/shared";
 import { LRUCacheManager } from "@/in-memory-lru-cache";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
 
@@ -34,10 +41,44 @@ export class GitHostError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The host refused for its request quota, not for the request itself. */
+    readonly rateLimited = false,
   ) {
     super(message);
     this.name = "GitHostError";
   }
+}
+
+/**
+ * A repository that could not be read, with the cause when it is one of the
+ * two an import explains in its own words (see `GitReadFailureCode`).
+ */
+export class GitReadError extends Error {
+  constructor(
+    message: string,
+    readonly code: GitReadFailureCode | null = null,
+  ) {
+    super(message);
+    this.name = "GitReadError";
+  }
+}
+
+/**
+ * The cause an error carries, if any. `lookup` is for the first request of a
+ * read, the one that resolves the repository: there a 404 means the
+ * repository (or the ref in it) was not found. Later requests fetch paths
+ * inside it, where a 404 is only a missing file.
+ */
+export function gitReadFailureCode(
+  error: unknown,
+  options: { lookup?: boolean } = {},
+): GitReadFailureCode | null {
+  if (error instanceof GitReadError) return error.code;
+  if (!(error instanceof GitHostError)) return null;
+  if (error.rateLimited) return GIT_HOST_RATE_LIMITED_CODE;
+  return options.lookup && error.status === 404
+    ? GIT_REPOSITORY_NOT_FOUND_CODE
+    : null;
 }
 
 /**
@@ -90,6 +131,15 @@ export class GitHostClient {
         : await this.listGitlabTree(repo, commitSha);
     treeCache.set(key, tree);
     return tree;
+  }
+
+  /** Every file and folder below a GitLab folder at a commit; none when it does not exist. */
+  async listGitlabFolder(params: {
+    repo: string;
+    commitSha: string;
+    folder: string;
+  }): Promise<GitTreeEntry[]> {
+    return this.listGitlabTree(params.repo, params.commitSha, params.folder);
   }
 
   /** A file's bytes at a ref, or null when it does not exist or exceeds `maxBytes`. */
@@ -308,6 +358,14 @@ export class GitHostClient {
     webUrl: string;
     state: "open" | "merged" | "closed";
     sourceBranch: string;
+    /** The request's head commit, which outlives its source branch. */
+    sha: string | null;
+    /**
+     * The commit a merge left on the target branch: the merge or squash
+     * commit, or the head itself after a fast-forward. Null until merged.
+     */
+    mergeCommitSha: string | null;
+    mergedAt: string | null;
     mergeable: boolean | null;
   }> {
     const request = await this.json<{
@@ -315,11 +373,24 @@ export class GitHostClient {
       web_url: string;
       state: string;
       source_branch: string;
+      sha?: string | null;
+      merge_commit_sha?: string | null;
+      squash_commit_sha?: string | null;
+      merged_at?: string | null;
       detailed_merge_status?: string;
     }>(`${this.repoApi(repo)}/merge_requests/${iid}`);
     return {
       iid: request.iid,
       webUrl: request.web_url,
+      sha: request.sha ?? null,
+      mergeCommitSha:
+        request.state === "merged"
+          ? (request.merge_commit_sha ??
+            request.squash_commit_sha ??
+            request.sha ??
+            null)
+          : null,
+      mergedAt: request.merged_at ?? null,
       state:
         request.state === "merged"
           ? "merged"
@@ -332,6 +403,19 @@ export class GitHostClient {
           ? null
           : request.detailed_merge_status === "mergeable",
     };
+  }
+
+  /** Whether `commit` has `ancestor` in its history, on GitLab. */
+  async gitlabContains(
+    repo: string,
+    commit: string,
+    ancestor: string,
+  ): Promise<boolean> {
+    if (commit === ancestor) return true;
+    const base = await this.json<{ id?: string }>(
+      `${this.repoApi(repo)}/repository/merge_base?refs[]=${encodeURIComponent(ancestor)}&refs[]=${encodeURIComponent(commit)}`,
+    );
+    return base.id === ancestor;
   }
 
   /** The commit a GitLab branch points at. */
@@ -354,7 +438,17 @@ export class GitHostClient {
   async json<T>(url: string, init?: RequestOptions): Promise<T> {
     const response = await this.request(url, init);
     if (!response.ok) throw await toError(response, url);
-    return (await response.json()) as T;
+    // A success with an empty or non-JSON body is the host, or a proxy or
+    // sign-in page in front of it, answering something else than its API.
+    // That is the host's failure to report, not a defect to crash on.
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new GitHostError(
+        502,
+        `${new URL(this.host.apiUrl).host} answered with something that is not JSON. Check the API URL of this Git host.`,
+      );
+    }
   }
 
   async request(url: string, init: RequestOptions = {}): Promise<Response> {
@@ -423,10 +517,11 @@ export class GitHostClient {
   private async listGitlabTree(
     repo: string,
     commitSha: string,
+    folder?: string,
   ): Promise<GitTreeEntry[]> {
     const entries: GitTreeEntry[] = [];
     let url: string | null =
-      `${this.repoApi(repo)}/repository/tree?ref=${commitSha}&recursive=true&per_page=100&pagination=keyset`;
+      `${this.repoApi(repo)}/repository/tree?ref=${commitSha}&recursive=true&per_page=100&pagination=keyset${folder ? `&path=${encodeURIComponent(folder)}` : ""}`;
     for (let page = 0; url; page++) {
       if (page >= MAX_GITLAB_TREE_PAGES)
         throw new GitHostError(
@@ -434,6 +529,7 @@ export class GitHostClient {
           `${repo} is too large to read in one pass; point at a folder inside it`,
         );
       const response = await this.request(url);
+      if (folder && response.status === 404) return [];
       if (!response.ok) throw await toError(response, repo);
       const items = (await response.json()) as {
         path: string;
@@ -496,6 +592,24 @@ async function toError(
       typeof message === "string" ? message : JSON.stringify(message ?? "");
   } catch {
     // Not JSON.
+  }
+  // A used-up request quota arrives as 429, or as 403 with the quota header
+  // at zero. It is not a credential problem, and the host's own text for it
+  // names the address the request came from, so that text is left out.
+  if (
+    response.status === 429 ||
+    (response.status === 403 &&
+      (response.headers.get("x-ratelimit-remaining") === "0" ||
+        response.headers.get("ratelimit-remaining") === "0" ||
+        /rate limit/i.test(detail)))
+  ) {
+    // Without `what`: for most callers it is the request URL, which says
+    // nothing more than the caller's own "could not read <repository>".
+    return new GitHostError(
+      response.status,
+      "the host's request limit is used up. Try again later.",
+      true,
+    );
   }
   const reason =
     response.status === 401

@@ -20,7 +20,9 @@ assertPortsBound();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-async function generateOpenApiSpec() {
+const COMMITTED_SPEC_VERSION = "latest";
+
+export async function generateOpenApiSpec() {
   logger.info("📄 Generating OpenAPI specification...");
 
   // Routes are not purely declarative: some run a query while registering (the
@@ -44,6 +46,11 @@ async function generateOpenApiSpec() {
 
   // Generate the OpenAPI spec
   const spec = enrichOpenApiWithRbac(fastify.swagger());
+
+  // The committed spec describes main, not a release: a release version here
+  // would make every release PR regenerate this file. A running server still
+  // reports its own version at /openapi.json.
+  spec.info.version = COMMITTED_SPEC_VERSION;
 
   // Output path - write to docs/openapi.json
   const outputPath = path.join(__dirname, "../../../../docs/openapi.json");

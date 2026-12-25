@@ -7,9 +7,8 @@ import {
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import logger from "@/logging";
-import { AgentModel, HookFileModel } from "@/models";
-import { ResourcePermissions } from "@/services/resource-permissions";
-import { UuidIdSchema } from "@/types";
+import { createHook, deleteHook, listHooks, updateHook } from "@/services/hook";
+import { ApiError, UuidIdSchema } from "@/types";
 import type { HookFile } from "@/types/hook";
 import {
   HookEventSchema,
@@ -23,6 +22,7 @@ import {
   errorResult,
   structuredSuccessResult,
 } from "./helpers";
+import { NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Constants ===
@@ -184,36 +184,6 @@ export const tools = registry.tools;
 
 // === Internal helpers ===
 
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-async function assertAgentAccess(params: {
-  agentId: string;
-  context: ArchestraContext;
-  action: "read" | "update";
-}): Promise<CallToolResult | null> {
-  const { context, agentId, action } = params;
-  if (!context.userId || !context.organizationId)
-    return errorResult("User context not available.");
-  const agent = await AgentModel.findById(agentId);
-  if (!agent || agent.organizationId !== context.organizationId)
-    return errorResult(`Agent with ID ${agentId} not found.`);
-  if (
-    !(await ResourcePermissions.allows({
-      userId: context.userId,
-      organizationId: context.organizationId,
-      resource: agent.agentType === "mcp_gateway" ? "mcpGateway" : "agent",
-      scope: agentId,
-      action,
-    }))
-  )
-    return errorResult(
-      "You do not have permission to access this agent's hooks.",
-    );
-  return null;
-}
-// SPDX-SnippetEnd
-
 function serializeHook(hook: HookFile) {
   return {
     id: hook.id,
@@ -234,26 +204,14 @@ async function handleListHooks(params: {
 }): Promise<CallToolResult> {
   const { args, context } = params;
 
-  if (!context.organizationId) {
-    return errorResult("User context not available.");
-  }
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
 
   try {
-    const denied = await assertAgentAccess({
-      agentId: args.agent_id,
-      context,
-      action: "read",
-    });
-    if (denied) {
-      return denied;
-    }
-
-    const hooks = await HookFileModel.listByAgent(
-      args.agent_id,
-      context.organizationId,
-    );
+    const hooks = await listHooks({ ...caller, agentId: args.agent_id });
     return structuredSuccessResult({ hooks: hooks.map(serializeHook) });
   } catch (error) {
+    if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, "listing hooks");
   }
 }
@@ -268,31 +226,24 @@ async function handleCreateHook(params: {
     "create_hook tool called",
   );
 
-  if (!context.organizationId) {
-    return errorResult("User context not available.");
-  }
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
 
   try {
-    const denied = await assertAgentAccess({
-      agentId: args.agent_id,
-      context,
-      action: "update",
-    });
-    if (denied) {
-      return denied;
-    }
-
-    const hook = await HookFileModel.create({
-      organizationId: context.organizationId,
-      agentId: args.agent_id,
-      event: args.event,
-      fileName: args.file_name,
-      content: args.content,
-      requirements: args.requirements ?? [],
-      ...(args.enabled !== undefined && { enabled: args.enabled }),
+    const hook = await createHook({
+      ...caller,
+      hook: {
+        agentId: args.agent_id,
+        event: args.event,
+        fileName: args.file_name,
+        content: args.content,
+        requirements: args.requirements ?? [],
+        ...(args.enabled !== undefined && { enabled: args.enabled }),
+      },
     });
     return structuredSuccessResult({ hook: serializeHook(hook) });
   } catch (error) {
+    if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, "creating the hook");
   }
 }
@@ -307,26 +258,14 @@ async function handleUpdateHook(params: {
     "update_hook tool called",
   );
 
-  if (!context.organizationId) {
-    return errorResult("User context not available.");
-  }
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
 
   try {
-    const existing = await HookFileModel.findById(
-      args.id,
-      context.organizationId,
-    );
-    if (!existing) return errorResult(`Hook with ID ${args.id} not found.`);
-    const denied = await assertAgentAccess({
-      agentId: existing.agentId,
-      context,
-      action: "update",
-    });
-    if (denied) return denied;
-    const hook = await HookFileModel.update({
+    const hook = await updateHook({
+      ...caller,
       id: args.id,
-      organizationId: context.organizationId,
-      data: {
+      changes: {
         ...(args.event !== undefined && { event: args.event }),
         ...(args.file_name !== undefined && { fileName: args.file_name }),
         ...(args.content !== undefined && { content: args.content }),
@@ -336,11 +275,9 @@ async function handleUpdateHook(params: {
         ...(args.enabled !== undefined && { enabled: args.enabled }),
       },
     });
-    if (!hook) {
-      return errorResult(`Hook with ID ${args.id} not found.`);
-    }
     return structuredSuccessResult({ hook: serializeHook(hook) });
   } catch (error) {
+    if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, "updating the hook");
   }
 }
@@ -355,28 +292,14 @@ async function handleDeleteHook(params: {
     "delete_hook tool called",
   );
 
-  if (!context.organizationId) {
-    return errorResult("User context not available.");
-  }
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
 
   try {
-    const existing = await HookFileModel.findById(
-      args.id,
-      context.organizationId,
-    );
-    if (!existing) return errorResult(`Hook with ID ${args.id} not found.`);
-    const denied = await assertAgentAccess({
-      agentId: existing.agentId,
-      context,
-      action: "update",
-    });
-    if (denied) return denied;
-    const deleted = await HookFileModel.delete(args.id, context.organizationId);
-    if (!deleted) {
-      return errorResult(`Hook with ID ${args.id} not found.`);
-    }
+    await deleteHook({ ...caller, id: args.id });
     return structuredSuccessResult({ success: true, id: args.id });
   } catch (error) {
+    if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, "deleting the hook");
   }
 }

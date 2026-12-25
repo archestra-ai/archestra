@@ -130,6 +130,38 @@ beforeEach(() => {
 });
 
 describe("ConnectionSettingsForm", () => {
+  it("starts with an off Hide Connect switch, discards edits, saves and restores the saved state", async () => {
+    const user = userEvent.setup();
+    const view = render(<ConnectionSettingsForm />);
+    const toggle = () =>
+      screen.getByRole("switch", { name: "Hide Connect page" });
+    expect(screen.getAllByRole("heading")[0]).toHaveTextContent(
+      "Hide Connect page",
+    );
+    expect(toggle()).not.toBeChecked();
+    await user.click(toggle());
+    expect(toggle()).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(toggle()).not.toBeChecked();
+    expect(mutate).not.toHaveBeenCalled();
+    await user.click(toggle());
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const saved = mutate.mock.lastCall?.[0];
+    expect(saved.connectionPageHidden).toBe(true);
+    view.unmount();
+    const organization = vi.mocked(useOrganization)();
+    vi.mocked(useOrganization).mockReturnValue({
+      ...organization,
+      data: { ...organization.data, ...saved },
+    } as ReturnType<typeof useOrganization>);
+    render(<ConnectionSettingsForm />);
+    expect(toggle()).toBeChecked();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.click(toggle());
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mutate.mock.lastCall?.[0].connectionPageHidden).toBe(false);
+  });
+
   it("reorders with the handle, saves through settings, and restores that order after reload", async () => {
     const user = userEvent.setup();
     const view = render(<ConnectionSettingsForm />);
@@ -321,7 +353,7 @@ describe("ConnectionSettingsForm", () => {
     ).toBeDisabled();
   });
 
-  it("edits plugin delivery while the deployment beta flag is off", async () => {
+  it("edits plugin delivery while deployment feature flags are off", async () => {
     const user = userEvent.setup();
     vi.mocked(useFeature).mockReturnValue(false);
     render(<ConnectionSettingsForm />);
@@ -344,6 +376,15 @@ describe("ConnectionSettingsForm", () => {
     expect(
       screen.getByRole("switch", { name: "Offer plugins on the Connect page" }),
     ).toBeVisible();
+  });
+
+  it("has no switch for the app: the Connect page always offers it", () => {
+    render(<ConnectionSettingsForm />);
+    expect(
+      screen.queryByRole("switch", {
+        name: "Offer the desktop app on the Connect page",
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it("does not overwrite unchanged feature settings when saving another field", async () => {
@@ -395,6 +436,13 @@ describe("ConnectionSettingsForm", () => {
     expect(within(row("Amp")).getByText("Manual setup")).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Amp provider keys" }),
+    ).not.toBeInTheDocument();
+    // Set up by the program, with no model keys to pick.
+    expect(
+      within(row("Antigravity")).getByText("No keys needed"),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Antigravity provider keys" }),
     ).not.toBeInTheDocument();
 
     await user.click(

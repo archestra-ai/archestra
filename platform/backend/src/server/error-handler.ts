@@ -6,15 +6,19 @@ import {
 } from "fastify-type-provider-zod";
 import config from "@/config";
 import {
+  getDatabaseOutageErrorCode,
   getDbResourceExhaustionErrorCode,
   getNonDatabaseConnectionTarget,
-  getTransientDbErrorCode,
   isDbStatementTimeoutError,
+  isDbUnstorableTextError,
 } from "@/database/retry";
 import { ApiError } from "@/types";
 import { FAILED_QUERY_CLIENT_MESSAGE, hasFailedQueryText } from "@/utils/db";
 import { incomingRequestAbortTracker } from "@/utils/incoming-request-abort";
-import { isFetchConnectivityError } from "@/utils/network-errors";
+import {
+  getNetworkErrorCode,
+  isFetchConnectivityError,
+} from "@/utils/network-errors";
 
 export function handleServerError(
   this: FastifyInstance,
@@ -163,22 +167,35 @@ export function handleServerError(
     });
   }
 
+  // PostgreSQL cannot store a NUL character in text or jsonb. The value came
+  // from the request, so every route that saves text answers 400, not 500.
+  if (isDbUnstorableTextError(error)) {
+    const message =
+      "This request has a character that can't be saved (a null character, \\u0000). Remove it and try again.";
+    this.log.info(
+      { ...requestContext, error: error.message, statusCode: 400 },
+      "HTTP 400 request text the database cannot store",
+    );
+    return reply.status(400).send({
+      error: { message, type: "api_validation_error" },
+    });
+  }
+
   // Native HTTP fetch errors and connection failures to a host other than
   // the database share socket codes with database connections. Preserve
-  // their known origin before the broader database errno matching.
-  const outboundTarget = getNonDatabaseConnectionTarget(error);
+  // their known origin before the broader database errno matching. A proxy
+  // relay already chose its status from the same transport failure, which it
+  // keeps as `cause`; leave that status alone.
+  const isUpstreamRelay = error instanceof ApiError && error.upstream === true;
+  const outboundTarget = isUpstreamRelay
+    ? null
+    : getNonDatabaseConnectionTarget(error);
   if (outboundTarget || isFetchConnectivityError(error)) {
-    this.log.warn(
-      { ...requestContext, statusCode: 503, outboundTarget },
-      "HTTP 503 upstream service unavailable",
-    );
-    return reply.status(503).send({
-      error: {
-        message: outboundTarget
-          ? `Could not connect to ${outboundTarget}. Check that the network egress policy allows this host and that the service is reachable, then retry.`
-          : "Could not connect to an upstream service. Check the service URL and network access, then retry.",
-        type: "api_service_unavailable_error",
-      },
+    return replyUpstreamUnavailable.call(this, {
+      reply,
+      requestContext,
+      outboundTarget,
+      errorCode: getNetworkErrorCode(error),
     });
   }
 
@@ -187,8 +204,9 @@ export function handleServerError(
   // survived the retry budget are availability incidents, not bugs in
   // whichever route happened to be in flight. Respond with a retryable
   // 503 instead of a 500, and group them in error tracking by root
-  // cause rather than by the query text the ORM wraps them in.
-  const transientDbErrorCode = getTransientDbErrorCode(error);
+  // cause rather than by the query text the ORM wraps them in. A bare
+  // socket errno counts only when the database client raised it.
+  const transientDbErrorCode = getDatabaseOutageErrorCode(error);
   if (transientDbErrorCode) {
     this.log.error(
       {
@@ -230,7 +248,15 @@ export function handleServerError(
       "HTTP 503 database unavailable",
     );
     return reply.status(503).send({
-      error: { message, type: "api_service_unavailable_error" },
+      error: {
+        message,
+        type: "api_service_unavailable_error",
+        // Lets the frontend leave the operator's full disk out of its error
+        // reporting, as the backend does.
+        ...(resourceExhaustionCode === "disk_full" && {
+          internal_code: "database_storage_full",
+        }),
+      },
     });
   }
 
@@ -257,6 +283,21 @@ export function handleServerError(
     });
   }
 
+  // Any other connection failure or timeout came from an outbound client
+  // that named no endpoint. It is not a database outage (that needs the
+  // database client's provenance, above), so report it as an upstream one.
+  // An ApiError keeps the status its route chose.
+  const unattributedNetworkErrorCode =
+    error instanceof ApiError ? null : getNetworkErrorCode(error);
+  if (unattributedNetworkErrorCode) {
+    return replyUpstreamUnavailable.call(this, {
+      reply,
+      requestContext,
+      outboundTarget: null,
+      errorCode: unattributedNetworkErrorCode,
+    });
+  }
+
   // Handle ApiError objects
   if (error instanceof ApiError) {
     const { statusCode, message, type, internalCode } = error;
@@ -272,6 +313,9 @@ export function handleServerError(
       // classifyErrorForTracking: 502/504 upstream failures are dropped as
       // noise, and a secrets-backend outage is grouped by root cause.
       this.log.error(logPayload, "HTTP 50x request error occurred");
+    } else if (statusCode === 401) {
+      // A signed-out browser gets one for every API call its page makes.
+      this.log.debug(logPayload, "HTTP 40x request error occurred");
     } else if (statusCode >= 400) {
       this.log.info(logPayload, "HTTP 40x request error occurred");
     } else {
@@ -281,7 +325,10 @@ export function handleServerError(
     // A throttling error that knows when it clears says so, so clients wait
     // that long instead of guessing with their own escalating backoff.
     // Headers cannot be added once a streaming reply has committed them.
-    const { retryAfterSeconds } = error;
+    const retryAfterSeconds =
+      typeof error.retryAfterSeconds === "function"
+        ? error.retryAfterSeconds(sdkRetryCount(request))
+        : error.retryAfterSeconds;
     if (
       typeof retryAfterSeconds === "number" &&
       Number.isFinite(retryAfterSeconds) &&
@@ -331,6 +378,35 @@ export function handleServerError(
         ? FAILED_QUERY_CLIENT_MESSAGE
         : message,
       type: "api_internal_server_error",
+    },
+  });
+}
+
+/**
+ * Answer a request whose outbound connection failed with a retryable 503 that
+ * names the host the backend could not reach and the error code, when known.
+ */
+function replyUpstreamUnavailable(
+  this: FastifyInstance,
+  params: {
+    reply: FastifyReply;
+    requestContext: ReturnType<typeof buildRequestErrorContext>;
+    outboundTarget: string | null;
+    errorCode: string | null;
+  },
+) {
+  const { reply, requestContext, outboundTarget, errorCode } = params;
+  this.log.warn(
+    { ...requestContext, statusCode: 503, outboundTarget, errorCode },
+    "HTTP 503 upstream service unavailable",
+  );
+  const code = errorCode ? ` (${errorCode})` : "";
+  return reply.status(503).send({
+    error: {
+      message: outboundTarget
+        ? `Could not connect to ${outboundTarget}${code}. Check that the network egress policy allows this host and that the service is reachable, then retry.`
+        : `Could not connect to an upstream service${code}. Check the service URL and network access, then retry.`,
+      type: "api_service_unavailable_error",
     },
   });
 }
@@ -385,4 +461,13 @@ function formatBodyTooLargeMessage(params: {
     return `Request body too large: ${gotMb} MB (limit ${limitMb} MB). Use a smaller attachment, or raise ARCHESTRA_API_BODY_LIMIT.`;
   }
   return `Request body too large (limit ${limitMb} MB). Use a smaller attachment, or raise ARCHESTRA_API_BODY_LIMIT.`;
+}
+
+// Anthropic and OpenAI SDKs send zero on the initial request and increment
+// on retries. A client that omits the count receives the initial delay.
+function sdkRetryCount(request: FastifyRequest): number {
+  const raw = request.headers["x-stainless-retry-count"];
+  return typeof raw === "string" && /^\d+$/.test(raw)
+    ? Math.min(Number(raw), Number.MAX_SAFE_INTEGER)
+    : 0;
 }

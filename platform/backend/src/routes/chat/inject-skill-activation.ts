@@ -8,7 +8,6 @@ import {
 import { getMcpCatalogPermissionChecker } from "@/auth/mcp-catalog-permissions";
 import { getSkillPermissionChecker } from "@/auth/skill-permissions";
 import { selectMCPGatewayToken } from "@/clients/chat-mcp-client";
-import config from "@/config";
 import logger from "@/logging";
 import {
   AgentModel,
@@ -80,6 +79,7 @@ async function injectPendingUserMessages(
   const start =
     params.messages.findLastIndex((message) => message.role !== "user") + 1;
   let messages = params.messages;
+  // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop copies the list only when an entry changes, so the caller's array is never mutated
   for (let index = start; index < messages.length; index++) {
     const activated = await inject({
       ...params,
@@ -334,8 +334,7 @@ async function injectExternalMcpSkillActivationForLastMessage({
   provider: SupportedProvider;
   model: string;
 }): Promise<ChatMessage[]> {
-  if (!config.mcpGateway.skillsEnabled || agentId === undefined)
-    return messages;
+  if (agentId === undefined) return messages;
   const lastUserIndex = messages.findLastIndex(
     (message) => message.role === "user",
   );

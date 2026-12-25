@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type UseFormReturn, useForm } from "react-hook-form";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,9 +17,12 @@ import {
 } from "@/lib/organization.query";
 import { useTeams } from "@/lib/teams/team.query";
 import {
+  deserializeVertexAiSettings,
   LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
   type LlmProviderApiKeyResponse,
+  serializeAzureIdentity,
+  serializeVertexAiSettings,
 } from "./llm-provider-api-key-form";
 
 Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
@@ -164,21 +167,24 @@ describe("LlmProviderApiKeyForm", () => {
     "github-copilot",
     "microsoft-365-copilot",
     "xai",
-  ] as const)("hides advanced settings and labels in the %s subscription dialog", (provider) => {
-    renderForm({
-      defaults: { provider, authMethod: "subscription" },
-      credentialMode: "subscription",
-      progressive: true,
-      withLabels: true,
-    });
+  ] as const)(
+    "hides advanced settings and labels in the %s subscription dialog",
+    (provider) => {
+      renderForm({
+        defaults: { provider, authMethod: "subscription" },
+        credentialMode: "subscription",
+        progressive: true,
+        withLabels: true,
+      });
 
-    expect(
-      screen.queryByRole("button", { name: "Advanced" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Labels", { exact: true }),
-    ).not.toBeInTheDocument();
-  });
+      expect(
+        screen.queryByRole("button", { name: "Advanced" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Labels", { exact: true }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("shows only sign-in content for a focused subscription flow", () => {
     renderForm({
@@ -282,7 +288,7 @@ describe("LlmProviderApiKeyForm", () => {
     expect(screen.getAllByText("OpenAI").length).toBeGreaterThan(0);
   });
 
-  it("explains Vertex AI Gemini inline and skips it for pointer and keyboard selection", async () => {
+  it("offers Gemini on Vertex AI as a keyless connection", async () => {
     const user = userEvent.setup();
     renderForm({
       geminiVertexAiEnabled: true,
@@ -292,21 +298,58 @@ describe("LlmProviderApiKeyForm", () => {
 
     await user.click(screen.getByLabelText("Provider"));
     const gemini = screen.getByRole("option", { name: /^Gemini/ });
-    expect(gemini).toBeDisabled();
+    expect(gemini).toBeEnabled();
     expect(gemini).toHaveTextContent(/Vertex AI.*No API key needed/);
-
-    await user.hover(gemini);
     await user.click(gemini);
-    expect(form.getValues("provider")).toBe("deepseek");
 
-    const search = screen.getByPlaceholderText("Search providers...");
-    await user.type(search, "gemini");
-    await user.keyboard("{ArrowDown}{Enter}");
-    expect(form.getValues("provider")).toBe("deepseek");
+    expect(form.getValues("provider")).toBe("gemini");
+    // No API key and no Base URL: the connection names its project,
+    // location and identity instead.
+    expect(screen.queryByLabelText(/API Key/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Base URL/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Signs in to Vertex AI with Google Cloud credentials/),
+    ).toBeInTheDocument();
+    for (const label of [
+      /Project ID/,
+      /Location/,
+      /Workload identity provider/,
+      /Service account/,
+    ]) {
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    }
+  });
 
-    await user.clear(search);
-    await user.keyboard("{ArrowDown}{Enter}");
-    expect(form.getValues("provider")).toBe("groq");
+  it("validates a Gemini connection's Vertex AI settings inline", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      geminiVertexAiEnabled: true,
+      defaults: { provider: "gemini" },
+    });
+
+    await user.type(screen.getByLabelText(/Project ID/), "Not A Project");
+    await user.type(
+      screen.getByLabelText(/Service account/),
+      "vertex@my-project.iam.gserviceaccount.com",
+    );
+    await act(() => form.trigger());
+
+    expect(
+      screen.getByText(/Enter a Google Cloud project ID/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/needs a workload identity provider/),
+    ).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText(/Project ID/));
+    await user.type(screen.getByLabelText(/Project ID/), "my-project-123");
+    await user.type(
+      screen.getByLabelText(/Workload identity provider/),
+      "//iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/aks-pool/providers/aks-provider",
+    );
+    await act(() => form.trigger());
+
+    expect(form.formState.errors.vertexAiSettings).toBeUndefined();
   });
 
   it("allows Gemini API-key selection when Vertex AI is disabled", async () => {
@@ -478,6 +521,51 @@ describe("LlmProviderApiKeyForm", () => {
     });
   });
 
+  it("offers the ChatGPT tab only while ChatGPT is on, under the organization's name", async () => {
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { personal: { displayName: "Company ChatGPT" } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    renderForm();
+
+    expect(
+      await screen.findByRole("tab", { name: "Company ChatGPT" }),
+    ).toBeInTheDocument();
+    cleanup();
+
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { personal: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    renderForm();
+
+    await waitFor(() => expect(form.getValues("name")).toBe("OpenAI"));
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(form.getValues("authMethod")).toBe("api-key");
+  });
+
+  it("opens on the ChatGPT sign-in when OpenAI API keys are off", async () => {
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { apiKey: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    renderForm();
+
+    await waitFor(() =>
+      expect(form.getValues("authMethod")).toBe("subscription"),
+    );
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+  });
+
   it("retitles the auto-filled name to match the OpenAI credential type", async () => {
     // Selecting the ChatGPT Subscription tab must rename the auto-filled key
     // from "OpenAI", so it is not saved under the wrong, confusing name.
@@ -640,23 +728,21 @@ describe("LlmProviderApiKeyForm", () => {
       });
       return Boolean(
         baseUrl.compareDocumentPosition(advanced) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
+        Node.DOCUMENT_POSITION_FOLLOWING,
       );
     }
 
-    it.each([
-      "vllm",
-      "ollama",
-      "ollama-native",
-      "archestra",
-    ] as const)("shows the endpoint above Advanced for %s", async (provider) => {
-      renderForm({ defaults: { provider }, progressive: true });
+    it.each(["vllm", "ollama", "ollama-native", "archestra"] as const)(
+      "shows the endpoint above Advanced for %s",
+      async (provider) => {
+        renderForm({ defaults: { provider }, progressive: true });
 
-      await waitFor(() => {
-        expect(screen.getByText("Base URL")).toBeInTheDocument();
-      });
-      expect(baseUrlPrecedesAdvancedSettings()).toBe(true);
-    });
+        await waitFor(() => {
+          expect(screen.getByText("Base URL")).toBeInTheDocument();
+        });
+        expect(baseUrlPrecedesAdvancedSettings()).toBe(true);
+      },
+    );
 
     it("keeps the endpoint inside Advanced for a cloud provider", async () => {
       const user = userEvent.setup();
@@ -791,6 +877,104 @@ describe("LlmProviderApiKeyForm", () => {
           screen.getByText(/region to send AWS Bedrock requests to/),
         ).toBeInTheDocument();
       });
+    });
+  });
+});
+
+describe("serializeAzureIdentity", () => {
+  const identity = {
+    tenantId: " 11111111-1111-1111-1111-111111111111 ",
+    clientId: "22222222-2222-2222-2222-222222222222",
+    subscriptionId: "",
+  };
+
+  it("sends the values a keyless Azure connection names", () => {
+    expect(
+      serializeAzureIdentity({
+        provider: "azure",
+        apiKey: null,
+        azureIdentity: identity,
+      }),
+    ).toEqual({
+      tenantId: "11111111-1111-1111-1111-111111111111",
+      clientId: "22222222-2222-2222-2222-222222222222",
+    });
+  });
+
+  it.each([
+    { name: "an API key is set", provider: "azure", apiKey: "key" },
+    { name: "the provider is not Azure", provider: "openai", apiKey: null },
+  ] as const)("sends none when $name", ({ provider, apiKey }) => {
+    expect(
+      serializeAzureIdentity({ provider, apiKey, azureIdentity: identity }),
+    ).toBeNull();
+  });
+
+  it("sends none when every field is empty", () => {
+    expect(
+      serializeAzureIdentity({
+        provider: "azure",
+        apiKey: null,
+        azureIdentity: { tenantId: "", clientId: " ", subscriptionId: "" },
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("serializeVertexAiSettings", () => {
+  const settings = {
+    project: " second-project ",
+    location: "",
+    workloadIdentityProvider:
+      "projects/123456789/locations/global/workloadIdentityPools/aks-pool/providers/aks-provider",
+    serviceAccount: "",
+  };
+
+  it("sends the values a keyless Gemini connection names", () => {
+    expect(
+      serializeVertexAiSettings({
+        provider: "gemini",
+        apiKey: null,
+        vertexAiSettings: settings,
+      }),
+    ).toEqual({
+      project: "second-project",
+      workloadIdentityProvider: settings.workloadIdentityProvider,
+    });
+  });
+
+  it.each([
+    { name: "an API key is set", provider: "gemini", apiKey: "key" },
+    { name: "the provider is not Gemini", provider: "openai", apiKey: null },
+  ] as const)("sends none when $name", ({ provider, apiKey }) => {
+    expect(
+      serializeVertexAiSettings({
+        provider,
+        apiKey,
+        vertexAiSettings: settings,
+      }),
+    ).toBeNull();
+  });
+
+  it("round-trips stored settings through the form", () => {
+    const stored = {
+      project: "second-project",
+      location: "europe-west4",
+      serviceAccount: "vertex@second-project.iam.gserviceaccount.com",
+      workloadIdentityProvider: settings.workloadIdentityProvider,
+    };
+    expect(
+      serializeVertexAiSettings({
+        provider: "gemini",
+        apiKey: null,
+        vertexAiSettings: deserializeVertexAiSettings(stored),
+      }),
+    ).toEqual(stored);
+    expect(deserializeVertexAiSettings(null)).toEqual({
+      project: "",
+      location: "",
+      workloadIdentityProvider: "",
+      serviceAccount: "",
     });
   });
 });

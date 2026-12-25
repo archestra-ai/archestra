@@ -1,10 +1,6 @@
 import { and, count, eq, inArray } from "drizzle-orm";
 import db, { schema } from "@/database";
-import type {
-  KbDirectory,
-  KbDirectoryWithTeams,
-  KnowledgeFileVisibility,
-} from "@/types/knowledge-file";
+import type { KbDirectory, KbDirectoryWithTeams } from "@/types/knowledge-file";
 import CreatedByModel, { lookupCreator } from "./created-by";
 
 class KbDirectoryModel {

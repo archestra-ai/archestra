@@ -2,7 +2,6 @@
 
 import { GITHUB_REPO_URL } from "@archestra/shared";
 import { ExternalLink, LoaderCircle, RefreshCcw } from "lucide-react";
-import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AppLogo } from "@/components/app-logo";
 import { LoadingState } from "@/components/loading";
@@ -18,6 +17,7 @@ import {
 import { useBackendConnectivity } from "@/lib/config/backend-connectivity";
 import { getConnectivityMessage } from "@/lib/config/connectivity-messages";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 
 interface BackendConnectivityStatusProps {
   children: React.ReactNode;

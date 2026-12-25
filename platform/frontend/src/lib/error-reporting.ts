@@ -1,11 +1,11 @@
+import { appInteractive } from "./app-interactive";
 import {
   type FrontendErrorReporting,
   getFrontendBrowserSentryOptions,
   resolveFrontendErrorReporting,
-} from "../../sentry.shared";
-import { appInteractive } from "./app-interactive";
+} from "./error-reporting-options";
 
-type Sentry = typeof import("@sentry/nextjs");
+type Sentry = typeof import("@sentry/react");
 type SentryUser = Parameters<Sentry["setUser"]>[0];
 type CaptureContext = Parameters<Sentry["captureException"]>[1];
 type StartParams = Omit<
@@ -16,7 +16,7 @@ type StartParams = Omit<
 /**
  * Browser error reporting, started after the app is interactive.
  *
- * `@sentry/nextjs` (with its replay recorder) is a large module graph, and
+ * `@sentry/react` (with its replay recorder) is a large module graph, and
  * importing it — even lazily — on the first commit put it ahead of the chat
  * composer. Every client call goes through this facade instead. The SDK loads
  * on the first idle callback after the composer hydrates, and only when the
@@ -37,10 +37,12 @@ class ErrorReporting {
   private state: "idle" | "awaiting-analytics" | "loading" | "ready" | "off" =
     "idle";
   private params: StartParams | null = null;
+  /** Reporting to Archestra's project, which follows the telemetry setting. */
+  private reportsToArchestra = false;
   private pending: Array<(sentry: Sentry) => void> = [];
   private readonly keyed = new Map<string, (sentry: Sentry) => void>();
 
-  /** Called once from instrumentation-client at boot. */
+  /** Called once from `src/main.tsx` at boot. */
   start(params: StartParams): void {
     if (this.state !== "idle") return;
     this.params = params;
@@ -69,11 +71,24 @@ class ErrorReporting {
    * buffered when the deployment opted out.
    */
   setAnalyticsEnabled(enabled: boolean): void {
+    // An admin turned telemetry off after reporting to Archestra's project
+    // had started: stop it in this tab.
+    if (
+      !enabled &&
+      this.reportsToArchestra &&
+      (this.state === "loading" || this.state === "ready")
+    ) {
+      void this.sentry?.close();
+      this.sentry = null;
+      this.turnOff();
+      return;
+    }
     if (this.state !== "awaiting-analytics" || !this.params) return;
     if (!enabled) {
       this.turnOff();
       return;
     }
+    this.reportsToArchestra = true;
     this.load(
       resolveFrontendErrorReporting({ ...this.params, analyticsEnabled: true }),
     );
@@ -88,13 +103,6 @@ class ErrorReporting {
     this.run((sentry) => sentry.setUser(user), "setUser");
   }
 
-  /** Router transitions before init carry no trace to attach to. */
-  captureRouterTransitionStart(
-    ...args: Parameters<Sentry["captureRouterTransitionStart"]>
-  ): void {
-    this.sentry?.captureRouterTransitionStart(...args);
-  }
-
   // ===
 
   private load(reporting: FrontendErrorReporting): void {
@@ -102,8 +110,10 @@ class ErrorReporting {
     this.listenForUncaughtErrors();
     void appInteractive
       .whenIdle()
-      .then(() => import("@sentry/nextjs"))
+      .then(() => import("@sentry/react"))
       .then((sentry) => {
+        // Telemetry was turned off while the SDK was still loading.
+        if (this.state === "off") return;
         sentry.init(getFrontendBrowserSentryOptions(reporting));
         this.stopListeningForUncaughtErrors();
         this.sentry = sentry;

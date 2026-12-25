@@ -8,6 +8,10 @@ import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
 import type { ProfileLabelsRef } from "@/components/agent-labels";
 import type { AgentSelectorAgent } from "@/components/agent-selector";
 import {
+  AutoRoutersField,
+  useCanSetAutoRouters,
+} from "@/components/credential-billing/auto-routers-field";
+import {
   BudgetFields,
   UsersPayNotice,
 } from "@/components/credential-billing/budget-fields";
@@ -17,9 +21,9 @@ import {
 } from "@/components/credential-billing/model-pools-field";
 import { ProviderKeyList } from "@/components/credential-billing/provider-key-list";
 import type { LlmProviderApiKeyResponse } from "@/components/llm-provider-api-key-form";
+import { RedirectUrisField } from "@/components/oauth-client-form-fields";
 import { GatewayPicker } from "@/components/oauth-client/gateway-picker";
 import { OAuthServiceAccountField } from "@/components/oauth-client/service-account-field";
-import { RedirectUrisField } from "@/components/oauth-client-form-fields";
 import { ProviderAccessField } from "@/components/provider-access-field";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -270,6 +274,7 @@ export function oauthClientFormBody(
   );
   return {
     name: values.name.trim(),
+    icon: values.icon ?? null,
     grantType: values.grantType,
     scopes: values.scopes,
     includeFutureProviders:
@@ -291,6 +296,7 @@ export function oauthClientFormBody(
       : {
           providerApiKeys: values.providerApiKeys,
           modelPoolIds: values.modelPoolIds,
+          autoRouterIds: values.autoRouterIds,
           billingTeamId: values.billingTeamId,
           serviceAccountId: values.serviceAccountId,
         }),
@@ -298,6 +304,81 @@ export function oauthClientFormBody(
     initialGrants: values.initialGrants,
     spendCap: values.spendCap,
   };
+}
+
+/** A new client's starting values: an LLM client or an MCP/A2A one. */
+export function newOauthClientFormValues(params?: {
+  clientType?: "mcp" | "llm";
+  allowedGatewayIds?: string[];
+  providerApiKeys?: OAuthClientFormValues["providerApiKeys"];
+}): OAuthClientFormValues {
+  return {
+    name: "",
+    icon: null,
+    serviceAccountId: null,
+    grantType: "client_credentials",
+    scopes: params?.clientType === "llm" ? ["llm:proxy"] : ["mcp", "a2a"],
+    providerApiKeys: params?.providerApiKeys ?? [],
+    includeFutureProviders: false,
+    allowedGatewayIds: params?.allowedGatewayIds ?? [],
+    redirectUrisText: "",
+    spendCap: null,
+    billingTeamId: null,
+    labels: [],
+    initialGrants: [],
+  };
+}
+
+/** An existing client as the edit form's values. */
+export function oauthClientFormValuesFrom(
+  client: archestraApiTypes.GetOauthClientResponses["200"],
+): OAuthClientFormValues {
+  return {
+    serviceAccountId: client.serviceAccountId ?? null,
+    name: client.name,
+    icon: client.icon ?? null,
+    includeFutureProviders: client.includeFutureProviders ?? false,
+    grantType: client.grantType,
+    scopes: client.scopes,
+    allowedGatewayIds: client.allowedGatewayIds,
+    providerApiKeys: client.providerApiKeys.map(
+      ({ provider, providerApiKeyId }) => ({ provider, providerApiKeyId }),
+    ),
+    modelPoolIds: client.modelPoolIds,
+    autoRouterIds: client.autoRouterIds,
+    redirectUrisText: client.redirectUris.join("\n"),
+    labels: client.labels,
+    billingTeamId: client.billingTeam?.id ?? null,
+    spendCap: client.spendCap
+      ? {
+          limitValue: client.spendCap.limitValue,
+          cleanupInterval: client.spendCap.cleanupInterval,
+        }
+      : null,
+  };
+}
+
+/**
+ * The update body for an edited client. Fields that need their own
+ * permission (the service account, billing, pools and routers) are sent only
+ * when changed, so saving a rename does not require those permissions.
+ */
+export async function oauthClientUpdateBody(params: {
+  values: OAuthClientFormValues;
+  dirtyFields: Partial<Record<keyof OAuthClientFormValues, unknown>>;
+  gateways?: AgentSelectorAgent[];
+}): Promise<archestraApiTypes.UpdateOauthClientData["body"]> {
+  const { initialGrants: _initial, ...body } = await resolveOauthClientFormBody(
+    params.values,
+    params.gateways,
+  );
+  const { dirtyFields } = params;
+  if (!dirtyFields.serviceAccountId) delete body.serviceAccountId;
+  if (!dirtyFields.spendCap) delete body.spendCap;
+  if (!dirtyFields.billingTeamId) delete body.billingTeamId;
+  if (!dirtyFields.modelPoolIds) delete body.modelPoolIds;
+  if (!dirtyFields.autoRouterIds) delete body.autoRouterIds;
+  return body;
 }
 
 /** Scope changes need only IDs to remove gateway targets from an A2A-only grant. */
@@ -313,7 +394,10 @@ export async function resolveOauthClientFormBody(
     body.allowedGatewayIds?.length
   ) {
     const gatewaysOnly = new Set(
-      await fetchAgentOptionIds({ agentTypes: ["mcp_gateway"] }),
+      await fetchAgentOptionIds(
+        { agentTypes: ["mcp_gateway"] },
+        { toastOnError: true },
+      ),
     );
     body.allowedGatewayIds = body.allowedGatewayIds.filter(
       (id) => !gatewaysOnly.has(id),
@@ -346,7 +430,9 @@ export function oauthClientFormReady(values: OAuthClientFormValues): boolean {
   return (
     (!values.scopes.includes("llm:proxy") ||
       !!values.includeFutureProviders ||
-      !!values.providerApiKeys?.length) &&
+      !!values.providerApiKeys?.length ||
+      !!values.modelPoolIds?.length ||
+      !!values.autoRouterIds?.length) &&
     (!values.scopes.some((scope) => scope === "mcp" || scope === "a2a") ||
       !!values.allowedGatewayIds?.length)
   );
@@ -369,6 +455,7 @@ function OAuthClientProviderAccessFields({
   const llm = values.scopes.includes("llm:proxy");
   const { data: capabilities } = useScopedCapabilities(!userMode && llm);
   const canSetModelPools = useCanSetModelPools();
+  const canSetAutoRouters = useCanSetAutoRouters();
   const includeFutureProviders = values.includeFutureProviders ?? false;
   const canIncludeFutureProviders =
     capabilities?.some(
@@ -432,6 +519,14 @@ function OAuthClientProviderAccessFields({
           value={values.modelPoolIds ?? []}
           onChange={(value) =>
             form.setValue("modelPoolIds", value, { shouldDirty: true })
+          }
+        />
+      )}
+      {canSetAutoRouters && (
+        <AutoRoutersField
+          value={values.autoRouterIds ?? []}
+          onChange={(value) =>
+            form.setValue("autoRouterIds", value, { shouldDirty: true })
           }
         />
       )}

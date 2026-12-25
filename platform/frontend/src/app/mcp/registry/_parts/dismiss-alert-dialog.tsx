@@ -13,11 +13,11 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { MCP_SERVER_ISSUE_KINDS } from "@/lib/mcp/mcp-server-issues";
 import {
   type DismissibleMcpAlert,
   useDismissMcpServerAlerts,
 } from "@/lib/mcp/mcp-server.query";
-import { MCP_SERVER_ISSUE_KINDS } from "@/lib/mcp/mcp-server-issues";
 
 export type DismissAlertTarget = DismissibleMcpAlert;
 

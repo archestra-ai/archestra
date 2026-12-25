@@ -10,14 +10,15 @@ import { tools as skillTools } from "./skills";
  * snapshot diff here is a semantic change to what models read.
  */
 describe("skill and sandbox tool text", () => {
-  it.each(
-    [...skillTools, ...sandboxTools].map((tool) => [tool.name, tool]),
-  )("%s", (_name, tool) => {
-    expect({
-      name: tool.name,
-      title: tool.title,
-      description: tool.description,
-      inputSchema: tool.inputSchema,
-    }).toMatchSnapshot();
-  });
+  it.each([...skillTools, ...sandboxTools].map((tool) => [tool.name, tool]))(
+    "%s",
+    (_name, tool) => {
+      expect({
+        name: tool.name,
+        title: tool.title,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      }).toMatchSnapshot();
+    },
+  );
 });

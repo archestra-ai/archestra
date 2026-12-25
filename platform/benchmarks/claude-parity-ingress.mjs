@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { requestCompletion, verifyCapture } from "./live-ab.mjs";
 import { buildBody } from "./live-ab-scenarios.mjs";
+import { requestCompletion, verifyCapture } from "./live-ab.mjs";
 
 export function composeClaudeFixture(
   native,

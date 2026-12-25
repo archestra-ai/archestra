@@ -23,6 +23,13 @@ import { TOOL_PERMISSIONS } from "@/archestra-mcp-server/rbac";
 import logger from "@/logging";
 import { assertPortsBound } from "@/models/ports";
 
+/**
+ * The pointer every docs page carries under its frontmatter. Generated pages
+ * carry it too: CI checks that codegen reproduces the committed pages exactly.
+ */
+const DOCS_WRITER_SKILL_COMMENT =
+  "<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->";
+
 // The composition module, imported first, bound the ports of the layers
 // below; stop here if one is unbound.
 assertPortsBound();
@@ -56,10 +63,14 @@ const docsGroupOrder: Record<ArchestraToolGroupId, number> = {
   mcp_gateways: 12,
   tool_assignment: 13,
   openappa: 14,
-  limits: 15,
-  logs: 16,
-  teams: 17,
-  plugins: 18,
+  organization: 15,
+  llm: 16,
+  limits: 17,
+  logs: 18,
+  usage: 19,
+  teams: 20,
+  permissions: 21,
+  plugins: 22,
 };
 const docsGroupLabelOverrides: Partial<Record<ArchestraToolGroupId, string>> = {
   meta: "Tool Discovery",
@@ -81,19 +92,61 @@ const groupLabel = new Map<ArchestraToolGroupId, string>(
  * with no entry has no requirement beyond its RBAC permission.
  */
 const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
+  list_llm_sessions:
+    "Requires a user or service account token. Without [`log:read`](/docs/reference/permissions#log:read), lists only the caller's own sessions with previews and titles set to null.",
+  get_team_statistics:
+    "Requires a user or service account token. Reading every team requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a team admin reads the teams they administer and their sub-teams.",
+  get_llm_usage:
+    "Requires a user or service account token. Grouped by agent, person or credential, or filtered by credential, a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_cost_statistics:
+    "Requires a user or service account token. Reading the whole organization requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a person reads the requests charged to the teams they manage and their sub-teams.",
+  get_overview_statistics:
+    "Requires a user or service account token. Without [`member:read`](/docs/reference/permissions#member:read), the top agent reflects only the caller's own usage.",
+  get_agent_statistics:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_user_statistics:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_llm_proxy_statistics:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_model_usage:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_my_statistics:
+    "Requires a user or service account token. Reports only the caller's own usage.",
+  get_my_usage_breakdown:
+    "Requires a user or service account token. Reports only the caller's own usage.",
+  get_my_model_usage:
+    "Requires a user or service account token. Reports only the caller's own usage.",
+  get_agent_usage:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_mcp_tool_call_usage:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_app_statistics:
+    "Requires a user or service account token. Also requires [`app:read`](/docs/reference/permissions#app:read). Apps the caller cannot see are left out.",
+  get_app_usage:
+    "Requires a user or service account token. Also requires [`app:read`](/docs/reference/permissions#app:read). Apps the caller cannot see are left out, and a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_skill_statistics:
+    "Requires a user or service account token. Also requires [`skill:read`](/docs/reference/permissions#skill:read). Skills outside the caller's scope are left out.",
+  get_skill_usage:
+    "Requires a user or service account token. Also requires [`skill:read`](/docs/reference/permissions#skill:read). Skills outside the caller's scope are left out, and a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_resource_permissions:
+    "Requires a user or service account token. Reading the grants for every object of a type requires [`accessPolicies:read`](/docs/reference/permissions#accessPolicies:read). Reading one object's grants requires read or manage access to that object.",
+  update_resource_permissions:
+    "Requires a user or service account token. Changing the grants for every object of a type requires [`accessPolicies:update`](/docs/reference/permissions#accessPolicies:update). Changing one object's grants requires manage access to that object.",
   get_agent_skill_policy:
     "Also requires [`skill:read`](/docs/reference/permissions#skill:read). Returns an internal agent's skill activation policy.",
   patch_agent_skill_policy:
     "Also requires [`skill:read`](/docs/reference/permissions#skill:read). Requires the current revision and an update grant on the agent. Only skills the caller can access may be added.",
+  read_channel_messages:
+    "A direct call through the agent's MCP gateway is refused, except from one of its Agent Runtime runs. The channel must be configured for the agent's bot. Direct messages are not supported.",
+  post_channel_message:
+    "A direct call through the agent's MCP gateway is refused, except from one of its Agent Runtime runs. The channel must be configured for the agent's bot. Direct messages are not supported.",
   // Membership mutations gate on `team:read`, then require the caller to be an
-  // organization-level team manager (holds `team:update`) OR an admin
-  // (team-member role) of the target team.
+  // organization-level team manager (holds `team:update`) OR to hold edit
+  // access to the target team.
   add_team_member:
-    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or an **admin** of the target team.",
-  update_team_member_role:
-    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or an **admin** of the target team.",
+    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or hold **Can edit** on the target team.",
   remove_team_member:
-    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or an **admin** of the target team.",
+    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or hold **Can edit** on the target team.",
   create_schedule_trigger:
     "Requires an acting user. Omitting `project_id` creates a private project with the task prompt as its instructions. Repeating the same new-project task returns the existing schedule. An existing project must be accessible to the caller.",
   get_schedule_trigger:
@@ -105,13 +158,13 @@ const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
   get_schedule_trigger_run_transcript:
     "Requires a user token. The caller must be the schedule actor, or hold both organization-wide Projects **Can read** access and `log:admin`. Project membership or Projects read alone shows run status but not the transcript.",
   update_schedule_trigger:
-    "Requires a user token. Only the schedule actor or someone with organization-wide Projects **Can update** access can perform this action. Project membership alone permits reading. See [Granular Access Control](/docs/admin/access-control#granular-access-control).",
+    "Requires a user token. Only the schedule actor or someone with organization-wide Projects **Can edit** access can perform this action. Project membership alone permits reading. See [Granular Access Control](/docs/admin/access-control#granular-access-control).",
   delete_schedule_trigger:
     "Requires a user token. Only the schedule actor or someone with organization-wide Projects **Full access** access can perform this action. Project membership alone permits reading. See [Granular Access Control](/docs/admin/access-control#granular-access-control).",
   enable_schedule_trigger:
-    "Requires a user token. Only the schedule actor or someone with organization-wide Projects **Can update** access can perform this action. Project membership alone permits reading. See [Granular Access Control](/docs/admin/access-control#granular-access-control).",
+    "Requires a user token. Only the schedule actor or someone with organization-wide Projects **Can edit** access can perform this action. Project membership alone permits reading. See [Granular Access Control](/docs/admin/access-control#granular-access-control).",
   disable_schedule_trigger:
-    "Requires a user token. Only the schedule actor or someone with organization-wide Projects **Can update** access can perform this action. Project membership alone permits reading. See [Granular Access Control](/docs/admin/access-control#granular-access-control).",
+    "Requires a user token. Only the schedule actor or someone with organization-wide Projects **Can edit** access can perform this action. Project membership alone permits reading. See [Granular Access Control](/docs/admin/access-control#granular-access-control).",
   run_schedule_trigger_now:
     "Requires a user token. Only the schedule actor or someone with organization-wide Projects **Can use** access can perform this action. Project membership alone permits reading. See [Granular Access Control](/docs/admin/access-control#granular-access-control).",
   // Reads are scoped: non-managers only see teams they belong to.
@@ -127,6 +180,18 @@ const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
     "Returns only projects the caller owns or that are shared with them. Oversight of every project (a `*` grant) does **not** extend to this tool.",
   get_project:
     "Readable only for projects the caller owns or that are shared with them. Oversight of every project (a `*` grant) does **not** extend to this tool.",
+  // Plugins are authorized by per-plugin grants; `plugin:read`, `plugin:update`,
+  // and `plugin:delete` role actions do not grant access to individual plugins.
+  list_plugins:
+    "Returns only plugins the caller holds a `read` grant on. Callers with `plugin:read` or `plugin:create` but no grants receive an empty list.",
+  get_plugin:
+    "Requires a `read` grant on the target plugin; unreadable plugins return not found.",
+  update_plugin:
+    "Requires an `update` grant (**Can edit** or **Full access**) on the target plugin.",
+  edit_plugin:
+    "Requires an `update` grant (**Can edit** or **Full access**) on the target plugin.",
+  delete_plugin:
+    "Requires a `delete` grant (**Full access**) on the target plugin.",
 };
 
 /**
@@ -137,7 +202,7 @@ const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
  * these tools are absent from their `tools/list`.
  */
 const CODE_RUNTIME_PREREQUISITE =
-  "served only when the code runtime is enabled — set [`ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST), or [`ARCHESTRA_CODE_RUNTIME_ENABLED=true`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_ENABLED) together with an orchestrator kubeconfig. Without it they do not appear in `tools/list`.";
+  "served only when the code runtime is enabled — set [`ARCHESTRA_CODE_RUNTIME_ENABLED=true`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_ENABLED) together with an orchestrator kubeconfig. Without it they do not appear in `tools/list`.";
 
 const groupAvailabilityNotes: Partial<Record<ArchestraToolGroupId, string>> = {
   skill_sandbox: `These tools are ${CODE_RUNTIME_PREREQUISITE} The [Code Sandbox](/docs/agents#code-sandbox) page covers what the runtime is and how an agent uses it.`,
@@ -160,7 +225,7 @@ const toolAvailabilityNotes: Partial<Record<ArchestraToolShortName, string>> = {
 
 // === Script entry point ===
 
-async function main() {
+export async function generateArchestraMcpServerDocs() {
   logger.info("Generating Archestra MCP Server documentation...");
 
   const docsFilePath = path.join(
@@ -173,13 +238,7 @@ async function main() {
     fs.mkdirSync(docsDir, { recursive: true });
   }
 
-  const files = generateDocsFiles({
-    readFile: (name) => {
-      const file = path.join(docsDir, name);
-      return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
-    },
-    today: new Date().toISOString().slice(0, 10),
-  });
+  const files = generateDocsFiles();
   for (const [name, content] of Object.entries(files)) {
     fs.writeFileSync(path.join(docsDir, name), content);
   }
@@ -201,37 +260,10 @@ async function main() {
 
 /**
  * Renders the index and topic pages, keyed by file name in the docs directory.
- * The shared `lastUpdated` date moves to `today` only when some page's content
- * changed, so a re-run with unchanged tools reproduces the committed pages on
- * any day (CI checks that codegen leaves no diff).
+ * The output depends only on the tools, so CI can check that codegen leaves no diff.
  */
-export function generateDocsFiles(params: {
-  readFile: (name: string) => string | null;
-  today: string;
-}): Record<string, string> {
-  const { readFile, today } = params;
-  const existingDate = extractLastUpdatedFromMarkdown(
-    readFile("index.md") ?? "",
-  );
-  if (existingDate) {
-    const files = renderDocsFiles(existingDate);
-    if (
-      Object.entries(files).every(
-        ([name, content]) => readFile(name) === content,
-      )
-    ) {
-      return files;
-    }
-  }
-  return renderDocsFiles(today);
-}
-
-// === Internal helpers ===
-
-function renderDocsFiles(lastUpdated: string): Record<string, string> {
-  const { index, pages } = splitToolReference(
-    generateMarkdownContent(lastUpdated),
-  );
+export function generateDocsFiles(): Record<string, string> {
+  const { index, pages } = splitToolReference(generateMarkdownContent());
   return Object.fromEntries([
     ["index.md", `${index.trimEnd()}\n`],
     ...Object.entries(pages).map(([slug, body]) => [
@@ -241,13 +273,14 @@ function renderDocsFiles(lastUpdated: string): Record<string, string> {
   ]);
 }
 
-function generateFrontmatter(lastUpdated: string): string {
+// === Internal helpers ===
+
+function generateFrontmatter(): string {
   return `---
 title: "Archestra MCP Server"
 description: "Every built-in tool an agent uses to manage Archestra, with its inputs and required permission"
 order: 4
 explore: false
-lastUpdated: ${lastUpdated}
 ---`;
 }
 
@@ -350,6 +383,9 @@ function generateMarkdownBody(): string {
   }
 
   return `
+
+${DOCS_WRITER_SKILL_COMMENT}
+
 <!--
 This file is auto-generated by \`pnpm codegen:archestra-mcp-server-docs\`.
 Do not edit manually.
@@ -379,14 +415,9 @@ Assigning a tool does not grant access to the resources it manages. Each tool en
 ${referenceSections.join("\n")}`;
 }
 
-function extractLastUpdatedFromMarkdown(content: string): string | null {
-  const match = content.match(/lastUpdated:\s*(\d{4}-\d{2}-\d{2})/);
-  return match ? match[1] : null;
-}
-
-function generateMarkdownContent(lastUpdated: string): string {
+function generateMarkdownContent(): string {
   const newBody = linkPermissionMentions(generateMarkdownBody());
-  return `${generateFrontmatter(lastUpdated)}${newBody}`;
+  return `${generateFrontmatter()}${newBody}`;
 }
 
 const toolPageGroups: Record<string, { slug: string; title: string }> = {
@@ -420,10 +451,14 @@ const toolPageGroups: Record<string, { slug: string; title: string }> = {
   "MCP Gateways": { slug: "knowledge-and-mcp", title: "Knowledge and MCP" },
   "Tool Assignment": { slug: "knowledge-and-mcp", title: "Knowledge and MCP" },
   Guardrails: { slug: "guardrails", title: "Guardrails" },
+  Organization: { slug: "organization", title: "Organization" },
+  "LLM Configuration": { slug: "organization", title: "Organization" },
   Limits: { slug: "organization", title: "Organization" },
   Logs: { slug: "organization", title: "Organization" },
   Teams: { slug: "organization", title: "Organization" },
+  Permissions: { slug: "organization", title: "Organization" },
   Plugins: { slug: "organization", title: "Organization" },
+  Usage: { slug: "usage", title: "Usage" },
 };
 
 function splitToolReference(markdown: string): {
@@ -484,6 +519,8 @@ function splitToolReference(markdown: string): {
     guardrails:
       "Inspect policy decisions, request reviews, and resolve blocked actions.",
     organization: "Manage limits, teams, and plugins.",
+    usage:
+      "Read usage and cost reports for teams, agents, models, MCP tools, apps, and skills.",
   };
   const cards = [...pages]
     .map(
@@ -493,9 +530,6 @@ function splitToolReference(markdown: string): {
     .join("\n");
   const index = `${linkedIntro}\n## Tools Reference\n\nFind tool inputs, output fields, and access requirements by topic.\n\n:::cards\n${cards}\n:::\n\n<details>\n<summary>Find a tool by name</summary>\n\n${indexSections.join("\n\n")}\n\n</details>`;
 
-  const frontmatterDate =
-    markdown.match(/lastUpdated:\s*(\d{4}-\d{2}-\d{2})/)?.[1] ??
-    new Date().toISOString().slice(0, 10);
   const output: Record<string, string> = {};
   for (const [slug, { title, sections: pageSections }] of pages) {
     const content = pageSections
@@ -509,7 +543,7 @@ function splitToolReference(markdown: string): {
         "](/docs/reference/archestra-mcp-server/skills-and-files#code-sandbox)",
       );
     output[slug] =
-      `---\ntitle: "${title}"\ndescription: "Archestra MCP Server tools for ${title.toLowerCase()}"\norder: ${[...pages.keys()].indexOf(slug) + 1}\nlastUpdated: ${frontmatterDate}\n---\n<!-- Auto-generated by pnpm codegen:archestra-mcp-server-docs. Do not edit manually. -->\n\n${content}`;
+      `---\ntitle: "${title}"\ndescription: "Archestra MCP Server tools for ${title.toLowerCase()}"\norder: ${[...pages.keys()].indexOf(slug) + 1}\n---\n\n${DOCS_WRITER_SKILL_COMMENT}\n\n<!-- Auto-generated by pnpm codegen:archestra-mcp-server-docs. Do not edit manually. -->\n\n${content}`;
   }
   return { index, pages: output };
 }
@@ -559,8 +593,18 @@ function truncateDescription(description: string): string {
   return cleaned;
 }
 
-function escapeTableCell(text: string): string {
-  return text.replace(/\|/g, "\\|");
+/**
+ * Makes text safe for a Markdown table cell: escapes `|`, and turns `<` and `>` outside inline
+ * code into entities, so a placeholder such as `role:<roleId>` is not parsed as an HTML tag.
+ */
+export function escapeTableCell(text: string): string {
+  return text
+    .replace(/\|/g, "\\|")
+    .split(/(`[^`]*`)/)
+    .map((part, index) =>
+      index % 2 ? part : part.replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    )
+    .join("");
 }
 
 export function formatToolPermission(
@@ -923,7 +967,7 @@ function linkPermissionMentions(markdown: string): string {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => {
+  generateArchestraMcpServerDocs().catch((error) => {
     logger.error({ error }, "Error generating documentation");
     process.exit(1);
   });

@@ -142,29 +142,32 @@ describe("OAuth provider access", () => {
     { resource: "llmProviderApiKey", action: "use", scope: "pk-main" },
     { resource: "llmProviderApiKey", action: "read", scope: "*" },
     { resource: "llmVirtualKey", action: "use", scope: "*" },
-  ])("does not grant future access from $resource/$action/$scope", async (grant) => {
-    vi.mocked(useScopedCapabilities).mockReturnValue({
-      data: [grant],
-    } as unknown as ReturnType<typeof useScopedCapabilities>);
-    const user = userEvent.setup();
-    const { onSave } = renderProviders();
+  ])(
+    "does not grant future access from $resource/$action/$scope",
+    async (grant) => {
+      vi.mocked(useScopedCapabilities).mockReturnValue({
+        data: [grant],
+      } as unknown as ReturnType<typeof useScopedCapabilities>);
+      const user = userEvent.setup();
+      const { onSave } = renderProviders();
 
-    const automatic = screen.getByRole("radio", {
-      name: /Current and future providers/,
-    });
-    expect(automatic).toBeDisabled();
-    await user.click(automatic);
-    await user.click(screen.getByRole("button", { name: "Save client" }));
+      const automatic = screen.getByRole("radio", {
+        name: /Current and future providers/,
+      });
+      expect(automatic).toBeDisabled();
+      await user.click(automatic);
+      await user.click(screen.getByRole("button", { name: "Save client" }));
 
-    await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith(
-        expect.objectContaining({
-          includeFutureProviders: false,
-          providerApiKeys: [MAPPING],
-        }),
-      ),
-    );
-  });
+      await waitFor(() =>
+        expect(onSave).toHaveBeenCalledWith(
+          expect.objectContaining({
+            includeFutureProviders: false,
+            providerApiKeys: [MAPPING],
+          }),
+        ),
+      );
+    },
+  );
 
   it("uses automatic access without freezing previously selected keys", async () => {
     vi.mocked(useScopedCapabilities).mockReturnValue({
@@ -284,5 +287,21 @@ describe("OAuth provider access", () => {
       includeFutureProviders: false,
       allowedGatewayIds: ["gateway-1"],
     });
+  });
+
+  it("is ready for LLM Proxy access through model pools alone", () => {
+    const values: OAuthClientFormValues = {
+      name: "Pool-only client",
+      grantType: "client_credentials",
+      scopes: ["llm:proxy"],
+      includeFutureProviders: false,
+      providerApiKeys: [],
+      modelPoolIds: [],
+      redirectUrisText: "",
+    };
+
+    expect(oauthClientFormReady(values)).toBe(false);
+    values.modelPoolIds = ["pool-1"];
+    expect(oauthClientFormReady(values)).toBe(true);
   });
 });

@@ -239,9 +239,31 @@ export const MissingAgentRuntimeCredentialSchema = z.object({
    * this by connecting anything; an admin has to run the Agent or change it.
    */
   adminOnly: z.boolean().optional(),
+  /**
+   * True when the caller connected this credential before but the stored
+   * connection no longer works (for example the organization's GitHub App
+   * changed), so they must connect it again. Reported whether or not the
+   * declaration is required: they meant to use it.
+   */
+  reconnect: z.boolean().optional(),
 });
 export type MissingAgentRuntimeCredential = z.infer<
   typeof MissingAgentRuntimeCredentialSchema
+>;
+
+/**
+ * An optional personal credential a run started without: the invoking person
+ * never set it up, or their stored connection stopped working. The run goes
+ * ahead, and its final reply carries the link to set it up.
+ */
+export const AgentRunUnavailableCredentialSchema =
+  MissingAgentRuntimeCredentialSchema.pick({
+    key: true,
+    label: true,
+    reconnect: true,
+  });
+export type AgentRunUnavailableCredential = z.infer<
+  typeof AgentRunUnavailableCredentialSchema
 >;
 
 /**
@@ -265,9 +287,13 @@ export class AgentRuntimeCredentialsRequiredError extends ApiError {
   constructor(agentId: string, missing: MissingAgentRuntimeCredential[]) {
     super(
       409,
-      `This Agent's Agent Runtime needs credentials you have not set up yet: ${missing
-        .map((entry) => entry.label)
-        .join(", ")}`,
+      missing.every((entry) => entry.reconnect)
+        ? `This Agent's Agent Runtime needs you to connect again: ${missing
+            .map((entry) => entry.label)
+            .join(", ")}`
+        : `This Agent's Agent Runtime needs credentials you have not set up yet: ${missing
+            .map((entry) => entry.label)
+            .join(", ")}`,
     );
     this.name = "AgentRuntimeCredentialsRequiredError";
     this.agentId = agentId;
@@ -283,6 +309,11 @@ export const AgentRuntimeEnvironmentEntrySchema = z.object({
 });
 export type AgentRuntimeEnvironmentEntry = z.infer<
   typeof AgentRuntimeEnvironmentEntrySchema
+>;
+
+export const AgentRuntimeAccountLockSchema = z.enum(["subscription", "key"]);
+export type AgentRuntimeAccountLock = z.infer<
+  typeof AgentRuntimeAccountLockSchema
 >;
 
 /** Optional dedicated container runtime for delegated and long-running work. */
@@ -325,6 +356,35 @@ export const AgentRuntimeSchema = z.object({
    * model's context belongs in Settings instead.
    */
   allowAgentSuppliedCredentialValues: z.boolean().optional(),
+  /**
+   * Whose account every person's runs of this Agent use: each person's own
+   * `subscription`, or a company API `key`. Set by someone who can configure
+   * its runtime, or use a runtime that leaves the account to each agent; a
+   * runtime whose account rule names a kind holds its agents to that kind
+   * instead. Null leaves each person the choice between the two.
+   * The connection and model of the company API key are a separate matter:
+   * what the agent's runtime and the agent leave unset of them is each
+   * person's to choose, under any lock that allows the company API key.
+   * Absent, on an agent stored without the field, means nobody chooses: the
+   * agent runs only the way its own settings say, each person's
+   * subscription or a company API key. On a write, absent keeps the stored
+   * value; a new agent without it is stored with null.
+   */
+  // A union, not `.nullable()`, so the generated client keeps the null.
+  accountLock: z.union([AgentRuntimeAccountLockSchema, z.null()]).optional(),
+  /**
+   * The model each company connection runs, by connection id, where the
+   * agent leaves the connection to each person. A person who picks one of
+   * these connections runs its model; a connection that is not listed leaves
+   * the model to the person too. Stored only while the agent sets no
+   * connection of its own.
+   */
+  connectionModels: z
+    .record(z.string().uuid(), z.string().uuid())
+    .refine((models) => Object.keys(models).length <= 50, {
+      message: "At most 50 connections can have a model set.",
+    })
+    .optional(),
   /** Native Claude account authentication and its CLI-published model alias. */
   claudeCode: z
     .object({
@@ -349,8 +409,20 @@ export const AgentRuntimeSchema = z.object({
 });
 export type AgentRuntime = z.infer<typeof AgentRuntimeSchema>;
 
+/**
+ * The account lock of a stored runtime that names none: the agent runs only
+ * the way its own settings say. `concreteAccountLock` turns it into the lock
+ * that way amounts to.
+ */
+export const OWN_ACCOUNT_ONLY = "own";
+
 /** Resolved runtime: Agent-owned config plus server-only associations. */
-export type ResolvedAgentRuntime = AgentRuntime & {
+export type ResolvedAgentRuntime = Omit<AgentRuntime, "accountLock"> & {
+  /**
+   * Always present once resolved, so no reader mistakes "not passed" for
+   * "unlocked". Read it through `concreteAccountLock` before enforcing it.
+   */
+  accountLock: AgentRuntimeAccountLock | null | typeof OWN_ACCOUNT_ONLY;
   agentId: string;
   organizationId: string;
   environmentId: string | null;
@@ -368,6 +440,9 @@ export const SelectAgentRunRecordSchema = createSelectSchema(
   completionTarget: AgentRunCompletionTargetSchema.nullable(),
   /** Null on runs that started before limits were recorded. */
   runtimeLimits: AgentRunLimitsSchema.nullable(),
+  unavailableCredentials: z
+    .array(AgentRunUnavailableCredentialSchema)
+    .nullable(),
 });
 export const InsertAgentRunRecordSchema = createInsertSchema(
   schema.agentRunsTable,
@@ -380,6 +455,10 @@ export const InsertAgentRunRecordSchema = createInsertSchema(
       .optional(),
     completionTarget: AgentRunCompletionTargetSchema.nullable().optional(),
     runtimeLimits: AgentRunLimitsSchema.nullable().optional(),
+    unavailableCredentials: z
+      .array(AgentRunUnavailableCredentialSchema)
+      .nullable()
+      .optional(),
   })
   .omit({ id: true, startedAt: true, endedAt: true });
 
@@ -402,6 +481,8 @@ export const SelectAgentRunSchema = SelectAgentRunRecordSchema.omit({
   completionNotificationClaimedAt: true,
   completionNotifiedAt: true,
   activeDeadlineSeconds: true,
+  // Read by completion delivery, which puts the setup link in the reply.
+  unavailableCredentials: true,
 }).extend({
   state: A2ATaskStateSchema,
   statusReason: z.string().nullable(),
@@ -498,7 +579,37 @@ export const GetAgentRunResponseSchema = AgentRunSessionResponseSchema.extend({
   canAttach: z.boolean().optional(),
   /** Present on the detail endpoint while an owned run is starting. */
   startupProgress: AgentRunStartupProgressSchema.nullable().optional(),
+  /** On the detail endpoint: the scheduled run this session started from. */
+  scheduledRun: z
+    .object({ id: z.string().uuid(), triggerId: z.string().uuid() })
+    .nullable()
+    .optional(),
 });
+
+/** A guardrail review a run waits on, as its page shows it. */
+export const AgentRunOpenappaReviewSchema = z.object({
+  offerId: z.string(),
+  digest: z
+    .string()
+    .describe("Names the review as shown; an answer must repeat it"),
+  text: z.string(),
+  tool: z.string().nullable(),
+  arguments: z.string().nullable().describe("The call's arguments as JSON"),
+  coverage: z
+    .array(z.string())
+    .nullable()
+    .describe("What approving also accepts; null when only `text` says it"),
+  expiresAt: z.date(),
+});
+
+export const DecideAgentRunOpenappaReviewSchema = z.object({
+  offerId: z.string().min(1),
+  digest: z.string().min(1),
+  decision: z.enum(["approve", "deny"]),
+});
+
+export const DecidedAgentRunOpenappaReviewSchema =
+  DecideAgentRunOpenappaReviewSchema.omit({ digest: true });
 
 export const UpdateAgentRunSchema = createUpdateSchema(schema.agentRunsTable)
   .pick({ title: true, pinnedAt: true, projectId: true })

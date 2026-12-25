@@ -12,15 +12,15 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
-  useAllChatOpsBindings,
-  useUpdateChatOpsBinding,
-} from "@/lib/chatops/chatops.query";
-import {
   useJoinSlackAgentBotChannel,
   useJoinSlackRouterBotChannel,
   useSlackAgentBotChannels,
   useSlackRouterBotChannels,
 } from "@/lib/chatops/chatops-config.query";
+import {
+  useAllChatOpsBindings,
+  useUpdateChatOpsBinding,
+} from "@/lib/chatops/chatops.query";
 import { cn } from "@/lib/utils/tailwind";
 
 /**

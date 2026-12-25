@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { LOG_SESSION } from "./dataset";
-import { USAGE_TIMEFRAME } from "./determinism";
+import { FIXTURE_TIME, USAGE_TIMEFRAME } from "./determinism";
 import type { Shot } from "./shot";
 
 /**
@@ -66,6 +66,24 @@ export const SHOTS: Shot[] = [
     },
   },
   {
+    asset: "automated_screenshots/mcp-servers-desktop_add",
+    route: () => "/mcp/registry/new",
+    viewport: { width: 1440, height: 1000 },
+    prepare: async (page) => {
+      await page.getByText("Start from scratch").click();
+      await page.getByPlaceholder("e.g., GitHub MCP Server").fill("MATLAB");
+      await page
+        .getByPlaceholder("Describe what this MCP server does...")
+        .fill("Runs MATLAB code and opens figures on your device");
+      await page.getByText("Desktop", { exact: true }).click();
+      await page
+        .getByPlaceholder("/Users/$USER/bins/mcp")
+        .fill(
+          "$HOME/matlab-mcp/matlab-mcp-server --initial-working-folder=$HOME/matlab-mcp/project",
+        );
+    },
+  },
+  {
     asset: "automated_screenshots/mcp-servers-installing_install",
     route: () => "/mcp/registry",
     prepare: async (page) => {
@@ -98,31 +116,37 @@ export const SHOTS: Shot[] = [
   },
   {
     asset: "automated_screenshots/platform-connection_connect-with-ai",
-    route: () => "/connection?clientId=codex",
-  },
-  {
-    asset: "automated_screenshots/platform-connection_browser-approval",
     route: () => "/connection",
-    // An installer would start this request; a pending one expires in ten minutes.
-    prepare: async (page) => {
-      const response = await page.request.post("/api/client-connections", {
-        data: { clientId: "codex", platform: "macos" },
-      });
-      const { verificationPath } = await response.json();
-      await page.goto(verificationPath);
-      await page.waitForLoadState("networkidle");
-      // Setup generation can start after networkidle and light the sidebar spinner.
-      await expect(page.getByTestId("connect-command-status")).toHaveText(
-        "Setup command ready",
+    viewport: { width: 1440, height: 620 },
+    // The page as a deployment that serves the app shows it, whatever the
+    // captured instance serves.
+    beforeNavigate: async (page) => {
+      await page.route("**/api/archestra-cli/connect-manifest*", (route) =>
+        route.fulfill({ json: CONNECT_APP_MANIFEST }),
       );
-      const code = page.getByText(/^[A-F0-9]{4}-[A-F0-9]{4}$/);
-      await code.waitFor();
-      await code.evaluate((element) => {
-        element.textContent = "0123-4567";
-      });
     },
-    viewport: { width: 1100, height: 480 },
+    prepare: async (page) => {
+      await page.getByRole("link", { name: /^Get the .+ app$/ }).waitFor();
+    },
   },
+  // Screenshots of the old Connect page and the Device tab of Personal
+  // Settings. The docs pages still show them until their rewrite (#12503),
+  // which needs a docs review, drops them: until then each capture is the
+  // Connect page, so the queue's manifest check holds. Remove these four with
+  // the image lines that show them.
+  ...[
+    "automated_screenshots/agents-guardrails-clients_supported-clients",
+    "automated_screenshots/mcp-servers-desktop_device",
+    "automated_screenshots/platform-agent-skills-sharing_connection-setup",
+    "automated_screenshots/platform-agent-skills-sharing_marketplace-link",
+  ].map((asset) => ({
+    asset,
+    route: () => "/connection",
+    viewport: { width: 1440, height: 620 },
+    prepare: async (page: Page) => {
+      await page.getByRole("heading", { level: 1 }).first().waitFor();
+    },
+  })),
   {
     asset: "automated_screenshots/chat_composer",
     route: (seed) => `/chat?agentId=${seed.agents["Support Triage"]}`,
@@ -133,9 +157,9 @@ export const SHOTS: Shot[] = [
           contentType: "application/json",
           body: JSON.stringify([
             {
-              id: "claude-3-5-sonnet-20241022",
+              id: "claude-sonnet-5-5",
               dbId: "m0000000-0000-4000-8000-000000000001",
-              displayName: "Claude 3.5 Sonnet",
+              displayName: "Claude Sonnet 5.5",
               provider: "anthropic",
               isBest: true,
               isFree: false,
@@ -164,7 +188,7 @@ export const SHOTS: Shot[] = [
       );
     },
     prepare: async (page) => {
-      await page.getByText("Claude 3.5 Sonnet").first().waitFor();
+      await page.getByText("Claude Sonnet 5.5").first().waitFor();
     },
   },
   {
@@ -196,9 +220,9 @@ export const SHOTS: Shot[] = [
           contentType: "application/json",
           body: JSON.stringify([
             {
-              id: "claude-3-5-sonnet-20241022",
+              id: "claude-sonnet-5-5",
               dbId: "m0000000-0000-4000-8000-000000000001",
-              displayName: "Claude 3.5 Sonnet",
+              displayName: "Claude Sonnet 5.5",
               provider: "anthropic",
               isBest: true,
               isFree: false,
@@ -239,7 +263,7 @@ export const SHOTS: Shot[] = [
               title: "Incident INC-4091 Command Center",
               selectedModel: "m0000000-0000-4000-8000-000000000001",
               selectedProvider: "anthropic",
-              modelId: "claude-3-5-sonnet-20241022",
+              modelId: "claude-sonnet-5-5",
               thinkingEffort: "medium",
               hasCustomToolSelection: false,
               hooksDebugEnabled: false,
@@ -405,28 +429,6 @@ export const SHOTS: Shot[] = [
   },
   {
     asset:
-      "automated_screenshots/platform-agent-skills-sharing_connection-setup",
-    route: () => "/connection?clientId=claude-code",
-    prepare: async (page) => {
-      // The card's skills column, e.g. "+3 skills".
-      await page
-        .getByText(/^\+\d+ skills?$/)
-        .first()
-        .waitFor();
-    },
-  },
-  {
-    asset:
-      "automated_screenshots/platform-agent-skills-sharing_marketplace-link",
-    // Any Client opens on its prompt; the marketplace step is in Manual setup.
-    route: () => "/connection?clientId=generic&mode=manual",
-    prepare: async (page) => {
-      await page.getByTestId("skills-marketplace-credential-toggle").click();
-    },
-    target: (page) => page.getByTestId("skills-marketplace-static"),
-  },
-  {
-    asset:
       "automated_screenshots/platform-identity-providers_sso-providers-overview",
     route: () => "/settings/identity-providers",
   },
@@ -441,8 +443,8 @@ export const SHOTS: Shot[] = [
     viewport: { width: 1440, height: 920 },
     prepare: async (page) => {
       await page
-        .getByRole("button", { name: "Create new virtual key" })
-        .first()
+        .getByRole("region", { name: "Endpoint", exact: true })
+        .getByRole("combobox", { name: "API format" })
         .waitFor();
     },
   },
@@ -459,7 +461,7 @@ export const SHOTS: Shot[] = [
   {
     asset: "automated_screenshots/llm-proxy_costs",
     fixedTime: true,
-    route: () => `/llm/costs?timeframe=${encodeURIComponent(USAGE_TIMEFRAME)}`,
+    route: () => `/usage?timeframe=${encodeURIComponent(USAGE_TIMEFRAME)}`,
     viewport: { width: 1440, height: 780 },
     prepare: async (page) => {
       await page.getByText("Billed spend", { exact: true }).first().waitFor();
@@ -481,6 +483,30 @@ export const SHOTS: Shot[] = [
     prepare: prepareThroughputLimit,
   },
   {
+    asset: "automated_screenshots/llm-proxy-auto-routing_overview",
+    route: (seed) => `/llm/auto-routing/${seed.autoRouters.auto}`,
+    prepare: async (page) => {
+      await expect(page.getByTestId("auto-routing-header-status")).toHaveText(
+        "Active",
+      );
+      await expect(page.getByTestId("auto-routing-plan-caption")).toHaveText(
+        /^Plan updated /,
+      );
+    },
+  },
+  {
+    asset: "automated_screenshots/llm-proxy-auto-routing_configure",
+    route: (seed) => `/llm/auto-routing/${seed.autoRouters.auto}`,
+    viewport: { width: 1440, height: 1100 },
+    prepare: async (page) => {
+      await page.getByRole("button", { name: "Configure" }).click();
+      await page.getByTestId("auto-routing-preset-estimate").waitFor();
+      // The dialog focuses the name field; the shot is about tiers and budget.
+      await page.getByRole("heading", { name: "Configure auto" }).click();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
     asset: "automated_screenshots/platform-agent-plugins_catalog",
     route: () => "/plugins",
   },
@@ -489,7 +515,7 @@ export const SHOTS: Shot[] = [
     route: () => "/agents/new",
     // Tall enough for the third row of runtime cards, which the default 900px
     // frame cuts off.
-    viewport: { width: 1440, height: 1040 },
+    viewport: { width: 1440, height: 900 },
   },
   {
     asset: "automated_screenshots/agents-runtime_runtime-picker",
@@ -505,8 +531,31 @@ export const SHOTS: Shot[] = [
     },
   },
   {
+    asset: "automated_screenshots/agents-runtime_account-settings",
+    route: () => "/settings/agents/runtimes",
+    beforeNavigate: showRuntimeTierSettings,
+    viewport: { width: 1440, height: 1000 },
+    prepare: async (page) => {
+      await page
+        .getByRole("button", { name: "Actions for Claude Code", exact: true })
+        .click();
+      await page
+        .getByRole("menuitem", { name: "Edit runtime", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: /Runtime settings/ }).click();
+      await dialog
+        .getByRole("heading", { name: "Credentials to use", exact: true })
+        .waitFor();
+      await dialog
+        .getByRole("checkbox", { name: /Each person's Claude subscription/ })
+        .waitFor();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
     asset: "automated_screenshots/agents-runtime-setup_runtime-tiers",
-    route: () => "/settings/agents",
+    route: () => "/settings/agents/runtimes",
     beforeNavigate: showRuntimeTierSettings,
     prepare: async (page) => {
       const block = page.locator("#runtime-tiers");
@@ -518,7 +567,7 @@ export const SHOTS: Shot[] = [
   },
   {
     asset: "automated_screenshots/agents-runtime-setup_tier-memory",
-    route: () => "/settings/agents",
+    route: () => "/settings/agents/runtimes",
     beforeNavigate: showRuntimeTierSettings,
     prepare: async (page) => {
       await page
@@ -556,21 +605,46 @@ export const SHOTS: Shot[] = [
     target: (page) => page.getByRole("dialog", { name: "Create tier" }),
   },
   {
+    asset: "automated_screenshots/agents-subagents_runtime-delegation",
+    route: (seed) => `/agents/${seed.agents["Task Router"]}?section=tools`,
+    // Compact height so scrolling to the bottom frames Subagents cleanly below
+    // the sticky header without clipped controls from the Skills section above.
+    viewport: { width: 1440, height: 745 },
+    beforeNavigate: showRuntimeTierSettings,
+    prepare: async (page) => {
+      const subagents = subagentsSection(page);
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker Claude Code" }),
+      ).toHaveAttribute("title", "Weight 60 (60% of runs)");
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker Codex" }),
+      ).toHaveAttribute("title", "Weight 30 (30% of runs)");
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker OpenCode" }),
+      ).toHaveAttribute("title", "Weight 10 (10% of runs)");
+      const delegationSelect = subagents.getByRole("combobox", {
+        name: "Agent Runtime Delegation",
+      });
+      await expect(delegationSelect).toContainText("Weighted round robin");
+      await subagents.scrollIntoViewIfNeeded();
+      await delegationSelect.click();
+      await expect(
+        page.getByRole("option", { name: /Weighted round robin/ }),
+      ).toBeVisible();
+    },
+  },
+  {
     asset: "automated_screenshots/agents-hooks_hooks-editor",
     route: (seed) => `/agents/${seed.agents["Support Triage"]}?section=tools`,
     viewport: { width: 1440, height: 1200 },
     beforeNavigate: async (page) => {
-      // Bootstrap primes the config cache before useConfig can fetch /api/config.
-      await page.route(/\/api\/(config|bootstrap)$/, async (route) => {
-        const response = await route.fetch();
-        const json = await response.json();
-        const config = json.config ?? json;
-        if (config?.features) {
-          config.features.agentHooksEnabled = true;
-          config.features.sandbox = true;
-        }
-        await route.fulfill({ response, json });
-      });
+      await overrideFeatures(page, { agentHooksEnabled: true, sandbox: true });
     },
     prepare: async (page) => {
       await page.addStyleTag({
@@ -580,24 +654,18 @@ export const SHOTS: Shot[] = [
           }
         `,
       });
-      await page
-        .getByRole("heading", { name: "Hooks", exact: true })
-        .scrollIntoViewIfNeeded();
+      await hooksHeading(page).scrollIntoViewIfNeeded();
       await page.getByText("pre-tool-use.py").waitFor();
       await page.getByRole("button", { name: "Edit pre-tool-use.py" }).click();
       // Other wizard steps keep their editors mounted but hidden.
       await page
         .locator("section")
-        .filter({
-          has: page.getByRole("heading", { name: "Hooks", exact: true }),
-        })
+        .filter({ has: hooksHeading(page) })
         .locator(".monaco-editor")
         .waitFor();
     },
     target: (page) =>
-      page.locator("section").filter({
-        has: page.getByRole("heading", { name: "Hooks", exact: true }),
-      }),
+      page.locator("section").filter({ has: hooksHeading(page) }),
   },
   {
     asset:
@@ -648,7 +716,8 @@ export const SHOTS: Shot[] = [
   },
   {
     asset: "automated_screenshots/platform-openappa_policy",
-    route: () => "/openappa/policy",
+    // The file workspace, which the Policy tab does not open yet.
+    route: () => "/openappa/policy/workspace",
     prepare: async (page) => {
       // The docs' rules are at the end of the file: jump there, then drop focus
       // so no cursor shows.
@@ -669,38 +738,290 @@ export const SHOTS: Shot[] = [
   },
   {
     asset: "automated_screenshots/platform-openappa_validations",
-    route: () => "/openappa/validation",
+    // The file workspace, which the Policy tab does not open yet.
+    route: () => "/openappa/policy/workspace",
     prepare: async (page) => {
+      // The first validation, open in the editor with its last run's result.
       await page
-        .getByText("Slack data can't go into a public GitHub issue")
+        .getByRole("button", { name: /\.appa/ })
         .first()
-        .waitFor();
+        .click();
+      await page.getByTestId("validation-status").waitFor();
     },
   },
   {
     asset: "automated_screenshots/platform-openappa_yells",
-    route: () => "/openappa/yells",
+    route: () => "/consults/logs",
     prepare: async (page) => {
       await page
         .getByText("Blocked from opening an issue in acme/sdk")
         .waitFor();
     },
   },
+  {
+    asset: "automated_screenshots/agents-guardrails-git-sync_settings",
+    route: () => "/settings/guardrails",
+    fixedTime: true,
+    beforeNavigate: async (page, seed) => {
+      // Git sync status, App permissions, and branch ruleset protection come
+      // from a live GitHub App installation, which is absent in local/CI
+      // captures. Provide a connected GitHub App repository for this scene
+      // without mutating the shared demo organization's policy state.
+      const githubAppConfigId = "a7c1e200-0000-4000-8000-000000000001";
+      const lastSyncedAt = new Date(
+        new Date(FIXTURE_TIME).getTime() - 4 * 60 * 1000,
+      ).toISOString();
+      await page.route("**/api/openappa/github-sync", async (route) => {
+        if (route.request().method() !== "GET") {
+          await route.continue();
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            enabled: true,
+            source: {
+              organizationId: seed.organization.id,
+              repo: "acme/guardrails-policy",
+              ref: "main",
+              path: "appa.toml",
+              interval: "15m",
+              githubPatId: null,
+              githubAppConfigId,
+              gitlabTokenId: null,
+              revision: "b8d2f300-0000-4000-8000-000000000001",
+              sourceCommit: "4f8c2a19d3e6b7a0c1f2e3d4a5b6c7d8e9f01234",
+              setupPullRequestNumber: null,
+              selfService: true,
+              selfServiceDirectory: "mcp",
+              selfServiceAutoMerge: true,
+              lastSyncedAt,
+              lastSyncError: null,
+            },
+            selfService: {
+              enabled: true,
+              setting: true,
+              directory: "mcp",
+            },
+            autoMerge: {
+              enabled: true,
+              setting: true,
+            },
+            hasPolicy: true,
+            validationDirectory: "traces",
+            githubWebUrl: "https://github.com",
+            provider: "github",
+            templateFiles: {
+              templateCommit: "9a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b",
+              state: "current",
+              paths: [],
+              checkedAt: lastSyncedAt,
+            },
+            check: {
+              name: "Check OpenAPPA Guardrails",
+              state: "posted",
+            },
+          }),
+        });
+      });
+      await page.route(
+        "**/api/openappa/github-sync/app-permissions",
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              name: "Archestra Guardrails",
+              url: "https://github.com/apps/archestra-guardrails",
+              settingsUrl:
+                "https://github.com/organizations/acme/settings/apps/archestra-guardrails/permissions",
+              installationUrl:
+                "https://github.com/organizations/acme/settings/installations/1",
+              permissions: [
+                { name: "contents", granted: true, requested: true },
+                { name: "pull_requests", granted: true, requested: true },
+                { name: "checks", granted: true, requested: true },
+                { name: "workflows", granted: true, requested: true },
+              ],
+            }),
+          });
+        },
+      );
+      await page.route(
+        "**/api/openappa/github-sync/protection*",
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              checkName: "Check OpenAPPA Guardrails",
+              app: {
+                name: "Archestra Guardrails",
+                url: "https://github.com/apps/archestra-guardrails",
+                settingsUrl:
+                  "https://github.com/organizations/acme/settings/apps/archestra-guardrails/permissions",
+                installationUrl:
+                  "https://github.com/organizations/acme/settings/installations/1",
+                permissions: [
+                  { name: "contents", granted: true },
+                  { name: "pull_requests", granted: true },
+                  { name: "checks", granted: true },
+                  { name: "workflows", granted: true },
+                ],
+              },
+              branchRules: {
+                state: "active",
+                url: "https://github.com/acme/guardrails-policy/rules/1",
+                settingsUrl: "https://github.com/acme/guardrails-policy/rules",
+              },
+              include: {
+                folder: "mcp",
+                state: "included",
+              },
+            }),
+          });
+        },
+      );
+    },
+    prepare: async (page) => {
+      const section = gitSyncSection(page);
+      await section.scrollIntoViewIfNeeded();
+      await expect(
+        section.getByText("Connected", { exact: true }),
+      ).toBeVisible();
+      await expect(section.getByText("acme/guardrails-policy")).toBeVisible();
+      await expect(
+        section.getByText(
+          "Admitted Guardrails pull requests merge automatically.",
+        ),
+      ).toBeVisible();
+      await expect(
+        section.getByText("Ruleset protects the policy on the branch"),
+      ).toBeVisible();
+    },
+    target: (page) => gitSyncSection(page),
+  },
 ];
 
+// The Connected badge sits inside the Git sync section's heading.
+function gitSyncSection(page: Page) {
+  return page.locator("section").filter({
+    has: page.getByRole("heading", { name: /^Git sync\b/ }),
+  });
+}
+
+// The Beta badge sits inside the Hooks section's heading.
+function hooksHeading(page: Page) {
+  return page.getByRole("heading", { name: /^Hooks\s*Beta$/ });
+}
+
+function subagentsSection(page: Page) {
+  return page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Subagents", exact: true }),
+  });
+}
+
 async function showRuntimeTierSettings(page: Page) {
+  await overrideFeatures(page, {
+    agentRuntime: true,
+    agentRuntimeBackend: { available: true },
+  });
+}
+
+/**
+ * Shows the page with feature flags this stack does not have on. The app
+ * reads its config from the document it loads (the boot data the backend
+ * writes into the HTML) and, after that, from `/api/bootstrap` and
+ * `/api/config`; all three are patched. An object value is merged into the
+ * flag's existing object, and skipped when the stack reports none.
+ */
+async function overrideFeatures(
+  page: Page,
+  flags: Record<string, boolean | Record<string, unknown>>,
+) {
+  await page.addInitScript({
+    content: `(${BOOT_FEATURES_SCRIPT})(${JSON.stringify(flags)})`,
+  });
   await page.route(/\/api\/(config|bootstrap)$/, async (route) => {
     const response = await route.fetch();
     const json = await response.json();
-    const config = json.config ?? json;
-    if (config?.features) {
-      config.features.agentRuntime = true;
-      if (config.features.agentRuntimeBackend) {
-        config.features.agentRuntimeBackend.available = true;
-      }
-    }
+    patchFeatures(json.config ?? json, flags);
     await route.fulfill({ response, json });
   });
+}
+
+/**
+ * What a deployment that serves the `archestra` app tells the Connect page:
+ * the program it serves and the agents the app connects.
+ */
+const CONNECT_APP_MANIFEST = {
+  format: 1,
+  deploymentId: null,
+  appName: "Archestra",
+  programVersion: "0.4.0",
+  programSha256: null,
+  appTargets: ["darwin-arm64", "darwin-x86_64"],
+  minProgramVersion: "0.2.0",
+  mcpToolPrefix: "archestra__",
+  resultFields: ["parts", "signIn"],
+  startFields: ["exclude"],
+  setupRefresh: true,
+  cliGrant: true,
+  platformVersion: "1.6.0",
+  icon: null,
+  apps: [
+    ["claude-code", "Claude Code"],
+    ["codex", "Codex"],
+  ].map(([id, label]) => ({
+    id,
+    label,
+    enabled: true,
+    hasPlan: true,
+    revision: 1,
+    minProgramVersion: null,
+    command: id,
+    detect: [],
+    footprint: [],
+    quitsApp: false,
+  })),
+};
+
+/**
+ * Page script: patches the boot data as the document's own script assigns
+ * it. Plain JavaScript text, so what the page runs does not depend on how
+ * this file was compiled; it applies the same rule as `patchFeatures`.
+ */
+const BOOT_FEATURES_SCRIPT = `function (flags) {
+  var boot;
+  Object.defineProperty(window, "__ARCHESTRA_BOOT__", {
+    configurable: true,
+    get: function () { return boot; },
+    set: function (value) {
+      var config = value && value.shell && value.shell.bootstrap && value.shell.bootstrap.config;
+      var features = config && config.features;
+      if (features) {
+        Object.keys(flags).forEach(function (name) {
+          if (typeof flags[name] !== "object") features[name] = flags[name];
+          else if (features[name]) Object.assign(features[name], flags[name]);
+        });
+      }
+      boot = value;
+    },
+  });
+}`;
+
+function patchFeatures(
+  config: unknown,
+  flags: Record<string, boolean | Record<string, unknown>>,
+) {
+  const features = (config as { features?: Record<string, unknown> } | null)
+    ?.features;
+  if (!features) return;
+  for (const [name, value] of Object.entries(flags)) {
+    if (typeof value !== "object") features[name] = value;
+    else if (features[name]) Object.assign(features[name] as object, value);
+  }
 }
 
 async function prepareThroughputLimit(page: Page) {

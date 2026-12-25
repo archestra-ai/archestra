@@ -15,19 +15,31 @@ interface EnvironmentVariablesReadOnlyTableProps<
   TFieldValues extends FieldValues,
 > {
   form: { watch: UseFormWatch<TFieldValues> };
-  // biome-ignore lint/suspicious/noExplicitAny: field arrays require generic any
+  // oxlint-disable-next-line typescript/no-explicit-any -- field arrays require generic any
   fields: FieldArrayWithId<TFieldValues, any, "id">[];
   rowIndexes: number[];
   fieldNamePrefix: string;
 
   secretKeysWithStoredValue?: Set<string>;
   credentialLabels?: Record<string, string>;
+  credentialStatus?: CredentialStatus;
   showType?: boolean;
   keyLabel?: string;
   removeAriaLabel?: string;
   onEdit: (index: number) => void;
   onDelete: (index: number) => void;
+  /** Opens a credential row to connect its missing organization value. */
+  onConnect?: (index: number) => void;
 }
+
+/**
+ * Per credential: whether the organization's value is there (undefined when
+ * each person connects their own), and whether this reader may add it.
+ */
+export type CredentialStatus = Record<
+  string,
+  { connected?: boolean; canConnect?: boolean }
+>;
 
 export interface EnvironmentVariableTableRow {
   id: string;
@@ -46,12 +58,14 @@ interface EnvironmentVariablesTableProps {
   rows: EnvironmentVariableTableRow[];
 
   credentialLabels?: Record<string, string>;
+  credentialStatus?: CredentialStatus;
   showType?: boolean;
   keyLabel?: string;
   promptedValueLabel?: string;
   removeAriaLabel?: string;
   onEdit: (index: number) => void;
   onDelete: (index: number) => void;
+  onConnect?: (index: number) => void;
 }
 
 const TYPE_LABEL: Record<string, string> = {
@@ -76,11 +90,13 @@ export function EnvironmentVariablesReadOnlyTable<
 
   secretKeysWithStoredValue,
   credentialLabels,
+  credentialStatus,
   showType = true,
   keyLabel = "Key",
   removeAriaLabel = "Remove variable",
   onEdit,
   onDelete,
+  onConnect,
 }: EnvironmentVariablesReadOnlyTableProps<TFieldValues>) {
   const rows = rowIndexes.map((index) => {
     const field = fields[index];
@@ -134,11 +150,13 @@ export function EnvironmentVariablesReadOnlyTable<
     <EnvironmentVariablesTable
       rows={rows}
       credentialLabels={credentialLabels}
+      credentialStatus={credentialStatus}
       showType={showType}
       keyLabel={keyLabel}
       removeAriaLabel={removeAriaLabel}
       onEdit={(rowIndex) => onEdit(rowIndexes[rowIndex])}
       onDelete={(rowIndex) => onDelete(rowIndexes[rowIndex])}
+      onConnect={onConnect && ((rowIndex) => onConnect(rowIndexes[rowIndex]))}
     />
   );
 }
@@ -148,12 +166,14 @@ export function EnvironmentVariablesTable({
   rows,
 
   credentialLabels,
+  credentialStatus,
   showType = true,
   keyLabel = "Key",
   promptedValueLabel = "per-installation",
   removeAriaLabel = "Remove variable",
   onEdit,
   onDelete,
+  onConnect,
 }: EnvironmentVariablesTableProps) {
   const gridClass = showType ? GRID_WITH_TYPE : GRID_WITHOUT_TYPE;
   return (
@@ -169,9 +189,9 @@ export function EnvironmentVariablesTable({
         <div className="w-9" />
       </div>
       {rows.map((row, index) => (
-        // biome-ignore lint/a11y/useSemanticElements: row contains a nested delete <button>, so <button> wrapper is invalid HTML
         <div
           key={row.id}
+          // oxlint-disable-next-line archestra/use-semantic-elements -- row contains a nested delete <button>, so <button> wrapper is invalid HTML
           role="button"
           tabIndex={0}
           onClick={() => onEdit(index)}
@@ -213,12 +233,20 @@ export function EnvironmentVariablesTable({
                   className="size-3.5"
                   size={14}
                 />
-                <span>
-                  {credentialSources?.[row.credentialId]?.label ??
+                <CredentialValueLabel
+                  label={
+                    credentialSources?.[row.credentialId]?.label ??
                     (row.scope === "installation"
                       ? "Personal credential"
-                      : "Organization credential")}
-                </span>
+                      : "Organization credential")
+                  }
+                  status={
+                    row.scope === "static"
+                      ? credentialStatus?.[row.credentialId]
+                      : undefined
+                  }
+                  onConnect={onConnect && (() => onConnect(index))}
+                />
               </span>
             ) : (
               <ValueCell
@@ -249,6 +277,43 @@ export function EnvironmentVariablesTable({
         </div>
       ))}
     </div>
+  );
+}
+
+/**
+ * A credential row's value: its source, or that the organization's value is
+ * missing, with Connect for a reader who may add it.
+ */
+function CredentialValueLabel({
+  label,
+  status,
+  onConnect,
+}: {
+  label: string;
+  status?: { connected?: boolean; canConnect?: boolean };
+  onConnect?: () => void;
+}) {
+  if (status?.connected !== false) return <span>{label}</span>;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="text-amber-700 dark:text-amber-400">
+        Not connected yet
+      </span>
+      {status.canConnect && onConnect && (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="h-auto p-0 text-xs"
+          onClick={(event) => {
+            event.stopPropagation();
+            onConnect();
+          }}
+        >
+          Connect
+        </Button>
+      )}
+    </span>
   );
 }
 

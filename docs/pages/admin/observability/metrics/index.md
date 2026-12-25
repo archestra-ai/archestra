@@ -2,8 +2,9 @@
 title: Metrics
 description: Configure Prometheus scraping and explore Archestra's metric references.
 order: 1
-lastUpdated: 2026-10-30
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Scrape Archestra's Prometheus metrics to track model spend, tool calls, guardrails, agent runs, and platform health. Choose a reference below to look up metric names, labels, and aggregation behavior.
 
@@ -16,11 +17,11 @@ Each process serves its own registry, so scrape every pod:
 | Process | Endpoint | Emits |
 | --- | --- | --- |
 | Web | `http://<pod>:9050/metrics` | Requests served by the web tier: LLM, MCP, Guardrails, chat, coding agents, HTTP |
-| Worker | `http://<pod>:9000/metrics` | Knowledge Base syncs and embeddings, the task queue, scheduled tasks, and the LLM and MCP calls they make |
+| Worker | `http://<pod>:3000/metrics` | Knowledge Base syncs and embeddings, the task queue, scheduled tasks, and the LLM and MCP calls they make |
 
 The Helm chart runs the worker as its own Deployment by default. Sum counters across web and worker pods: an agent run from a schedule reports its LLM metrics from a worker pod.
 
-[`ARCHESTRA_METRICS_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_METRICS_PORT) changes the web port. Worker pods serve metrics on their API port, `9000`.
+[`ARCHESTRA_METRICS_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_METRICS_PORT) changes the web port. Worker pods serve metrics on their API port, `3000`.
 
 ### Authentication
 
@@ -48,7 +49,7 @@ archestra:
     prometheus.io/path: /metrics
 ```
 
-The chart rewrites `prometheus.io/port` to `9000` on worker pods.
+The chart rewrites `prometheus.io/port` to `3000` on worker pods.
 
 To check a pod, run `curl -s http://<pod>:9050/metrics | grep "# HELP llm_"`. Add `-H "Authorization: Bearer <secret>"` when a secret is set.
 
@@ -74,8 +75,8 @@ Go to an agent's **Advanced** tab and add a key and value under **Labels**. Each
 
 LLM and MCP request metrics do not carry user, skill, app, or client-supplied identity labels, except where noted below. [Limit metrics](/docs/admin/observability/metrics/limits) separately identify the configured budget target. Use these sources for request attribution:
 
-- **Users:** [per-user statistics](/docs/llm-proxy/costs-and-limits/costs#per-user-usage), or the `archestra.user.*` [span attributes](/docs/admin/observability/tracing#identity-attributes).
-- **Skills and apps:** [per-skill](/docs/llm-proxy/costs-and-limits/costs#per-skill-cost) and [per-app](/docs/llm-proxy/costs-and-limits/costs#per-app-cost) statistics. App LLM spend shows in the LLM metrics as `source="app:llm_complete"`.
+- **Users:** [per-user statistics](/docs/insights/usage#slice-usage-in-the-cost-explorer), or the `archestra.user.*` [span attributes](/docs/admin/observability/tracing#identity-attributes).
+- **Skills and apps:** [per-skill](/docs/insights/usage#slice-usage-in-the-cost-explorer) and [per-app](/docs/insights/usage#slice-usage-in-the-cost-explorer) statistics. App LLM spend shows in the LLM metrics as `source="app:llm_complete"`.
 - **Client-supplied agent IDs** from the [`X-Archestra-Agent-Id`](/docs/llm-proxy#custom-headers) header: the `archestra.external_agent_id` span attribute. Only [`agent_runs_total`](/docs/admin/observability/metrics/llm#agent_runs_total) carries it as a label.
 - **Credentials:** the `archestra.virtual_key.id` span attribute.
 
@@ -88,5 +89,5 @@ LLM and MCP request metrics do not carry user, skill, app, or client-supplied id
 <span id="knowledge-base-metrics"></span><span id="rag_connector_syncs_total"></span><span id="rag_connector_sync_duration_seconds"></span><span id="rag_documents_processed_total"></span><span id="rag_documents_ingested_total"></span><span id="rag_chunks_created_total"></span><span id="rag_documents_without_text_total"></span><span id="rag_ocr_pages_total"></span><span id="rag_embedding_batches_total"></span><span id="rag_embedding_documents_total"></span><span id="rag_queries_total"></span><span id="rag_query_duration_seconds"></span><span id="rag_query_results_count"></span><span id="rag_search_lane_timeout_total"></span><span id="rag_quote_verification_total"></span><span id="rag_permission_syncs_total"></span><span id="rag_access_token_truncations_total"></span><span id="rag_knowledge_query_unresolved_identity_total"></span>
 <span id="skill-and-sandbox-metrics"></span><span id="skill_activations_total"></span><span id="skill_context_tokens_total"></span><span id="sandbox_commands_total"></span><span id="sandbox_command_duration_seconds"></span><span id="sandbox_runtime_errors_total"></span><span id="sandbox_runtime_status"></span>
 <span id="background-task-metrics"></span><span id="task_queue_tasks_enqueued_total"></span><span id="task_queue_tasks_completed_total"></span><span id="task_queue_tasks_failed_total"></span><span id="task_queue_tasks_dead_total"></span><span id="task_queue_task_duration_seconds"></span><span id="task_queue_active_tasks"></span><span id="task_queue_stuck_tasks_reset_total"></span><span id="schedule_trigger_runs_total"></span>
-<span id="platform-metrics"></span><span id="http_request_duration_seconds"></span><span id="http_request_summary_seconds"></span><span id="database_pool_connections"></span><span id="database_pool_size_limit"></span><span id="audit_write_failures_total"></span><span id="file_storage_orphaned_objects_total"></span><span id="chat_message_feedback_total"></span>
-<span id="openappa-metrics"></span><span id="openappa_hook_dispatches_total"></span><span id="openappa_hook_dispatch_duration_seconds"></span>
+<span id="platform-metrics"></span><span id="http_request_duration_seconds"></span><span id="http_request_summary_seconds"></span><span id="database_pool_connections"></span><span id="database_pool_size_limit"></span><span id="audit_write_failures_total"></span><span id="audit_export_events_total"></span><span id="audit_export_failed_batches_total"></span><span id="audit_export_pending_events"></span><span id="audit_export_oldest_pending_age_seconds"></span><span id="file_storage_orphaned_objects_total"></span><span id="chat_message_feedback_total"></span>
+<span id="openappa-metrics"></span><span id="openappa_hook_dispatches_total"></span><span id="openappa_hook_dispatch_duration_seconds"></span><span id="openappa_yells_total"></span>

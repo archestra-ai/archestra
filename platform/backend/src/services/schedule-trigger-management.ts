@@ -1,8 +1,15 @@
 import { PROJECT_INSTRUCTIONS_MAX_LENGTH } from "@archestra/shared";
 import { z } from "zod";
 import { hasAnyAgentTypeAdminPermission, userHasPermission } from "@/auth";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
-import { AgentModel, AgentTeamModel, ScheduleTriggerModel } from "@/models";
+import {
+  AgentModel,
+  AgentTeamModel,
+  ScheduleTriggerLabelModel,
+  ScheduleTriggerModel,
+} from "@/models";
 import {
   ApiError,
   type Project,
@@ -19,13 +26,17 @@ import {
 } from "@/utils/schedule-trigger";
 import { projectService } from "./project";
 import { findAccessibleScheduleTriggerOrThrow } from "./schedule-trigger-access";
+import {
+  requireMayChangeActorRun,
+  requireServiceAccountActor,
+} from "./trigger-actor";
 
 /** The chat/ChatOps shortcut: a private project supplies instructions and run history. */
 export async function createScheduleTriggerWithProject(params: {
   body: Omit<
     z.infer<typeof CreateScheduleTriggerBodySchema>,
-    "projectId" | "agentId"
-  > & { agentId: string };
+    "projectId" | "agentId" | "name"
+  > & { agentId: string; name: string };
   userId: string;
   organizationId: string;
 }): Promise<{ trigger: ScheduleTrigger; created: boolean }> {
@@ -36,6 +47,12 @@ export async function createScheduleTriggerWithProject(params: {
       "Creating a scheduled project requires project:create.",
     );
   }
+  // Refused before the project exists, so a refusal leaves nothing behind.
+  await assertScheduleLabelsWritable({
+    organizationId,
+    currentIds: [],
+    labels: body.labels,
+  });
   // Validate before creating anything. The project service validates the name
   // and selected agent before inserting its private, caller-owned project.
   ScheduleTriggerConfigurationSchema.parse(body);
@@ -113,6 +130,7 @@ export async function createScheduleTrigger(params: {
   // access; a caller who can't (e.g. a basic-user role) omits it and we fall
   // back to the project's default agent, then the org's.
   let agentId: string;
+  let agentName: string;
   if (body.agentId) {
     const agent = await AgentModel.findById(body.agentId, userId, isAgentAdmin);
     if (!agent) {
@@ -125,9 +143,11 @@ export async function createScheduleTrigger(params: {
       throw new ApiError(400, "Scheduled triggers require an internal agent");
     }
     agentId = agent.id;
+    agentName = agent.name;
   } else if (project.defaultAgent) {
     // Already re-validated as a live, org-scoped chat agent by the read.
     agentId = project.defaultAgent.id;
+    agentName = project.defaultAgent.name;
   } else {
     const defaultAgent = await AgentModel.findDefaultByType({
       organizationId,
@@ -140,21 +160,38 @@ export async function createScheduleTrigger(params: {
       );
     }
     agentId = defaultAgent.id;
+    agentName = defaultAgent.name;
   }
 
-  const trigger = await ScheduleTriggerModel.create({
-    organizationId,
-    name: body.name,
-    agentId,
-    projectId,
-    messageTemplate: body.messageTemplate,
-    cronExpression: body.cronExpression,
-    timezone: body.timezone,
-    enabled: body.enabled ?? true,
-    actorUserId: userId,
-  });
+  const actorUserId = body.serviceAccountId
+    ? await requireServiceAccountActor({
+        userId,
+        organizationId,
+        serviceAccountId: body.serviceAccountId,
+        agentId,
+      })
+    : userId;
 
-  return trigger;
+  await assertScheduleLabelsWritable({
+    organizationId,
+    currentIds: [],
+    labels: body.labels,
+  });
+  const name = body.name?.trim();
+  return ScheduleTriggerModel.create(
+    {
+      organizationId,
+      ...(name ? { name } : { agentName }),
+      agentId,
+      projectId,
+      messageTemplate: body.messageTemplate,
+      cronExpression: body.cronExpression,
+      timezone: body.timezone,
+      enabled: body.enabled ?? true,
+      actorUserId,
+    },
+    body.labels,
+  );
 }
 
 export async function updateScheduleTrigger(params: {
@@ -163,12 +200,18 @@ export async function updateScheduleTrigger(params: {
   userId: string;
   organizationId: string;
 }) {
-  const { id, body, userId, organizationId } = params;
+  const { id, userId, organizationId } = params;
+  const { labels, ...body } = params.body;
   const existing = await findAccessibleScheduleTriggerOrThrow({
     id,
     userId,
     organizationId,
     access: "update",
+  });
+  await assertScheduleLabelsWritable({
+    organizationId,
+    currentIds: [existing.id],
+    labels,
   });
   const isAgentAdmin = await hasAnyAgentTypeAdminPermission({
     userId,
@@ -208,6 +251,22 @@ export async function updateScheduleTrigger(params: {
     }
   }
 
+  // A schedule runs as its actor, so rewriting someone else's on an Agent
+  // that holds an organization credential takes what running it takes.
+  const changesRun =
+    (body.agentId ?? existing.agentId) !== existing.agentId ||
+    (body.messageTemplate ?? existing.messageTemplate) !==
+      existing.messageTemplate;
+  if (changesRun) {
+    await requireMayChangeActorRun({
+      userId,
+      organizationId,
+      actorUserId: existing.actorUserId,
+      agentId: body.agentId ?? existing.agentId,
+      kind: "scheduled task",
+    });
+  }
+
   const cronExpression = body.cronExpression ?? existing.cronExpression;
   const timezone = body.timezone ?? existing.timezone;
   const messageTemplate = body.messageTemplate ?? existing.messageTemplate;
@@ -233,13 +292,31 @@ export async function updateScheduleTrigger(params: {
     });
   }
 
-  const updated = await ScheduleTriggerModel.update(id, body);
+  if (labels !== undefined)
+    await ScheduleTriggerLabelModel.syncLabels(existing.id, labels);
+  const updated =
+    Object.keys(body).length > 0
+      ? await ScheduleTriggerModel.update(id, body)
+      : await ScheduleTriggerModel.findById(id);
 
   if (!updated) {
     throw new ApiError(404, "Schedule trigger not found");
   }
 
   return updated;
+}
+
+function assertScheduleLabelsWritable(params: {
+  organizationId: string;
+  currentIds: string[];
+  labels: z.infer<typeof UpdateScheduleTriggerBodySchema>["labels"];
+}) {
+  return assertLabelsWritable({
+    organizationId: params.organizationId,
+    kind: "schedule",
+    currentIds: params.currentIds,
+    nextLabels: params.labels,
+  });
 }
 
 async function findMatchingScheduledProject(
@@ -267,7 +344,9 @@ async function findMatchingScheduledProject(
   const triggers = await ScheduleTriggerModel.listByOrganization({
     organizationId,
     projectId: project.id,
-    actorUserId: userId,
+    actorUserId: body.serviceAccountId
+      ? serviceAccountUserId(body.serviceAccountId)
+      : userId,
     limit: 2,
   });
   const [trigger] = triggers;

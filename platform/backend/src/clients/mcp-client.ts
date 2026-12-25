@@ -34,6 +34,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
+  type CallToolResult,
   type ContentBlock,
   ErrorCode,
   McpError,
@@ -51,27 +52,32 @@ import {
 } from "@/auth/permission-gated";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { LRUCacheManager } from "@/cache-manager";
+import {
+  redactFileArguments,
+  schemaDeclaresFileInput,
+} from "@/clients/mcp-files/file-input";
+import {
+  discoverUpstreamFilesSupport,
+  GATEWAY_UPSTREAM_FILES_CAPABILITIES,
+  listStatelessTools,
+  StatelessUpstreamError,
+  type UpstreamHttpTarget,
+} from "@/clients/mcp-files/stateless-upstream";
 import config from "@/config";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
 import { browserStorageSync } from "@/features/browser-stream/services/browser-storage-sync";
 import {
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  McpServerDeploymentFailedError,
-  // SPDX-SnippetEnd
   McpServerRuntimeManager,
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   McpServerWakeError,
-  McpServerWakePendingError,
-  wakeResponseBudgetMs,
-  withDeadline,
   // SPDX-SnippetEnd
 } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
+// SPDX-SnippetEnd
 import {
+  AgentIdentityBindingModel,
   AgentModel,
   AppModel,
   InternalMcpCatalogModel,
@@ -80,12 +86,21 @@ import {
   McpServerModel,
   McpToolCallModel,
   PlaywrightRuntimeModel,
+  ServiceAccountModel,
   TeamModel,
   ToolModel,
   UserModel,
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
-import { discoverOAuthEndpoints, refreshOAuthToken } from "@/routes/oauth";
+import {
+  connectionRefusal,
+  connectionRefusalText,
+} from "@/openappa/personal-connection";
+import {
+  discoverOAuthEndpoints,
+  refreshOAuthToken,
+  shouldProactivelyRefreshOAuthToken,
+} from "@/routes/oauth";
 import { secretManager } from "@/secrets-manager";
 import { llmProxyTiming } from "@/server/llm-proxy-timing";
 import {
@@ -96,39 +111,70 @@ import {
   isToolRowExcluded,
 } from "@/services/agent-tool-exclusions";
 import { escapeAppNameForModelText } from "@/services/apps/app-run-link";
+import { awsIamMcpSigner } from "@/services/aws-iam/aws-iam-mcp-signer";
 import {
   filterToolsByCallerCatalogAccess,
   getCallerAccessibleCatalogIds,
   isToolCatalogAccessible,
 } from "@/services/caller-catalog-access";
 import { evaluateRemoteServerUrlAgainstNetworkPolicy } from "@/services/environments/remote-server-network-policy";
+import { resolveExchangeIdentityProviderId } from "@/services/identity-providers/enterprise-managed/assertion-resolver";
 import {
   type ResolvedEnterpriseTransportCredential,
   resolveEnterpriseTransportCredential,
 } from "@/services/identity-providers/enterprise-managed/broker";
+import {
+  type AgentIdentityContext,
+  agentIdentityKind,
+  assertAgentIdentityRequirement,
+  identityProviderRequiresAgentIdentity,
+} from "@/services/identity-providers/enterprise-managed/exchange";
+import { spiffeIdForAgent } from "@/services/identity-providers/enterprise-managed/spiffe-issuer";
 import { findExternalIdentityProviderById } from "@/services/identity-providers/oidc";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
+import { userMayReauthenticateConnection } from "@/services/mcp-installation-access";
 // SPDX-SnippetEnd
 import {
   createMcpOAuthFetch,
   type McpOAuthContext,
   McpOAuthOutboundError,
 } from "@/services/mcp-oauth-fetch";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+import {
+  CONSOLE_WAKE_BUDGET_MS,
+  describeWakeFailure,
+  runWhileAwake,
+  waitForMcpServerWake,
+} from "@/services/mcp-server-wake.ee";
+// SPDX-SnippetEnd
+import {
+  resolveCallerReplicaId,
+  SharedEnvironmentReplicaUnavailableError,
+} from "@/services/mcp-shared-environment-replicas";
 import { mcpToolListChangedSync } from "@/services/mcp-tools-list-changed";
 import {
   classifyThrownRefreshError,
   type OAuthRefreshOutcome,
   refreshFailureToServerFields,
 } from "@/services/oauth-refresh-classification";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { resolveDelegatedUserId } from "@/services/service-account-delegation";
+import { workloadGrantMcpAuth } from "@/services/workload-grant/workload-grant-mcp-auth";
 import type {
   Tool as CatalogTool,
   CommonMcpToolDefinition,
   CommonToolCall,
   CommonToolResult,
+  EnterpriseCredentialClientType,
   EnterpriseManagedCredentialConfig,
   InternalMcpCatalog,
   MCPGatewayAuthMethod,
@@ -136,11 +182,14 @@ import type {
   McpServer,
   McpToolAssignment,
   ResourceVisibilityScope,
+  SelectSecret,
   ToolOwner,
 } from "@/types";
 import { agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
+import type { AwsIamMcpAuthConfig } from "@/types/aws-iam-mcp-auth";
 import type { ClientCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
+import type { WorkloadGrantMcpAuthConfig } from "@/types/workload-grant-mcp-auth";
 import { deriveAuthMethod } from "@/utils/auth-method";
 import { buildMcpClientInfo } from "@/utils/mcp-client-info";
 import {
@@ -150,17 +199,28 @@ import {
 } from "@/utils/network-errors";
 import { previewToolResultContent } from "@/utils/tool-result-preview";
 import { ConnectionLimiter } from "./connection-limiter";
+import { DesktopTunnelTransport } from "./desktop-tunnel-transport";
 import { K8sAttachTransport } from "./k8s-attach-transport";
 import {
-  configureMcpElicitation,
+  McpElicitationDeferred,
   type McpElicitationHandler,
+  McpElicitationRouter,
   withMcpElicitationCapability,
 } from "./mcp-elicitation";
+import {
+  describeToolCallFailure,
+  withReadableHttpFailures,
+} from "./mcp-http-failure";
 import { mcpParamHeadersForCall } from "./mcp-param-headers";
 import {
   captureServerExtensions,
   type DirectServerSession,
 } from "./mcp-server-extensions";
+import {
+  callToolWithStatelessElicitation,
+  isMissingElicitationCapability,
+} from "./mcp-stateless-elicitation";
+import { UpstreamHttpTransport } from "./mcp-upstream-http-transport";
 
 type PassiveMcpClient = {
   execute: <T>(operation: (client: Client) => Promise<T>) => Promise<
@@ -252,7 +312,9 @@ function describeMcpDiscoveryHttpFailure(
   const guidance =
     failure.status === 401 || failure.status === 403
       ? " Check the MCP server's credentials and provider configuration."
-      : " Check the MCP server URL and configuration.";
+      : failure.status === 429
+        ? " The MCP server is limiting requests. Try again in a minute."
+        : " Check the MCP server URL and configuration.";
   return `Upstream MCP server returned HTTP ${failure.status}${detail} while ${operation}.${guidance}`;
 }
 
@@ -310,6 +372,12 @@ const RESOURCE_READ_RETRY_DEADLINE_MS = 10_000;
 const TRANSIENT_RESOURCE_HTTP_STATUSES = new Set([
   408, 425, 429, 502, 503, 504,
 ]);
+// Tool discovery on a remote server: tried again only after a status above,
+// waiting 1 s, 2 s, then 4 s.
+const REMOTE_DISCOVERY_MAX_ATTEMPTS = 4;
+const REMOTE_DISCOVERY_RETRY_BASE_DELAY_MS = 1_000;
+const LOCAL_DISCOVERY_MAX_ATTEMPTS = 6;
+const LOCAL_DISCOVERY_RETRY_DELAY_MS = 5_000;
 
 /**
  * Resource reads are idempotent, so transport failures that occur around a
@@ -393,6 +461,17 @@ export type TokenAuthContext = {
 };
 
 /**
+ * The caller identity an authentication error describes. Server-scoped app
+ * calls have a user but no gateway token.
+ */
+type AuthErrorIdentity = Partial<
+  Pick<
+    TokenAuthContext,
+    "userId" | "serviceAccountId" | "teamId" | "organizationId"
+  >
+>;
+
+/**
  * The ownership fields of the install a tool call resolved to — everything
  * needed to say whose credential served the call.
  */
@@ -409,7 +488,11 @@ export type TargetInstallCaller = InstallCallerContext &
   Partial<
     Pick<
       TokenAuthContext,
-      "tokenId" | "isOrganizationToken" | "isExternalIdp" | "oauthClientId"
+      | "tokenId"
+      | "isOrganizationToken"
+      | "isExternalIdp"
+      | "oauthClientId"
+      | "organizationId"
     >
   >;
 
@@ -425,14 +508,15 @@ type TargetInstall = {
 };
 
 /** Why no installation can serve a tool call for this caller. */
-type TargetInstallRefusal =
+export type TargetInstallRefusal =
   | "browser_runtime_unavailable"
   | "reconnect_required"
   | "no_enterprise_install"
   | "missing_token_auth"
   | "missing_catalog_id"
   | "organization_token"
-  | "no_install";
+  | "no_install"
+  | "environment_replica_unavailable";
 
 /**
  * Identity fields attached to every persisted tool call and returned result:
@@ -442,6 +526,11 @@ type TargetInstallRefusal =
  * only ever persisted, never returned.
  */
 type ToolCallAuthInfo = {
+  /** Client the call's enterprise-managed credential was issued to. */
+  credentialClientId?: string;
+  credentialClientType?: EnterpriseCredentialClientType;
+  /** Agent the credential exchange named as the actor (RFC 8693 `act`). */
+  credentialActorClientId?: string;
   serviceAccountId?: string;
   userId?: string;
   authMethod?: MCPGatewayAuthMethod;
@@ -453,10 +542,9 @@ type ToolCallAuthInfo = {
   llmToolCallId?: string;
 };
 
-type TransportKind = "stdio" | "http";
+type TransportKind = "stdio" | "http" | "desktop";
 
 const HTTP_CONCURRENCY_LIMIT = 4;
-const OAUTH_TOKEN_REFRESH_BUFFER_MS = 5 * TimeInMs.Minute;
 const CLIENT_CREDENTIALS_FALLBACK_TTL_MS = 5 * TimeInMs.Minute;
 // Idle TTL for shared MCP active connections. These clients can retain HTTP
 // session affinity, tool-name caches, and browser-backed remote state, so we
@@ -482,11 +570,66 @@ type CachedServerState = {
   credentialFingerprint: string | null;
 };
 
+/**
+ * A tool call made by the caller of {@link McpClient.executeToolCallForOwner}
+ * itself, once the server, its credentials and its address are resolved.
+ *
+ * Every failure must come back as an outcome; the only throw expected is the
+ * abort of `signal` by the caller's own abort signal.
+ */
+export type UpstreamHttpCall = (params: {
+  target: UpstreamHttpTarget;
+  /** The tool's name on its server. */
+  toolName: string;
+  /** Stable for one installation of one catalog item. */
+  installKey: string;
+  /**
+   * Whose egress policies govern addresses the server names: the server's own
+   * environment and, for a caller that reaches it through a share, the
+   * caller's environment as well.
+   */
+  networkPolicyScope: {
+    environmentId: string | null;
+    callerEnvironmentId: string | null;
+    organizationId: string | null | undefined;
+  };
+  /** Bounded by the tool-call timeout and the caller's abort signal. */
+  signal: AbortSignal;
+}) => Promise<UpstreamHttpCallOutcome>;
+
+export type UpstreamHttpCallPlan = {
+  run: UpstreamHttpCall;
+  /**
+   * The arguments the tool-call record keeps in place of the call's own: a
+   * file call's inline bytes have no place in the log.
+   */
+  recordedArguments: Record<string, unknown>;
+};
+
+export type UpstreamHttpCallOutcome =
+  | {
+      kind: "result";
+      result: {
+        content: ContentBlock[];
+        isError: boolean;
+        _meta?: Record<string, unknown>;
+        structuredContent?: Record<string, unknown>;
+      };
+    }
+  /** An interim step the caller handles itself: not a tool call to record. */
+  | { kind: "unrecorded" };
+
 /** Options for {@link McpClient.executeToolCallForOwner}. */
 interface ExecuteToolCallForOwnerOptions {
   conversationId?: string;
   identityProviderRedirectPath?: string;
   elicitationHandler?: McpElicitationHandler;
+  /**
+   * Told `true` when the call has to wait for a free place on its connection
+   * (a server runs a few calls at a time, a stdio server one), then `false`
+   * when it starts. Never called for a call that starts at once.
+   */
+  onQueueChange?: (queued: boolean) => void;
   /**
    * Cancels the in-flight upstream request (callTool / listTools /
    * readResource) when the caller's chat run is stopped. Without it a slow
@@ -494,6 +637,16 @@ interface ExecuteToolCallForOwnerOptions {
    * which rethrows an aborted call instead of retrying it.
    */
   abortSignal?: AbortSignal;
+  /**
+   * Given the input schema of the tool being called, decide whether to make
+   * the call as one 2026-07-28 request to the server's HTTP address instead of
+   * on the pooled connection: the File Uploads extension exists only in that
+   * revision (see mcp-files/stateless-upstream.ts). A call made that way is
+   * never retried.
+   */
+  upstreamHttpFor?: (
+    inputSchema: Record<string, unknown> | null,
+  ) => UpstreamHttpCallPlan | undefined;
   /**
    * Overrides the default upstream tool-call timeout. Set by the gateway
    * for task-eligible calls, whose bound is the task TTL rather than the
@@ -567,6 +720,7 @@ class McpClient {
   private clientsClosingWhenIdle = new Set<Client>();
   private connectionInitializationLocks = new Map<string, Promise<Client>>();
   private connectionLimiter = new ConnectionLimiter();
+  private elicitationRouter = new McpElicitationRouter();
   // Cache of actual tool names per connection key: lowercased name -> original cased name
   private toolNameCache = new LRUCacheManager<Map<string, string>>({
     maxSize: McpClient.TOOL_NAME_CACHE_MAX_ENTRIES,
@@ -620,6 +774,68 @@ class McpClient {
     string,
     Promise<Record<string, unknown>>
   >();
+
+  /**
+   * The caller's environment when it reaches this remote server through a
+   * share, and null when it is in the server's own environment or the server
+   * is not a shared remote one. Costs nothing for a server that is not shared.
+   */
+  private async sharedCallerEnvironmentId(params: {
+    catalogItem: Pick<
+      InternalMcpCatalog,
+      "serverType" | "sharedEnvironmentIds"
+    >;
+    owner: ToolOwner;
+  }): Promise<string | null> {
+    const { catalogItem, owner } = params;
+    if (
+      catalogItem.serverType !== "remote" ||
+      catalogItem.sharedEnvironmentIds.length === 0
+    )
+      return null;
+    const callerEnvironmentId = await this.ownerEnvironmentId(owner);
+    return callerEnvironmentId !== null &&
+      catalogItem.sharedEnvironmentIds.includes(callerEnvironmentId)
+      ? callerEnvironmentId
+      : null;
+  }
+
+  /**
+   * Network-policy gate for a remote server reached from an environment it is
+   * shared with. The transport check holds every connection to the server's
+   * home environment's policy; a caller in a shared environment is held to
+   * its own environment's policy as well, each time the backend connects for
+   * it (a tool call, a resource read, a resource or prompt listing), so
+   * sharing a server never opens a host that environment blocks, also when
+   * the policy is tightened after the server was shared. Returns the refusal,
+   * or null.
+   *
+   * A self-hosted server's egress is its home namespace's NetworkPolicy and
+   * nothing here: the pod, not the backend, makes its outbound connections.
+   */
+  private async sharedEnvironmentEgressRefusal(params: {
+    catalogItem: Pick<
+      InternalMcpCatalog,
+      "serverType" | "serverUrl" | "sharedEnvironmentIds"
+    >;
+    owner: ToolOwner;
+    organizationId: string | null | undefined;
+  }): Promise<string | null> {
+    const { catalogItem, owner, organizationId } = params;
+    if (!organizationId) return null;
+    const callerEnvironmentId = await this.sharedCallerEnvironmentId({
+      catalogItem,
+      owner,
+    });
+    if (callerEnvironmentId === null) return null;
+    const verdict = await evaluateRemoteServerUrlAgainstNetworkPolicy({
+      serverType: "remote",
+      serverUrl: catalogItem.serverUrl,
+      environmentId: callerEnvironmentId,
+      organizationId,
+    });
+    return verdict.allowed ? null : verdict.message;
+  }
 
   /** Close an agent's Environment-bound Playwright session. */
   async closeAgentSession(params: {
@@ -763,12 +979,52 @@ class McpClient {
       });
     }
 
+    const sharedEnvironmentRefusal = await this.sharedEnvironmentEgressRefusal({
+      catalogItem,
+      owner,
+      organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+    });
+    if (sharedEnvironmentRefusal) {
+      return this.createErrorResult({
+        toolCall,
+        owner,
+        error: sharedEnvironmentRefusal,
+        mcpServerName: tool.catalogName || catalogItem.name,
+        authInfo,
+        encryptedChatContent,
+        startedAt,
+      });
+    }
+
     // SEP-2243 x-mcp-header: mirror annotated argument values into
     // Mcp-Param-* headers on the upstream call. Widening the passthrough set
     // deliberately reuses its whole pipeline — the headers are merged into the
     // transport exactly where passthrough headers are, and the credential
     // fingerprint check discards a cached connection whose baked headers no
     // longer match, so per-call values cannot leak across pooled calls.
+    const upstreamHttp = options?.upstreamHttpFor?.(
+      (tool.parameters as Record<string, unknown> | null) ?? null,
+    );
+    // A tool that takes files is called only by a caller that handles the
+    // files extension (the gateway, through upstreamHttpFor). Any other path
+    // — run_tool, chat, apps — would send it over a connection that declares
+    // no files, and record any inline bytes it carried.
+    if (!upstreamHttp && schemaDeclaresFileInput(tool.parameters)) {
+      return this.createErrorResult({
+        toolCall: {
+          ...toolCall,
+          arguments: redactFileArguments(tool.parameters, toolCall.arguments),
+        },
+        owner,
+        error:
+          "This tool takes files, which only an MCP client calling it directly through the gateway with the files extension can send. The tool didn't run.",
+        mcpServerName: tool.catalogName || catalogItem.name,
+        authInfo,
+        encryptedChatContent,
+        startedAt,
+      });
+    }
+
     const mcpParamHeaders = mcpParamHeadersForCall({
       inputSchema: tool.parameters,
       args: toolCall.arguments,
@@ -790,6 +1046,10 @@ class McpClient {
         { toolName: toolCall.name, headers: Object.keys(mcpParamHeaders) },
         "Skipping Mcp-Param headers: no token auth context to carry them",
       );
+    }
+    // From here on the call is recorded with what the file call says to keep.
+    if (upstreamHttp) {
+      toolCall = { ...toolCall, arguments: upstreamHttp.recordedArguments };
     }
 
     // App backing servers have no upstream to connect to: the `open` launch tool is
@@ -921,6 +1181,21 @@ class McpClient {
           })
         : null;
 
+      if (enterpriseTransportCredential?.issuedTo) {
+        authInfo = {
+          ...authInfo,
+          credentialClientId: enterpriseTransportCredential.issuedTo.clientId,
+          credentialClientType:
+            enterpriseTransportCredential.issuedTo.clientType,
+        };
+      }
+      if (enterpriseTransportCredential?.actor) {
+        authInfo = {
+          ...authInfo,
+          credentialActorClientId: enterpriseTransportCredential.actor.clientId,
+        };
+      }
+
       if (usesEnterpriseManagedCredential && !enterpriseTransportCredential) {
         const authError =
           await this.buildEnterpriseManagedIdentityProviderAuthMessage(
@@ -942,10 +1217,75 @@ class McpClient {
         });
       }
 
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      // An AWS IAM server is called as the agent: assume its role now, so a
+      // refusal reaches the model as a clear error rather than a failed
+      // request. Apps have no agent to assume it as.
+      const agentSignInIdentity: AgentSignInIdentity | undefined =
+        owner.type === "agent" ? { agentId: owner.id } : undefined;
+      if (catalogItem.awsIamConfig) {
+        const awsIamError = !agentSignInIdentity
+          ? "This MCP server signs in with AWS IAM as the calling agent, so only agents can call its tools."
+          : await awsIamMcpSigner
+              .assumeRole({
+                config: catalogItem.awsIamConfig,
+                agentId: owner.id,
+              })
+              .then(
+                () => null,
+                (error: unknown) =>
+                  error instanceof Error ? error.message : String(error),
+              );
+        if (awsIamError) {
+          return this.createErrorResult({
+            toolCall,
+            owner,
+            error: awsIamError,
+            mcpServerName,
+            authInfo,
+            encryptedChatContent,
+            startedAt,
+          });
+        }
+      }
+      // A Workload Authorization Grant server is called as the agent too:
+      // exchange its grant now, so the authorization server's refusal reaches
+      // the model as a clear error.
+      if (catalogItem.workloadGrantConfig) {
+        const workloadGrantError = !agentSignInIdentity
+          ? "This MCP server signs in with a Workload Authorization Grant as the calling agent, so only agents can call its tools."
+          : await workloadGrantMcpAuth
+              .signIn({
+                config: catalogItem.workloadGrantConfig,
+                catalog: catalogItem,
+                agentId: owner.id,
+              })
+              .then(
+                () => null,
+                (error: unknown) =>
+                  error instanceof Error ? error.message : String(error),
+              );
+        if (workloadGrantError) {
+          return this.createErrorResult({
+            toolCall,
+            owner,
+            error: workloadGrantError,
+            mcpServerName,
+            authInfo,
+            encryptedChatContent,
+            startedAt,
+          });
+        }
+      }
+      // SPDX-SnippetEnd
+
       const secretsResult = await this.getSecretsForMcpServer({
         targetMcpServerId: targetMcpServerId,
         toolCall,
         owner,
+        authInfo,
         encryptedChatContent,
         startedAt,
       });
@@ -954,6 +1294,29 @@ class McpClient {
       }
       const { secrets, secretId, serverState, oauthRefreshErrorRecorded } =
         secretsResult;
+
+      const refusal = await connectionRefusal({
+        // A server from before organizations has none of its own.
+        organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+        catalogId: catalogItem.id,
+        mcpServerId: targetMcpServerId,
+        userId: tokenAuth?.userId,
+        // A client outside the product shows the result where it runs. Any other
+        // caller names its chat; an app names none, and its author decides
+        // where the result goes.
+        chatId: tokenAuth?.source === "api" ? null : options?.conversationId,
+      });
+      if (refusal) {
+        return this.createErrorResult({
+          toolCall,
+          owner,
+          error: connectionRefusalText(refusal, mcpServerName),
+          mcpServerName,
+          authInfo,
+          encryptedChatContent,
+          startedAt,
+        });
+      }
 
       // A call that succeeds with the current credential disproves a recorded
       // refresh failure (e.g. a proactive refresh failed but the existing
@@ -1027,6 +1390,25 @@ class McpClient {
       if (externalIdpUserId) {
         connectionKey = `${connectionKey}:ext:${externalIdpUserId}`;
       }
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      // An AWS IAM connection signs as one agent's role session: never share
+      // it with another agent, even without a conversation.
+      if (catalogItem.awsIamConfig) {
+        connectionKey = `${connectionKey}:${awsIamConnectionSegment({
+          config: catalogItem.awsIamConfig,
+          ownerKey: `${owner.type}:${owner.id}`,
+        })}`;
+      }
+      // Likewise a connection that carries one agent's access token.
+      if (catalogItem.workloadGrantConfig) {
+        connectionKey = `${connectionKey}:${workloadGrantConnectionSegment({
+          config: catalogItem.workloadGrantConfig,
+          ownerKey: `${owner.type}:${owner.id}`,
+        })}`;
+      }
+      // SPDX-SnippetEnd
       if (options?.elicitationHandler) {
         // Elicitation support is declared during MCP initialize. Keep these
         // clients separate so a connection opened without the capability is not
@@ -1046,6 +1428,8 @@ class McpClient {
         // cached client may already be a fresh one a sibling call is using.
         let attemptClient: Client | undefined;
         let attemptSessionId: string | undefined;
+        // Once a file call has gone out, nothing below may send it again.
+        let upstreamHttpStarted = false;
         try {
           const hasRefreshToken = !!(
             currentSecrets as { refresh_token?: string }
@@ -1069,6 +1453,7 @@ class McpClient {
               catalogItem,
               targetMcpServerId,
               tokenAuth,
+              authInfo,
               encryptedChatContent,
               startedAt,
               enterpriseTransportCredential,
@@ -1088,8 +1473,83 @@ class McpClient {
             );
           }
 
+          // A file-bearing call is one 2026-07-28 exchange with the server's
+          // HTTP address, which only an HTTP server has.
+          if (
+            upstreamHttp &&
+            (await this.getTransportKind(catalogItem, targetMcpServerId)) !==
+              "http"
+          ) {
+            return await this.createErrorResult({
+              toolCall,
+              owner,
+              error: `"${mcpServerName}" is not reached over HTTP, so it cannot take files.`,
+              mcpServerName,
+              authInfo,
+              encryptedChatContent,
+              startedAt,
+            });
+          }
+
           // Get the appropriate transport
           const transport = await getTransport();
+
+          if (upstreamHttp) {
+            if (!(transport instanceof UpstreamHttpTransport)) {
+              throw new Error(
+                "An HTTP MCP server was given a transport without an HTTP target",
+              );
+            }
+            const timeoutMs =
+              options?.upstreamTimeoutMs ?? config.mcpGateway.toolCallTimeoutMs;
+            const timeoutSignal = AbortSignal.timeout(timeoutMs);
+            upstreamHttpStarted = true;
+            const outcome = await upstreamHttp.run({
+              target: transport.httpTarget,
+              toolName: this.storedUpstreamToolName(
+                tool,
+                toolCall.name,
+                mcpServerName,
+              ),
+              installKey: `${catalogItem.id}:${targetMcpServerId}`,
+              networkPolicyScope: {
+                environmentId: catalogItem.environmentId,
+                callerEnvironmentId: await this.sharedCallerEnvironmentId({
+                  catalogItem,
+                  owner,
+                }),
+                organizationId:
+                  catalogItem.organizationId ?? tokenAuth?.organizationId,
+              },
+              signal: options?.abortSignal
+                ? AbortSignal.any([options.abortSignal, timeoutSignal])
+                : timeoutSignal,
+            });
+            // Never re-run: unlike the pooled path, this call is not retried on
+            // an auth error or a dropped session. A file call whose outcome is
+            // unknown must not be sent twice.
+            if (outcome.kind === "unrecorded") {
+              return {
+                id: toolCall.id,
+                name: toolCall.name,
+                content: [],
+                isError: false,
+              };
+            }
+            await clearStaleOAuthRefreshError();
+            return await this.createSuccessResult({
+              toolCall,
+              owner,
+              mcpServerName,
+              content: outcome.result.content,
+              isError: outcome.result.isError,
+              _meta: outcome.result._meta,
+              authInfo,
+              encryptedChatContent,
+              startedAt,
+              structuredContent: outcome.result.structuredContent,
+            });
+          }
 
           // Get or create client
           const client = await this.getOrCreateClient(
@@ -1127,46 +1587,32 @@ class McpClient {
             await browserStorageSync.ensureRestored(browserStorageTarget);
           }
 
-          // Determine the actual upstream tool name. Prefer the stored raw name
-          // (tools.raw_name): it is exact even when the slug's server-prefix was
-          // truncated to fit the 64-char cap or the raw name itself contains the
-          // `__` separator. Fall back to prefix-stripping the slug for legacy rows
-          // whose raw_name has not been backfilled/re-synced yet.
-          let targetToolName: string;
-          if (tool.rawName) {
-            targetToolName = tool.rawName;
-          } else {
-            // We prioritize the `catalogName` prefix, which is standard for local
-            // MCP servers. If the tool name doesn't match the catalog prefix, we
-            // fall back to the resolved `mcpServerName`.
-            targetToolName = this.stripServerPrefix(
-              toolCall.name,
-              tool.catalogName || "",
-            );
+          let targetToolName = this.storedUpstreamToolName(
+            tool,
+            toolCall.name,
+            mcpServerName,
+          );
 
-            if (targetToolName === toolCall.name) {
-              // No prefix match with catalogName; attempt to strip using mcpServerName instead.
-              targetToolName = this.stripServerPrefix(
-                toolCall.name,
-                mcpServerName,
-              );
-            }
-
-            if (targetToolName === toolCall.name) {
-              // Neither prefix matched (e.g. server name contains MCP_SERVER_TOOL_NAME_SEPARATOR separator).
-              // Fall back to parseFullToolName which uses lastIndexOf to split correctly.
-              targetToolName = parseFullToolName(toolCall.name).toolName;
-            }
-          }
+          // The server's questions during this call go to this call's handler,
+          // whatever else runs on the connection. Every request the call makes
+          // for itself runs under it: a resource read can ask a question as a
+          // tool call can.
+          const elicitationHandler = options?.elicitationHandler;
+          const askingThisCall = <T>(request: () => Promise<T>): Promise<T> =>
+            elicitationHandler
+              ? this.elicitationRouter.run(client, elicitationHandler, request)
+              : request();
 
           const resourceUri = getSyntheticResourceToolUri(tool.meta);
           if (resourceUri) {
-            const result = await client.readResource(
-              { uri: resourceUri },
-              {
-                signal: options?.abortSignal,
-                timeout: config.mcpGateway.toolCallTimeoutMs,
-              },
+            const result = await askingThisCall(() =>
+              client.readResource(
+                { uri: resourceUri },
+                {
+                  signal: options?.abortSignal,
+                  timeout: config.mcpGateway.toolCallTimeoutMs,
+                },
+              ),
             );
             await clearStaleOAuthRefreshError();
             return await this.createSuccessResult({
@@ -1193,11 +1639,13 @@ class McpClient {
           // Resolve the actual tool name from the server (preserving original casing).
           // Tool names in the DB are lowercased by slugifyName(), but remote MCP servers
           // may use camelCase or mixed-case names (e.g., "atlassianUserInfo" vs "atlassianuserinfo").
-          targetToolName = await this.resolveActualToolName(
-            client,
-            connectionKey,
-            targetToolName,
-            options?.abortSignal,
+          targetToolName = await askingThisCall(() =>
+            this.resolveActualToolName(
+              client,
+              connectionKey,
+              targetToolName,
+              options?.abortSignal,
+            ),
           );
 
           // A detached task answers its client immediately, so the
@@ -1212,14 +1660,50 @@ class McpClient {
               timeoutMs: upstreamTimeoutMs,
               signal: options?.abortSignal,
               request: (signal) =>
-                client.callTool(
-                  {
-                    name: targetToolName,
-                    arguments: toolCall.arguments,
-                  },
-                  undefined,
-                  { signal, timeout: upstreamTimeoutMs },
-                ),
+                askingThisCall(() =>
+                  client.callTool(
+                    {
+                      name: targetToolName,
+                      arguments: toolCall.arguments,
+                    },
+                    undefined,
+                    { signal, timeout: upstreamTimeoutMs },
+                  ),
+                ).catch((error: unknown) => {
+                  // A 2026-07-28 server reads capabilities per request, so it
+                  // never sees the elicitation this connection declared in
+                  // `initialize`, and refuses a call that needs a person's
+                  // confirmation. It refused before running the tool: send
+                  // the call again declaring elicitation, and answer its
+                  // questions through this call's handler.
+                  const httpTarget =
+                    client.transport instanceof UpstreamHttpTransport
+                      ? client.transport.httpTarget
+                      : undefined;
+                  if (
+                    !elicitationHandler ||
+                    !httpTarget ||
+                    !isMissingElicitationCapability(error)
+                  ) {
+                    throw error;
+                  }
+                  logger.info(
+                    { toolName: targetToolName, mcpServerName },
+                    "MCP server needs elicitation declared per request; calling the tool again as 2026-07-28",
+                  );
+                  // From here the call may run upstream: never retry it.
+                  upstreamHttpStarted = true;
+                  const timeoutSignal = AbortSignal.timeout(upstreamTimeoutMs);
+                  return callToolWithStatelessElicitation({
+                    target: httpTarget,
+                    toolName: targetToolName,
+                    args: toolCall.arguments,
+                    handler: elicitationHandler,
+                    signal: signal
+                      ? AbortSignal.any([signal, timeoutSignal])
+                      : timeoutSignal,
+                  });
+                }),
             }),
           );
 
@@ -1243,6 +1727,7 @@ class McpClient {
               catalogItem,
               targetMcpServerId,
               tokenAuth,
+              authInfo,
               encryptedChatContent,
               startedAt,
               enterpriseTransportCredential,
@@ -1259,7 +1744,7 @@ class McpClient {
 
           if (toolResultAuthError && tool.catalogId && targetMcpServerId) {
             const catalogDisplayName = tool.catalogName || catalogItem.name;
-            const authError = await this.buildExpiredAuthMessage({
+            const authError = await this.buildInstallCredentialFailedError({
               catalogDisplayName,
               catalogId: tool.catalogId,
               mcpServerId: targetMcpServerId,
@@ -1298,6 +1783,10 @@ class McpClient {
               | undefined,
           });
         } catch (error) {
+          // The caller's elicitation handler unwinds to ask its own client
+          // (2026-07-28 MRTR); the caller answers with InputRequiredResult and
+          // re-runs the call with the answer. Not a failure to record.
+          if (error instanceof McpElicitationDeferred) throw error;
           // A stopped chat run aborts the request; the SDK rejects it as an
           // McpError(RequestTimeout) — indistinguishable by shape from a real
           // timeout — so key off the signal, not the error. Rethrow before any
@@ -1327,8 +1816,20 @@ class McpClient {
             throw error;
           }
 
+          if (upstreamHttpStarted) {
+            return await this.createErrorResult({
+              toolCall,
+              owner,
+              error: describeToolCallFailure(error),
+              mcpServerName,
+              authInfo,
+              encryptedChatContent,
+              startedAt,
+            });
+          }
+
           const stopped =
-            asMcpServerStoppedError(error) ??
+            asMcpServerStoppedError(error, attemptClient) ??
             // No client yet: the server never finished the handshake, as when
             // a call queued behind a wedged server reconnects to it.
             (!attemptClient &&
@@ -1494,6 +1995,7 @@ class McpClient {
               catalogItem,
               targetMcpServerId,
               tokenAuth,
+              authInfo,
               encryptedChatContent,
               startedAt,
               enterpriseTransportCredential,
@@ -1534,6 +2036,8 @@ class McpClient {
                   connectionKey,
                   tokenAuth,
                   enterpriseTransportCredential ?? undefined,
+                  undefined,
+                  agentSignInIdentity,
                 ),
               resetSecrets,
               true,
@@ -1545,36 +2049,11 @@ class McpClient {
             const catalogDisplayName = tool.catalogName || catalogItem.name;
             // Credentials exist but failed → "expired/invalid" message with manage link
             if (targetMcpServerId) {
-              const [targetServer] = await McpServerModel.findByIdsBasic([
-                targetMcpServerId,
-              ]);
-              if (
-                targetServer?.ownerId &&
-                !targetServer.teamId &&
-                tokenAuth?.userId !== targetServer.ownerId
-              ) {
-                const assignmentError =
-                  this.buildAssignedCredentialUnavailableMessage(
-                    catalogDisplayName,
-                    tool.catalogId,
-                  );
-                return await this.createErrorResult({
-                  toolCall,
-                  owner,
-                  error: assignmentError.message,
-                  mcpServerName,
-                  authInfo,
-                  structuredError: assignmentError,
-                  encryptedChatContent,
-                  startedAt,
-                });
-              }
-              const authError = await this.buildExpiredAuthMessage({
+              const authError = await this.buildInstallCredentialFailedError({
                 catalogDisplayName,
                 catalogId: tool.catalogId,
                 mcpServerId: targetMcpServerId,
                 tokenAuth,
-                resolvedServer: targetServer,
               });
               return await this.createErrorResult({
                 toolCall,
@@ -1608,7 +2087,7 @@ class McpClient {
           return await this.createErrorResult({
             toolCall,
             owner,
-            error: errorMessage,
+            error: describeToolCallFailure(error),
             mcpServerName,
             authInfo,
             encryptedChatContent,
@@ -1631,6 +2110,8 @@ class McpClient {
               connectionKey,
               tokenAuth,
               enterpriseTransportCredential ?? undefined,
+              undefined,
+              agentSignInIdentity,
             ),
           secrets,
         );
@@ -1640,12 +2121,18 @@ class McpClient {
         catalogItem,
         targetMcpServerId,
       );
-      // The MCP SDK stores request handlers on the client by method. Serialize
-      // elicitation-capable calls so a cached client's elicitation handler is
-      // not replaced while another tool call on the same connection is active.
-      const concurrencyLimit = options?.elicitationHandler
-        ? 1
-        : this.getConcurrencyLimit(transportKind);
+      // Calls that can be asked a question share the connection only when
+      // one conversation owns it. A question the server sends outside its
+      // call's response stream cannot be tied to a call, so it goes to the
+      // oldest call in flight (see McpElicitationRouter). Inside one
+      // conversation that puts the question under a sibling call. A
+      // connection with no conversation is shared by every caller of the
+      // install, as on the MCP gateway, where it would hand one caller's
+      // question to another: those calls keep taking turns.
+      const concurrencyLimit =
+        options?.elicitationHandler && !options.conversationId
+          ? 1
+          : this.getConcurrencyLimit(transportKind);
 
       return this.connectionLimiter.runWithLimit(
         connectionKey,
@@ -1677,8 +2164,11 @@ class McpClient {
               connectionKey,
               tokenAuth,
               enterpriseTransportCredential ?? undefined,
+              undefined,
+              agentSignInIdentity,
             );
           }, secrets),
+        options?.onQueueChange,
       );
     };
 
@@ -1809,9 +2299,13 @@ class McpClient {
       // A client whose transport already closed (the SDK clears it on close)
       // cannot answer; its ping fails at once, so the catch replaces it.
       try {
+        // A desktop transport holds no connection between messages, and it
+        // checks the device for each one: a ping through the tunnel would
+        // only add a trip to the user's computer.
         if (
           !reusableClient.transport ||
-          this.shouldValidateActiveConnection(connectionKey)
+          (!(reusableClient.transport instanceof DesktopTunnelTransport) &&
+            this.shouldValidateActiveConnection(connectionKey))
         ) {
           await reusableClient.ping();
           this.activeConnectionLastValidatedAt.set(connectionKey, Date.now());
@@ -1823,7 +2317,7 @@ class McpClient {
         // the session-terminating DELETE, so a stored session id is safe.
         this.closeDiscardedTransport(connectionKey, transport);
         if (elicitationHandler) {
-          configureMcpElicitation(reusableClient, elicitationHandler);
+          this.elicitationRouter.attach(reusableClient);
         }
         this.activeConnections.set(connectionKey, reusableClient);
         this.activeConnectionServerState.set(connectionKey, callerServerState);
@@ -1867,7 +2361,7 @@ class McpClient {
       capabilities,
     });
     if (elicitationHandler) {
-      configureMcpElicitation(client, elicitationHandler);
+      this.elicitationRouter.attach(client);
     }
     // The server announced a different tool list: re-sync its catalog's tool
     // snapshot (coalesced per catalog, never wakes a hibernated server). The
@@ -2254,6 +2748,7 @@ class McpClient {
           owner,
           error: "Tool is missing catalogId",
           mcpServerName: tool.catalogName || "unknown",
+          authInfo,
           encryptedChatContent,
           startedAt,
         }),
@@ -2271,6 +2766,7 @@ class McpClient {
           owner,
           error: `No catalog item found for tool catalog ID ${tool.catalogId}`,
           mcpServerName: tool.catalogName || "unknown",
+          authInfo,
           encryptedChatContent,
           startedAt,
         }),
@@ -2286,16 +2782,21 @@ class McpClient {
     targetMcpServerId,
     toolCall,
     owner,
+    authInfo,
     encryptedChatContent,
     startedAt,
     serverLookup,
+    prefetchedSecrets,
   }: {
     targetMcpServerId: string;
     toolCall: CommonToolCall;
     owner: ToolOwner;
+    authInfo?: ToolCallAuthInfo;
     encryptedChatContent?: ToolCallContentDisposition;
     startedAt?: number;
     serverLookup?: ListingServerLookup;
+    /** Secrets a listing already read together, by secret id. */
+    prefetchedSecrets?: ReadonlyMap<string, SelectSecret>;
   }): Promise<
     | {
         secrets: Record<string, unknown>;
@@ -2320,6 +2821,7 @@ class McpClient {
           owner,
           error: `MCP server not found when getting secrets for MCP server ${targetMcpServerId}`,
           mcpServerName: "unknown",
+          authInfo,
           encryptedChatContent,
           startedAt,
         }),
@@ -2341,7 +2843,10 @@ class McpClient {
       this.secretsCache.delete(targetMcpServerId);
     }
 
-    const result = await this.fetchSecretsForLoadedMcpServer(mcpServer);
+    const result = await this.fetchSecretsForLoadedMcpServer(
+      mcpServer,
+      prefetchedSecrets,
+    );
 
     this.secretsCache.set(targetMcpServerId, {
       secrets: result.secrets,
@@ -2351,17 +2856,22 @@ class McpClient {
     return { ...result, oauthRefreshErrorRecorded };
   }
 
-  private async fetchSecretsForLoadedMcpServer(mcpServer: {
-    id: string;
-    secretId: string | null;
-  }): Promise<{
+  private async fetchSecretsForLoadedMcpServer(
+    mcpServer: {
+      id: string;
+      secretId: string | null;
+    },
+    prefetchedSecrets?: ReadonlyMap<string, SelectSecret>,
+  ): Promise<{
     secrets: Record<string, unknown>;
     secretId?: string;
     serverState: CachedServerState;
   }> {
     const serverState = this.toCachedServerState(mcpServer);
     if (mcpServer.secretId) {
-      const secret = await secretManager().getSecret(mcpServer.secretId);
+      const secret =
+        prefetchedSecrets?.get(mcpServer.secretId) ??
+        (await secretManager().getSecret(mcpServer.secretId));
       if (secret?.secret) {
         logger.info(
           {
@@ -2378,6 +2888,37 @@ class McpClient {
       }
     }
     return { secrets: {}, serverState };
+  }
+
+  /**
+   * Read in one query the secrets of the listed servers whose cached secrets
+   * are missing or stale, instead of one query per server. A secret missing
+   * here is read on its own by getSecretsForMcpServer, as before.
+   */
+  private async prefetchListingSecrets(
+    targets: ReadonlyArray<{ catalogId: string; targetMcpServerId: string }>,
+    serverLookup: ListingServerLookup,
+  ): Promise<ReadonlyMap<string, SelectSecret>> {
+    const secretIds = new Set<string>();
+    for (const { catalogId, targetMcpServerId } of targets) {
+      // Browser installations are owner-specific and resolved separately.
+      if (isPlaywrightCatalogItem(catalogId)) continue;
+      const secretId = serverLookup.byId.get(targetMcpServerId)?.secretId;
+      if (!secretId) continue;
+      if (this.secretsCache.get(targetMcpServerId)?.secretId === secretId)
+        continue;
+      secretIds.add(secretId);
+    }
+    if (secretIds.size < 2) return new Map();
+    try {
+      return await secretManager().getSecrets([...secretIds]);
+    } catch (error) {
+      logger.warn(
+        { error },
+        "getClientsForAgent: batched secret read failed, reading each server's secrets on its own",
+      );
+      return new Map();
+    }
   }
 
   // Determines the target MCP server ID for a local catalog item
@@ -2456,6 +2997,12 @@ class McpClient {
       }).then((error) => ({ error }));
 
     switch (resolution.refusal) {
+      case "environment_replica_unavailable":
+        return refuse(
+          new SharedEnvironmentReplicaUnavailableError(
+            tool.catalogName || catalogItem.name,
+          ).message,
+        );
       case "browser_runtime_unavailable":
         return refuse(
           "The browser runtime is not available for this Environment.",
@@ -2493,11 +3040,15 @@ class McpClient {
           catalogId,
           tokenAuth,
         ))
-          ? this.buildAuthRequiredMessage(
-              catalogDisplayName,
-              catalogId,
-              tokenAuth,
-            )
+          ? // A desktop MCP server has no credentials to set up: the caller
+            // adds it to their own computer.
+            catalogItem.serverType === "desktop_mcp"
+            ? this.buildAddToComputerMessage(catalogDisplayName, catalogId)
+            : this.buildAuthRequiredMessage(
+                catalogDisplayName,
+                catalogId,
+                tokenAuth,
+              )
           : this.buildConnectionUnavailableMessage(
               catalogDisplayName,
               catalogId,
@@ -2514,7 +3065,42 @@ class McpClient {
    * installation qualifies; {@link determineTargetMcpServerIdForCatalogItem}
    * turns it into the recorded error result.
    */
-  private async resolveTargetInstall({
+  private async resolveTargetInstall(
+    params: Parameters<McpClient["resolveHomeTargetInstall"]>[0],
+  ): Promise<TargetInstall | { refusal: TargetInstallRefusal }> {
+    const resolution = await this.resolveHomeTargetInstall(params);
+    if ("refusal" in resolution) return resolution;
+    // A self-hosted server shared into the caller's environment runs a copy
+    // there: the call goes to that copy, under that environment's rules. The
+    // install stays the identity the call ran as.
+    try {
+      const replicaId = await resolveCallerReplicaId({
+        catalogItem: params.catalogItem,
+        mcpServerId: resolution.targetMcpServerId,
+        callerEnvironmentId: await this.ownerEnvironmentId(params.owner),
+      });
+      return replicaId
+        ? { ...resolution, targetMcpServerId: replicaId }
+        : resolution;
+    } catch (error) {
+      if (error instanceof SharedEnvironmentReplicaUnavailableError) {
+        return { refusal: "environment_replica_unavailable" };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The environment of the agent or app a call is made for. Null for the
+   * Default environment.
+   */
+  private async ownerEnvironmentId(owner: ToolOwner): Promise<string | null> {
+    return owner.type === "agent"
+      ? await AgentModel.findEnvironmentId(owner.id)
+      : await AppModel.findEnvironmentId(owner.id);
+  }
+
+  private async resolveHomeTargetInstall({
     tool,
     toolName,
     owner,
@@ -2547,6 +3133,33 @@ class McpClient {
         };
       }
       return { refusal: "browser_runtime_unavailable" };
+    }
+
+    // A desktop MCP server runs on the caller's own computer: the call goes
+    // through the caller's personal installation, whatever installation the
+    // assignment or the catalog item is pinned to. A pin would let one user's
+    // agent run tools on another user's computer.
+    if (catalogItem.serverType === "desktop_mcp") {
+      const callerId = tokenAuth?.userId;
+      const own = !callerId
+        ? null
+        : serverLookup
+          ? (serverLookup.byCatalogId
+              .get(catalogItem.id)
+              ?.find(
+                (install) =>
+                  install.scope === "personal" && install.ownerId === callerId,
+              ) ?? null)
+          : await McpServerModel.getUserPersonalServerForCatalog(
+              callerId,
+              catalogItem.id,
+            );
+      if (!own) return { refusal: "no_install" };
+      return {
+        targetMcpServerId: own.id,
+        mcpServerName: own.name,
+        resolvedServer: own,
+      };
     }
 
     // Static credential case: tool has a bound MCP server credential to use.
@@ -2682,7 +3295,7 @@ class McpClient {
     // account (above) overrides this to force one connection for every caller.
     const resolvedServer = await this.pickInstallForCaller(
       allServers,
-      tokenAuth,
+      await delegatedCaller(tokenAuth, owner),
       serverLookup,
     );
     if (resolvedServer) {
@@ -2841,6 +3454,9 @@ class McpClient {
     if (catalogItem.serverType === "remote") {
       return "http";
     }
+    if (catalogItem.serverType === "desktop_mcp") {
+      return "desktop";
+    }
 
     const usesStreamableHttp =
       await McpServerRuntimeManager.usesStreamableHttp(targetMcpServerId);
@@ -2860,6 +3476,7 @@ class McpClient {
       headerValue: string;
     },
     onHttpFailure?: (failure: McpDiscoveryHttpFailure) => void,
+    agentSignInIdentity?: AgentSignInIdentity,
   ): Promise<Transport> {
     await assertMayConnect(catalogItem.id, caller);
     // Also covers queued calls and retry paths that bypass getTransport().
@@ -2868,6 +3485,9 @@ class McpClient {
       !(await PlaywrightRuntimeModel.isEnabled())
     ) {
       throw new Error("The built-in browser MCP is disabled");
+    }
+    if (transportKind === "desktop") {
+      return this.getDesktopTunnelTransport(catalogItem, targetMcpServerId);
     }
     if (transportKind === "http") {
       if (catalogItem.serverType === "local") {
@@ -2930,6 +3550,8 @@ class McpClient {
             enterpriseTransportCredential,
           );
         } else if (
+          !catalogItem.awsIamConfig &&
+          !catalogItem.workloadGrantConfig &&
           !staticCredentialsProvideAuthorization({ catalogItem, secrets }) &&
           tokenAuth?.isExternalIdp &&
           tokenAuth.rawToken
@@ -2939,12 +3561,19 @@ class McpClient {
           localHeaders.Authorization = `Bearer ${tokenAuth.rawToken}`;
         }
 
+        // Taken before passthrough headers join: those are the caller's, not
+        // the credential the gateway holds for this server.
+        const localCredentialHeaders = { ...localHeaders };
         mergePassthroughHeaders(localHeaders, tokenAuth?.passthroughHeaders);
         this.trackTransportCredentialFingerprint(connectionKey, localHeaders);
 
-        return new StreamableHTTPClientTransport(new URL(endpointUrl), {
+        return new UpstreamHttpTransport({
+          url: new URL(endpointUrl),
           sessionId,
-          requestInit: { headers: new Headers(localHeaders) },
+          headers: localHeaders,
+          credentialHeaders: localCredentialHeaders,
+          fetch: withReadableHttpFailures(),
+          signsRequests: false,
         });
       }
 
@@ -2993,31 +3622,57 @@ class McpClient {
           headers.Authorization = `Bearer ${tokenAuth.rawToken}`;
         }
 
+        // Taken before passthrough headers join: those are the caller's, not
+        // the credential the gateway holds for this server.
+        const credentialHeaders = { ...headers };
         mergePassthroughHeaders(headers, tokenAuth?.passthroughHeaders);
         this.trackTransportCredentialFingerprint(connectionKey, headers);
 
-        return new StreamableHTTPClientTransport(
-          new URL(catalogItem.serverUrl),
-          {
-            requestInit: { headers: new Headers(headers) },
-            // Discovery diagnostics are deliberately limited to status and a
-            // known Bearer error code. Never retain an upstream body or header.
-            fetch: onHttpFailure
-              ? async (url, init) => {
-                  const response = await fetch(url, init);
-                  if (!response.ok) {
-                    onHttpFailure({
-                      status: response.status,
-                      authError: getMcpDiscoveryAuthError(
-                        response.headers.get("www-authenticate"),
-                      ),
-                    });
-                  }
-                  return response;
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        const signingFetch = catalogItem.awsIamConfig
+          ? awsIamMcpSigner.signingFetch({
+              config: catalogItem.awsIamConfig,
+              agentId: requireAgentSignInIdentity(
+                agentSignInIdentity,
+                "AWS IAM",
+              ),
+            })
+          : catalogItem.workloadGrantConfig
+            ? workloadGrantMcpAuth.authorizingFetch({
+                config: catalogItem.workloadGrantConfig,
+                catalog: catalogItem,
+                agentId: requireAgentSignInIdentity(
+                  agentSignInIdentity,
+                  "a Workload Authorization Grant",
+                ),
+              })
+            : undefined;
+        // SPDX-SnippetEnd
+        const baseFetch = withReadableHttpFailures(signingFetch);
+        return new UpstreamHttpTransport({
+          url: new URL(catalogItem.serverUrl),
+          headers,
+          credentialHeaders,
+          // Discovery diagnostics are deliberately limited to status and a
+          // known Bearer error code. Never retain an upstream body or header.
+          fetch: onHttpFailure
+            ? async (url, init) => {
+                const response = await baseFetch(url, init);
+                if (!response.ok) {
+                  onHttpFailure({
+                    status: response.status,
+                    authError: getMcpDiscoveryAuthError(
+                      response.headers.get("www-authenticate"),
+                    ),
+                  });
                 }
-              : undefined,
-          },
-        );
+                return response;
+              }
+            : baseFetch,
+          signsRequests: !!signingFetch,
+        });
       }
     }
 
@@ -3060,6 +3715,29 @@ class McpClient {
     }
 
     throw new Error(`Unsupported transport kind: ${transportKind}`);
+  }
+
+  /**
+   * Transport to a desktop MCP server. The server runs on the computer of the
+   * user who owns the install, so that user's device takes the messages.
+   */
+  private async getDesktopTunnelTransport(
+    catalogItem: InternalMcpCatalog,
+    targetMcpServerId: string,
+  ): Promise<Transport> {
+    const [install] = await McpServerModel.findByIdsBasic([targetMcpServerId]);
+    if (!install?.ownerId) {
+      throw new Error(
+        `"${catalogItem.name}" runs on a user's own computer, and this installation has no owner.`,
+      );
+    }
+    // The transport finds the owner's device for each message, and says so
+    // when there is none or it is offline.
+    return new DesktopTunnelTransport({
+      userId: install.ownerId,
+      channel: catalogItem.id,
+      serverName: catalogItem.name,
+    });
   }
 
   private async resolveSecretsForTransport(params: {
@@ -3235,6 +3913,7 @@ class McpClient {
       headerValue: string;
     },
     onHttpFailure?: (failure: McpDiscoveryHttpFailure) => void,
+    agentSignInIdentity?: AgentSignInIdentity,
   ): Promise<Transport> {
     if (
       PlaywrightRuntimeModel.isManagedCatalogConfig(catalogItem) &&
@@ -3271,6 +3950,7 @@ class McpClient {
       tokenAuth,
       enterpriseTransportCredential,
       onHttpFailure,
+      agentSignInIdentity,
     );
   }
 
@@ -3278,6 +3958,35 @@ class McpClient {
    * Strip server prefix from tool name
    * Slugifies the prefix using ToolModel.slugifyName to match how tool names are created
    */
+  /**
+   * The tool's name on its server, as far as the stored row tells it. Prefer
+   * the stored raw name (tools.raw_name): it is exact even when the slug's
+   * server-prefix was truncated to fit the 64-char cap or the raw name itself
+   * contains the `__` separator. Fall back to prefix-stripping the slug for
+   * legacy rows whose raw_name has not been backfilled/re-synced yet.
+   */
+  private storedUpstreamToolName(
+    tool: { rawName?: string | null; catalogName?: string | null },
+    toolName: string,
+    mcpServerName: string,
+  ): string {
+    if (tool.rawName) return tool.rawName;
+    // We prioritize the `catalogName` prefix, which is standard for local
+    // MCP servers. If the tool name doesn't match the catalog prefix, we
+    // fall back to the resolved `mcpServerName`.
+    let stripped = this.stripServerPrefix(toolName, tool.catalogName || "");
+    if (stripped === toolName) {
+      // No prefix match with catalogName; attempt to strip using mcpServerName instead.
+      stripped = this.stripServerPrefix(toolName, mcpServerName);
+    }
+    if (stripped === toolName) {
+      // Neither prefix matched (e.g. server name contains MCP_SERVER_TOOL_NAME_SEPARATOR separator).
+      // Fall back to parseFullToolName which uses lastIndexOf to split correctly.
+      stripped = parseFullToolName(toolName).toolName;
+    }
+    return stripped;
+  }
+
   private stripServerPrefix(toolName: string, prefixName: string): string {
     // Slugify the prefix the same way ToolModel.slugifyName does
     const slugifiedPrefix = ToolModel.slugifyName(prefixName, "");
@@ -3305,6 +4014,10 @@ class McpClient {
       try {
         const toolsResult = await client.listTools(undefined, {
           signal: abortSignal,
+          // The same patience as the call itself: a server that cannot list
+          // its tools in that time is not going to answer the call either,
+          // and the call's own liveness check takes over from here.
+          timeout: config.mcpGateway.toolCallTimeoutMs,
         });
         nameMap = new Map<string, string>();
         for (const tool of toolsResult.tools) {
@@ -3366,7 +4079,9 @@ class McpClient {
     owner: ToolOwner;
     error: string;
     mcpServerName?: string;
-    authInfo?: ToolCallAuthInfo;
+    // Required (though it may be undefined) so no refusal is recorded without
+    // the caller it refused.
+    authInfo: ToolCallAuthInfo | undefined;
     structuredError?: McpToolError;
     encryptedChatContent?: ToolCallContentDisposition;
     startedAt?: number;
@@ -3493,6 +4208,7 @@ class McpClient {
     catalogItem: InternalMcpCatalog;
     targetMcpServerId: string;
     tokenAuth?: TokenAuthContext;
+    authInfo: ToolCallAuthInfo | undefined;
     enterpriseTransportCredential?: ResolvedEnterpriseTransportCredential | null;
     toolCatalogId: string | null;
     toolCatalogName: string | null;
@@ -3514,6 +4230,7 @@ class McpClient {
       catalogItem,
       targetMcpServerId,
       tokenAuth,
+      authInfo,
       enterpriseTransportCredential,
       toolCatalogId,
       toolCatalogName,
@@ -3623,7 +4340,7 @@ class McpClient {
 
       if (isRetryAuthError && toolCatalogId) {
         const catalogDisplayName = toolCatalogName || catalogItem.name;
-        const authError = await this.buildExpiredAuthMessage({
+        const authError = await this.buildInstallCredentialFailedError({
           catalogDisplayName,
           catalogId: toolCatalogId,
           mcpServerId: targetMcpServerId,
@@ -3634,6 +4351,7 @@ class McpClient {
           owner,
           error: authError.message,
           mcpServerName,
+          authInfo,
           structuredError: authError,
           encryptedChatContent,
           startedAt,
@@ -3645,6 +4363,7 @@ class McpClient {
         owner,
         error: retryErrorMsg,
         mcpServerName,
+        authInfo,
         encryptedChatContent,
         startedAt,
       });
@@ -3658,7 +4377,7 @@ class McpClient {
     staleAccessToken: unknown;
     catalogId: string;
     connectionKey: string;
-    targetMcpServerId: string;
+    targetMcpServerId: string | undefined;
   }): Promise<{
     refreshed: boolean;
     updatedSecret: Record<string, unknown> | null;
@@ -3689,17 +4408,22 @@ class McpClient {
       // read before it queued. When another caller already rotated the token
       // since then, use the stored one: refreshing again would retire the
       // fresh client that sibling calls are using and spend a rotating
-      // refresh token for nothing.
-      const storedSecret = (await secretManager().getSecret(secretId))?.secret;
+      // refresh token for nothing. The read skips the secrets cache, which
+      // does not see a rotation made on another replica.
+      const storedSecret = (
+        await secretManager().getSecret(secretId, { skipCache: true })
+      )?.secret;
       if (
         storedSecret &&
         storedSecret.access_token !== staleAccessToken &&
         !shouldProactivelyRefreshOAuthToken(storedSecret)
       ) {
-        this.secretsCache.set(targetMcpServerId, {
-          secrets: storedSecret,
-          secretId,
-        });
+        if (targetMcpServerId) {
+          this.secretsCache.set(targetMcpServerId, {
+            secrets: storedSecret,
+            secretId,
+          });
+        }
         return {
           refreshed: true,
           updatedSecret: storedSecret,
@@ -3715,6 +4439,7 @@ class McpClient {
       const outcome = await refreshOAuthToken({
         secretId,
         catalogId,
+        staleAccessToken,
         context: {
           installationId: targetMcpServerId,
           organizationId: params.organizationId,
@@ -3724,7 +4449,10 @@ class McpClient {
         return { refreshed: false, updatedSecret: null, outcome };
       }
 
-      const updatedSecret = await secretManager().getSecret(secretId);
+      // Uncached: the refresh may have kept tokens another replica stored.
+      const updatedSecret = await secretManager().getSecret(secretId, {
+        skipCache: true,
+      });
       if (!updatedSecret?.secret) {
         logger.warn(
           { secretId, catalogId },
@@ -3739,10 +4467,12 @@ class McpClient {
         };
       }
 
-      this.secretsCache.set(targetMcpServerId, {
-        secrets: updatedSecret.secret,
-        secretId,
-      });
+      if (targetMcpServerId) {
+        this.secretsCache.set(targetMcpServerId, {
+          secrets: updatedSecret.secret,
+          secretId,
+        });
+      }
 
       return { refreshed: true, updatedSecret: updatedSecret.secret, outcome };
     })()
@@ -3764,6 +4494,64 @@ class McpClient {
 
     this.oauthRefreshLocks.set(secretId, refreshPromise);
     return refreshPromise;
+  }
+
+  /**
+   * Refresh an OAuth install's token for tool discovery through the same
+   * per-secret lock tool calls use, and record the outcome on the install.
+   *
+   * @returns The refreshed secret, or null if refresh failed
+   */
+  private async refreshOAuthTokenForDiscovery(params: {
+    catalogItem: InternalMcpCatalog;
+    mcpServerId: string;
+    secretId: string;
+    staleSecrets: Record<string, unknown>;
+  }): Promise<Record<string, unknown> | null> {
+    const { catalogItem, mcpServerId, secretId, staleSecrets } = params;
+    // Validation has a grant to refresh, but no installation to cache or update yet.
+    const installationId =
+      mcpServerId === "validation" ? undefined : mcpServerId;
+    const refreshResult = await this.refreshOAuthTokenWithLock({
+      secretId,
+      staleAccessToken: staleSecrets.access_token,
+      catalogId: catalogItem.id,
+      connectionKey: `${catalogItem.id}:${mcpServerId}`,
+      targetMcpServerId: installationId,
+      organizationId: catalogItem.organizationId ?? undefined,
+    });
+    if (!installationId) return refreshResult.updatedSecret;
+
+    if (!refreshResult.refreshed || !refreshResult.updatedSecret) {
+      logger.warn(
+        {
+          secretId,
+          catalogId: catalogItem.id,
+          classification: refreshResult.outcome.ok
+            ? undefined
+            : refreshResult.outcome.kind,
+        },
+        "OAuth token refresh for tool discovery failed",
+      );
+      const failureFields = refreshFailureToServerFields(refreshResult.outcome);
+      if (failureFields) {
+        await McpServerModel.recordOAuthRefreshFailure(
+          mcpServerId,
+          failureFields,
+        );
+      }
+      return null;
+    }
+
+    await McpServerModel.update(mcpServerId, {
+      oauthRefreshError: null,
+      oauthRefreshErrorMessage: null,
+      oauthRefreshErrorDescription: null,
+      oauthRefreshFailedAt: null,
+    });
+    await McpServerAlertMuteModel.deleteForMcpServer(mcpServerId);
+
+    return refreshResult.updatedSecret;
   }
 
   /**
@@ -3851,6 +4639,33 @@ class McpClient {
   }
 
   /**
+   * The refusal for a tool of a desktop MCP server that the caller has not
+   * added to their computer. The link opens the registry on the dialog that
+   * adds it. Same typed shape as buildAuthRequiredMessage, with its own
+   * action so clients word it as adding to a computer, not as credentials.
+   */
+  private buildAddToComputerMessage(
+    catalogDisplayName: string,
+    catalogId: string,
+  ): AuthRequiredMcpToolError {
+    const addUrl = `${config.frontendBaseUrl}${MCP_CATALOG_INSTALL_PATH}?${MCP_CATALOG_INSTALL_QUERY_PARAM}=${catalogId}`;
+    return {
+      type: "auth_required",
+      message: formatActionableAuthError({
+        title: `"${catalogDisplayName}" is not connected from your device`,
+        detail: `"${catalogDisplayName}" runs on your own device, and you have not connected it yet.`,
+        actionLabel: `connect "${catalogDisplayName}" from your device`,
+        url: addUrl,
+        postAction: `Once "${catalogDisplayName}" is connected from your device, retry this tool call.`,
+      }),
+      catalogId,
+      catalogName: catalogDisplayName,
+      action: "add_desktop_mcp_server",
+      actionUrl: addUrl,
+    };
+  }
+
+  /**
    * Like buildAuthRequiredMessage but worded for a retained tool whose MCP
    * connection was uninstalled (no install remains for its catalog). Same typed
    * shape/action so clients handle it identically; only the human-readable
@@ -3879,6 +4694,74 @@ class McpClient {
   }
 
   /**
+   * The error for an install whose stored credential the upstream server
+   * refused. The re-authentication link goes only to a caller the
+   * re-authentication route accepts; any other caller is told to ask the
+   * connection's owner or an admin.
+   */
+  private async buildInstallCredentialFailedError(params: {
+    catalogDisplayName: string;
+    catalogId: string;
+    mcpServerId: string;
+    tokenAuth?: AuthErrorIdentity;
+  }): Promise<
+    AuthExpiredMcpToolError | AssignedCredentialUnavailableMcpToolError
+  > {
+    const { catalogDisplayName, catalogId, mcpServerId, tokenAuth } = params;
+    const [server] = await McpServerModel.findByIdsBasic([mcpServerId]);
+    if (server && !(await callerCanReauthenticate(server, tokenAuth))) {
+      return this.buildAssignedCredentialUnavailableMessage(
+        catalogDisplayName,
+        catalogId,
+      );
+    }
+    return this.buildExpiredAuthMessage({
+      catalogDisplayName,
+      catalogId,
+      mcpServerId,
+      tokenAuth,
+      resolvedServer: server,
+    });
+  }
+
+  /**
+   * The tool result for a server-scoped call the upstream server refused,
+   * shaped like {@link createErrorResult}'s. Returns null when the install
+   * or its catalog no longer exists.
+   */
+  private async buildServerScopedAuthErrorResult(params: {
+    caller: GatedCaller;
+    mcpServerId: string;
+  }): Promise<CallToolResult | null> {
+    const { caller, mcpServerId } = params;
+    const [server] = await McpServerModel.findByIdsBasic([mcpServerId]);
+    const catalogItem = server?.catalogId
+      ? await InternalMcpCatalogModel.findById(server.catalogId)
+      : null;
+    if (!catalogItem) {
+      return null;
+    }
+    const authError = await this.buildInstallCredentialFailedError({
+      catalogDisplayName: catalogItem.name,
+      catalogId: catalogItem.id,
+      mcpServerId,
+      tokenAuth:
+        caller.kind === "caller"
+          ? {
+              userId: caller.userId ?? undefined,
+              organizationId: caller.organizationId ?? undefined,
+            }
+          : undefined,
+    });
+    return {
+      content: [{ type: "text", text: authError.message }],
+      isError: true,
+      _meta: { archestraError: authError },
+      structuredContent: { archestraError: authError },
+    };
+  }
+
+  /**
    * Build an actionable error message for expired or invalid credentials,
    * with a deep link to the re-authentication dialog.
    */
@@ -3886,7 +4769,7 @@ class McpClient {
     catalogDisplayName: string;
     catalogId: string;
     mcpServerId: string;
-    tokenAuth?: TokenAuthContext;
+    tokenAuth?: AuthErrorIdentity;
     detailOverride?: string;
     // Pass the already-loaded install to avoid a redundant lookup when the
     // caller has resolved it (otherwise the scope is fetched by id).
@@ -3941,7 +4824,7 @@ class McpClient {
    */
   private async describeResolvedCredentialScope(
     mcpServerId: string,
-    tokenAuth: TokenAuthContext | undefined,
+    tokenAuth: AuthErrorIdentity | undefined,
     preloadedServer?: Pick<McpServer, "scope" | "teamId" | "ownerId">,
   ): Promise<{
     credentialScope: ResourceVisibilityScope;
@@ -4025,9 +4908,34 @@ class McpClient {
       }
     }
 
-    return resolvedServer
-      ? await this.describeInstallCredential(resolvedServer)
-      : null;
+    if (!resolvedServer) {
+      return null;
+    }
+    const executedAs = await this.describeInstallCredential(resolvedServer);
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // A service account reaches a person's own connection only by acting on
+    // their behalf, so the record names both, like "Admin via client-calls".
+    if (
+      executedAs.kind === "personal" &&
+      tokenAuth?.serviceAccountId &&
+      tokenAuth.organizationId
+    ) {
+      const names = await ServiceAccountModel.getNamesByIds(
+        [tokenAuth.serviceAccountId],
+        tokenAuth.organizationId,
+      );
+      return {
+        ...executedAs,
+        viaServiceAccount: {
+          id: tokenAuth.serviceAccountId,
+          name: names.get(tokenAuth.serviceAccountId) ?? null,
+        },
+      };
+    }
+    // SPDX-SnippetEnd
+    return executedAs;
   }
 
   /**
@@ -4149,7 +5057,7 @@ class McpClient {
     return "/chat";
   }
 
-  private formatAuthContext(tokenAuth?: TokenAuthContext): string {
+  private formatAuthContext(tokenAuth?: AuthErrorIdentity): string {
     if (tokenAuth?.userId) return `user: ${tokenAuth.userId}`;
     if (tokenAuth?.serviceAccountId)
       return `service account: ${tokenAuth.serviceAccountId}`;
@@ -4215,13 +5123,19 @@ class McpClient {
               : Math.max(0, Math.round(performance.now() - params.startedAt)),
           toolCall: storedToolCall,
           toolResult: storedToolResult,
-          userId: authInfo?.userId ?? null,
+          userId: authInfo?.serviceAccountId
+            ? null
+            : (authInfo?.userId ?? null),
           runId: authInfo?.runId ?? null,
           sessionId: authInfo?.llmSessionId ?? null,
           llmToolCallId: authInfo?.llmToolCallId ?? null,
           authMethod: authInfo?.authMethod ?? null,
           oauthClientId: authInfo?.oauthClientId ?? null,
+          serviceAccountId: authInfo?.serviceAccountId ?? null,
           source: authInfo?.source ?? null,
+          credentialClientId: authInfo?.credentialClientId ?? null,
+          credentialClientType: authInfo?.credentialClientType ?? null,
+          credentialActorClientId: authInfo?.credentialActorClientId ?? null,
         },
         audit,
       );
@@ -4306,10 +5220,10 @@ class McpClient {
     const {
       catalogItem,
       mcpServerId,
-      secrets,
       secretId,
       enterpriseTransportCredential,
     } = params;
+    let secrets = params.secrets;
 
     if (
       PlaywrightRuntimeModel.isManagedCatalogConfig(catalogItem) &&
@@ -4319,8 +5233,33 @@ class McpClient {
     }
     // Local stdio servers can report a ready pod before the MCP process accepts
     // JSON-RPC, especially while the runtime is still pulling or starting Node.
-    const maxRetries = catalogItem.serverType === "local" ? 6 : 1;
-    const retryDelayMs = 5000; // 5 seconds between retries
+    // A remote server is tried again only when its answer means "not now" (a
+    // rate limit, a gateway that is restarting): one refused request must not
+    // fail an install the person has just signed in for.
+    const isLocal = catalogItem.serverType === "local";
+    let maxRetries = isLocal
+      ? LOCAL_DISCOVERY_MAX_ATTEMPTS
+      : REMOTE_DISCOVERY_MAX_ATTEMPTS;
+
+    // An OAuth install's access token expires while its refresh token stays
+    // valid: refresh it the way tool calls do, before connecting when it is
+    // about to expire and once more when the server refuses it.
+    const canRefreshOAuthToken =
+      !!catalogItem.oauthConfig && !!secretId && !!secrets.refresh_token;
+    let refreshedAfterAuthFailure = false;
+    if (
+      canRefreshOAuthToken &&
+      secretId &&
+      shouldProactivelyRefreshOAuthToken(secrets)
+    ) {
+      secrets =
+        (await this.refreshOAuthTokenForDiscovery({
+          catalogItem,
+          mcpServerId,
+          secretId,
+          staleSecrets: secrets,
+        })) ?? secrets;
+    }
 
     let lastError: Error | undefined;
 
@@ -4342,6 +5281,7 @@ class McpClient {
           (failure) => {
             httpFailure = failure;
           },
+          "platform",
         );
 
         // No `roots` — see the identical omission above.
@@ -4371,16 +5311,30 @@ class McpClient {
           tools = await this.discoverToolsOrResourceTools(client);
         } catch (error) {
           // A Skills-only server may intentionally expose neither tools/list
-          // nor resources/list. Its declared extension is enough to keep the
-          // installation; the companion metadata pass will call skills/list.
+          // nor resources/list, and such servers refuse the two methods in
+          // more ways than method-not-found. A refusal with the declared
+          // extension is enough to keep the installation; the companion
+          // metadata pass will call skills/list. A rate limit, an outage, a
+          // timeout or a dropped connection is different: it says nothing
+          // about what the server offers, so it is a failed discovery, not a
+          // server without tools.
           if (
-            config.mcpGateway.skillsEnabled &&
+            isServerRefusal(error) &&
             Object.hasOwn(serverExtensions(), MCP_SKILLS_EXTENSION_ID)
           ) {
             tools = [];
           } else {
             throw error;
           }
+        }
+
+        if (transport instanceof UpstreamHttpTransport) {
+          tools = await this.addToolsListedWithFileSupport({
+            target: transport.httpTarget,
+            installKey: `${catalogItem.id}:${mcpServerId}`,
+            serverName: catalogItem.name,
+            tools,
+          });
         }
 
         // Close connection (we just needed the tools)
@@ -4423,8 +5377,41 @@ class McpClient {
           }
         }
 
+        const isAuthError =
+          error instanceof UnauthorizedError ||
+          httpStatus === 401 ||
+          isAuthRelatedError(lastError.message);
+        if (
+          isAuthError &&
+          canRefreshOAuthToken &&
+          secretId &&
+          !refreshedAfterAuthFailure
+        ) {
+          refreshedAfterAuthFailure = true;
+          const refreshedSecrets = await this.refreshOAuthTokenForDiscovery({
+            catalogItem,
+            mcpServerId,
+            secretId,
+            staleSecrets: secrets,
+          });
+          if (refreshedSecrets) {
+            secrets = refreshedSecrets;
+            // The retry with the new token is not a transient-failure retry.
+            maxRetries++;
+            continue;
+          }
+        }
+
+        const retryable =
+          isLocal ||
+          (httpStatus !== undefined &&
+            TRANSIENT_RESOURCE_HTTP_STATUSES.has(httpStatus));
+        const retryDelayMs = isLocal
+          ? LOCAL_DISCOVERY_RETRY_DELAY_MS
+          : REMOTE_DISCOVERY_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
+
         // If this is not the last attempt, log and retry
-        if (attempt < maxRetries) {
+        if (retryable && attempt < maxRetries) {
           logger.warn(
             { attempt, maxRetries, err: error },
             `Failed to connect to MCP server ${catalogItem.name} (attempt ${attempt}/${maxRetries}). Retrying in ${retryDelayMs}ms...`,
@@ -4450,6 +5437,62 @@ class McpClient {
         lastError?.message || "Unknown error"
       }`,
     );
+  }
+
+  /**
+   * The server's tools as a client of the File Uploads extension sees them.
+   *
+   * A conforming server lists a tool that takes a file only to a 2026-07-28
+   * request declaring the extension, which the pooled 2025-11-25 listing is
+   * not. When the server supports the extension, list again that way and take
+   * its definitions: same-named tools are replaced, new ones added. A failure
+   * of this second listing keeps the first one, so a server whose newer
+   * revision misbehaves still installs with the tools it always had.
+   */
+  private async addToolsListedWithFileSupport(params: {
+    target: UpstreamHttpTarget;
+    installKey: string;
+    serverName: string;
+    tools: Tool[];
+  }): Promise<Tool[]> {
+    const signal = AbortSignal.timeout(30_000);
+    const support = await discoverUpstreamFilesSupport({
+      target: params.target,
+      cacheKey: params.installKey,
+      signal,
+    });
+    if (!support.upload && support.maxInlineBytes === 0) return params.tools;
+
+    let listed: Record<string, unknown>[];
+    try {
+      listed = await listStatelessTools({
+        target: params.target,
+        clientCapabilities: GATEWAY_UPSTREAM_FILES_CAPABILITIES,
+        signal,
+      });
+    } catch (error) {
+      if (!(error instanceof StatelessUpstreamError)) throw error;
+      logger.warn(
+        { server: params.serverName, error: error.message },
+        "Listing tools with file support failed; keeping the tools listed without it",
+      );
+      return params.tools;
+    }
+
+    const byName = new Map(params.tools.map((tool) => [tool.name, tool]));
+    for (const tool of listed) {
+      const { name, inputSchema } = tool;
+      if (
+        typeof name !== "string" ||
+        typeof inputSchema !== "object" ||
+        inputSchema === null ||
+        Array.isArray(inputSchema)
+      ) {
+        continue;
+      }
+      byName.set(name, tool as unknown as Tool);
+    }
+    return [...byName.values()];
   }
 
   private async discoverToolsOrResourceTools(client: Client): Promise<Tool[]> {
@@ -4508,6 +5551,10 @@ class McpClient {
      * the same upstream as a tool call, so it must present the same credential.
      */
     enterpriseTransportCredential?: ResolvedEnterpriseTransportCredential;
+    /** Shown in a failed wake's message, as the Shell tab names it. */
+    mcpServerName: string;
+    /** Ends a wake the caller no longer waits for (the request went away). */
+    abortSignal?: AbortSignal;
   }): Promise<unknown> {
     const {
       catalogItem,
@@ -4527,18 +5574,31 @@ class McpClient {
         undefined,
         undefined,
         enterpriseTransportCredential,
+        undefined,
+        "platform",
       );
 
       const client = new Client(buildMcpClientInfo("archestra-inspector"), {
         capabilities: {},
       });
+      // The person may have left during a wake; send nothing on their behalf.
+      throwIfInspectionAborted(params.abortSignal);
 
       try {
-        await this.raceWithTimeout(
-          client.connect(transport),
-          30000,
-          new McpServerConnectionTimeoutError(),
-        );
+        try {
+          await this.raceWithTimeout(
+            client.connect(transport),
+            30000,
+            new McpServerConnectionTimeoutError(),
+          );
+        } catch (error) {
+          // Nothing reached the server yet, so trying again cannot repeat a
+          // tool call.
+          if (collectErrorCodes(error).some(isConnectionErrno)) {
+            throw new InspectionUnreachableError(error);
+          }
+          throw error;
+        }
 
         if (method === "tools/list") {
           return await this.raceWithTimeout(
@@ -4551,6 +5611,7 @@ class McpClient {
         if (!params.toolName) {
           throw new Error("toolName is required for tools/call");
         }
+        throwIfInspectionAborted(params.abortSignal);
         return await this.raceWithTimeout(
           client.callTool(
             {
@@ -4592,22 +5653,51 @@ class McpClient {
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
     if (catalogItem.serverType === "local") {
-      if (
+      const hasCredentialEnvironment = Boolean(
         catalogItem.localConfig?.environment?.some(
           (entry) => entry.credentialId,
-        )
-      )
-        return McpServerRuntimeManager.withFreshCredentials(
-          mcpServerId,
-          inspectWithStaleSessionRetry,
-        );
-      return mcpActiveUseTracker.trackActiveUse(mcpServerId, async () => {
-        await McpServerRuntimeManager.ensureAwake(mcpServerId);
-        return inspectWithStaleSessionRetry();
+        ),
+      );
+      // A woken pod can pass readiness a moment before its port accepts
+      // connections (its Service's endpoints catch up just after), so keep
+      // knocking for a short while before calling the server unreachable.
+      const inspectOnceReachable = async (): Promise<unknown> => {
+        const deadlineAt = Date.now() + INSPECT_CONNECT_GRACE_MS;
+        for (;;) {
+          try {
+            return await inspectWithStaleSessionRetry();
+          } catch (error) {
+            if (!(error instanceof InspectionUnreachableError)) throw error;
+            if (
+              params.abortSignal?.aborted ||
+              Date.now() + INSPECT_CONNECT_RETRY_DELAY_MS >= deadlineAt
+            ) {
+              throw error.cause;
+            }
+            await sleepUnlessAborted(
+              INSPECT_CONNECT_RETRY_DELAY_MS,
+              params.abortSignal,
+            );
+          }
+        }
+      };
+      // Wake a hibernated server the way the Shell tab does (retried within
+      // the console's budget, abortable, renewable credentials refreshed),
+      // then inspect it inside the same demand scope, so it cannot go back to
+      // sleep between the wake and the inspection.
+      return runWhileAwake({
+        mcpServerId,
+        mcpServerName: params.mcpServerName,
+        hasCredentialEnvironment,
+        abortSignal: params.abortSignal,
+        budgetMs: CONSOLE_WAKE_BUDGET_MS,
+        run: inspectOnceReachable,
       });
     }
     // SPDX-SnippetEnd
-    return inspectWithStaleSessionRetry();
+    return inspectWithStaleSessionRetry().catch((error) => {
+      throw error instanceof InspectionUnreachableError ? error.cause : error;
+    });
   }
 
   /**
@@ -4666,6 +5756,8 @@ class McpClient {
         undefined,
         options?.tokenAuth,
         enterpriseTransportCredential ?? undefined,
+        undefined,
+        agentSignInIdentityFor(options),
       );
       const client = new Client(
         buildMcpClientInfo(options?.clientName ?? "archestra-app-runner"),
@@ -4750,30 +5842,62 @@ class McpClient {
     });
   }
 
-  /** Call a tool directly on one installed server (server-scoped run path). */
+  /**
+   * Call a tool directly on one installed server (server-scoped run path).
+   * When the server refuses the install's credential, the result carries the
+   * same structured error as the agent path, so the app's host can offer
+   * re-authentication. A thrown refusal would reach the app as a bare
+   * JSON-RPC error without a link. Any other result loses the fields only the
+   * platform may set, as on the agent path, so the server cannot forge a
+   * refusal for another connection.
+   */
   async callToolForServer(params: {
     caller: GatedCaller;
     mcpServerId: string;
     name: string;
     arguments?: Record<string, unknown>;
   }): Promise<unknown> {
-    return this.withDirectServerClient(
-      params.mcpServerId,
-      (client) =>
-        this.raceWithTimeout(
-          client.callTool(
-            {
-              name: params.name,
-              arguments: params.arguments ?? {},
-            },
-            undefined,
-            { timeout: config.mcpGateway.toolCallTimeoutMs },
+    const { caller, mcpServerId } = params;
+    let result: Awaited<ReturnType<Client["callTool"]>>;
+    try {
+      result = await this.withDirectServerClient(
+        mcpServerId,
+        (client) =>
+          this.raceWithTimeout(
+            client.callTool(
+              {
+                name: params.name,
+                arguments: params.arguments ?? {},
+              },
+              undefined,
+              { timeout: config.mcpGateway.toolCallTimeoutMs },
+            ),
+            config.mcpGateway.toolCallTimeoutMs,
+            "Tool call timeout",
           ),
-          config.mcpGateway.toolCallTimeoutMs,
-          "Tool call timeout",
-        ),
-      { caller: params.caller },
-    );
+        { caller },
+      );
+    } catch (error) {
+      if (!isCredentialRefusal(error)) throw error;
+      const authErrorResult = await this.buildServerScopedAuthErrorResult({
+        caller,
+        mcpServerId,
+      });
+      if (!authErrorResult) throw error;
+      return authErrorResult;
+    }
+    if (
+      isAuthRelatedToolResult(
+        result as Parameters<typeof isAuthRelatedToolResult>[0],
+      )
+    ) {
+      const authErrorResult = await this.buildServerScopedAuthErrorResult({
+        caller,
+        mcpServerId,
+      });
+      if (authErrorResult) return authErrorResult;
+    }
+    return withoutReservedPlatformMeta(result);
   }
 
   /**
@@ -4874,9 +5998,8 @@ class McpClient {
           appId,
         )
       ) {
-        const { callerIsAppAdmin } = await import(
-          "@/services/apps/app-authorization"
-        );
+        const { callerIsAppAdmin } =
+          await import("@/services/apps/app-authorization");
         const app = await AppModel.findByIdForCaller({
           id: appId,
           action: "use",
@@ -4888,9 +6011,8 @@ class McpClient {
           ),
         });
         if (app) {
-          const { buildAppUiResource } = await import(
-            "@/routes/mcp-app-gateway.utils"
-          );
+          const { buildAppUiResource } =
+            await import("@/routes/mcp-app-gateway.utils");
           return buildAppUiResource(appId, uri, tokenAuth);
         }
       }
@@ -5098,12 +6220,18 @@ class McpClient {
    * mode overriding a static pin, the catalog's service-account pin, then the
    * caller's own, team, and org connections) without connecting upstream or
    * recording anything. Listing surfaces use it to describe a tool the way the
-   * installation that will run it describes it. Keyed by tool name; tools
-   * whose call would be refused are absent.
+   * installation that will run it describes it. Keep refusals separate so
+   * search can explain how to recover without disclosing installation IDs.
    */
   async resolveToolInstallsForCaller(params: {
     agentId: string;
     tokenAuth?: TargetInstallCaller;
+    /** Search can list both assigned and dynamically discoverable tools. */
+    search?: {
+      assignedNames: ReadonlySet<string>;
+      exclusionSets: AgentToolExclusionSets;
+      visibleCatalogIds: ReadonlySet<string | null>;
+    };
     tools: Array<{
       name: string;
       catalogId: string | null;
@@ -5111,14 +6239,15 @@ class McpClient {
       parameters?: unknown;
       meta?: Record<string, unknown> | null;
     }>;
-  }): Promise<Map<string, string>> {
+  }) {
     const { agentId, tokenAuth } = params;
-    const resolved = new Map<string, string>();
+    const installByToolName = new Map<string, string>();
+    const refusalByToolName = new Map<string, TargetInstallRefusal>();
     const tools = params.tools.filter(
       (tool) => tool.catalogId && tool.catalogId !== ARCHESTRA_MCP_CATALOG_ID,
     );
     if (tools.length === 0) {
-      return resolved;
+      return { installByToolName, refusalByToolName };
     }
 
     const [assigned, accessAllTools] = await Promise.all([
@@ -5133,6 +6262,22 @@ class McpClient {
     for (const assignment of assigned) {
       if (!assignmentByName.has(assignment.toolName)) {
         assignmentByName.set(assignment.toolName, assignment);
+      }
+    }
+    // Mirror dispatch when two catalogs share a name. Only an excluded
+    // assignment can yield to a dynamically discovered row. Otherwise the
+    // first assignment wins, and its own catalog must be visible.
+    const { search } = params;
+    if (search) {
+      for (const [name, assignment] of assignmentByName) {
+        if (
+          !search.assignedNames.has(name) &&
+          isToolIdentityExcluded(
+            { catalogId: assignment.catalogId, name },
+            search.exclusionSets,
+          )
+        )
+          assignmentByName.delete(name);
       }
     }
     const assignments = tools.map((tool): McpToolAssignment => {
@@ -5176,25 +6321,53 @@ class McpClient {
       pinnedServers,
     );
 
+    // Search lists whole catalogs. Resolve each distinct connection policy
+    // once per listing, including refusals, so a managed browser lookup or
+    // connection log does not repeat for every tool on the same server.
+    const installs = new Map<
+      string,
+      TargetInstall | { refusal: TargetInstallRefusal }
+    >();
     for (const assignment of assignments) {
+      if (
+        search &&
+        (!search.visibleCatalogIds.has(assignment.catalogId) ||
+          isToolIdentityExcluded(
+            { catalogId: assignment.catalogId, name: assignment.toolName },
+            search.exclusionSets,
+          ))
+      ) {
+        continue;
+      }
       const catalogItem = assignment.catalogId
         ? catalogItems.get(assignment.catalogId)
         : undefined;
       // Hosted apps serve their tools in-process; there is no install to pick.
       if (!catalogItem || catalogItem.serverType === "app") continue;
-      const target = await this.resolveTargetInstall({
-        tool: assignment,
-        toolName: assignment.toolName,
-        owner: agentOwner(agentId),
-        tokenAuth,
-        catalogItem,
-        serverLookup,
-      });
-      if (!("refusal" in target)) {
-        resolved.set(assignment.toolName, target.targetMcpServerId);
+      const key = JSON.stringify([
+        catalogItem.id,
+        assignment.credentialResolutionMode,
+        assignment.mcpServerId,
+      ]);
+      let target = installs.get(key);
+      if (!target) {
+        target = await this.resolveTargetInstall({
+          tool: assignment,
+          toolName: assignment.toolName,
+          owner: agentOwner(agentId),
+          tokenAuth,
+          catalogItem,
+          serverLookup,
+        });
+        installs.set(key, target);
+      }
+      if ("refusal" in target) {
+        refusalByToolName.set(assignment.toolName, target.refusal);
+      } else {
+        installByToolName.set(assignment.toolName, target.targetMcpServerId);
       }
     }
-    return resolved;
+    return { installByToolName, refusalByToolName };
   }
 
   /**
@@ -5238,7 +6411,13 @@ class McpClient {
       const installs = await McpServerModel.findByCatalogId(catalogItem.id);
       // A valid service-account pin routes every caller through one install.
       if (pinnedId && installs.some((server) => server.id === pinnedId)) {
-        return pinnedId;
+        return (
+          (await resolveCallerReplicaId({
+            catalogItem,
+            mcpServerId: pinnedId,
+            callerEnvironmentId: await AgentModel.findEnvironmentId(agentId),
+          })) ?? pinnedId
+        );
       }
       // Enterprise-managed credentials resolve the runtime install by their own
       // mechanism (an explicit pin or the first install), which can diverge from
@@ -5293,9 +6472,8 @@ class McpClient {
     // even though the tool ran. Dynamic import avoids a static cycle with
     // archestra-mcp-server (which reaches this client through run_tool).
     if (!catalogId && tokenAuth?.userId && tokenAuth.organizationId) {
-      const { resolveDynamicToolByUiResource } = await import(
-        "@/archestra-mcp-server/dynamic-tools"
-      );
+      const { resolveDynamicToolByUiResource } =
+        await import("@/archestra-mcp-server/dynamic-tools");
       const dynamicTool = await resolveDynamicToolByUiResource({
         resourceUri: uri,
         agentId,
@@ -5314,7 +6492,19 @@ class McpClient {
         // personal install of a shared catalog, whose secrets this read would
         // otherwise connect with. Fail closed when the caller has no accessible
         // install rather than falling back to an arbitrary one.
-        const server = await this.pickInstallForCaller(servers, tokenAuth);
+        const install = await this.pickInstallForCaller(servers, tokenAuth);
+        // In an environment the server is shared with, read from the copy
+        // running there, as a tool call does.
+        const replicaId = install
+          ? await resolveCallerReplicaId({
+              catalogItem,
+              mcpServerId: install.id,
+              callerEnvironmentId: await AgentModel.findEnvironmentId(agentId),
+            })
+          : null;
+        const server = replicaId
+          ? await McpServerModel.findById(replicaId)
+          : install;
         if (server) {
           logger.info(
             { uri, agentId, serverId: server.id, serverName: catalogItem.name },
@@ -5349,6 +6539,13 @@ class McpClient {
     // SPDX-SnippetEnd
   ): Promise<ResourceContents> {
     const { server, catalogItem } = mcpServer;
+
+    const sharedEnvironmentRefusal = await this.sharedEnvironmentEgressRefusal({
+      catalogItem,
+      owner: agentOwner(agentId),
+      organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+    });
+    if (sharedEnvironmentRefusal) throw new Error(sharedEnvironmentRefusal);
 
     const readFromServer = async (): Promise<ResourceContents> => {
       const secretResult = await this.getSecretsForMcpServer({
@@ -5391,8 +6588,22 @@ class McpClient {
         undefined,
         tokenAuth,
         enterpriseTransportCredential ?? undefined,
+        undefined,
+        { agentId },
       );
-      const connectionKey = `${catalogItem.id}:${server.id}:${agentId}`;
+      const connectionKey = catalogItem.awsIamConfig
+        ? `${catalogItem.id}:${server.id}:${agentId}:${awsIamConnectionSegment({
+            config: catalogItem.awsIamConfig,
+            ownerKey: `agent:${agentId}`,
+          })}`
+        : catalogItem.workloadGrantConfig
+          ? `${catalogItem.id}:${server.id}:${agentId}:${workloadGrantConnectionSegment(
+              {
+                config: catalogItem.workloadGrantConfig,
+                ownerKey: `agent:${agentId}`,
+              },
+            )}`
+          : `${catalogItem.id}:${server.id}:${agentId}`;
       const client = await this.getOrCreateClient(
         connectionKey,
         transport,
@@ -5575,6 +6786,13 @@ class McpClient {
       pinnedServers,
     );
     const clients: PassiveMcpClient[] = [];
+    const targets: Array<{
+      catalogId: string;
+      tool: McpToolAssignment;
+      catalogItem: InternalMcpCatalog;
+      targetMcpServerId: string;
+      enterpriseTransportCredential: ResolvedEnterpriseTransportCredential | null;
+    }> = [];
 
     for (const [catalogId, tool] of toolsByCatalogId) {
       try {
@@ -5582,6 +6800,17 @@ class McpClient {
         // Hosted apps serve their launch tools and UI resources in-process.
         // They have no upstream transport or deployment to list.
         if (!catalogItem || catalogItem.serverType === "app") continue;
+        // A listing connects to the server as a call does, so it is held to
+        // the same policy.
+        if (
+          await this.sharedEnvironmentEgressRefusal({
+            catalogItem,
+            owner: agentOwner(agentId),
+            organizationId:
+              catalogItem.organizationId ?? tokenAuth?.organizationId,
+          })
+        )
+          continue;
 
         const targetResult =
           await this.determineTargetMcpServerIdForCatalogItem({
@@ -5633,6 +6862,34 @@ class McpClient {
           continue;
         }
 
+        targets.push({
+          catalogId,
+          tool,
+          catalogItem,
+          targetMcpServerId,
+          enterpriseTransportCredential,
+        });
+      } catch (error) {
+        logger.warn(
+          { agentId, catalogId, error },
+          "getClientsForAgent: failed to connect to upstream server, skipping",
+        );
+      }
+    }
+
+    const prefetchedSecrets = await this.prefetchListingSecrets(
+      targets,
+      serverLookup,
+    );
+
+    for (const {
+      catalogId,
+      tool,
+      catalogItem,
+      targetMcpServerId,
+      enterpriseTransportCredential,
+    } of targets) {
+      try {
         const secretResult = await this.getSecretsForMcpServer({
           targetMcpServerId,
           toolCall: { id: "list-op", name: tool.toolName, arguments: {} },
@@ -5641,6 +6898,7 @@ class McpClient {
           serverLookup: isPlaywrightCatalogItem(catalogId)
             ? undefined
             : serverLookup,
+          prefetchedSecrets,
         });
         if ("error" in secretResult) continue;
 
@@ -5651,6 +6909,24 @@ class McpClient {
         if (externalIdpUserId) {
           connectionKey = `${connectionKey}:ext:${externalIdpUserId}`;
         }
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        // Signed as this agent's role session: never shared across agents.
+        if (catalogItem.awsIamConfig) {
+          connectionKey = `${connectionKey}:${awsIamConnectionSegment({
+            config: catalogItem.awsIamConfig,
+            ownerKey: `agent:${agentId}`,
+          })}`;
+        }
+        // Carries this agent's access token: never shared across agents.
+        if (catalogItem.workloadGrantConfig) {
+          connectionKey = `${connectionKey}:${workloadGrantConnectionSegment({
+            config: catalogItem.workloadGrantConfig,
+            ownerKey: `agent:${agentId}`,
+          })}`;
+        }
+        // SPDX-SnippetEnd
         clients.push({
           execute: async <T>(operation: (client: Client) => Promise<T>) => {
             const connectAndRun = async () => {
@@ -5663,6 +6939,8 @@ class McpClient {
                 connectionKey,
                 tokenAuth,
                 enterpriseTransportCredential ?? undefined,
+                undefined,
+                { agentId },
               );
               const client = await this.getOrCreateClient(
                 connectionKey,
@@ -5850,7 +7128,21 @@ class McpClient {
     tokenAuth?: TokenAuthContext;
     enterpriseManagedConfig: EnterpriseManagedCredentialConfig | null;
   }): Promise<ResolvedEnterpriseTransportCredential | null> {
-    const cacheKey = this.buildEnterpriseCredentialCacheKey(params);
+    // Read before the cache key, and checked before the cache, so rebinding
+    // the agent or turning on "require an agent identity" takes effect on the
+    // next call rather than when tokens expire. `null` for an app or an
+    // unbound agent: both are callers, so a provider that requires agent
+    // identities refuses them.
+    const agentIdentity = params.enterpriseManagedConfig
+      ? await this.resolveCallerAgentIdentity({
+          owner: params.owner,
+          enterpriseManagedConfig: params.enterpriseManagedConfig,
+        })
+      : null;
+    const cacheKey = this.buildEnterpriseCredentialCacheKey({
+      ...params,
+      agentIdentity,
+    });
     if (cacheKey) {
       const cachedCredential = this.enterpriseCredentialCache.get(cacheKey);
       if (cachedCredential) {
@@ -5858,7 +7150,10 @@ class McpClient {
       }
     }
 
-    const credential = await resolveEnterpriseTransportCredential(params);
+    const credential = await resolveEnterpriseTransportCredential({
+      ...params,
+      agentIdentity,
+    });
     if (cacheKey && credential) {
       this.enterpriseCredentialCache.set(
         cacheKey,
@@ -5870,10 +7165,57 @@ class McpClient {
     return credential;
   }
 
+  /**
+   * The identity the calling agent acts as at the identity provider this
+   * tool's token exchange runs at: its SPIFFE ID when the provider takes
+   * those, else its binding there. Null for an app or an agent bound to none.
+   * Refuses a caller without one when the provider requires it.
+   */
+  private async resolveCallerAgentIdentity(params: {
+    owner: ToolOwner;
+    enterpriseManagedConfig: EnterpriseManagedCredentialConfig;
+  }): Promise<AgentIdentityContext | null> {
+    const identityProviderId = await resolveExchangeIdentityProviderId({
+      owner: params.owner,
+      identityProviderId: params.enterpriseManagedConfig.identityProviderId,
+    });
+    if (!identityProviderId) {
+      return null;
+    }
+    const identityProvider =
+      await findExternalIdentityProviderById(identityProviderId);
+    const externalId =
+      params.owner.type !== "agent"
+        ? null
+        : identityProvider && agentIdentityKind(identityProvider) === "spiffe"
+          ? spiffeIdForAgent(params.owner.id)
+          : await AgentIdentityBindingModel.findExternalId({
+              agentId: params.owner.id,
+              identityProviderId,
+            });
+    const agentIdentity = externalId
+      ? { identityProviderId, externalId }
+      : null;
+    // Passthrough forwards the person's own token: no shared client acts.
+    if (
+      !agentIdentity &&
+      params.enterpriseManagedConfig.assertionMode !== "passthrough"
+    ) {
+      assertAgentIdentityRequirement({
+        agentIdentity,
+        requireAgentIdentity:
+          !!identityProvider &&
+          identityProviderRequiresAgentIdentity(identityProvider),
+      });
+    }
+    return agentIdentity;
+  }
+
   private buildEnterpriseCredentialCacheKey(params: {
     owner: ToolOwner;
     tokenAuth?: TokenAuthContext;
     enterpriseManagedConfig: EnterpriseManagedCredentialConfig | null;
+    agentIdentity: AgentIdentityContext | null;
   }): string | null {
     if (!params.enterpriseManagedConfig || !params.tokenAuth) {
       return null;
@@ -5892,6 +7234,8 @@ class McpClient {
       responseFieldPath: params.enterpriseManagedConfig.responseFieldPath,
       audience: params.enterpriseManagedConfig.audience,
       scopes: params.enterpriseManagedConfig.scopes ?? [],
+      clientIdOverride: params.enterpriseManagedConfig.clientIdOverride ?? null,
+      agentIdentity: params.agentIdentity,
       tokenId: params.tokenAuth.tokenId,
       userId: params.tokenAuth.userId ?? null,
       teamId: params.tokenAuth.teamId,
@@ -5982,6 +7326,60 @@ function isAuthRelatedError(errorMessage: string): boolean {
   );
 }
 
+/**
+ * An upstream tool result without the metadata only the platform sets
+ * (`archestraError` and the other reserved keys), as `createSuccessResult`
+ * does on the agent path.
+ */
+function withoutReservedPlatformMeta<
+  T extends {
+    _meta?: Record<string, unknown>;
+    structuredContent?: Record<string, unknown>;
+  },
+>(result: T): T {
+  return {
+    ...result,
+    ...(result._meta && { _meta: stripReservedPlatformMeta(result._meta) }),
+    ...(result.structuredContent && {
+      structuredContent: stripReservedPlatformMeta(result.structuredContent),
+    }),
+  };
+}
+
+/**
+ * Whether the caller may re-authenticate the install, by the rule the
+ * re-authentication route applies. Without a user in an organization (a
+ * service account or a team token), the check stays as it was: an install
+ * with an owner and no team is limited to its owner.
+ */
+async function callerCanReauthenticate(
+  server: Parameters<typeof userMayReauthenticateConnection>[0]["mcpServer"],
+  identity: AuthErrorIdentity | undefined,
+): Promise<boolean> {
+  const { userId, organizationId } = identity ?? {};
+  if (!userId || !organizationId) {
+    return !server.ownerId || !!server.teamId || userId === server.ownerId;
+  }
+  return userMayReauthenticateConnection({
+    mcpServer: server,
+    userId,
+    organizationId,
+  });
+}
+
+/**
+ * Whether a thrown upstream error means the server refused the credential: an
+ * HTTP 401 or 403, or an error whose text says so.
+ */
+function isCredentialRefusal(error: unknown): boolean {
+  return (
+    error instanceof UnauthorizedError ||
+    (error instanceof StreamableHTTPError &&
+      (error.code === 401 || error.code === 403)) ||
+    isAuthRelatedError(error instanceof Error ? error.message : String(error))
+  );
+}
+
 function isAuthRelatedToolResult(result: {
   isError?: boolean;
   content?: Array<{ type?: string; text?: string }>;
@@ -6004,17 +7402,6 @@ function isAuthRelatedToolResult(result: {
   return isOAuthTokenFailureText(
     `${contentText}\n${structuredText}\n${metaText}`,
   );
-}
-
-function shouldProactivelyRefreshOAuthToken(
-  secrets: Record<string, unknown>,
-): boolean {
-  const expiresAt = secrets.expires_at;
-  if (typeof expiresAt !== "number") {
-    return false;
-  }
-
-  return expiresAt <= Date.now() + OAUTH_TOKEN_REFRESH_BUFFER_MS;
 }
 
 function isOAuthTokenFailureText(errorText: string): boolean {
@@ -6068,130 +7455,6 @@ function makeSyntheticResourceToolName(uri: string): string {
   return `read_resource_${slug || "resource"}`.slice(0, 128);
 }
 
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-/**
- * Pause between wake attempts. The wake's own readiness polls run on a 2 s
- * cadence, so a shorter beat here only re-reads cluster truth and the lease
- * table; 1 s keeps a raced attempt from spinning while still resolving the
- * common "the other transition just finished" case on the next beat.
- */
-const WAKE_RETRY_DELAY_MS = 1_000;
-
-/**
- * Hold the tool call while the MCP server behind it wakes, up to the reply
- * budget ({@link wakeResponseBudgetMs}).
- *
- * A single `ensureAwake` can lose a race it is allowed to lose — its
- * completeWake superseded by a concurrent transition, a hibernating sweep
- * still holding the transition gate — and reports that as a retryable
- * `McpServerWakeError`. Those races settle in seconds. Handing them straight
- * to the caller as "retry shortly" answers turned an in-progress hibernation
- * into a failed tool call for any client that does not retry, so this loop IS
- * that retry: it re-enters the wake until the server is up or the budget is
- * spent, and only then answers. What still surfaces immediately: an abort,
- * and failures a retry cannot help (a deployment that cannot start). A wake
- * that ran to a verdict — no capacity, a pull that has not succeeded — keeps
- * its budget too, because those conditions clear; the verdict is remembered
- * so the budget expires into that reason instead of a generic "still
- * starting up".
- */
-async function waitForMcpServerWake(params: {
-  mcpServerId: string;
-  mcpServerName: string;
-  abortSignal?: AbortSignal;
-}): Promise<void> {
-  const { abortSignal } = params;
-  if (abortSignal?.aborted) {
-    throw abortSignal.reason instanceof Error
-      ? abortSignal.reason
-      : new Error("The tool call was aborted before the wake");
-  }
-  const budgetMs = wakeResponseBudgetMs();
-  const deadlineAt = Date.now() + budgetMs;
-  // The most recent reason a wake came back with, kept so the wait can end in
-  // that reason rather than the generic "still starting up". Held as the
-  // REASON, not the wake's own error: a wake is single-flighted per physical
-  // deployment, so its error names whichever install loaded that deployment,
-  // which for a multitenant sibling is someone else. Re-addressing it here
-  // keeps one install's name out of another install's answer.
-  let verdict: {
-    detail: string | undefined;
-    suffix: string | undefined;
-  } | null = null;
-  const verdictForCaller = () =>
-    verdict === null
-      ? null
-      : new McpServerWakeError(params.mcpServerName, {
-          concluded: true,
-          detail: verdict.detail,
-          suffix: verdict.suffix,
-        });
-
-  for (;;) {
-    const attempt = withDeadline(
-      McpServerRuntimeManager.ensureAwake(params.mcpServerId),
-      Math.max(1, deadlineAt - Date.now()),
-      () =>
-        verdictForCaller() ??
-        new McpServerWakePendingError(params.mcpServerName, budgetMs),
-    );
-    try {
-      await raceWithAbort(attempt, abortSignal);
-      return;
-    } catch (error) {
-      // McpServerWakePendingError is the budget itself running out — it is a
-      // McpServerWakeError subclass, so it must be excluded before the
-      // retryable check or exhaustion would loop one extra beat.
-      if (
-        abortSignal?.aborted ||
-        error instanceof McpServerWakePendingError ||
-        !(error instanceof McpServerWakeError)
-      ) {
-        throw error;
-      }
-      // The wake did not lose a race — it ran to the end of its readiness
-      // budget and came back with a verdict about the cluster (no capacity to
-      // place the pod, an image that has not pulled). Keep it: whichever way
-      // this call ends, the answer should name that reason rather than the
-      // generic "still starting up", which is how a full cluster reached
-      // callers with nothing they could act on.
-      //
-      // Keeping it is all we do. A verdict describes a condition that can
-      // clear — capacity frees, a pull succeeds — so the caller's remaining
-      // budget is still worth spending on another attempt that might return
-      // a woken server instead of any error at all. Only the budget itself
-      // ends the wait, and by then `lastVerdict` is what it expires into.
-      if (error.concluded) {
-        verdict = { detail: error.detail, suffix: error.suffix };
-      }
-      // Too little budget left for another attempt to observe anything new:
-      // answer with this attempt's own reason, which is already
-      // retryable-shaped and names more than a generic "still pending" would.
-      //
-      // Deliberately NOT the remembered verdict, even though it often reads
-      // better. This error is what the cluster just said; the verdict is what
-      // it said on an earlier attempt, and the two disagree exactly when the
-      // condition has moved on — capacity freed and the wake then lost a
-      // transition race. Answering "no free capacity" there would describe a
-      // cluster state that has demonstrably cleared. The verdict is for the
-      // case with no fresher answer to give: the budget running out below.
-      if (deadlineAt - Date.now() <= WAKE_RETRY_DELAY_MS) {
-        throw error;
-      }
-      logger.debug(
-        { err: error, mcpServerId: params.mcpServerId },
-        "MCP server wake attempt lost a retryable race; re-entering the wake within the reply budget",
-      );
-      await raceWithAbort(
-        new Promise((resolve) => setTimeout(resolve, WAKE_RETRY_DELAY_MS)),
-        abortSignal,
-      );
-    }
-  }
-}
-
 /**
  * Run an upstream request that may outlive the synchronous tool-call timeout
  * (a background task waits up to the task TTL) while checking that the MCP
@@ -6225,8 +7488,15 @@ async function callWhileServerAnswers<T>(params: {
     } catch (error) {
       // An error reply (a server that does not implement ping) still proves
       // the server answers; only silence or a lost connection ends the call.
-      if (!pings.signal.aborted && !isErrorReply(error)) {
-        serverStopped.abort(new McpServerStoppedError("not_answering"));
+      if (!pings.signal.aborted && !isErrorReply(error, client)) {
+        // A connection that closes under the ping fails the ping as well as
+        // the call, and the ping can fail first: say the connection closed,
+        // not that the server went silent.
+        serverStopped.abort(
+          new McpServerStoppedError(
+            client.transport ? "not_answering" : "connection_closed",
+          ),
+        );
         return;
       }
     }
@@ -6252,11 +7522,11 @@ async function callWhileServerAnswers<T>(params: {
 }
 
 /** A JSON-RPC error the server sent back, as opposed to one the SDK raised. */
-function isErrorReply(error: unknown): boolean {
+function isErrorReply(error: unknown, client: Client): boolean {
   return (
     error instanceof McpError &&
     error.code !== ErrorCode.RequestTimeout &&
-    error.code !== ErrorCode.ConnectionClosed
+    !isSdkConnectionClosedError(error, client)
   );
 }
 
@@ -6266,10 +7536,11 @@ function isErrorReply(error: unknown): boolean {
  */
 function asMcpServerStoppedError(
   error: unknown,
+  client: Client | undefined,
 ): McpServerStoppedError | undefined {
   if (error instanceof McpServerStoppedError) return error;
   if (
-    (error instanceof McpError && error.code === ErrorCode.ConnectionClosed) ||
+    isSdkConnectionClosedError(error, client) ||
     // The SDK's Protocol.request() raises this plain Error when the transport
     // is already gone; recheck the text after an SDK upgrade.
     (error instanceof Error && error.message === "Not connected")
@@ -6279,59 +7550,104 @@ function asMcpServerStoppedError(
   return undefined;
 }
 
-/** Race `work` against the tool call's abort signal, if there is one. */
-async function raceWithAbort<T>(
-  work: Promise<T>,
-  abortSignal: AbortSignal | undefined,
-): Promise<T> {
-  if (!abortSignal) return work;
+/**
+ * Whether the SDK raised this error because the transport closed. The SDK
+ * uses -32000 for that, and -32000 is also the first code of the range
+ * JSON-RPC leaves to servers, so a server's own error reply can carry it. The
+ * code alone therefore says nothing. The SDK drops the client's transport
+ * before it raises its error, and gives the error a fixed text. Recheck the
+ * text after an SDK upgrade.
+ */
+function isSdkConnectionClosedError(
+  error: unknown,
+  client: Client | undefined,
+): boolean {
+  if (!(error instanceof McpError)) return false;
+  if (error.code !== ErrorCode.ConnectionClosed) return false;
+  // With the client at hand its transport decides: a server can send these
+  // exact words in its own error reply. The text is for a caller that has no
+  // client to look at.
+  return client !== undefined
+    ? !client.transport
+    : error.message === SDK_CONNECTION_CLOSED_MESSAGE;
+}
 
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => {
-      reject(
-        abortSignal.reason instanceof Error
-          ? abortSignal.reason
-          : new Error("The tool call was aborted during the wake"),
-      );
-    };
-    if (abortSignal.aborted) {
-      onAbort();
+/** How long an inspection keeps retrying a local server that refuses to connect. */
+const INSPECT_CONNECT_GRACE_MS = 20_000;
+const INSPECT_CONNECT_RETRY_DELAY_MS = 1_000;
+
+function throwIfInspectionAborted(abortSignal: AbortSignal | undefined) {
+  if (abortSignal?.aborted) throw new Error("The inspection was cancelled");
+}
+
+function sleepUnlessAborted(
+  ms: number,
+  abortSignal: AbortSignal | undefined,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (abortSignal?.aborted) {
+      reject(new Error("The inspection was cancelled"));
       return;
     }
-    abortSignal.addEventListener("abort", onAbort, { once: true });
-  });
-
-  try {
-    return await Promise.race([work, aborted]);
-  } finally {
-    if (onAbort) abortSignal.removeEventListener("abort", onAbort);
-  }
-}
-
-function describeWakeFailure(
-  error: unknown,
-  mcpServerName: string,
-): { agentMessage: string; unexpected: boolean } {
-  if (error instanceof McpServerWakeError) {
-    return { agentMessage: error.message, unexpected: false };
-  }
-  if (error instanceof McpServerDeploymentFailedError) {
-    return {
-      agentMessage: `MCP server ${mcpServerName} cannot start, and retrying will not help until its image or configuration is fixed - edit or reinstall it from the registry. ${deploymentFailureCause(error.message)}`,
-      unexpected: false,
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("The inspection was cancelled"));
     };
-  }
-  return {
-    agentMessage: `MCP server ${mcpServerName} could not be woken from idle hibernation: the platform failed to complete the wake. This is not a problem with the tool call - retrying may work, and an administrator can see the full failure in the platform logs.`,
-    unexpected: true,
-  };
+    const timer = setTimeout(() => {
+      abortSignal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    abortSignal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
-function deploymentFailureCause(message: string): string {
-  return message.replace(/^Deployment \S+ failed: /, "");
+/** An inspection could not open its connection; nothing reached the server. */
+class InspectionUnreachableError extends Error {
+  constructor(readonly cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "InspectionUnreachableError";
+  }
 }
-// SPDX-SnippetEnd
+
+const SDK_CONNECTION_CLOSED_MESSAGE = `MCP error ${ErrorCode.ConnectionClosed}: Connection closed`;
+
+/**
+ * Whether the server answered a request and said it does not serve it, as
+ * opposed to the request failing on its way or being turned away: a JSON-RPC
+ * error reply, or an HTTP status that turns the method down. A timeout, a lost
+ * connection and a status that means "not now" are failures, not answers. A
+ * refused credential is not an answer about the method either: the server
+ * never looked at the request.
+ */
+function isServerRefusal(error: unknown): boolean {
+  if (error instanceof Error && isAuthRelatedError(error.message)) return false;
+  if (error instanceof StreamableHTTPError) {
+    const status = error.code;
+    return (
+      status !== undefined &&
+      ((status >= 400 && status < 500) || status === 501) &&
+      !TRANSIENT_RESOURCE_HTTP_STATUSES.has(status) &&
+      !CREDENTIAL_HTTP_STATUSES.has(status)
+    );
+  }
+  if (isMethodNotFoundError(error)) return true;
+  // A JSON-RPC error carries a negative integer code. The two the SDK raises
+  // by itself are not the server's answer.
+  if (typeof error !== "object" || error === null || !("code" in error)) {
+    return false;
+  }
+  const { code } = error;
+  return (
+    typeof code === "number" &&
+    Number.isInteger(code) &&
+    code < 0 &&
+    code !== ErrorCode.RequestTimeout &&
+    code !== ErrorCode.ConnectionClosed
+  );
+}
+
+/** HTTP statuses that turn down who is asking, not what is asked. */
+const CREDENTIAL_HTTP_STATUSES = new Set([401, 403, 407]);
 
 function isMethodNotFoundError(error: unknown): boolean {
   if (error instanceof Error && error.message.includes("Method not found")) {
@@ -6396,7 +7712,7 @@ function buildStaticCredentialHeaders(params: {
   const headers: Record<string, string> = {};
   const tokenFieldUsesExplicitHeader = Boolean(
     catalogItem.userConfig?.access_token?.headerName ||
-      catalogItem.userConfig?.raw_access_token?.headerName,
+    catalogItem.userConfig?.raw_access_token?.headerName,
   );
 
   if (!catalogItem.userConfig) {
@@ -6632,9 +7948,7 @@ function mcpClientExtensionCapabilities() {
   return {
     ...MCP_APPS_CLIENT_EXTENSION_CAPABILITIES,
     ...MCP_ENTERPRISE_AUTH_EXTENSION_CAPABILITIES,
-    ...(config.mcpGateway.skillsEnabled
-      ? MCP_SKILLS_CLIENT_EXTENSION_CAPABILITIES
-      : {}),
+    ...MCP_SKILLS_CLIENT_EXTENSION_CAPABILITIES,
   } as const;
 }
 
@@ -6711,3 +8025,123 @@ function fingerprintHeaders(headers: Record<string, string>): string {
     .update(JSON.stringify(canonicalHeaders))
     .digest("base64url");
 }
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/**
+ * Who a server that signs in as its caller (AWS IAM, or a Workload
+ * Authorization Grant) is called as: the agent making a tool call, or the
+ * platform itself when it lists the server's tools.
+ */
+type AgentSignInIdentity = { agentId: string } | "platform";
+
+/**
+ * The agent an AWS IAM server's role is assumed as, or null for the platform.
+ * A path that names neither fails closed rather than falling back to the
+ * platform's own session.
+ */
+/**
+ * The connection-key part for an AWS IAM server: the owner whose role session
+ * signs it, and the signing settings, so an edited role or region never
+ * reuses a connection that signs with the old ones.
+ */
+function awsIamConnectionSegment(params: {
+  config: AwsIamMcpAuthConfig;
+  ownerKey: string;
+}) {
+  const { roleArn, region, service, audience } = params.config;
+  const settings = createHash("sha256")
+    .update(JSON.stringify([roleArn, region, service, audience ?? null]))
+    .digest("hex")
+    .slice(0, 16);
+  return `aws:${params.ownerKey}:${settings}`;
+}
+
+/**
+ * Who a direct server session to a server that signs in as its caller signs
+ * as: the agent that owns it, or the platform for maintenance that only reads
+ * what the server advertises. Anything else has no identity, so its transport
+ * fails closed.
+ */
+function agentSignInIdentityFor(options: {
+  caller: GatedCaller;
+  owner?: ToolOwner;
+}): AgentSignInIdentity | undefined {
+  if (options.owner?.type === "agent") return { agentId: options.owner.id };
+  if (
+    options.caller.kind === "internal" &&
+    (options.caller.purpose === "tool-discovery" ||
+      options.caller.purpose === "skills-discovery")
+  ) {
+    return "platform";
+  }
+  return undefined;
+}
+
+/**
+ * The connection-key part for a Workload Authorization Grant server: the
+ * owner whose access token it carries, and the sign-in settings, so an edited
+ * authorization server or scope never reuses a connection made with the old
+ * ones.
+ */
+function workloadGrantConnectionSegment(params: {
+  config: WorkloadGrantMcpAuthConfig;
+  ownerKey: string;
+}) {
+  const { scopes, authorizationServer } = params.config;
+  const settings = createHash("sha256")
+    .update(JSON.stringify([scopes ?? null, authorizationServer ?? null]))
+    .digest("hex")
+    .slice(0, 16);
+  return `wag:${params.ownerKey}:${settings}`;
+}
+
+/**
+ * The agent a server that signs in as the calling agent is called as, or null
+ * for the platform. `signIn` names the sign-in for the error.
+ */
+function requireAgentSignInIdentity(
+  identity: AgentSignInIdentity | undefined,
+  signIn: string,
+) {
+  if (!identity) {
+    throw new Error(
+      `This MCP server signs in with ${signIn} as the calling agent, and this call has no agent.`,
+    );
+  }
+  return identity === "platform" ? null : identity.agentId;
+}
+// SPDX-SnippetEnd
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/**
+ * The caller whose connections a call resolved at call time uses. A service
+ * account acting on behalf of a person, through an approved delegation that
+ * covers this agent, resolves the person's, as if the person had made the
+ * call; anything else resolves its own. Asked on every call, so a revoked or
+ * paused delegation stops at the next one.
+ */
+async function delegatedCaller(
+  tokenAuth: TargetInstallCaller,
+  owner: ToolOwner,
+): Promise<TargetInstallCaller> {
+  if (
+    !tokenAuth.serviceAccountId ||
+    !tokenAuth.organizationId ||
+    owner.type !== "agent"
+  ) {
+    return tokenAuth;
+  }
+  const userId = await resolveDelegatedUserId({
+    serviceAccountId: tokenAuth.serviceAccountId,
+    agentId: owner.id,
+    organizationId: tokenAuth.organizationId,
+  });
+  return userId
+    ? { userId, organizationId: tokenAuth.organizationId }
+    : tokenAuth;
+}
+// SPDX-SnippetEnd

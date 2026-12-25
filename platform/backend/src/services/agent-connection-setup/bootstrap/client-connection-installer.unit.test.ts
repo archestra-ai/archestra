@@ -198,17 +198,16 @@ test("downloads and executes the approved script without logging polling credent
 test.each([
   { exit: SETUP_STOPPED_EXIT_CODE, ending: "Setup stopped.", generic: false },
   { exit: 1, ending: "Setup failed. Review the output above", generic: true },
-])("a setup that exits $exit ends with its own next step only when it explained one", async ({
-  exit,
-  ending,
-  generic,
-}) => {
-  scriptBody = `#!/bin/bash\necho 'Run codex login, then start a new installer run.' >&2\nexit ${exit}\n`;
-  const result = await run();
-  expect(result.code).toBe(1);
-  expect(result.output).toContain(ending);
-  expect(result.output.includes("start the installer again")).toBe(generic);
-});
+])(
+  "a setup that exits $exit ends with its own next step only when it explained one",
+  async ({ exit, ending, generic }) => {
+    scriptBody = `#!/bin/bash\necho 'Run codex login, then start a new installer run.' >&2\nexit ${exit}\n`;
+    const result = await run();
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(ending);
+    expect(result.output.includes("start the installer again")).toBe(generic);
+  },
+);
 
 test("Copilot prints saved credentials once in the final instructions, after the summary and before sign-in", async () => {
   const bin = join(directory, "bin");
@@ -492,166 +491,24 @@ test("writes the approved Windows setup with a UTF-8 BOM so powershell.exe -File
   expect(bytes.subarray(3).toString("utf8")).toBe(scriptBody);
 });
 
-test.each([
-  { serverName: "prod_gateway", runs: true, signInStatus: 0 },
-  { serverName: "prod_gateway", runs: true, signInStatus: 1 },
-  { serverName: "r&d_(prod)", runs: false, signInStatus: 0 },
-  { serverName: "prod_gateway", runs: true, signInStatus: 0, pi: true },
-  { serverName: "prod_gateway", runs: true, signInStatus: 1, pi: true },
-  { serverName: "prod_gateway", runs: true, signInStatus: 0, kimi: true },
-  { serverName: "prod_gateway", runs: true, signInStatus: 1, kimi: true },
-])("Windows sign-in for $serverName (exit $signInStatus) reports success only after sign-in completes", async ({
-  serverName,
-  runs,
-  signInStatus,
-  pi,
-  kimi,
-}) => {
-  // Kimi Code signs in through a Node.js helper in the home directory.
-  const command = pi
-    ? ["arcpi", "--reconnect"]
-    : kimi
-      ? ["node", "~/.archestra/kimi-code/lifecycle.cjs", "sign-in"]
-      : ["opencode", "mcp", "auth", serverName];
-  const ending = {
-    label: "OpenCode",
-    appName: "Test",
-    parts: [],
-    signIn: {
-      command,
-      text: command.join(" "),
-      howTo: "Sign in later.",
-      gatewayName: "test",
-    },
-    launch: null,
-    notes: [],
-  };
-  scriptBody = `# archestra-ending: ${Buffer.from(JSON.stringify(ending)).toString("base64")}\nWrite-Host 'setup'\n`;
-  const calls: Array<{ command: string; args: unknown }> = [];
-  const output: string[] = [];
-  await new Promise<void>((resolve, reject) => {
-    runInNewContext(CLIENT_CONNECTION_INSTALLER, {
-      __filename: join(directory, "connect.cjs"),
-      process: {
-        hrtime: process.hrtime,
-        argv: [
-          process.execPath,
-          "connect.cjs",
-          "--url",
-          namedLoopbackOrigin(),
-          "--client",
-          "opencode",
-          "--no-open",
-        ],
-        platform: "win32",
-        execPath: process.execPath,
-        env: { NO_COLOR: "1" },
-        stdout: { isTTY: true, write: (text: string) => output.push(text) },
-      },
-      Buffer,
-      URL,
-      fetch,
-      AbortSignal,
-      setTimeout,
-      clearTimeout,
-      console: {
-        log: (message: string) => {
-          output.push(message);
-          if (message.includes("Next: open")) resolve();
-        },
-        error: (message: string) => reject(new Error(message)),
-      },
-      require: (name: string) => {
-        if (name === "node:crypto") return { createHash };
-        // The terminal answers the sign-in question with Enter (yes).
-        if (name === "node:fs")
-          return { openSync: () => 7, readSync: () => 0, closeSync() {} };
-        if (name === "node:fs/promises") return fileSystem;
-        if (name === "node:path") return { join };
-        if (name === "node:os")
-          return {
-            hostname: () => "test-host",
-            tmpdir: () => directory,
-            homedir: () => "C:/User name 日本語",
-          };
-        if (name === "node:child_process")
-          return {
-            spawn,
-            spawnSync: (command: string, args: unknown) => {
-              calls.push({ command, args });
-              expect(output.join("\n")).not.toContain("Signed in.");
-              return {
-                status: command === "powershell.exe" ? 0 : signInStatus,
-              };
-            },
-          };
-        throw new Error(`Unexpected module ${name}`);
-      },
-    });
-  });
-  expect(calls[0]?.command).toBe("powershell.exe");
-  expect(output.join("\n")).toContain(
-    "connection settings are saved. MCP sign-in is still required.",
-  );
-  expect(output.join("\n")).not.toContain("is connected");
-  expect(output.join("\n").includes("Signed in.")).toBe(
-    runs && signInStatus === 0,
-  );
-  expect(output.join("\n").includes("Sign-in did not finish.")).toBe(
-    runs && signInStatus !== 0,
-  );
-  const signIn = calls.slice(1);
-  if (runs) {
-    expect(signIn).toEqual([
-      {
-        command:
-          pi || kimi ? process.execPath : "opencode mcp auth prod_gateway",
-        args: pi
-          ? [
-              join("C:/User name 日本語", ".archestra", "pi", "launch.cjs"),
-              "--reconnect",
-            ]
-          : kimi
-            ? [
-                join(
-                  "C:/User name 日本語",
-                  ".archestra",
-                  "kimi-code",
-                  "lifecycle.cjs",
-                ),
-                "sign-in",
-              ]
-            : expect.objectContaining({ shell: true }),
-      },
-    ]);
-  } else {
-    expect(signIn).toEqual([]);
-    expect(output).toContain("  opencode mcp auth r&d_(prod)");
-  }
-});
-
-test.each([
-  { answer: "", starts: true },
-  { answer: "n\n", starts: false },
-])("offers to start the agent through the interactive shell (answer $answer)", async ({
-  answer,
-  starts,
-}) => {
-  const ending = {
-    label: "Claude Code",
-    appName: "Test",
-    parts: [],
-    signIn: null,
-    launch: { command: ["claude", "hi there"], text: "claude 'hi there'" },
-    notes: [],
-  };
-  scriptBody = `# archestra-ending: ${Buffer.from(JSON.stringify(ending)).toString("base64")}\necho setup\n`;
-  const calls: Array<{ command: string; args: unknown; options: unknown }> = [];
-  const output: string[] = [];
-  const typed = Buffer.from(answer);
-  let offset = 0;
-  const sigintListeners: unknown[] = [];
-  await new Promise<void>((resolve, reject) => {
+test("starts Windows PowerShell without the PowerShell 7 module folders it inherited", async () => {
+  // Run from a PowerShell 7 window, Node.js inherits pwsh's PSModulePath.
+  // Windows PowerShell 5.1 would autoload pwsh's Microsoft.PowerShell.Security
+  // from it, fail to load it, and stop the setup at its first Set-Acl.
+  const windowsPowerShellPaths = [
+    "C:\\Users\\test\\Documents\\WindowsPowerShell\\Modules",
+    "C:\\Program Files\\WindowsPowerShell\\Modules",
+    "C:\\WINDOWS\\system32\\WindowsPowerShell\\v1.0\\Modules",
+    "D:\\Shared modules",
+  ];
+  const inheritedPath = [
+    "C:\\Users\\test\\Documents\\PowerShell\\Modules",
+    "C:\\Program Files\\PowerShell\\Modules",
+    "c:\\program files\\powershell\\7\\Modules",
+    ...windowsPowerShellPaths,
+  ].join(";");
+  let setupEnv: Record<string, string> | undefined;
+  const applied = new Promise<void>((resolve, reject) => {
     runInNewContext(CLIENT_CONNECTION_INSTALLER, {
       __filename: join(directory, "connect.cjs"),
       process: {
@@ -665,19 +522,10 @@ test.each([
           "claude-code",
           "--no-open",
         ],
-        platform: "linux",
+        platform: "win32",
         execPath: process.execPath,
-        env: { NO_COLOR: "1", SHELL: "/bin/zsh" },
-        stdout: { isTTY: true, write: (text: string) => output.push(text) },
-        on: (event: string, listener: unknown) => {
-          if (event === "SIGINT") sigintListeners.push(listener);
-        },
-        removeListener: (event: string, listener: unknown) => {
-          if (event === "SIGINT")
-            sigintListeners.splice(sigintListeners.indexOf(listener), 1);
-        },
+        env: { PSModulePath: inheritedPath, Path: "C:\\Windows" },
       },
-      Buffer,
       URL,
       fetch,
       AbortSignal,
@@ -685,41 +533,30 @@ test.each([
       clearTimeout,
       console: {
         log: (message: string) => {
-          output.push(message);
-          if (message.includes("Next: open")) resolve();
+          if (message.includes("Setup applied")) resolve();
         },
         error: (message: string) => reject(new Error(message)),
       },
       require: (name: string) => {
         if (name === "node:crypto") return { createHash };
-        if (name === "node:fs")
-          return {
-            openSync: () => 7,
-            readSync: (_fd: number, byte: Buffer) => {
-              if (offset >= typed.length) return 0;
-              byte[0] = typed[offset++];
-              return 1;
-            },
-            closeSync() {},
-          };
+        if (name === "node:fs") return noTerminal;
         if (name === "node:fs/promises") return fileSystem;
         if (name === "node:path") return { join };
         if (name === "node:os")
           return {
             hostname: () => "test-host",
             tmpdir: () => directory,
-            homedir: () => "C:/User name 日本語",
+            homedir: () => "C:/Users/test",
           };
         if (name === "node:child_process")
           return {
             spawn,
-            spawnSync: (command: string, args: unknown, options: unknown) => {
-              calls.push({ command, args, options });
-              if (command === "/bin/zsh") {
-                // The agent owns Ctrl+C while it runs.
-                expect(sigintListeners).toHaveLength(1);
-                setTimeout(resolve, 0);
-              }
+            spawnSync: (
+              command: string,
+              _args: string[],
+              options: { env: Record<string, string> },
+            ) => {
+              if (command === "powershell.exe") setupEnv = options.env;
               return { status: 0 };
             },
           };
@@ -727,25 +564,437 @@ test.each([
       },
     });
   });
-  const shellRuns = calls.filter((call) => call.command === "/bin/zsh");
-  expect(output.join("\n")).toContain("Start Claude Code now? [Y/n]");
-  if (starts) {
-    expect(shellRuns).toEqual([
-      {
-        command: "/bin/zsh",
-        args: ["-ic", "claude 'hi there'"],
-        options: { stdio: [7, "inherit", "inherit"] },
-      },
-    ]);
-    expect(sigintListeners).toHaveLength(0);
-    expect(output.join("\n")).not.toContain("Next: open");
-  } else {
-    expect(shellRuns).toEqual([]);
-    expect(output.join("\n")).toContain(
-      "Next: open a new terminal and run:\n\n  claude 'hi there'",
-    );
-  }
+  await applied;
+  expect(setupEnv).toMatchObject({
+    PSModulePath: windowsPowerShellPaths.join(";"),
+    Path: "C:\\Windows",
+    ARCHESTRA_CONNECT_INSTALLER: "1",
+  });
 });
+
+test.each([
+  { serverName: "prod_gateway", runs: true, signInStatus: 0 },
+  { serverName: "prod_gateway", runs: true, signInStatus: 1 },
+  { serverName: "r&d_(prod)", runs: false, signInStatus: 0 },
+  { serverName: "prod_gateway", runs: true, signInStatus: 0, pi: true },
+  { serverName: "prod_gateway", runs: true, signInStatus: 1, pi: true },
+  { serverName: "prod_gateway", runs: true, signInStatus: 0, kimi: true },
+  { serverName: "prod_gateway", runs: true, signInStatus: 1, kimi: true },
+  { serverName: "prod_gateway", runs: true, signInStatus: 0, grok: true },
+  { serverName: "prod_gateway", runs: true, signInStatus: 1, grok: true },
+])(
+  "Windows sign-in for $serverName (exit $signInStatus) reports success only after sign-in completes",
+  async ({ serverName, runs, signInStatus, pi, kimi, grok }) => {
+    // Kimi Code signs in through a Node.js helper in the home directory.
+    // Grok signs in through an inline Node.js script, not a shell command line.
+    const command = grok
+      ? [
+          "node",
+          "-e",
+          "require(require('node:os').homedir() + '/.archestra/grok/sign-in.cjs')",
+        ]
+      : pi
+        ? ["arcpi", "--reconnect"]
+        : kimi
+          ? ["node", "~/.archestra/kimi-code/lifecycle.cjs", "sign-in"]
+          : ["opencode", "mcp", "auth", serverName];
+    const ending = {
+      label: grok ? "Grok" : "OpenCode",
+      appName: "Test",
+      parts: [],
+      signIn: {
+        command,
+        text: command.join(" "),
+        howTo: "Sign in later.",
+        gatewayName: "test",
+      },
+      launch: null,
+      notes: [],
+    };
+    scriptBody = `# archestra-ending: ${Buffer.from(JSON.stringify(ending)).toString("base64")}\nWrite-Host 'setup'\n`;
+    const calls: Array<{ command: string; args: unknown }> = [];
+    const spawnOptions: unknown[] = [];
+    const output: string[] = [];
+    await new Promise<void>((resolve, reject) => {
+      runInNewContext(CLIENT_CONNECTION_INSTALLER, {
+        __filename: join(directory, "connect.cjs"),
+        process: {
+          hrtime: process.hrtime,
+          argv: [
+            process.execPath,
+            "connect.cjs",
+            "--url",
+            namedLoopbackOrigin(),
+            "--client",
+            "opencode",
+            "--no-open",
+          ],
+          platform: "win32",
+          execPath: process.execPath,
+          env: { NO_COLOR: "1" },
+          stdout: { isTTY: true, write: (text: string) => output.push(text) },
+        },
+        Buffer,
+        URL,
+        fetch,
+        AbortSignal,
+        setTimeout,
+        clearTimeout,
+        console: {
+          log: (message: string) => {
+            output.push(message);
+            if (
+              message.includes("Next: open") ||
+              message.includes("Grok setup is incomplete")
+            )
+              resolve();
+          },
+          error: (message: string) => reject(new Error(message)),
+        },
+        require: (name: string) => {
+          if (name === "node:crypto") return { createHash };
+          // The terminal answers the sign-in question with Enter (yes).
+          if (name === "node:fs")
+            return { openSync: () => 7, readSync: () => 0, closeSync() {} };
+          if (name === "node:fs/promises") return fileSystem;
+          if (name === "node:path") return { join };
+          if (name === "node:os")
+            return {
+              hostname: () => "test-host",
+              tmpdir: () => directory,
+              homedir: () => "C:/User name 日本語",
+            };
+          if (name === "node:child_process")
+            return {
+              spawn,
+              spawnSync: (command: string, args: unknown, options: unknown) => {
+                calls.push({ command, args });
+                spawnOptions.push(options);
+                expect(output.join("\n")).not.toContain("Signed in.");
+                return {
+                  status: command === "powershell.exe" ? 0 : signInStatus,
+                };
+              },
+            };
+          throw new Error(`Unexpected module ${name}`);
+        },
+      });
+    });
+    expect(calls[0]?.command).toBe("powershell.exe");
+    expect(output.join("\n")).toContain(
+      grok
+        ? "Browser authorization can be completed or renewed below."
+        : "connection settings are saved. MCP sign-in is still required.",
+    );
+    expect(output.join("\n")).not.toContain("is connected");
+    expect(output.join("\n").includes("Signed in.")).toBe(
+      runs && signInStatus === 0,
+    );
+    expect(output.join("\n").includes("Sign-in did not finish.")).toBe(
+      runs && signInStatus !== 0,
+    );
+    const signIn = calls.slice(1);
+    if (grok) {
+      expect(signIn).toEqual([
+        { command: process.execPath, args: command.slice(1) },
+      ]);
+      expect(spawnOptions[1]).toMatchObject({ shell: false });
+      expect(output.join("\n")).toContain(
+        "Authorize now? This opens Test in your browser.",
+      );
+      expect(output.join("\n")).not.toContain("/mcps");
+      expect(output.join("\n")).not.toContain("mcp doctor");
+    } else if (runs) {
+      expect(signIn).toEqual([
+        {
+          command:
+            pi || kimi ? process.execPath : "opencode mcp auth prod_gateway",
+          args: pi
+            ? [
+                join("C:/User name 日本語", ".archestra", "pi", "launch.cjs"),
+                "--reconnect",
+              ]
+            : kimi
+              ? [
+                  join(
+                    "C:/User name 日本語",
+                    ".archestra",
+                    "kimi-code",
+                    "lifecycle.cjs",
+                  ),
+                  "sign-in",
+                ]
+              : expect.objectContaining({ shell: true }),
+        },
+      ]);
+    } else {
+      expect(signIn).toEqual([]);
+      expect(output).toContain("  opencode mcp auth r&d_(prod)");
+    }
+  },
+);
+
+test.each<{
+  answer: string;
+  starts: boolean;
+  grok: boolean;
+  launchStatus?: number;
+  nativeLogin?: boolean;
+  loginStatus?: number;
+  platform?: "linux" | "win32";
+}>([
+  { answer: "", starts: true, grok: false },
+  { answer: "n\n", starts: false, grok: false },
+  { answer: "", starts: true, grok: true },
+  { answer: "", starts: true, grok: true, launchStatus: 23 },
+  { answer: "n\n", starts: false, grok: true },
+  ...(["linux", "win32"] as const).flatMap((platform) => [
+    {
+      answer: "y\n\n",
+      starts: true,
+      grok: true,
+      nativeLogin: true,
+      loginStatus: 0,
+      platform,
+    },
+    {
+      answer: "y\n\n",
+      starts: false,
+      grok: true,
+      nativeLogin: true,
+      loginStatus: 17,
+      platform,
+    },
+    {
+      answer: "\n\n",
+      starts: true,
+      grok: true,
+      nativeLogin: true,
+      loginStatus: 17,
+      platform,
+    },
+    {
+      answer: "n\n\n",
+      starts: true,
+      grok: true,
+      nativeLogin: true,
+      loginStatus: 0,
+      platform,
+    },
+  ]),
+])(
+  "runs Grok login before managed launch and preserves failures (answer $answer, grok=$grok, platform=$platform, login=$loginStatus)",
+  async ({
+    answer,
+    starts,
+    grok,
+    launchStatus = 0,
+    nativeLogin = false,
+    loginStatus = 0,
+    platform = grok ? "win32" : "linux",
+  }) => {
+    const ending = {
+      label: grok ? "Grok" : "Claude Code",
+      appName: "Test",
+      parts: [],
+      signIn: null,
+      ...(nativeLogin
+        ? {
+            providerSignIn: {
+              label: "SuperGrok in the managed Grok profile",
+              command: ["node", "~/.archestra/grok/login.cjs"],
+              text: "node ~/.archestra/grok/login.cjs",
+              howTo: "Run the managed login helper to sign in later.",
+            },
+          }
+        : {}),
+      launch: grok
+        ? {
+            command: [
+              "node",
+              "-e",
+              "require(require('node:os').homedir() + '/.archestra/grok/launch.cjs')",
+            ],
+            text: "node '<shell-only display; must not execute>'",
+          }
+        : { command: ["claude", "hi there"], text: "claude 'hi there'" },
+      notes: [],
+    };
+    scriptBody = `# archestra-ending: ${Buffer.from(JSON.stringify(ending)).toString("base64")}\necho setup\n`;
+    const calls: Array<{ command: string; args: unknown; options: unknown }> =
+      [];
+    const output: string[] = [];
+    const typed = Buffer.from(answer);
+    let offset = 0;
+    const sigintListeners: unknown[] = [];
+    let managedExit: number | undefined;
+    await new Promise<void>((resolve, reject) => {
+      runInNewContext(CLIENT_CONNECTION_INSTALLER, {
+        __filename: join(directory, "connect.cjs"),
+        process: {
+          hrtime: process.hrtime,
+          argv: [
+            process.execPath,
+            "connect.cjs",
+            "--url",
+            namedLoopbackOrigin(),
+            "--client",
+            grok ? "grok-build" : "claude-code",
+            "--no-open",
+          ],
+          platform,
+          execPath: process.execPath,
+          env: { NO_COLOR: "1", SHELL: "/bin/zsh" },
+          stdout: { isTTY: true, write: (text: string) => output.push(text) },
+          on: (event: string, listener: unknown) => {
+            if (event === "SIGINT") sigintListeners.push(listener);
+          },
+          removeListener: (event: string, listener: unknown) => {
+            if (event === "SIGINT")
+              sigintListeners.splice(sigintListeners.indexOf(listener), 1);
+          },
+          set exitCode(code: number) {
+            managedExit = code;
+          },
+        },
+        Buffer,
+        URL,
+        fetch,
+        AbortSignal,
+        setTimeout,
+        clearTimeout,
+        console: {
+          log: (message: string) => {
+            output.push(message);
+            if (message.includes("Next: open")) resolve();
+          },
+          error: (message: string) => reject(new Error(message)),
+        },
+        require: (name: string) => {
+          if (name === "node:crypto") return { createHash };
+          if (name === "node:fs")
+            return {
+              openSync: () => 7,
+              readSync: (_fd: number, byte: Buffer) => {
+                if (offset >= typed.length) return 0;
+                byte[0] = typed[offset++];
+                return 1;
+              },
+              closeSync() {},
+            };
+          if (name === "node:fs/promises") return fileSystem;
+          if (name === "node:path") return { join };
+          if (name === "node:os")
+            return {
+              hostname: () => "test-host",
+              tmpdir: () => directory,
+              homedir: () => "C:/User name 日本語",
+            };
+          if (name === "node:child_process")
+            return {
+              spawn,
+              spawnSync: (command: string, args: unknown, options: unknown) => {
+                calls.push({ command, args, options });
+                if (
+                  command === process.execPath &&
+                  (args as string[])[0]?.endsWith("login.cjs")
+                ) {
+                  expect(sigintListeners).toHaveLength(0);
+                  return { status: loginStatus };
+                }
+                if (command === "/bin/zsh" || command === process.execPath) {
+                  // The agent owns Ctrl+C while it runs.
+                  expect(sigintListeners).toHaveLength(1);
+                  setTimeout(resolve, 0);
+                }
+                return {
+                  status: command === process.execPath ? launchStatus : 0,
+                };
+              },
+            };
+          throw new Error(`Unexpected module ${name}`);
+        },
+      });
+    });
+    const shellRuns = calls.filter((call) => call.command === "/bin/zsh");
+    const loginSkipped = nativeLogin && !/^\s*y/i.test(answer.split("\n")[0]);
+    const loginFailed = nativeLogin && !loginSkipped && loginStatus !== 0;
+    expect(output.join("\n").includes(`Start ${ending.label} now? [Y/n]`)).toBe(
+      !loginFailed,
+    );
+    if (grok) {
+      expect(managedExit).toBe(
+        loginFailed
+          ? loginStatus
+          : starts && launchStatus !== 0
+            ? launchStatus
+            : undefined,
+      );
+      expect(output.join("\n")).not.toContain("is connected to");
+      expect(shellRuns).toEqual([]);
+      expect(calls.filter((call) => call.command === process.execPath)).toEqual(
+        [
+          ...(nativeLogin && !loginSkipped
+            ? [
+                {
+                  command: process.execPath,
+                  args: [
+                    join(
+                      "C:/User name 日本語",
+                      ".archestra",
+                      "grok",
+                      "login.cjs",
+                    ),
+                  ],
+                  options: { stdio: [7, "inherit", "inherit"], shell: false },
+                },
+              ]
+            : []),
+          ...(starts
+            ? [
+                {
+                  command: process.execPath,
+                  args: ending.launch.command.slice(1),
+                  options: { stdio: [7, "inherit", "inherit"], shell: false },
+                },
+              ]
+            : []),
+        ],
+      );
+      if (nativeLogin) {
+        expect(output.join("\n")).toContain(
+          "This is separate from MCP gateway authorization.",
+        );
+        expect(output.join("\n")).toContain(
+          loginSkipped
+            ? "Native sign-in skipped."
+            : loginFailed
+              ? "Subscription sign-in did not finish."
+              : "Proxy guardrails admission is still pending",
+        );
+      }
+      expect(sigintListeners).toHaveLength(0);
+      expect(output.join("\n").includes("Next: open")).toBe(!starts);
+      return;
+    }
+    if (starts) {
+      expect(shellRuns).toEqual([
+        {
+          command: "/bin/zsh",
+          args: ["-ic", "claude 'hi there'"],
+          options: { stdio: [7, "inherit", "inherit"] },
+        },
+      ]);
+      expect(sigintListeners).toHaveLength(0);
+      expect(output.join("\n")).not.toContain("Next: open");
+    } else {
+      expect(shellRuns).toEqual([]);
+      expect(output.join("\n")).toContain(
+        "Next: open a new terminal and run:\n\n  claude 'hi there'",
+      );
+    }
+  },
+);
 
 test("a downloaded Desktop setup redeems its reviewed ticket without another approval flow", async () => {
   const token = `archestra_con_${"A".repeat(43)}`;
@@ -766,95 +1015,96 @@ test("a downloaded Desktop setup redeems its reviewed ticket without another app
   expect(result.stdout + result.stderr).not.toContain(token);
 });
 
-test.each([
-  0, 1,
-])("Desktop terminal handoff handles launcher exit %s", async (exitCode) => {
-  let launcher = "";
-  const opened = new Promise<void>((resolve, reject) => {
-    runInNewContext(CLIENT_CONNECTION_INSTALLER, {
-      __filename: join(directory, "connect.cjs"),
-      process: {
-        hrtime: process.hrtime,
-        argv: [
-          process.execPath,
-          "connect.cjs",
-          "--url",
-          origin,
-          "--client",
-          "claude-desktop",
-          "--no-open",
-        ],
-        platform: "darwin",
-        execPath: process.execPath,
-      },
-      URL,
-      fetch,
-      setTimeout,
-      clearTimeout,
-      console: {
-        log: () => resolve(),
-        error: (message: string) => reject(new Error(message)),
-      },
-      require: (name: string) => {
-        if (name === "node:crypto") return { createHash };
-        if (name === "node:fs") return noTerminal;
-        if (name === "node:fs/promises") return fileSystem;
-        if (name === "node:path") return { join };
-        if (name === "node:os")
-          return {
-            hostname: () => "test-host",
-            tmpdir: () => directory,
-            homedir: () => "C:/User name 日本語",
-          };
-        if (name === "node:child_process")
-          return {
-            spawnSync,
-            spawn: (command: string, args: string[]) => {
-              expect(command).toBe("open");
-              expect(args.slice(0, 2)).toEqual(["-a", "Terminal"]);
-              launcher = args[2];
-              const child = Object.assign(new EventEmitter(), {
-                unref() {},
-                stderr: Object.assign(new EventEmitter(), { destroy() {} }),
-              });
-              queueMicrotask(() => {
-                child.stderr.emit(
-                  "data",
-                  Buffer.from("Terminal launch refused"),
-                );
-                child.emit("exit", exitCode);
-              });
-              return child;
-            },
-          };
-        throw new Error(`Unexpected module ${name}`);
-      },
+test.each([0, 1])(
+  "Desktop terminal handoff handles launcher exit %s",
+  async (exitCode) => {
+    let launcher = "";
+    const opened = new Promise<void>((resolve, reject) => {
+      runInNewContext(CLIENT_CONNECTION_INSTALLER, {
+        __filename: join(directory, "connect.cjs"),
+        process: {
+          hrtime: process.hrtime,
+          argv: [
+            process.execPath,
+            "connect.cjs",
+            "--url",
+            origin,
+            "--client",
+            "claude-desktop",
+            "--no-open",
+          ],
+          platform: "darwin",
+          execPath: process.execPath,
+        },
+        URL,
+        fetch,
+        setTimeout,
+        clearTimeout,
+        console: {
+          log: () => resolve(),
+          error: (message: string) => reject(new Error(message)),
+        },
+        require: (name: string) => {
+          if (name === "node:crypto") return { createHash };
+          if (name === "node:fs") return noTerminal;
+          if (name === "node:fs/promises") return fileSystem;
+          if (name === "node:path") return { join };
+          if (name === "node:os")
+            return {
+              hostname: () => "test-host",
+              tmpdir: () => directory,
+              homedir: () => "C:/User name 日本語",
+            };
+          if (name === "node:child_process")
+            return {
+              spawnSync,
+              spawn: (command: string, args: string[]) => {
+                expect(command).toBe("open");
+                expect(args.slice(0, 2)).toEqual(["-a", "Terminal"]);
+                launcher = args[2];
+                const child = Object.assign(new EventEmitter(), {
+                  unref() {},
+                  stderr: Object.assign(new EventEmitter(), { destroy() {} }),
+                });
+                queueMicrotask(() => {
+                  child.stderr.emit(
+                    "data",
+                    Buffer.from("Terminal launch refused"),
+                  );
+                  child.emit("exit", exitCode);
+                });
+                return child;
+              },
+            };
+          throw new Error(`Unexpected module ${name}`);
+        },
+      });
     });
-  });
-  if (exitCode !== 0) {
-    await expect(opened).rejects.toThrow("Terminal launch refused");
+    if (exitCode !== 0) {
+      await expect(opened).rejects.toThrow("Terminal launch refused");
+      expect(downloads).toBe(0);
+      await expect(readFile(join(directory, "applied"))).rejects.toThrow();
+      return;
+    }
+    await opened;
+    expect(downloads).toBe(0);
+    await promisify(execFile)("bash", [launcher]);
+    expect(await readFile(join(directory, "applied"), "utf8")).toBe("applied");
+    expect(downloads).toBe(1);
+  },
+);
+
+test.each(["denied", "expired"] as const)(
+  "%s never downloads or executes a setup",
+  async (state) => {
+    status = state;
+    const result = await run();
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(state);
     expect(downloads).toBe(0);
     await expect(readFile(join(directory, "applied"))).rejects.toThrow();
-    return;
-  }
-  await opened;
-  expect(downloads).toBe(0);
-  await promisify(execFile)("bash", [launcher]);
-  expect(await readFile(join(directory, "applied"), "utf8")).toBe("applied");
-  expect(downloads).toBe(1);
-});
-
-test.each([
-  "denied",
-  "expired",
-] as const)("%s never downloads or executes a setup", async (state) => {
-  status = state;
-  const result = await run();
-  expect(result.code).toBe(1);
-  expect(result.output).toContain(state);
-  expect(downloads).toBe(0);
-  await expect(readFile(join(directory, "applied"))).rejects.toThrow();
-});
+  },
+);
 
 test("polling survives a temporary deployment outage", async () => {
   transientFailure = true;
@@ -934,16 +1184,17 @@ globalThis.setTimeout = (callback, timeout, ...args) => {
   expect(downloads).toBe(1);
 });
 
-test.each([
-  0, -1, 0.5, 601,
-])("rejects invalid polling interval %s without downloading setup", async (value) => {
-  interval = value;
-  const result = await run();
-  expect(result.code).toBe(1);
-  expect(result.output).toContain("Invalid polling interval");
-  expect(polls).toBe(0);
-  expect(downloads).toBe(0);
-});
+test.each([0, -1, 0.5, 601])(
+  "rejects invalid polling interval %s without downloading setup",
+  async (value) => {
+    interval = value;
+    const result = await run();
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("Invalid polling interval");
+    expect(polls).toBe(0);
+    expect(downloads).toBe(0);
+  },
+);
 
 // Node's fetch reports every transport failure as "fetch failed" and hides the
 // reason on error.cause. An untrusted certificate is the one cause the caller
@@ -1204,31 +1455,31 @@ test("macOS opens only the fixture browser and applies the approved setup", asyn
   expect(downloads).toBe(1);
 });
 
-test.each([
-  "darwin",
-  "linux",
-] as const)("%s cannot fall back to a host browser when the fixture opener is missing", async (platform) => {
-  const bin = await writeOpener("unused", "#!/bin/sh\nexit 1\n");
-  // A regression must hit this fake host browser, never the real browser.
-  const hostBin = join(directory, "host-bin");
-  const hostLog = join(directory, "host-browser.log");
-  await mkdir(hostBin);
-  await writeFile(
-    join(hostBin, platform === "darwin" ? "open" : "xdg-open"),
-    `#!/bin/sh\nprintf launched > '${hostLog}'\n`,
-    { mode: 0o755 },
-  );
-  vi.stubEnv("PATH", hostBin);
-  const result = await runOpened({ env: openerEnv(bin, false), platform });
-  expect(result.code).toBe(0);
-  await expect(readFile(hostLog, "utf8")).rejects.toThrow();
-  expect(result.output).toContain(
-    "Browser did not open. Use the approval URL above.",
-  );
-  expect(await readFile(join(directory, "applied"), "utf8")).toBe("applied");
-  expect(starts).toBe(1);
-  expect(downloads).toBe(1);
-});
+test.each(["darwin", "linux"] as const)(
+  "%s cannot fall back to a host browser when the fixture opener is missing",
+  async (platform) => {
+    const bin = await writeOpener("unused", "#!/bin/sh\nexit 1\n");
+    // A regression must hit this fake host browser, never the real browser.
+    const hostBin = join(directory, "host-bin");
+    const hostLog = join(directory, "host-browser.log");
+    await mkdir(hostBin);
+    await writeFile(
+      join(hostBin, platform === "darwin" ? "open" : "xdg-open"),
+      `#!/bin/sh\nprintf launched > '${hostLog}'\n`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", hostBin);
+    const result = await runOpened({ env: openerEnv(bin, false), platform });
+    expect(result.code).toBe(0);
+    await expect(readFile(hostLog, "utf8")).rejects.toThrow();
+    expect(result.output).toContain(
+      "Browser did not open. Use the approval URL above.",
+    );
+    expect(await readFile(join(directory, "applied"), "utf8")).toBe("applied");
+    expect(starts).toBe(1);
+    expect(downloads).toBe(1);
+  },
+);
 
 function installWithBrowser(params: {
   platform: string;
@@ -1400,15 +1651,18 @@ test("an unfinished browser launcher retains the manual fallback", async () => {
 test.each([
   ["darwin", "open", []],
   ["win32", "rundll32.exe", ["url.dll,FileProtocolHandler"]],
-] as const)("preserves the %s browser launcher", async (platform, command, prefix) => {
-  const { calls, done } = installWithBrowser({
-    platform,
-    env: {},
-    which: () => ({ status: 1, stdout: "" }),
-    onSpawn: () => ({ exit: 0 }),
-    fakeSetup: platform === "win32",
-  });
-  await done;
-  expect(calls).toEqual([{ command, args: [...prefix, approvalUrl()] }]);
-  expect(starts).toBe(1);
-});
+] as const)(
+  "preserves the %s browser launcher",
+  async (platform, command, prefix) => {
+    const { calls, done } = installWithBrowser({
+      platform,
+      env: {},
+      which: () => ({ status: 1, stdout: "" }),
+      onSpawn: () => ({ exit: 0 }),
+      fakeSetup: platform === "win32",
+    });
+    await done;
+    expect(calls).toEqual([{ command, args: [...prefix, approvalUrl()] }]);
+    expect(starts).toBe(1);
+  },
+);

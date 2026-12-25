@@ -114,6 +114,26 @@ export const LABEL_JUNCTIONS: LabelJunction[] = [
     keyId: schema.virtualApiKeyLabelsTable.keyId,
     valueId: schema.virtualApiKeyLabelsTable.valueId,
   },
+  {
+    table: schema.credentialDefinitionLabelsTable,
+    keyId: schema.credentialDefinitionLabelsTable.keyId,
+    valueId: schema.credentialDefinitionLabelsTable.valueId,
+  },
+  {
+    table: schema.organizationRoleLabelsTable,
+    keyId: schema.organizationRoleLabelsTable.keyId,
+    valueId: schema.organizationRoleLabelsTable.valueId,
+  },
+  {
+    table: schema.scheduleTriggerLabelsTable,
+    keyId: schema.scheduleTriggerLabelsTable.keyId,
+    valueId: schema.scheduleTriggerLabelsTable.valueId,
+  },
+  {
+    table: schema.slackAgentBotLabelsTable,
+    keyId: schema.slackAgentBotLabelsTable.keyId,
+    valueId: schema.slackAgentBotLabelsTable.valueId,
+  },
 ];
 
 // =============================================================================
@@ -226,12 +246,21 @@ interface EntityLabelModelConfig {
     table: PgTable;
     idColumn: AnyPgColumn;
     /**
-     * Restricts the key/value vocabulary listings to rows the organization can
-     * see. Returns `undefined` for a globally shared catalog: the `models`
-     * table has no organization column, so its rows — and therefore its labels
-     * — are shared across the deployment, and scoping them is not possible.
+     * Restricts the key/value vocabulary listings and the lock lookup to rows
+     * the organization can see.
      */
     organizationScope: (organizationId: string) => SQL | undefined;
+  };
+  /**
+   * Set when the junction itself carries the organization, because its owners
+   * are shared by the deployment (models): every read and write of an owner's
+   * labels is then confined to that organization's rows.
+   */
+  junctionOrganization?: {
+    column: AnyPgColumn;
+    /** `column`'s TypeScript property name, as `ownerIdKey`. */
+    key: string;
+    organizationId: string;
   };
 }
 
@@ -246,12 +275,23 @@ export interface EntityLabelModel {
     labels: LabelWithDetails[],
     tx?: Transaction,
   ): Promise<void>;
-  getAllKeys(organizationId: string): Promise<string[]>;
+  getAllKeys(organizationId: string, ownerIds?: string[]): Promise<string[]>;
   getValuesByKey(params: {
     organizationId: string;
     key: string;
+    ownerIds?: string[];
   }): Promise<string[]>;
-  getAllValues(organizationId: string): Promise<string[]>;
+  getAllValues(organizationId: string, ownerIds?: string[]): Promise<string[]>;
+  /**
+   * The ids among `ownerIds`, in rows the organization can see, that carry the
+   * label `key=value` (the IaC lock, `auth/iac-managed-lock.ts`).
+   */
+  findOwnersWithLabel(params: {
+    organizationId: string;
+    ownerIds: readonly string[];
+    key: string;
+    value: string;
+  }): Promise<string[]>;
 }
 
 /**
@@ -264,7 +304,12 @@ export interface EntityLabelModel {
 export function createEntityLabelModel(
   config: EntityLabelModelConfig,
 ): EntityLabelModel {
-  const { junction, ownerIdColumn, ownerIdKey, owner } = config;
+  const { junction, ownerIdColumn, ownerIdKey, owner, junctionOrganization } =
+    config;
+  /** This organization's rows, when the junction carries the organization. */
+  const inOrganization = junctionOrganization
+    ? eq(junctionOrganization.column, junctionOrganization.organizationId)
+    : undefined;
 
   /**
    * The junction joined to its keys, values and owner row.
@@ -304,7 +349,9 @@ export function createEntityLabelModel(
     labels: LabelWithDetails[],
     tx: Transaction,
   ): Promise<void> => {
-    await tx.delete(junction.table).where(eq(ownerIdColumn, ownerId));
+    await tx
+      .delete(junction.table)
+      .where(and(eq(ownerIdColumn, ownerId), inOrganization));
 
     if (labels.length === 0) {
       return;
@@ -319,6 +366,9 @@ export function createEntityLabelModel(
     for (const label of byKey.values()) {
       inserts.push({
         [ownerIdKey]: ownerId,
+        ...(junctionOrganization
+          ? { [junctionOrganization.key]: junctionOrganization.organizationId }
+          : {}),
         keyId: await getOrCreateLabelKey(label.key, tx),
         valueId: await getOrCreateLabelValue(label.value, tx),
       });
@@ -345,7 +395,7 @@ export function createEntityLabelModel(
           schema.labelValuesTable,
           eq(junction.valueId, schema.labelValuesTable.id),
         )
-        .where(eq(ownerIdColumn, ownerId))
+        .where(and(eq(ownerIdColumn, ownerId), inOrganization))
         .orderBy(asc(schema.labelKeysTable.key));
 
       return rows.map((row) => ({
@@ -383,7 +433,7 @@ export function createEntityLabelModel(
           schema.labelValuesTable,
           eq(junction.valueId, schema.labelValuesTable.id),
         )
-        .where(inArray(ownerIdColumn, ownerIds))
+        .where(and(inArray(ownerIdColumn, ownerIds), inOrganization))
         .orderBy(asc(schema.labelKeysTable.key));
 
       for (const row of rows) {
@@ -424,11 +474,14 @@ export function createEntityLabelModel(
           eq(junction.valueId, schema.labelValuesTable.id),
         )
         .where(
-          or(
-            ...entries.map(([key, values]) =>
-              and(
-                eq(schema.labelKeysTable.key, key),
-                inArray(schema.labelValuesTable.value, values),
+          and(
+            inOrganization,
+            or(
+              ...entries.map(([key, values]) =>
+                and(
+                  eq(schema.labelKeysTable.key, key),
+                  inArray(schema.labelValuesTable.value, values),
+                ),
               ),
             ),
           ),
@@ -454,18 +507,26 @@ export function createEntityLabelModel(
       pruneLabelKeysAndValues().catch(() => {});
     },
 
-    async getAllKeys(organizationId) {
+    async getAllKeys(organizationId, ownerIds) {
+      if (ownerIds?.length === 0) return [];
       const rows = await distinctKeysQuery()
-        .where(owner.organizationScope(organizationId))
+        .where(
+          and(
+            owner.organizationScope(organizationId),
+            ownerIds ? inArray(ownerIdColumn, ownerIds) : undefined,
+          ),
+        )
         .orderBy(asc(schema.labelKeysTable.key));
       return rows.map((row) => row.key);
     },
 
-    async getValuesByKey({ organizationId, key }) {
+    async getValuesByKey({ organizationId, key, ownerIds }) {
+      if (ownerIds?.length === 0) return [];
       const rows = await distinctValuesQuery()
         .where(
           and(
             owner.organizationScope(organizationId),
+            ownerIds ? inArray(ownerIdColumn, ownerIds) : undefined,
             eq(schema.labelKeysTable.key, key),
           ),
         )
@@ -473,11 +534,42 @@ export function createEntityLabelModel(
       return rows.map((row) => row.value);
     },
 
-    async getAllValues(organizationId) {
+    async getAllValues(organizationId, ownerIds) {
+      if (ownerIds?.length === 0) return [];
       const rows = await distinctValuesQuery()
-        .where(owner.organizationScope(organizationId))
+        .where(
+          and(
+            owner.organizationScope(organizationId),
+            ownerIds ? inArray(ownerIdColumn, ownerIds) : undefined,
+          ),
+        )
         .orderBy(asc(schema.labelValuesTable.value));
       return rows.map((row) => row.value);
+    },
+
+    async findOwnersWithLabel({ organizationId, ownerIds, key, value }) {
+      if (ownerIds.length === 0) return [];
+      const rows = await db
+        .select({ ownerId: ownerIdColumn })
+        .from(junction.table)
+        .innerJoin(owner.table, eq(ownerIdColumn, owner.idColumn))
+        .innerJoin(
+          schema.labelKeysTable,
+          eq(junction.keyId, schema.labelKeysTable.id),
+        )
+        .innerJoin(
+          schema.labelValuesTable,
+          eq(junction.valueId, schema.labelValuesTable.id),
+        )
+        .where(
+          and(
+            inArray(ownerIdColumn, [...ownerIds]),
+            owner.organizationScope(organizationId),
+            eq(schema.labelKeysTable.key, key),
+            eq(schema.labelValuesTable.value, value),
+          ),
+        );
+      return rows.map((row) => String(row.ownerId));
     },
   };
 }

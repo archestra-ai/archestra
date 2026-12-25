@@ -705,9 +705,8 @@ describe("knowledge base + connector trash routes", () => {
   });
 
   test("all four trash routes are gated on knowledgeSource:delete in the endpoint permission map", async () => {
-    const { requiredEndpointPermissionsMap } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { requiredEndpointPermissionsMap } =
+      await import("@archestra/shared/access-control");
     // The permission map is only the outer gate — restore is the inverse of
     // delete, and the two permanent-delete handlers narrow further to a
     // built-in admin ROLE (asserted below), exactly as skills and projects do.

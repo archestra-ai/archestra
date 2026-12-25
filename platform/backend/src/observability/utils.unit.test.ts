@@ -1,10 +1,13 @@
 import { describe, expect, test } from "vitest";
 import {
+  isDesktopTunnelPoll,
   isLongLivedMcpStream,
   isNoiseRoute,
   isNoisyMcpGatewayGetRoute,
   isNoisyMcpGatewayTransactionName,
   isNoisyTransactionName,
+  isPolledLogListRoute,
+  isStandaloneDbQuery,
 } from "./utils";
 
 describe("isNoiseRoute", () => {
@@ -143,5 +146,68 @@ describe("isLongLivedMcpStream", () => {
   test("does not match a span without a recorded method", () => {
     expect(isLongLivedMcpStream(undefined)).toBe(false);
     expect(isLongLivedMcpStream(42)).toBe(false);
+  });
+});
+
+describe("isPolledLogListRoute", () => {
+  test("matches GET on the log and session lists under both paths", () => {
+    for (const url of [
+      "/api/llm-proxy-logs",
+      "/api/llm-proxy-logs/sessions",
+      "/api/interactions",
+      "/api/interactions/sessions?limit=1&cursor=abc",
+    ]) {
+      expect(isPolledLogListRoute({ method: "GET", url })).toBe(true);
+    }
+  });
+
+  test("does not match single-log views or other methods", () => {
+    expect(
+      isPolledLogListRoute({ method: "GET", url: "/api/interactions/abc" }),
+    ).toBe(false);
+    expect(
+      isPolledLogListRoute({
+        method: "GET",
+        url: "/api/llm-proxy-logs/sessions/abc/lineage",
+      }),
+    ).toBe(false);
+    expect(
+      isPolledLogListRoute({ method: "POST", url: "/api/interactions" }),
+    ).toBe(false);
+  });
+});
+
+describe("isDesktopTunnelPoll", () => {
+  test("matches GET on a tunnel's poll", () => {
+    expect(
+      isDesktopTunnelPoll({ method: "GET", url: "/v1/tunnels/abc/poll" }),
+    ).toBe(true);
+    expect(
+      isDesktopTunnelPoll({ method: "GET", url: "/v1/tunnels/abc/poll?w=30" }),
+    ).toBe(true);
+  });
+
+  test("does not match the tunnel's other routes or methods", () => {
+    expect(
+      isDesktopTunnelPoll({ method: "POST", url: "/v1/tunnels/abc/response" }),
+    ).toBe(false);
+    expect(isDesktopTunnelPoll({ method: "GET", url: "/v1/tunnels/abc" })).toBe(
+      false,
+    );
+    expect(
+      isDesktopTunnelPoll({ method: "POST", url: "/v1/tunnels/abc/poll" }),
+    ).toBe(false);
+  });
+});
+
+describe("isStandaloneDbQuery", () => {
+  test("is a query under either semantic-convention name", () => {
+    expect(isStandaloneDbQuery({ "db.system": "postgresql" })).toBe(true);
+    expect(isStandaloneDbQuery({ "db.system.name": "postgresql" })).toBe(true);
+  });
+
+  test("is not any other root span", () => {
+    expect(isStandaloneDbQuery(undefined)).toBe(false);
+    expect(isStandaloneDbQuery({ "task.type": "connector_sync" })).toBe(false);
   });
 });

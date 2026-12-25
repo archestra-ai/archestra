@@ -5,7 +5,15 @@ import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
-import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "@/test";
 import type { User } from "@/types";
 
 // The provider is a process boundary: validating a key would call it.
@@ -20,30 +28,55 @@ vi.mock("@/services/model-sync", () => ({
 }));
 
 /**
- * Make every update of a provider key row do what a concurrent writer would
- * cause: "conflict" raises the unique violation Postgres reports when another
- * writer took the primary slot, "gone" skips the row as if it was deleted.
- * The test database has one connection, so the real race cannot happen here.
+ * Make the key write fail the way a concurrent writer would make it fail. The
+ * test database has one connection, so the real race cannot happen here.
+ *
+ * - "conflict": every update of a key row raises the unique violation Postgres
+ *   reports when another writer took the primary slot.
+ * - "gone": storing the new secret deletes the key row, so the key is gone by
+ *   the time the route writes it.
+ *
+ * The functions are created once per file, and each test adds one trigger.
+ * PGlite's WASM build crashes ("table index is out of bounds", "memory access
+ * out of bounds") when a file recreates a PL/pgSQL trigger function or skips a
+ * row by returning NULL from one.
  */
-async function interceptKeyRowUpdates(effect: "conflict" | "gone") {
-  const body =
-    effect === "conflict"
-      ? "RAISE EXCEPTION 'duplicate key value violates unique constraint' USING ERRCODE = '23505';"
-      : "RETURN NULL;";
+async function createKeyWriteInterceptors() {
+  await db.execute(sql`
+    CREATE FUNCTION raise_key_row_conflict() RETURNS trigger AS $$
+    BEGIN
+      RAISE EXCEPTION 'duplicate key value violates unique constraint' USING ERRCODE = '23505';
+    END;
+    $$ LANGUAGE plpgsql
+  `);
+  await db.execute(sql`
+    CREATE FUNCTION delete_key_row() RETURNS trigger AS $$
+    BEGIN
+      DELETE FROM chat_api_keys WHERE id = TG_ARGV[0]::uuid;
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql
+  `);
+}
+
+async function interceptKeyWrite(
+  keyId: string,
+  effect: "conflict" | "gone",
+): Promise<void> {
+  if (effect === "conflict") {
+    await db.execute(sql`
+      CREATE TRIGGER intercept_key_write BEFORE UPDATE ON chat_api_keys
+        FOR EACH ROW EXECUTE FUNCTION raise_key_row_conflict()
+    `);
+    return;
+  }
+  // The trigger argument is a literal; the key id is a UUID from the database.
   await db.execute(
     sql.raw(`
-      CREATE FUNCTION intercept_key_row_update() RETURNS trigger AS $$
-      BEGIN
-        ${body}
-      END;
-      $$ LANGUAGE plpgsql;
+      CREATE TRIGGER intercept_key_write AFTER INSERT ON secret
+        FOR EACH ROW EXECUTE FUNCTION delete_key_row('${keyId}')
     `),
   );
-  await db.execute(sql`
-    CREATE TRIGGER intercept_key_row_update
-      BEFORE UPDATE ON chat_api_keys
-      FOR EACH ROW EXECUTE FUNCTION intercept_key_row_update();
-  `);
 }
 
 describe("provider key writes that fail after the secret is stored", () => {
@@ -60,49 +93,53 @@ describe("provider key writes that fail after the secret is stored", () => {
     app.addHook("onRequest", async (request) => {
       Object.assign(request, { user, organizationId });
     });
-    const { default: llmProviderApiKeyRoutes } = await import(
-      "./llm-provider-api-keys"
-    );
+    const { default: llmProviderApiKeyRoutes } =
+      await import("./llm-provider-api-keys");
     await app.register(llmProviderApiKeyRoutes);
   });
 
+  beforeAll(createKeyWriteInterceptors);
+
   afterEach(async () => {
     await db.execute(
-      sql`DROP FUNCTION IF EXISTS intercept_key_row_update() CASCADE`,
+      sql`DROP TRIGGER IF EXISTS intercept_key_write ON chat_api_keys`,
     );
+    await db.execute(sql`DROP TRIGGER IF EXISTS intercept_key_write ON secret`);
     await app.close();
+  });
+
+  afterAll(async () => {
+    await db.execute(sql`DROP FUNCTION raise_key_row_conflict()`);
+    await db.execute(sql`DROP FUNCTION delete_key_row()`);
   });
 
   test.for([
     ["the update conflicts", "conflict"],
     ["the key is gone", "gone"],
-  ] as const)("PATCH deletes the secret it stored for a key that had none when %s", async ([
-    _label,
-    effect,
-  ], { makeLlmProviderApiKey }) => {
-    const apiKey = await makeLlmProviderApiKey(organizationId, null, {
-      provider: "openai",
-    });
-    await interceptKeyRowUpdates(effect);
-    const secretsBefore = await db.$count(schema.secretsTable);
+  ] as const)(
+    "PATCH deletes the secret it stored for a key that had none when %s",
+    async ([_label, effect], { makeLlmProviderApiKey }) => {
+      const apiKey = await makeLlmProviderApiKey(organizationId, null, {
+        provider: "openai",
+      });
+      await interceptKeyWrite(apiKey.id, effect);
+      const secretsBefore = await db.$count(schema.secretsTable);
 
-    const response = await app.inject({
-      method: "PATCH",
-      url: `/api/llm-provider-api-keys/${apiKey.id}`,
-      payload: { apiKey: "sk-new-key", isPrimary: true },
-    });
+      const response = await app.inject({
+        method: "PATCH",
+        url: `/api/llm-provider-api-keys/${apiKey.id}`,
+        payload: { apiKey: "sk-new-key", isPrimary: true },
+      });
 
-    // Only the conflict has a fixed status. The "gone" trigger skips the
-    // update but keeps the row, so the route answers with it; a key that is
-    // really deleted answers 404. The secret count is what both cases pin.
-    if (effect === "conflict") {
-      expect(response.statusCode, response.body).toBe(409);
-    }
-    expect(await db.$count(schema.secretsTable)).toBe(secretsBefore);
-    expect((await LlmProviderApiKeyModel.findById(apiKey.id))?.secretId).toBe(
-      null,
-    );
-  });
+      expect(response.statusCode, response.body).toBe(
+        effect === "conflict" ? 409 : 404,
+      );
+      expect(await db.$count(schema.secretsTable)).toBe(secretsBefore);
+      const key = await LlmProviderApiKeyModel.findById(apiKey.id);
+      if (effect === "conflict") expect(key?.secretId).toBeNull();
+      else expect(key).toBeNull();
+    },
+  );
 
   test("reconnect deletes the secret it stored when the key is gone", async ({
     makeLlmProviderApiKey,
@@ -111,7 +148,7 @@ describe("provider key writes that fail after the secret is stored", () => {
       provider: "github-copilot",
       userId: user.id,
     });
-    await interceptKeyRowUpdates("gone");
+    await interceptKeyWrite(apiKey.id, "gone");
     const secretsBefore = await db.$count(schema.secretsTable);
 
     await app.inject({

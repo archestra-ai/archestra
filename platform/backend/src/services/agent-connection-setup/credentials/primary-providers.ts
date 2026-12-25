@@ -1,6 +1,9 @@
 import {
+  isProviderPlanHidden,
   PROVIDERS_REQUIRING_BASE_URL,
+  type ProviderPlan,
   providerDisplayNames,
+  providerPlanTurnedOffMessage,
   providerRequiresPerUserCredential,
   type SupportedProvider,
 } from "@archestra/shared";
@@ -10,6 +13,7 @@ import ModelModel from "@/models/model";
 import ModelTeamModel from "@/models/model-team";
 import OrganizationModel from "@/models/organization";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import { withListedAzureEvidence } from "@/services/azure-model-capabilities";
 import {
   getSharedPrimaryProviderKeys,
   resolveVirtualKeyProviderMappings,
@@ -59,12 +63,44 @@ export async function ensurePrimaryProviderKey(
         mappedKeys: await VirtualApiKeyModel.getProviderApiKeys(existing.id),
       }
     : params;
-  const mapped = await getMappedKeys(context);
-  const primaries = includeFutureProviders
-    ? (await getSharedPrimaryProviderKeys(params.organizationId)).filter(
-        (key) => params.supportedProviders.includes(key.provider),
+  const { modelProviderOverrides } =
+    await OrganizationModel.getIntegrationOverrides(params.organizationId);
+  const keepEnabled = async <
+    T extends {
+      id: string;
+      provider: SupportedProvider;
+      secretId?: string | null;
+    },
+  >(
+    candidates: readonly T[],
+  ): Promise<{
+    kept: T[];
+    firstHidden: { provider: SupportedProvider; plan: ProviderPlan } | null;
+  }> => {
+    const kept: T[] = [];
+    let hidden: { provider: SupportedProvider; plan: ProviderPlan } | null =
+      null;
+    for (const key of candidates) {
+      const plan = await LlmProviderApiKeyModel.findPlan(key);
+      if (isProviderPlanHidden(modelProviderOverrides, key.provider, plan)) {
+        hidden ??= { provider: key.provider, plan };
+        continue;
+      }
+      kept.push(key);
+    }
+    return { kept, firstHidden: hidden };
+  };
+  const mappedResult = await keepEnabled(await getMappedKeys(context));
+  const primariesResult = includeFutureProviders
+    ? await keepEnabled(
+        (await getSharedPrimaryProviderKeys(params.organizationId)).filter(
+          (key) => params.supportedProviders.includes(key.provider),
+        ),
       )
-    : await getPrimaryKeys(params);
+    : await keepEnabled(await getPrimaryKeys(params));
+  const mapped = mappedResult.kept;
+  const primaries = primariesResult.kept;
+  const firstHidden = mappedResult.firstHidden ?? primariesResult.firstHidden;
   const keys = includeFutureProviders
     ? [
         ...mapped,
@@ -77,6 +113,16 @@ export async function ensurePrimaryProviderKey(
       ? mapped
       : primaries;
   if (keys.length === 0) {
+    if (firstHidden) {
+      throw new ApiError(
+        400,
+        providerPlanTurnedOffMessage(
+          modelProviderOverrides,
+          firstHidden.provider,
+          firstHidden.plan,
+        ),
+      );
+    }
     throw new ApiError(
       400,
       "No usable primary provider keys are available. Mark a compatible provider key as primary, ask an admin to choose provider keys for this client, or choose another routing option.",
@@ -209,6 +255,13 @@ export async function getVirtualKeyProviderCatalog(
   const models = await LlmProviderApiKeyModelLinkModel.getModelsForApiKeyIds(
     selected.map((key) => key.id),
   );
+  // Azure reasoning levels follow each deployment's backing model, which
+  // lives on the key's link, as in the Unified Model API's `/models`.
+  const azureLinks = selected.some((key) => key.provider === "azure")
+    ? await LlmProviderApiKeyModelLinkModel.findCapabilitiesForApiKeyModels(
+        selected.filter((key) => key.provider === "azure").map((key) => key.id),
+      )
+    : [];
   // Match the model-router catalog's virtual-key grant check.
   const allowedModelIds = await ModelTeamModel.filterAllowedModelIds({
     modelIds: models.map(({ model }) => model.id),
@@ -245,6 +298,10 @@ export async function getVirtualKeyProviderCatalog(
           inputModalities: model.inputModalities?.length
             ? model.inputModalities
             : null,
+          reasoningEfforts:
+            ModelModel.toCapabilities(
+              withListedAzureEvidence({ model, links: azureLinks }),
+            ).supportedReasoningEfforts ?? null,
         })),
     }))
     .filter((entry) => entry.models.length > 0);

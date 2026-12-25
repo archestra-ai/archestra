@@ -2,8 +2,9 @@
 title: Google Drive
 description: Connect Google Drive documents to Knowledge and configure source access
 order: 10
-lastUpdated: 2026-10-05
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Let agents answer from Google Docs, Sheets, and other files in My Drive and Shared Drives. Each person can find only the files Drive lets them open, depending on how you connect.
 

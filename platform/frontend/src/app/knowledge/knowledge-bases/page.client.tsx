@@ -13,7 +13,6 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
@@ -27,6 +26,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { LabelTags } from "@/components/label-tags";
 import {
   PERMANENT_DELETE_LABEL,
@@ -37,7 +37,6 @@ import {
   RESOURCE_ACCESS_FILTER_PARAMS,
   ResourceAccessFilter,
 } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   ResourceDeletedStatusFilter,
   useScopeFilterParams,
@@ -79,6 +78,10 @@ import {
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
+import {
   useConnectors as useAllConnectors,
   useAssignConnectorToKnowledgeBases,
   useConnector,
@@ -94,6 +97,7 @@ import {
   usePermanentlyDeleteKnowledgeBase,
   useRestoreKnowledgeBase,
 } from "@/lib/knowledge/knowledge-base.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
@@ -200,7 +204,10 @@ function KnowledgeBasesList() {
     knowledgeBaseId: string;
   } | null>(null);
   const { startChat, isCreating: isChatCreating } = useChatWithKnowledgeBase();
-  const items = knowledgeBases?.data ?? [];
+  const items = useMemo(
+    () => knowledgeBases?.data ?? [],
+    [knowledgeBases?.data],
+  );
   const pagination = knowledgeBases?.pagination;
   // Status for the connectors on this page only; polls while one is syncing.
   const pageConnectorIds = useMemo(
@@ -298,9 +305,16 @@ function KnowledgeBasesList() {
 
   // Shared by the card grid and the table view, so an action behaves the same
   // whichever one the user is looking at.
+  const iacManagedLabel = useIacManagedLabel();
   const rowActions = useCallback(
     (kb: KnowledgeBaseItem): TableRowAction[] => {
       const hasDocs = kb.totalDocsIndexed > 0;
+      // Chatting stays open on a knowledge base managed as code; changing
+      // it or which connectors feed it does not.
+      const lockedReason = iacManagedLockReason(kb.labels, iacManagedLabel);
+      const lockedState = lockedReason
+        ? { disabled: true, disabledTooltip: lockedReason }
+        : {};
       return [
         {
           icon: <MessageSquare className="h-4 w-4" />,
@@ -314,22 +328,25 @@ function KnowledgeBasesList() {
         {
           icon: <Plus className="h-4 w-4" />,
           label: "Add connector",
+          ...lockedState,
           onClick: () => setAddConnectorKbId(kb.id),
         },
         {
           icon: <Pencil className="h-4 w-4" />,
           label: "Edit",
+          ...lockedState,
           onClick: () => openEditDialog(kb),
         },
         {
           icon: <Trash2 className="h-4 w-4" />,
           label: "Delete",
           variant: "destructive",
+          ...lockedState,
           onClick: () => setDeletingId(kb.id),
         },
       ];
     },
-    [startChat, isChatCreating, openEditDialog],
+    [startChat, isChatCreating, openEditDialog, iacManagedLabel],
   );
 
   // The table view is the same information in rows, for anyone scanning many

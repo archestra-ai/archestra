@@ -1,12 +1,17 @@
 import { ArchestraInternalErrorCode } from "@archestra/shared";
 import {
+  getDatabaseOutageErrorCode,
   getDbResourceExhaustionErrorCode,
   getNonDatabaseConnectionTarget,
-  getTransientDbErrorCode,
   isDbStatementTimeoutError,
+  isDbUnstorableTextError,
 } from "@/database/retry";
 import { extractVaultErrorMessage } from "@/secrets-manager/utils";
-import { ApiError, SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE } from "@/types";
+import {
+  ApiError,
+  MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
+  SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
+} from "@/types";
 import { ServerDrainingError } from "@/types/server-draining-error";
 import { incomingRequestAbortTracker } from "@/utils/incoming-request-abort";
 import {
@@ -62,7 +67,8 @@ export function classifyErrorForTracking(
   // Transient database connectivity failures (DNS lookup, connection refused
   // during a restart, pool connect timeouts) get wrapped per-query by the ORM,
   // which otherwise fragments one incident into an issue per SQL statement.
-  const transientDbErrorCode = getTransientDbErrorCode(error);
+  // A bare socket errno counts only when the database client raised it.
+  const transientDbErrorCode = getDatabaseOutageErrorCode(error);
   if (transientDbErrorCode) {
     return {
       report: true,
@@ -70,6 +76,11 @@ export function classifyErrorForTracking(
       tags: { error_type: "db_transient", db_error_code: transientDbErrorCode },
     };
   }
+
+  // Text with a NUL character, which PostgreSQL cannot store, came with the
+  // request. The error handler answers 400 whichever route it reached, so it
+  // is a client error like the 4xx ones below, which carry their status.
+  if (isDbUnstorableTextError(error)) return { report: false };
 
   // Statement timeouts (PostgreSQL canceling a query that exceeded
   // statement_timeout) happen under database load or against a slow query
@@ -92,6 +103,9 @@ export function classifyErrorForTracking(
   // statement timeouts these are deliberately not retried, but they should
   // group into a single issue per root cause.
   const resourceExhaustionCode = getDbResourceExhaustionErrorCode(error);
+  // A full disk is the operator's capacity to free or expand, not a defect of
+  // ours: the user is told to ask an administrator, and it stays in the logs.
+  if (resourceExhaustionCode === "disk_full") return { report: false };
   if (resourceExhaustionCode) {
     return {
       report: true,
@@ -129,6 +143,19 @@ export function classifyErrorForTracking(
     };
   }
 
+  // A Guardrails check that cannot finish right now (its database busy or
+  // out of connections, another request of the conversation holding it)
+  // answers 503 with a message that names the request's trace. Grouped by
+  // that message, every affected conversation and build opens its own issue.
+  const openappaClass = transientOpenappaFailureClass(error);
+  if (openappaClass) {
+    return {
+      report: true,
+      fingerprint: ["openappa-transient", openappaClass],
+      tags: { error_type: "openappa_transient", openappa_code: openappaClass },
+    };
+  }
+
   // Chat's own MCP gateway being unreachable (pod churn, a missing gateway
   // token) fails every conversation the same way — an availability incident
   // of our deployment, kept but grouped into a single issue. The internal
@@ -155,6 +182,29 @@ export function classifyErrorForTracking(
 // === Internal helpers ===
 
 /**
+ * The class of a transient Guardrails failure (a 503 such as `pool_exhausted`
+ * or `root_busy`) in `error` or its cause chain, or null for anything else.
+ * The LLM proxy rethrows the classified failure as the cause of its own
+ * ApiError. Matched by name so this layer doesn't import the OpenAPPA module.
+ */
+function transientOpenappaFailureClass(error: unknown): string | null {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
+    if (current.name === "OpenappaFailure") {
+      const { statusCode, failureClass } = current as {
+        statusCode?: unknown;
+        failureClass?: unknown;
+      };
+      return statusCode === 503 && typeof failureClass === "string"
+        ? failureClass
+        : null;
+    }
+    current = current.cause;
+  }
+  return null;
+}
+
+/**
  * Error `name`s for a user's MCP server being unreachable or not yet running —
  * an operational/config condition on the caller's side, not a bug of ours.
  * Matched by name to avoid importing the client error classes into the
@@ -170,6 +220,15 @@ const MCP_UNREACHABLE_ERROR_NAMES = new Set([
 
 function isNonActionableError(error: unknown): boolean {
   if (error instanceof ServerDrainingError) return true;
+  // The MCP gateway shedding authentication load: a 503 with Retry-After that
+  // clients retry. A burst of it is capacity, not a defect, and shows in the
+  // HTTP metrics and request logs.
+  if (
+    error instanceof ApiError &&
+    error.internalCode === MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE
+  ) {
+    return true;
+  }
   if (error instanceof Error && MCP_UNREACHABLE_ERROR_NAMES.has(error.name)) {
     return true;
   }
@@ -198,6 +257,8 @@ function isNonActionableError(error: unknown): boolean {
   if (error instanceof ApiError) {
     // 4xx client errors (not found, validation, upstream client errors).
     if (error.statusCode >= 400 && error.statusCode < 500) return true;
+    // A route answering that it deliberately does not support the request.
+    if (error.statusCode === 501) return true;
     // Relayed upstream provider failures (marked at the LLM proxy's error
     // boundary): the provider's own 5xx, not a crash of ours.
     if (error.upstream) return true;

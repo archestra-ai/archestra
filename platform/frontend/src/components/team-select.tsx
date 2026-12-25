@@ -6,9 +6,14 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import type { Team } from "@/lib/teams/team.query";
 
 /**
- * Pick one team. Each option shows the team the way the permission pickers do
- * (a round team icon, the name, and a muted subtitle), with the member count
- * and description, so similarly named teams can be told apart.
+ * The one team picker. Every place that picks a team uses this, so team
+ * options look the same everywhere: a searchable
+ * popover with a bounded, scrolling list, and rows showing a round team icon,
+ * the name, and a muted subtitle with the member count and description, so
+ * similarly named teams can be told apart.
+ *
+ * Do not hand-roll a `Select` over teams: with a few hundred teams a plain
+ * dropdown becomes an unsearchable wall of names.
  */
 export function TeamSelect({
   id,
@@ -17,9 +22,14 @@ export function TeamSelect({
   onValueChange,
   teams,
   noneOption,
+  labelFor,
   placeholder = "Select a team",
+  emptyMessage = "No matching teams.",
   className,
+  size,
   disabled,
+  "data-testid": testId,
+  "aria-describedby": ariaDescribedBy,
 }: {
   id?: string;
   ariaLabel?: string;
@@ -29,20 +39,29 @@ export function TeamSelect({
   teams: TeamOption[];
   /** A standing "no team" choice, pinned above the search results. */
   noneOption?: { label: string; description?: string };
+  /** The option's name, e.g. the team's path in the hierarchy. Defaults to the team name. */
+  labelFor?: (team: TeamOption) => string;
   placeholder?: string;
+  emptyMessage?: string;
   className?: string;
+  size?: "default" | "sm";
   disabled?: boolean;
+  "data-testid"?: string;
+  "aria-describedby"?: string;
 }) {
   return (
     <SearchableSelect
       id={id}
       ariaLabel={ariaLabel}
+      data-testid={testId}
+      aria-describedby={ariaDescribedBy}
       value={value ?? (noneOption ? NONE : "")}
       onValueChange={(next) => onValueChange(next === NONE ? null : next)}
       placeholder={placeholder}
-      searchPlaceholder="Search teams"
-      emptyMessage="No matching teams."
+      searchPlaceholder={SEARCH_PLACEHOLDER}
+      emptyMessage={emptyMessage}
       className={className}
+      size={size}
       disabled={disabled}
       pinnedItems={
         noneOption
@@ -67,37 +86,47 @@ export function TeamSelect({
             ]
           : undefined
       }
-      items={teams.map((team) => ({
-        value: team.id,
-        label: team.name,
-        searchText: `${team.name} ${team.description ?? ""}`,
-        content: (
-          <TeamRow
-            icon={<UsersRound className="size-3" aria-hidden />}
-            name={team.name}
-            subtitle={describeTeam(team)}
-          />
-        ),
-        selectedContent: (
-          <TeamChip
-            icon={<UsersRound className="size-2.5" aria-hidden />}
-            name={team.name}
-          />
-        ),
-      }))}
+      items={teams.map((team) => buildTeamSelectItem(team, labelFor))}
     />
   );
 }
 
+// `memberCount` is optional: team lists restored from a session snapshot
+// written before the field existed lack it until they refetch.
+type TeamOption = Pick<Team, "id" | "name"> & {
+  description?: string | null;
+  memberCount?: number;
+};
+
 // ===
 
 const NONE = "__none__";
+const SEARCH_PLACEHOLDER = "Search teams";
 
-// `memberCount` is optional: team lists restored from a session snapshot
-// written before the field existed lack it until they refetch.
-type TeamOption = Pick<Team, "id" | "name" | "description"> & {
-  memberCount?: number;
-};
+function buildTeamSelectItem(
+  team: TeamOption,
+  labelFor?: (team: TeamOption) => string,
+) {
+  const name = labelFor?.(team) ?? team.name;
+  return {
+    value: team.id,
+    label: name,
+    searchText: `${name} ${team.description ?? ""}`,
+    content: (
+      <TeamRow
+        icon={<UsersRound className="size-3" aria-hidden />}
+        name={name}
+        subtitle={describeTeam(team)}
+      />
+    ),
+    selectedContent: (
+      <TeamChip
+        icon={<UsersRound className="size-2.5" aria-hidden />}
+        name={name}
+      />
+    ),
+  };
+}
 
 function describeTeam(
   team: Pick<TeamOption, "description" | "memberCount">,

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { slackMessageText, slackThreadMessageText } from "./slack-message-text";
+import {
+  extractMarkdownImages,
+  slackMessageText,
+  slackThreadMessageText,
+} from "./slack-message-text";
 
 describe("Slack composer text recovery", () => {
   test("preserves an existing fallback without adding block text twice", () => {
@@ -125,5 +129,48 @@ describe("Slack thread-history text recovery", () => {
     });
     expect(text.length).toBeLessThan(10_000);
     expect(text.endsWith("…")).toBe(true);
+  });
+});
+
+describe("extractMarkdownImages", () => {
+  test("finds http(s) images in order, once each, with titles and empty alt text", () => {
+    expect(
+      extractMarkdownImages(
+        [
+          "![Label](https://a.example/label.png)",
+          '![Chart](https://b.example/chart.png "Weekly")',
+          "![](http://c.example/c.gif)",
+          "![Label again](https://a.example/label.png)",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      { url: "https://a.example/label.png", alt: "Label" },
+      { url: "https://b.example/chart.png", alt: "Chart" },
+      { url: "http://c.example/c.gif", alt: "Image" },
+    ]);
+  });
+
+  test("skips code, plain links, data and relative addresses", () => {
+    expect(
+      extractMarkdownImages(
+        [
+          "```",
+          "![in a fence](https://a.example/fence.png)",
+          "```",
+          "`![inline code](https://a.example/code.png)`",
+          "[a link](https://a.example/link.png)",
+          "![data](data:image/png;base64,AAAA)",
+          "![relative](/api/files/1)",
+        ].join("\n"),
+      ),
+    ).toEqual([]);
+  });
+
+  test("stops at the per-reply limit", () => {
+    const text = Array.from(
+      { length: 15 },
+      (_, i) => `![${i}](https://a.example/${i}.png)`,
+    ).join(" ");
+    expect(extractMarkdownImages(text)).toHaveLength(10);
   });
 });

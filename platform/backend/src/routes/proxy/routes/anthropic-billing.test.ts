@@ -16,7 +16,6 @@ import { useMswServer } from "@/test/msw";
 import { drainBackgroundWork } from "@/utils/background-work";
 import anthropicProxyRoutes from "./anthropic";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Registers Vitest HTTP-boundary lifecycle hooks.
 const server = useMswServer();
 const executor = "claude-haiku-4-5-20251001";
 const advisor = "claude-opus-4-8";

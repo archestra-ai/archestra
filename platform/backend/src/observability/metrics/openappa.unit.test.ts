@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import client from "prom-client";
 import { afterEach, expect, test, vi } from "vitest";
-import { initializeOpenappaMetrics, observeOpenappaDispatch } from "./openappa";
+import {
+  initializeOpenappaMetrics,
+  observeOpenappaHelperConsult,
+  observeOpenappaAnnotatorOutcome,
+  observeOpenappaDispatch,
+  observeOpenappaYell,
+} from "./openappa";
 
 afterEach(() => {
   client.register.clear();
@@ -93,4 +99,115 @@ test("native collection failure leaves the existing metrics available", async ()
   expect(collectOpenappaEngineMetrics()).toBe("");
   setOpenappaEngineMetricsCollector(undefined);
   expect(collectOpenappaEngineMetrics()).toBe("");
+});
+
+test("yells count once each, and only once the metric is registered", async () => {
+  observeOpenappaYell();
+  initializeOpenappaMetrics();
+  observeOpenappaYell();
+  observeOpenappaYell();
+  const count = await client.register
+    .getSingleMetric("openappa_yells_total")
+    ?.get();
+  expect(count?.values).toEqual([{ value: 2, labels: {} }]);
+});
+
+test("annotator outcomes count with bounded kind and outcome labels", async () => {
+  observeOpenappaAnnotatorOutcome({ kind: "annotation", outcome: "answered" });
+  initializeOpenappaMetrics();
+  observeOpenappaAnnotatorOutcome({
+    kind: "annotation",
+    outcome: "content_filtered",
+  });
+  observeOpenappaAnnotatorOutcome({
+    kind: "unknown-kind",
+    outcome: "unknown-outcome",
+  });
+  const count = await client.register
+    .getSingleMetric("openappa_annotator_outcomes_total")
+    ?.get();
+  expect(count?.values).toEqual([
+    {
+      value: 1,
+      labels: { kind: "annotation", outcome: "content_filtered" },
+    },
+    {
+      value: 1,
+      labels: { kind: "other", outcome: "other" },
+    },
+  ]);
+});
+
+const nullAnswer = {
+  kind: "answered",
+  answer: { version: 1, answer: null },
+} as const;
+
+test.each([
+  { outcome: nullAnswer, skipped: true, label: "skipped" },
+  { outcome: nullAnswer, skipped: false, label: "null" },
+  {
+    outcome: { kind: "answered", answer: { version: 1, answer: false } },
+    skipped: false,
+    label: "answered",
+  },
+  {
+    outcome: { kind: "answered", answer: { version: 1 } },
+    skipped: false,
+    label: "answered",
+  },
+  { outcome: { kind: "busy" }, skipped: false, label: "busy" },
+  { outcome: { kind: "timed_out" }, skipped: false, label: "timed_out" },
+  { outcome: { kind: "error" }, skipped: false, label: "error" },
+] as const)(
+  "a consult settled as $outcome.kind (skipped: $skipped) is $label",
+  async ({ outcome, skipped, label }) => {
+    initializeOpenappaMetrics();
+    observeOpenappaHelperConsult({
+      cohort: "github_context",
+      outcome,
+      skipped,
+      seconds: 0.5,
+    });
+    expect(await client.register.metrics()).toContain(
+      `openappa_helper_consult_duration_seconds_count{cohort="github_context",outcome="${label}"} 1`,
+    );
+  },
+);
+
+test("a failed helper consult counts its cause; other outcomes count no failure", async () => {
+  initializeOpenappaMetrics();
+  // The bridge's outcome carries its reason too; none of it may reach a label.
+  const failed = {
+    kind: "failed",
+    cause: "helper_exited",
+    reason: "private helper output",
+    exitStatus: 1,
+  } as const;
+  observeOpenappaHelperConsult({
+    cohort: "github_context",
+    outcome: failed,
+    skipped: false,
+    seconds: 0.7,
+  });
+  observeOpenappaHelperConsult({
+    cohort: "github_context",
+    outcome: nullAnswer,
+    skipped: true,
+    seconds: 0.002,
+  });
+  const failures = await client.register
+    .getSingleMetric("openappa_helper_consult_failures_total")
+    ?.get();
+  expect(failures?.values).toEqual([
+    { value: 1, labels: { cohort: "github_context", cause: "helper_exited" } },
+  ]);
+  const metrics = await client.register.metrics();
+  expect(metrics).toContain(
+    'openappa_helper_consult_duration_seconds_count{cohort="github_context",outcome="failed"} 1',
+  );
+  expect(metrics).toContain(
+    'openappa_helper_consult_duration_seconds_count{cohort="github_context",outcome="skipped"} 1',
+  );
+  expect(metrics).not.toContain("private helper output");
 });

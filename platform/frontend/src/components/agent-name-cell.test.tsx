@@ -1,9 +1,9 @@
 import { render, screen } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useRouter } from "@/lib/navigation";
 import { AgentNameCell } from "./agent-name-cell";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 beforeEach(() => {
   vi.mocked(useRouter).mockReturnValue({
@@ -33,10 +33,16 @@ describe("AgentNameCell", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the Built-in badge for built-in agents", () => {
-    render(<AgentNameCell name="Built-in Agent" builtIn />);
+  it("shows the Built-in badge only for built-in agents", () => {
+    const { rerender } = render(
+      <AgentNameCell name="Built-in Agent" builtIn />,
+    );
 
     expect(screen.getByText("Built-in")).toBeInTheDocument();
+
+    rerender(<AgentNameCell name="Built-in Agent" builtIn={false} />);
+
+    expect(screen.queryByText("Built-in")).not.toBeInTheDocument();
   });
 
   it("renders a leading icon inline before the name when provided", () => {

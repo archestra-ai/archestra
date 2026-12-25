@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  check,
   pgEnum,
   pgTable,
   primaryKey,
@@ -9,6 +10,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import agentsTable from "./agent";
+import serviceAccountsTable from "./service-account";
 import { softDeletablePgTable } from "./soft-deletable-table";
 import { team } from "./team";
 import usersTable from "./user";
@@ -36,9 +38,25 @@ const projectsTable = softDeletablePgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     organizationId: text("organization_id").notNull(),
-    userId: text("user_id")
+    /** The owner when a person owns the project. */
+    ownerUserId: text("user_id").references(() => usersTable.id, {
+      onDelete: "cascade",
+    }),
+    /** The owner when a service account owns the project. */
+    ownerServiceAccountId: uuid("owner_service_account_id").references(
+      () => serviceAccountsTable.id,
+      { onDelete: "cascade" },
+    ),
+    /**
+     * The owner as a principal id: the user's id, or `service-account:<id>`
+     * for a service account. Computed from the two columns below, so every
+     * ownership comparison reads one column; write those two, never this one.
+     */
+    userId: text("owner_id")
       .notNull()
-      .references(() => usersTable.id, { onDelete: "cascade" }),
+      .generatedAlwaysAs(
+        sql`coalesce(user_id, 'service-account:' || owner_service_account_id::text)`,
+      ),
     /** Validated display name; editable by the owner (unique per user). */
     name: text("name").notNull(),
     /**
@@ -77,6 +95,10 @@ const projectsTable = softDeletablePgTable(
     // on the same folder, so a recreated same-named project gets a fresh
     // suffixed slug via `generateUniqueSlug` instead of colliding with it.
     uniqueIndex("projects_org_slug_uidx").on(table.organizationId, table.slug),
+    check(
+      "projects_one_owner_check",
+      sql`num_nonnulls(${table.ownerUserId}, ${table.ownerServiceAccountId}) = 1`,
+    ),
   ],
 );
 

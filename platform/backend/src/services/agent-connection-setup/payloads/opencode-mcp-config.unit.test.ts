@@ -71,11 +71,10 @@ afterEach(async () => {
 });
 
 describe("OpenCode-family MCP migration", () => {
-  test.each([
-    KILO_CLIENT,
-    OPENCODE_CLIENT,
-  ])("$label consolidates a legacy JSONC gateway without losing comments or authentication", async (client) => {
-    const sibling = `// user configuration\n{
+  test.each([KILO_CLIENT, OPENCODE_CLIENT])(
+    "$label consolidates a legacy JSONC gateway without losing comments or authentication",
+    async (client) => {
+      const sibling = `// user configuration\n{
   "mcp": {
     "my_gateway": {
       // Keep this authentication setting.
@@ -87,42 +86,45 @@ describe("OpenCode-family MCP migration", () => {
   },
   "instructions": ["example",],
 }\n`;
-    const files = await fixture({
-      client,
-      owned: { model: "example/model" },
-      sibling,
-    });
-    await files.run();
-    const owned = JSON.parse(await readFile(files.configPath, "utf8"));
-    expect(owned).toEqual({
-      model: "example/model",
-      mcp: {
-        deployment: {
-          type: "remote",
-          url: gatewayUrl,
-          headers: {
-            Authorization: "Bearer example-test-token",
-            note: "comma,} and // not a comment",
+      const files = await fixture({
+        client,
+        owned: { model: "example/model" },
+        sibling,
+      });
+      await files.run();
+      const owned = JSON.parse(await readFile(files.configPath, "utf8"));
+      expect(owned).toEqual({
+        model: "example/model",
+        mcp: {
+          deployment: {
+            type: "remote",
+            url: gatewayUrl,
+            headers: {
+              Authorization: "Bearer example-test-token",
+              note: "comma,} and // not a comment",
+            },
+            oauth: false,
+            timeout: 12345,
           },
-          oauth: false,
-          timeout: 12345,
         },
-      },
-    });
-    const updated = await readFile(files.siblingPath, "utf8");
-    expect(updated).toBe(
-      sibling.replace('"my_gateway": {', '"my_gateway": {"enabled":false,'),
-    );
-    expect(
-      await readFile(`${files.siblingPath}.archestra-backup`, "utf8"),
-    ).toBe(sibling);
-    await files.run();
-    expect(await readFile(files.siblingPath, "utf8")).toBe(updated);
-    expect(JSON.parse(await readFile(files.configPath, "utf8"))).toEqual(owned);
-    expect(
-      await readFile(`${files.siblingPath}.archestra-backup`, "utf8"),
-    ).toBe(sibling);
-  });
+      });
+      const updated = await readFile(files.siblingPath, "utf8");
+      expect(updated).toBe(
+        sibling.replace('"my_gateway": {', '"my_gateway": {"enabled":false,'),
+      );
+      expect(
+        await readFile(`${files.siblingPath}.archestra-backup`, "utf8"),
+      ).toBe(sibling);
+      await files.run();
+      expect(await readFile(files.siblingPath, "utf8")).toBe(updated);
+      expect(JSON.parse(await readFile(files.configPath, "utf8"))).toEqual(
+        owned,
+      );
+      expect(
+        await readFile(`${files.siblingPath}.archestra-backup`, "utf8"),
+      ).toBe(sibling);
+    },
+  );
 
   test("matches endpoints, not generic legacy names, and handles multiple aliases", async () => {
     const other = { type: "remote", url: "https://other.example.com/mcp" };
@@ -226,33 +228,36 @@ describe("OpenCode-family MCP migration", () => {
       oauth: false,
       headers: { Authorization: "Bearer example-test-token" },
     },
-  ])("connects and disconnects a canonical JSONC registration without leaving it active", async (registration) => {
-    const files = await fixture({
-      sibling: JSON.stringify({
-        mcp: { deployment: registration },
-      }),
-    });
-    await files.run();
-    expect(
-      JSON.parse(await readFile(files.configPath, "utf8")).mcp.deployment.url,
-    ).toBe(gatewayUrl);
-    expect(
-      JSON.parse(await readFile(files.siblingPath, "utf8")).mcp.deployment
-        .enabled,
-    ).toBe(true);
-    await expect(files.run("verify")).rejects.toThrow();
-    await files.run("disconnect");
-    expect(
-      JSON.parse(await readFile(files.configPath, "utf8")).mcp,
-    ).toBeUndefined();
-    expect(
-      JSON.parse(await readFile(files.siblingPath, "utf8")).mcp.deployment
-        .enabled,
-    ).toBe(false);
-    await files.run("verify");
-    await files.run("disconnect");
-    await files.run("verify");
-  });
+  ])(
+    "connects and disconnects a canonical JSONC registration without leaving it active",
+    async (registration) => {
+      const files = await fixture({
+        sibling: JSON.stringify({
+          mcp: { deployment: registration },
+        }),
+      });
+      await files.run();
+      expect(
+        JSON.parse(await readFile(files.configPath, "utf8")).mcp.deployment.url,
+      ).toBe(gatewayUrl);
+      expect(
+        JSON.parse(await readFile(files.siblingPath, "utf8")).mcp.deployment
+          .enabled,
+      ).toBe(true);
+      await expect(files.run("verify")).rejects.toThrow();
+      await files.run("disconnect");
+      expect(
+        JSON.parse(await readFile(files.configPath, "utf8")).mcp,
+      ).toBeUndefined();
+      expect(
+        JSON.parse(await readFile(files.siblingPath, "utf8")).mcp.deployment
+          .enabled,
+      ).toBe(false);
+      await files.run("verify");
+      await files.run("disconnect");
+      await files.run("verify");
+    },
+  );
 
   test("keeps the old connection and credentials when the managed configuration write fails", async () => {
     const sibling = JSON.stringify({
@@ -288,22 +293,25 @@ describe("OpenCode-family MCP migration", () => {
     '{"mcp": { /* incomplete JSONC',
     '{"mcp":{"deployment":false}}',
     `{"mcp":{"my_gateway":{"type":"remote","url":"${gatewayUrl}","enabled":false,"enabled":true}}}`,
-  ])("refuses an ambiguous or invalid sibling before modifying either file", async (sibling) => {
-    const files = await fixture({
-      owned: {
-        mcp: {
-          deployment: {
-            type: "remote",
-            url: gatewayUrl,
-            headers: { Authorization: "Bearer original-example" },
+  ])(
+    "refuses an ambiguous or invalid sibling before modifying either file",
+    async (sibling) => {
+      const files = await fixture({
+        owned: {
+          mcp: {
+            deployment: {
+              type: "remote",
+              url: gatewayUrl,
+              headers: { Authorization: "Bearer original-example" },
+            },
           },
         },
-      },
-      sibling,
-    });
-    const owned = await readFile(files.configPath, "utf8");
-    await expect(files.run()).rejects.toThrow();
-    expect(await readFile(files.configPath, "utf8")).toBe(owned);
-    expect(await readFile(files.siblingPath, "utf8")).toBe(sibling);
-  });
+        sibling,
+      });
+      const owned = await readFile(files.configPath, "utf8");
+      await expect(files.run()).rejects.toThrow();
+      expect(await readFile(files.configPath, "utf8")).toBe(owned);
+      expect(await readFile(files.siblingPath, "utf8")).toBe(sibling);
+    },
+  );
 });

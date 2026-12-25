@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { format } from "date-fns/format";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExpirySelect } from "./expiry-select";
@@ -59,5 +60,14 @@ describe("ExpirySelect", () => {
       screen.getByLabelText("Saved expiration").textContent ?? "",
     ).getTime();
     expect(saved - before).toBe(7 * 86400000);
+  });
+
+  it("names a preset with its date but no time, so the trigger stays short", () => {
+    render(<Harness />);
+    const date = format(new Date(Date.now() + 30 * 86400000), "MMM d, yyyy");
+    const trigger = screen.getByRole("button", { name: "Expires" });
+    expect(trigger).toHaveTextContent("30 days");
+    expect(trigger).toHaveTextContent(`(${date})`);
+    expect(trigger.textContent).not.toMatch(/\d:\d\d/);
   });
 });

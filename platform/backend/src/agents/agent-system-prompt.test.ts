@@ -6,6 +6,7 @@ import {
   TOOL_DOWNLOAD_FILE_SHORT_NAME,
   TOOL_LIST_APP_VERSIONS_SHORT_NAME,
   TOOL_LIST_APPS_SHORT_NAME,
+  TOOL_LIST_SKILLS_SHORT_NAME,
   TOOL_LOAD_SKILL_SHORT_NAME,
   TOOL_READ_FILE_SHORT_NAME,
   TOOL_RESTORE_APP_VERSION_SHORT_NAME,
@@ -27,6 +28,7 @@ import {
   SKILL_SANDBOX_ATTACHMENTS_DIR,
   SKILL_SANDBOX_HOME,
 } from "@/skills-sandbox/runtime-image";
+import { SKILL_CATALOG_CHAR_BUDGET } from "@/skills/skill-catalog-prompt";
 import { accessGrants, describe, expect, test } from "@/test";
 import {
   APP_BUILD_CONDUCT_INSTRUCTION,
@@ -184,6 +186,47 @@ describe("buildAgentSystemPrompt", () => {
       canAskUser: true,
     });
     expect(withoutTool).not.toContain(askUserToolName);
+  });
+
+  test("a Slack thread that shows choice buttons gets the choice rule but keeps remedies headless", async ({
+    makeAgent,
+    makeUser,
+    makeMember,
+  }) => {
+    const agent = await makeAgent({
+      systemPrompt: "You are helpful.",
+      toolExposureMode: "full",
+    });
+    const user = await makeUser();
+    await makeMember(user.id, agent.organizationId);
+    const openappa = config.openappa;
+    config.openappa = parseOpenAppaConfig();
+    await GuardrailsDeploymentModel.setEnabled(true);
+
+    try {
+      const prompt = await buildAgentSystemPrompt({
+        agent,
+        mcpTools: withAskUser,
+        canAskChoiceQuestions: true,
+        organizationId: agent.organizationId,
+        userId: user.id,
+        agentId: agent.id,
+      });
+
+      expect(prompt).toContain(
+        `${TOOL_DENIAL_INSTRUCTION} When you need a decision, a clarification, a preference, or an approval from the user, ask with ${askUserToolName}.`,
+      );
+      // Guardrail reviews keep their own Slack approval flow.
+      expect(prompt).toContain(
+        buildAppaRemedyInstruction({ canAskUser: false }),
+      );
+      expect(prompt).not.toContain(
+        buildAppaRemedyInstruction({ canAskUser: true }),
+      );
+    } finally {
+      config.openappa = openappa;
+      await GuardrailsDeploymentModel.setEnabled(false);
+    }
   });
 
   test("opens remedy review without a redundant consent question", async ({
@@ -354,6 +397,49 @@ describe("buildAgentSystemPrompt", () => {
     expect(prompt).toContain("Available: {{user.*}}.");
   });
 
+  test("an over-budget catalog drops descriptions and names list_skills only when the agent has it", async ({
+    makeAgent,
+    makeUser,
+    makeMember,
+  }) => {
+    const agent = await makeAgent({
+      systemPrompt: "Base.",
+      toolExposureMode: "full",
+    });
+    const user = await makeUser();
+    await makeMember(user.id, agent.organizationId, { role: ADMIN_ROLE_NAME });
+    await SkillModel.createWithFiles({
+      skill: {
+        organizationId: agent.organizationId,
+        name: "oversized",
+        description: "x".repeat(SKILL_CATALOG_CHAR_BUDGET + 1),
+        content: "# Oversized",
+        metadata: {},
+        sourceType: "manual",
+      },
+      files: [],
+      ...accessGrants("org"),
+    });
+    const listSkillsToolName = brand(TOOL_LIST_SKILLS_SHORT_NAME);
+    const build = (mcpTools: Record<string, Tool>) =>
+      buildAgentSystemPrompt({
+        agent,
+        mcpTools,
+        organizationId: agent.organizationId,
+        userId: user.id,
+        agentId: agent.id,
+      });
+
+    const searchable = await build({
+      ...withLoadSkill,
+      [listSkillsToolName]: {} as Tool,
+    });
+    expect(searchable).toContain('<skill name="oversized"/>');
+    expect(searchable).not.toContain("xxxx");
+    expect(searchable).toContain(listSkillsToolName);
+    expect(await build(withLoadSkill)).not.toContain(listSkillsToolName);
+  });
+
   test("includes the skill catalog only when the load-skill tool is present", async ({
     makeAgent,
     makeUser,
@@ -497,6 +583,53 @@ describe("buildAgentSystemPrompt", () => {
     expect(prompt).not.toMatch(/sandbox/i);
     expect(prompt).not.toContain(SKILL_SANDBOX_HOME);
   });
+
+  test.for([
+    ["files-panel", withFileTools],
+    ["files-panel", withSandboxOnly],
+    ["chat-thread", withFileTools],
+    ["chat-thread", withSandboxOnly],
+    ["chat-thread", withFilesOnly],
+    ["unavailable", withFileTools],
+    ["unavailable", withSandboxOnly],
+    ["unavailable", withFilesOnly],
+  ] as const)(
+    "words where a saved file reaches the user (%s)",
+    async ([fileDelivery, mcpTools], { makeAgent, makeUser, makeMember }) => {
+      const agent = await makeAgent({
+        systemPrompt: "Base.",
+        toolExposureMode: "full",
+      });
+      const user = await makeUser();
+      await makeMember(user.id, agent.organizationId);
+
+      const prompt = await buildAgentSystemPrompt({
+        agent,
+        mcpTools,
+        organizationId: agent.organizationId,
+        userId: user.id,
+        agentId: agent.id,
+        fileDelivery,
+      });
+
+      // Only the web chat has a Files panel.
+      if (fileDelivery === "files-panel") {
+        expect(prompt).toContain("Files panel");
+        return;
+      }
+      expect(prompt).not.toContain("Files panel");
+      if (fileDelivery === "chat-thread") {
+        expect(prompt).toContain(
+          "attached to the chat thread under your reply",
+        );
+        expect(prompt).not.toContain("cannot show");
+      } else {
+        expect(prompt).toContain("this chat cannot show it");
+        expect(prompt).toContain("This chat cannot show files");
+        expect(prompt).not.toContain("attached to the chat thread");
+      }
+    },
+  );
 
   test("app-exchange guidance is gated on copy_file and keeps the source filename", async ({
     makeAgent,

@@ -8,6 +8,7 @@ import {
   clientFilterToAgentIds,
   DynamicInteraction,
   isClaudeSessionSource,
+  isLogArchived,
   isLogContentNotStored,
   LEGACY_CLAUDE_CODE_SESSION_SOURCE,
   TimeInMs,
@@ -57,11 +58,12 @@ import {
 } from "@/log-content";
 import logger from "@/logging";
 import {
-  exportSessionSummary,
+  SessionSummaryExport,
   shouldExportSessionSummary,
 } from "@/observability/session-summary";
 import { parseClaudeMetadataParentSessionId } from "@/routes/proxy/utils/headers/session-id";
 import type {
+  ConversationChatError,
   CopilotCredentialSource,
   InsertInteraction,
   Interaction,
@@ -83,6 +85,7 @@ import {
 import type { AttributionLabels } from "@/types/attribution-label";
 import type { InsertRoutingUsage } from "@/types/auto-routing";
 import {
+  InteractionErrorResponseSchema,
   type InteractionSessionPreview,
   InteractionSessionPreviewSchema,
 } from "@/types/interaction";
@@ -104,6 +107,7 @@ import LimitModel from "./limit";
 import LlmProviderApiKeyModel from "./llm-provider-api-key";
 import { interactionBelongsToOrganization } from "./log-organization";
 import OrganizationModel from "./organization";
+import { port } from "./ports";
 import RoutingUsageModel from "./routing-usage";
 import TeamModel from "./team";
 import VirtualApiKeyModel from "./virtual-api-key";
@@ -175,6 +179,28 @@ type ThreadChunkRow = {
  * means "no predicates" — returning that for a denial would list everything.
  */
 const SESSION_ACCESS_DENIED = Symbol("session-access-denied");
+
+/** Filters the session list applies to the interactions it reads. */
+type SessionListFilters = {
+  organizationId?: string;
+  profileId?: string;
+  userId?: string;
+  serviceAccountId?: string;
+  source?: InteractionSource;
+  client?: ClientFilter;
+  externalAgentId?: string;
+  sessionId?: string;
+  /** Only this run's rows, so a session sums just the run. */
+  runId?: string;
+  startDate?: Date;
+  endDate?: Date;
+};
+
+/**
+ * Sessions a run ID may resolve to. A run is one task or message, which
+ * stays in one conversation; the cap only bounds a malformed client.
+ */
+const RUN_SESSION_LOOKUP_LIMIT = 20;
 
 /**
  * The logs user filter's default list (most active users first) is cached per
@@ -611,6 +637,11 @@ function matchesSessionKey(sessionKey: string): SQL {
 }
 
 class InteractionModel {
+  /** Session summaries exported after writes, batched under load. */
+  private static readonly sessionSummaries = new SessionSummaryExport((page) =>
+    InteractionModel.summarizeSessionPage(page, undefined),
+  );
+
   /** Whether the organization has any LLM request logged under a session. */
   static async existsBySessionId(params: {
     organizationId: string;
@@ -660,6 +691,40 @@ class InteractionModel {
       .where(eq(schema.interactionsTable.runId, runId))
       .limit(1);
     return result !== undefined;
+  }
+
+  /**
+   * Why the latest request a virtual key made since `since` failed upstream
+   * (`failure_reason`), or null when it did not fail, had no reason, or the
+   * key made none. The key may be the request's credential or its
+   * passthrough identity. Bounded by `since` so the read stays on the recent
+   * end of the created-at index.
+   */
+  static async findLatestFailureReasonForVirtualKey(params: {
+    virtualKeyId: string;
+    since: Date;
+  }): Promise<string | null> {
+    const [row] = await db
+      .select({ failureReason: schema.interactionsTable.failureReason })
+      .from(schema.interactionsTable)
+      .where(
+        and(
+          gte(schema.interactionsTable.createdAt, params.since),
+          or(
+            eq(schema.interactionsTable.virtualKeyId, params.virtualKeyId),
+            eq(
+              schema.interactionsTable.passthroughVirtualKeyId,
+              params.virtualKeyId,
+            ),
+          ),
+        ),
+      )
+      .orderBy(
+        desc(schema.interactionsTable.createdAt),
+        desc(schema.interactionsTable.id),
+      )
+      .limit(1);
+    return row?.failureReason ?? null;
   }
 
   /**
@@ -981,6 +1046,7 @@ class InteractionModel {
           attempt: schema.interactionsTable.attempt,
           attemptOutcome: schema.interactionsTable.attemptOutcome,
           failureReason: schema.interactionsTable.failureReason,
+          failed: sql<boolean>`COALESCE(${schema.interactionsTable.failed}, false)`,
           source: schema.interactionsTable.source,
           autoRouted: sql<boolean>`EXISTS (
             SELECT 1 FROM ${schema.routingUsageTable}
@@ -1231,6 +1297,13 @@ class InteractionModel {
       }
     }
 
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // After the access check: only a reader of the row reads its archive.
+    await loadArchivedContent([interaction], "throw");
+    // SPDX-SnippetEnd
+
     const reconstructed = await InteractionDeltaManager.reconstructRow(
       interaction as unknown as {
         id: string;
@@ -1238,6 +1311,7 @@ class InteractionModel {
         request: unknown;
         processedRequest: unknown;
       },
+      "throw",
     );
 
     return {
@@ -1446,7 +1520,7 @@ class InteractionModel {
   /**
    * Get all unique user IDs with user names
    * Used for filtering dropdowns in the UI
-   * Returns user info (id and name) for the dropdown to display names but filter by id
+   * Returns user info (id, name and email) for the dropdown to display names but filter by id
    */
   static async getUniqueUserIds(params: {
     requestingUserId?: string;
@@ -1494,6 +1568,7 @@ class InteractionModel {
       .select({
         userId: activity.userId,
         userName: schema.usersTable.name,
+        userEmail: schema.usersTable.email,
       })
       .from(activity)
       .innerJoin(schema.usersTable, eq(activity.userId, schema.usersTable.id))
@@ -1507,11 +1582,13 @@ class InteractionModel {
 
     return result
       .filter(
-        (r): r is { userId: string; userName: string } => r.userId !== null,
+        (r): r is { userId: string; userName: string; userEmail: string } =>
+          r.userId !== null,
       )
       .map((r) => ({
         id: r.userId,
         name: r.userName,
+        email: r.userEmail,
       }));
   }
 
@@ -1620,7 +1697,13 @@ class InteractionModel {
         { entityType: "virtual_key", entityId: interaction.virtualKeyId },
         {
           entityType: "llm_oauth_client",
-          entityId: interaction.authenticatedAppId,
+          // Audit app identity can accompany non-OAuth credentials. Only
+          // actual OAuth authentication accrues application-limit usage.
+          entityId:
+            interaction.authMethod === "oauth_client_credentials" ||
+            interaction.authMethod === "oauth_user"
+              ? interaction.authenticatedAppId
+              : undefined,
         },
         {
           entityType: "virtual_key",
@@ -1656,6 +1739,38 @@ class InteractionModel {
    * The previous approach used ARRAY_AGG with FILTER on request::text which was O(n) on JSON size
    * and caused 17+ second queries due to scanning megabytes of JSON per session.
    */
+  /**
+   * The errors Archestra Chat showed for a session's conversation (its id is
+   * the session id), oldest first. Empty when the caller cannot see the
+   * session or the session is no chat conversation. Encrypted-chat errors come
+   * back as the locked sentinel, as on the request detail endpoint.
+   */
+  static async findSessionChatErrors(params: {
+    sessionId: string;
+    organizationId: string;
+    /** Limits the check to this user's requests; omit for `log:admin`. */
+    userId?: string;
+  }): Promise<ConversationChatError[]> {
+    if (!isUuid(params.sessionId)) return [];
+    const access = await InteractionModel.buildSessionConditions(
+      undefined,
+      undefined,
+      {
+        organizationId: params.organizationId,
+        userId: params.userId,
+        sessionId: params.sessionId,
+      },
+    );
+    if (access === SESSION_ACCESS_DENIED) return [];
+    const [visible] = await db
+      .select({ id: schema.interactionsTable.id })
+      .from(schema.interactionsTable)
+      .where(access)
+      .limit(1);
+    if (!visible) return [];
+    return ConversationChatErrorModel.findByConversation(params.sessionId);
+  }
+
   static async getSessions(
     pagination: PaginationQuery,
     requestingUserId?: string,
@@ -1784,16 +1899,12 @@ class InteractionModel {
     cursorQuery: CursorQuery,
     requestingUserId?: string,
     isAgentAdmin?: boolean,
-    filters?: {
-      organizationId?: string;
-      profileId?: string;
-      userId?: string;
-      source?: InteractionSource;
-      client?: ClientFilter;
-      externalAgentId?: string;
-      sessionId?: string;
-      startDate?: Date;
-      endDate?: Date;
+    filters?: SessionListFilters & {
+      /**
+       * A session ID or a run ID: lists the session it names, or the sessions
+       * holding that run's rows, summarized whole.
+       */
+      sessionOrRunId?: string;
     },
   ): Promise<CursorPaginatedResult<SessionSummary>> {
     const emptyPage = (): CursorPaginatedResult<SessionSummary> => ({
@@ -1805,10 +1916,36 @@ class InteractionModel {
       },
     });
 
+    const { sessionOrRunId, ...listFilters } = filters ?? {};
+    let sessionKeys: string[] | undefined;
+    if (sessionOrRunId) {
+      // Resolved under the caller's own scope, so a run ID never leads to a
+      // session the caller could not list by its session ID.
+      const scope = await InteractionModel.buildSessionConditions(
+        requestingUserId,
+        isAgentAdmin,
+        {
+          organizationId: listFilters.organizationId,
+          userId: listFilters.userId,
+          serviceAccountId: listFilters.serviceAccountId,
+          runId: sessionOrRunId,
+        },
+      );
+      if (scope === SESSION_ACCESS_DENIED) {
+        return emptyPage();
+      }
+      sessionKeys = [
+        sessionOrRunId,
+        ...(await InteractionModel.findRunSessionIds(scope)),
+      ];
+    }
+
     const access = await InteractionModel.buildSessionConditions(
       requestingUserId,
       isAgentAdmin,
-      filters ? { ...filters, organizationId: undefined } : undefined,
+      filters
+        ? { ...listFilters, organizationId: undefined, sessionKeys }
+        : undefined,
     );
     if (access === SESSION_ACCESS_DENIED) {
       return emptyPage();
@@ -1825,17 +1962,24 @@ class InteractionModel {
     // One row past the page is fetched so its presence can answer "is there
     // another page" — the job the total count used to do. The stored heads
     // serve the page once they cover all history; until the startup backfill
-    // finishes, the interactions scan gives the same answer more slowly.
-    const heads = (await InteractionSessionHeadModel.isComplete())
-      ? await InteractionModel.findStoredSessionHeadsForCursor(
+    // finishes, the interactions scan gives the same answer more slowly. A
+    // run filter reads the run's own rows instead: a session's newest row
+    // may belong to a later run.
+    const heads = listFilters.runId
+      ? await InteractionModel.findRunSessionHeadsForCursor(
           headWhereClause,
           cursorQuery,
-          filters,
         )
-      : await InteractionModel.findSessionHeadsForCursor(
-          headWhereClause,
-          cursorQuery,
-        );
+      : (await InteractionSessionHeadModel.isComplete())
+        ? await InteractionModel.findStoredSessionHeadsForCursor(
+            headWhereClause,
+            cursorQuery,
+            { ...listFilters, sessionKeys },
+          )
+        : await InteractionModel.findSessionHeadsForCursor(
+            headWhereClause,
+            cursorQuery,
+          );
     const hasNext = heads.length > cursorQuery.limit;
     const pageRows = hasNext ? heads.slice(0, cursorQuery.limit) : heads;
     if (pageRows.length === 0) {
@@ -2309,16 +2453,9 @@ class InteractionModel {
   private static async buildSessionConditions(
     requestingUserId?: string,
     isAgentAdmin?: boolean,
-    filters?: {
-      organizationId?: string;
-      profileId?: string;
-      userId?: string;
-      source?: InteractionSource;
-      client?: ClientFilter;
-      externalAgentId?: string;
-      sessionId?: string;
-      startDate?: Date;
-      endDate?: Date;
+    filters?: SessionListFilters & {
+      /** Any of these session keys (a resolved session-or-run lookup). */
+      sessionKeys?: string[];
     },
   ): Promise<SQL | undefined | typeof SESSION_ACCESS_DENIED> {
     // Build where clauses for access control
@@ -2355,6 +2492,19 @@ class InteractionModel {
       conditions.push(eq(schema.interactionsTable.userId, filters.userId));
     }
 
+    // Service account filter: a service account's own rows carry its id
+    // here, not in user_id.
+    if (filters?.serviceAccountId) {
+      conditions.push(
+        eq(schema.interactionsTable.serviceAccountId, filters.serviceAccountId),
+      );
+    }
+
+    // Run filter
+    if (filters?.runId) {
+      conditions.push(eq(schema.interactionsTable.runId, filters.runId));
+    }
+
     // Source filter
     if (filters?.source) {
       conditions.push(eq(schema.interactionsTable.source, filters.source));
@@ -2384,6 +2534,11 @@ class InteractionModel {
     // Session ID filter
     if (filters?.sessionId) {
       conditions.push(matchesSessionKey(filters.sessionId));
+    }
+    if (filters?.sessionKeys) {
+      conditions.push(
+        or(...filters.sessionKeys.map((key) => matchesSessionKey(key))) as SQL,
+      );
     }
 
     // Date range filter
@@ -2433,7 +2588,9 @@ class InteractionModel {
   private static async findStoredSessionHeadsForCursor(
     whereClause: SQL | undefined,
     cursorQuery: CursorQuery,
-    filters: { userId?: string; sessionId?: string } | undefined,
+    filters:
+      | { userId?: string; sessionId?: string; sessionKeys?: string[] }
+      | undefined,
   ): Promise<
     Array<{
       sessionId: string | null;
@@ -2451,6 +2608,7 @@ class InteractionModel {
       interactionFilter: whereClause,
       userId: filters?.userId,
       sessionKey: filters?.sessionId,
+      sessionKeys: filters?.sessionKeys,
       before,
       limit: cursorQuery.limit,
     });
@@ -2460,6 +2618,99 @@ class InteractionModel {
       headCreatedAt: row.headCreatedAt,
       headId: row.headId,
     }));
+  }
+
+  /**
+   * {@link findSessionHeadsForCursor} for a run filter: each session's newest
+   * row among the run's own rows, so a session is listed with this run's
+   * last activity. `whereClause` carries `run_id`, whose index bounds the
+   * read to the run. Cursors keep the `(created_at, id)` shape.
+   */
+  private static async findRunSessionHeadsForCursor(
+    whereClause: SQL | undefined,
+    cursorQuery: CursorQuery,
+  ): Promise<
+    Array<{
+      sessionId: string | null;
+      interactionId: string | null;
+      headCreatedAt: Date;
+      headId: string;
+    }>
+  > {
+    const t = schema.interactionsTable;
+    const position = decodeCursor(cursorQuery.cursor);
+    const after =
+      position && !Number.isNaN(new Date(position.value).getTime())
+        ? sql`WHERE (h.created_at, h.id) < (${position.value}::timestamp, ${position.id}::uuid)`
+        : sql``;
+    const { rows } = await db.execute<{
+      id: string;
+      session_id: string | null;
+      created_at: string;
+    }>(sql`
+      SELECT h.id, h.session_id, h.created_at::text AS created_at
+      FROM (
+        SELECT DISTINCT ON (COALESCE(${t.sessionId}, ${t.id}::text))
+          ${t.id} AS id, ${t.sessionId} AS session_id, ${t.createdAt} AS created_at
+        FROM ${t}
+        ${whereClause ? sql`WHERE ${whereClause}` : sql``}
+        ORDER BY COALESCE(${t.sessionId}, ${t.id}::text), ${t.createdAt} DESC, ${t.id} DESC
+      ) h
+      ${after}
+      ORDER BY h.created_at DESC, h.id DESC
+      LIMIT ${cursorQuery.limit + 1}
+    `);
+    return rows.map((row) => ({
+      sessionId: row.session_id,
+      interactionId: row.session_id ? null : row.id,
+      headCreatedAt: new Date(row.created_at),
+      headId: row.id,
+    }));
+  }
+
+  /** The session IDs of the rows `whereClause` (which names a run) matches. */
+  private static async findRunSessionIds(
+    whereClause: SQL | undefined,
+  ): Promise<string[]> {
+    const rows = await db
+      .selectDistinct({ sessionId: schema.interactionsTable.sessionId })
+      .from(schema.interactionsTable)
+      .where(and(whereClause, isNotNull(schema.interactionsTable.sessionId)))
+      .limit(RUN_SESSION_LOOKUP_LIMIT);
+    return rows.flatMap((row) => (row.sessionId ? [row.sessionId] : []));
+  }
+
+  /**
+   * Tool calls guardrails blocked in a session (or in one run of it), from
+   * `tool_call_block`, which is kept outside the content columns. Counted
+   * under the caller's own scope, like the session list.
+   */
+  static async countBlockedToolCalls(params: {
+    organizationId: string;
+    sessionKey: string;
+    runId?: string;
+    ownUserId?: string;
+    ownServiceAccountId?: string;
+  }): Promise<number> {
+    const t = schema.interactionsTable;
+    const [row] = await db
+      .select({
+        blocked: sql<number>`COALESCE(SUM((${t.toolCallBlock}->>'blockedToolCallCount')::integer), 0)`,
+      })
+      .from(t)
+      .where(
+        and(
+          interactionBelongsToOrganization(params.organizationId),
+          matchesSessionKey(params.sessionKey),
+          isNotNull(t.toolCallBlock),
+          params.runId ? eq(t.runId, params.runId) : undefined,
+          params.ownUserId ? eq(t.userId, params.ownUserId) : undefined,
+          params.ownServiceAccountId
+            ? eq(t.serviceAccountId, params.ownServiceAccountId)
+            : undefined,
+        ),
+      );
+    return Number(row?.blocked ?? 0);
   }
 
   /**
@@ -2594,6 +2845,13 @@ class InteractionModel {
         interactionId: sql<string>`CASE WHEN MAX(${schema.interactionsTable.sessionId}) IS NULL THEN MAX(${schema.interactionsTable.id}::text) ELSE NULL END`,
         requestCount: count(),
         failedOverCount: sql<number>`COUNT(*) FILTER (WHERE ${schema.interactionsTable.attemptOutcome} = 'failed_over')`,
+        // Failed-over attempts are counted above: a pool retried them, so the
+        // request itself did not fail.
+        failedRequestCount: sql<number>`COUNT(*) FILTER (WHERE ${schema.interactionsTable.failed} AND ${schema.interactionsTable.attemptOutcome} IS DISTINCT FROM 'failed_over')`,
+        // Errors the Archestra Chat showed for the conversation whose id is
+        // the session id, by the indexed conversation id (same uuid guard as
+        // conversationTitle below).
+        chatErrorCount: sql<number>`(SELECT COUNT(*) FROM ${schema.conversationChatErrorsTable} WHERE ${schema.conversationChatErrorsTable.conversationId} = CASE WHEN MAX(${schema.interactionsTable.sessionId}) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN MAX(${schema.interactionsTable.sessionId})::uuid END)`,
         totalDurationMs: sum(schema.interactionsTable.durationMs),
         totalInputTokens: sum(schema.interactionsTable.inputTokens),
         totalOutputTokens: sum(schema.interactionsTable.outputTokens),
@@ -2758,6 +3016,8 @@ class InteractionModel {
         interactionId: s.interactionId, // Only set for single interactions (null session)
         requestCount: Number(s.requestCount),
         failedOverCount: Number(s.failedOverCount),
+        failedRequestCount: Number(s.failedRequestCount),
+        chatErrorCount: Number(s.chatErrorCount),
         totalDurationMs:
           s.totalDurationMs === null ? null : Number(s.totalDurationMs),
         totalInputTokens: Number(s.totalInputTokens) || 0,
@@ -3510,7 +3770,7 @@ class InteractionModel {
     const users = schema.usersTable;
     const search = params.search?.trim();
     const candidates = db
-      .select({ id: users.id, name: users.name })
+      .select({ id: users.id, name: users.name, email: users.email })
       .from(users)
       .where(
         and(
@@ -3553,7 +3813,7 @@ class InteractionModel {
     // from flattening the subquery, which would probe every candidate and
     // sort afterwards. Drizzle omits a zero offset, hence the raw outer query.
     const result = await db.execute<UserInfo>(sql`
-      SELECT candidates.id, candidates.name
+      SELECT candidates.id, candidates.name, candidates.email
       FROM (${candidates} OFFSET 0) AS candidates
       CROSS JOIN LATERAL (${probe}) AS probe
       ORDER BY candidates.name COLLATE "C", candidates.id COLLATE "C"
@@ -3633,7 +3893,7 @@ class InteractionModel {
     // the deployment's Log Content mode withholds, or media the organization
     // keeps out of its logs, whether the call came from Chat, an agent
     // session or a client of the proxy.
-    const withheld = resolveLogContentMode() === "metadata_only";
+    const withheld = resolveLogContentMode(data.source) === "metadata_only";
     const keepMedia =
       withheld ||
       (agentSettings?.keepMediaInLogs ??
@@ -3656,6 +3916,10 @@ class InteractionModel {
     const sanitized = {
       ...record,
       environmentId,
+      // Read from the raw response: the stored one may be withheld or
+      // encrypted, and aggregates must not need the payload.
+      failed: InteractionErrorResponseSchema.safeParse(columns.response)
+        .success,
       request: stripUnstorableChars(record.request),
       processedRequest: stripUnstorableChars(record.processedRequest),
       response: stripUnstorableChars(record.response),
@@ -3789,7 +4053,6 @@ class InteractionModel {
                   }
                   if (routingUsage)
                     await RoutingUsageModel.record(tx, routingUsage);
-                  const created = await write(tx);
                   if (claimed && data.billingMode !== "subscription") {
                     await LimitModel.settleBillableUsage({
                       tx,
@@ -3797,7 +4060,10 @@ class InteractionModel {
                       attribution: billingAttribution,
                     });
                   }
-                  return created;
+                  // Last before commit: the append locks rows every request
+                  // of its session and user shares (the session head and the
+                  // user's activity counters) until the transaction ends.
+                  return write(tx);
                 }),
               ),
           })
@@ -3864,21 +4130,10 @@ class InteractionModel {
     // bounded session aggregation as the UI, so time ranges/truncated log queries
     // cannot turn a partial set of requests into misleading totals.
     if (shouldExportSessionSummary()) {
-      trackBackgroundWork(
-        InteractionModel.summarizeSessionPage(
-          [
-            {
-              sessionId: insertValues.sessionId ?? null,
-              interactionId: insertValues.sessionId ? null : interaction.id,
-            },
-          ],
-          undefined,
-        )
-          .then((rows) => {
-            for (const row of rows) exportSessionSummary(row);
-          })
-          .catch(() => {}),
-      );
+      InteractionModel.sessionSummaries.enqueue({
+        sessionId: insertValues.sessionId ?? null,
+        interactionId: insertValues.sessionId ? null : interaction.id,
+      });
     }
     return interaction;
   }
@@ -3951,7 +4206,25 @@ function groupRowsBySession(
  * Batch-reconstruct full request/processedRequest for delta-encoded rows.
  * Legacy / non-Claude rows pass through untouched. One bounded query per call.
  */
-function reconstructInteractionRequests(
+/**
+ * Load the content of rows the log archive moved, in place. The port (and the
+ * blob provider behind it) is reached only when a row holds the marker.
+ */
+async function loadArchivedContent(
+  rows: Array<{
+    id: string;
+    request: unknown;
+    processedRequest?: unknown;
+    response?: unknown;
+  }>,
+  readErrors: "throw" | "flag",
+): Promise<void> {
+  if (!rows.some((row) => isLogArchived(row.request))) return;
+  const archive = await port("archivedLogContent");
+  await archive.loadArchivedInteractionContent(rows, { readErrors });
+}
+
+async function reconstructInteractionRequests(
   rows: {
     id: string;
     threadId: string | null;
@@ -3967,6 +4240,10 @@ function reconstructInteractionRequests(
   for (const row of rows) {
     readInteractionRow(row);
   }
+  // Rows the log archive moved get their content back before folding; they
+  // hold their full request, so the fold passes them through. A list shows
+  // a row whose bucket can't be read right now as such, not as a failed page.
+  await loadArchivedContent(rows, "flag");
   // SPDX-SnippetEnd
   return InteractionDeltaManager.reconstructMany(rows);
 }
@@ -4126,7 +4403,7 @@ function buildLastUserMessagePreview(
   response: unknown = {},
 ): string | null {
   try {
-    if (type === "anthropic:messages") {
+    if (type === "anthropic:messages" || type === "github-copilot:messages") {
       const genuine = extractGenuineAnthropicUserMessage(request);
       if (genuine) {
         return truncatePreview(genuine);

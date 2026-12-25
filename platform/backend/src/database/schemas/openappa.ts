@@ -23,7 +23,7 @@ import type {
 import type { LabelChangeEvent } from "@/types/openappa-label-changes";
 import type { ThreadCall, ThreadTool } from "@/types/openappa-thread-state";
 import type {
-  UnenforcedCallReason,
+  ExemptCallReason,
   UnenforcedSessionReason,
 } from "@/types/openappa-unenforced";
 import organizationsTable from "./organization";
@@ -43,6 +43,29 @@ export const openappaEventsTable = pgTable(
   (table) => [
     primaryKey({ columns: [table.root, table.seq] }),
     check("openappa_events_seq_nonnegative", sql`${table.seq} >= 0`),
+  ],
+);
+
+// Latest body-detached OpenAPPA projection checkpoint per trajectory family,
+// rebuilt from openappa_events on cold-pod cache misses and sealed with the
+// conversation cipher when encrypted chat is enabled.
+export const openappaViewCheckpointsTable = pgTable(
+  "openappa_view_checkpoints",
+  {
+    root: text().primaryKey(),
+    basisSeq: bigint("basis_seq", { mode: "number" }).notNull(),
+    engineVersion: text("engine_version").notNull(),
+    policyRevision: bigint("policy_revision", { mode: "number" }),
+    payload: bytea("payload").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "openappa_view_checkpoints_basis_positive",
+      sql`${table.basisSeq} > 0`,
+    ),
   ],
 );
 
@@ -331,12 +354,13 @@ export const openappaDispatchLeasesTable = pgTable(
 
 // The proxy writes the two tables below while Guardrails enforcement is off,
 // and reads them while it is on. OpenAPPA ignores what they name: the part of
-// a session that it did not see, or a session a person superyelled.
+// a session that it did not see.
 
-// Sessions OpenAPPA leaves alone. Most started while enforcement was off: the
-// proxy saw a request of the session, and the runtime had no record of it. A
-// person can also take a governed session out with an approved `superyell`.
-// Such a session and the children it starts stay out of OpenAPPA.
+// Sessions OpenAPPA leaves alone, because they started while enforcement was
+// off: the proxy saw a request of the session, and the runtime had no record
+// of it. Such a session and the children it starts stay out of OpenAPPA.
+// Rows an earlier release wrote with another reason are ignored until a later
+// migration drops them.
 export const openappaUnenforcedSessionsTable = pgTable(
   "openappa_unenforced_sessions",
   {
@@ -361,7 +385,8 @@ export const openappaUnenforcedSessionsTable = pgTable(
 // Tool calls of a governed session whose outcome the runtime did not see,
 // because enforcement was off: a call the model made then (`made`), and a
 // spawn whose child ran or got a message then (`child`). A record covers only
-// the session whose history holds the call.
+// the session whose history holds the call. Rows an earlier release wrote with
+// another reason are ignored until a later migration drops them.
 export const openappaUnenforcedCallsTable = pgTable(
   "openappa_unenforced_calls",
   {
@@ -370,7 +395,7 @@ export const openappaUnenforcedCallsTable = pgTable(
     sessionId: text("session_id").notNull(),
     // The provider's call id, without a trajectory stamp.
     toolCallId: text("tool_call_id").notNull(),
-    reason: text().$type<UnenforcedCallReason>().notNull(),
+    reason: text().$type<ExemptCallReason>().notNull(),
     // For a spawn: the client's id of the child it started, when known.
     childNativeId: text("child_native_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -429,6 +454,10 @@ export const openappaExternalConsultsTable = pgTable(
       .references(() => organizationsTable.id, { onDelete: "cascade" }),
     sessionId: text("session_id"),
     callerId: text("caller_id"),
+    // The agent, MCP gateway or LLM proxy the dispatch came through, when the
+    // host named one. No foreign key: the runtime writes this row on a hot
+    // path, and a deleted agent's consults keep their place in the log.
+    agentId: uuid("agent_id"),
     // Milliseconds, as a JS Date holds them: the export's keyset cursor
     // round-trips this value exactly.
     createdAt: timestamp("created_at", { withTimezone: true, precision: 3 })

@@ -39,6 +39,7 @@ export function referencesChildTranscriptPath(params: {
       // Normalizes path separators and relative segments before inspection.
       return value.split(/\s+/u).some((token) => {
         const raw = token.replaceAll("\\", "/");
+        const hasParentTraversal = raw.split("/").includes("..");
         const path = posix.normalize(raw);
         return params.pathPatterns.some(({ prefix, suffix, ownOutputId }) => {
           const start = path.indexOf(prefix);
@@ -47,11 +48,11 @@ export function referencesChildTranscriptPath(params: {
           }
           const rest = path.slice(start + prefix.length);
           const file = rest.replace(/["'`;|&)]+$/u, "");
-          // Normalization can drop segments that name a child, so only an
-          // already-normal token is exempt.
+          // Parent traversal (`..`) can drop segments that name a child, so
+          // only traversal-free tokens may qualify as the caller's own output.
           if (
             ownOutputId &&
-            path === raw &&
+            !hasParentTraversal &&
             file.endsWith(suffix) &&
             ownOutputId.test(file.slice(0, -suffix.length))
           ) {
@@ -117,6 +118,11 @@ export function bindMintedChildTrajectory(params: {
   parentNativeId: string | undefined;
   /** Trusted client metadata, which may be assigned after the receipt's birth. */
   childNativeId: string | undefined;
+  /**
+   * Keep the server-signed child trajectory ID when a resumed client launches
+   * under a fresh native session ID (e.g., Grok `resume_from`).
+   */
+  preserveRecordedChildId?: boolean;
 }): AppaChildTrajectory | undefined {
   const claims = claimedIds(params.context);
   const childNativeId = nativeId(params.childNativeId);
@@ -148,8 +154,16 @@ export function bindMintedChildTrajectory(params: {
     expectedParentId: delegated?.parentId,
   });
   // A client that mints children from the spawn call names no native child
-  // id; the signed spawn call id identifies the child instead.
-  const childIdentity = childNativeId ?? delegated?.spawnCallId;
+  // id; the signed spawn call id identifies the child instead. Fan-out swarm
+  // members share one spawn call id and derive distinct trajectories from each
+  // rendered member prompt's digest.
+  const derivedSpawnIdentity =
+    delegated?.fanOut && delegated.spawnCallId
+      ? delegated.promptDigest
+        ? `${delegated.spawnCallId}-${delegated.promptDigest.slice(0, 12)}`
+        : undefined
+      : delegated?.spawnCallId;
+  const childIdentity = childNativeId ?? derivedSpawnIdentity;
   const anchor = workspaceAnchor({
     context: params.context,
     claimedSession: claims.sessionId,
@@ -159,16 +173,23 @@ export function bindMintedChildTrajectory(params: {
   const nested = runtimeNest({
     context: params.context,
     claimedSession: claims.sessionId,
-    childNativeId,
+    childIdentity,
     delegated,
     recorded,
+    preserveRecordedChildId: params.preserveRecordedChildId,
   });
   if (anchor && childIdentity && !nested) {
     const mintedChild = childSessionId(anchor, childIdentity);
     if (
       (delegated && delegated.parentId !== anchor) ||
       (recorded &&
-        (recorded.parentId !== anchor || recorded.childId !== mintedChild))
+        (recorded.parentId !== anchor ||
+          !recordedChildMatchesParent({
+            childId: recorded.childId,
+            parentId: anchor,
+            mintedChild,
+            preserveRecordedChildId: params.preserveRecordedChildId,
+          })))
     ) {
       throw correlationError(
         "OpenAPPA signed child lineage does not match the authenticated session root",
@@ -185,8 +206,8 @@ export function bindMintedChildTrajectory(params: {
     : (recorded?.childId ??
       (childNativeId
         ? childSessionId(parentId, childNativeId)
-        : delegated?.spawnCallId
-          ? childSessionId(parentId, delegated.spawnCallId)
+        : derivedSpawnIdentity
+          ? childSessionId(parentId, derivedSpawnIdentity)
           : undefined));
   if (!sessionId) {
     if (claims.parentId) {
@@ -219,8 +240,27 @@ export function bindMintedChildTrajectory(params: {
       ...(delegated?.promptDigest
         ? { spawnPromptDigest: delegated.promptDigest }
         : {}),
+      ...(delegated?.fanOut ? { fanOut: true } : {}),
     },
   };
+}
+
+/**
+ * The text of a tool result as a provider wire carries it: a string, text
+ * parts, or an object that wraps either in `content` (Gemini's
+ * functionResponse, as the Unified Model API translates a tool message).
+ */
+export function resultText(content: unknown): string | undefined {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    const texts = content.flatMap((part) => {
+      const text = typeof part === "string" ? part : asRecord(part)?.text;
+      return typeof text === "string" ? [text] : [];
+    });
+    return texts.length > 0 ? texts.join("\n") : undefined;
+  }
+  const wrapped = asRecord(content)?.content;
+  return wrapped === undefined ? undefined : resultText(wrapped);
 }
 
 /**
@@ -421,6 +461,7 @@ function delegatedParent(params: {
       spawnCallId?: string;
       promptDigest?: string;
       runtimeSessionId?: string;
+      fanOut?: true;
     }
   | undefined {
   const trusted = params.context.trustedContext;
@@ -433,7 +474,12 @@ function delegatedParent(params: {
       spawnerNativeId: params.parentNativeId,
     });
     if (!verified) continue;
-    const childIdentity = params.childNativeId ?? marker.spawnCallId;
+    if (verified.fanOut && !verified.promptDigest) continue;
+    const derivedIdentity =
+      verified.fanOut && marker.spawnCallId && verified.promptDigest
+        ? `${marker.spawnCallId}-${verified.promptDigest.slice(0, 12)}`
+        : marker.spawnCallId;
+    const childIdentity = params.childNativeId ?? derivedIdentity;
     if (childIdentity && `:${marker.parentId}:`.includes(`:${childIdentity}:`))
       continue;
     return {
@@ -442,7 +488,8 @@ function delegatedParent(params: {
       ...(marker.runtimeSessionId
         ? { runtimeSessionId: marker.runtimeSessionId }
         : {}),
-      ...verified,
+      ...(verified.promptDigest ? { promptDigest: verified.promptDigest } : {}),
+      ...(verified.fanOut ? { fanOut: true } : {}),
     };
   }
   return undefined;
@@ -456,7 +503,7 @@ function delegatedParent(params: {
 function runtimeNest(params: {
   context: AppaMatchContext;
   claimedSession: string | undefined;
-  childNativeId: string | undefined;
+  childIdentity: string | undefined;
   delegated?: {
     parentId: string;
     spawnCallId?: string;
@@ -467,6 +514,7 @@ function runtimeNest(params: {
     childId: string;
     runtimeSessionId?: string;
   };
+  preserveRecordedChildId?: boolean;
 }): { parentId: string; sessionId: string; runtimeClaim: string } | undefined {
   const markerAnchor = params.delegated?.runtimeSessionId;
   const receiptAnchor = params.recorded?.runtimeSessionId;
@@ -476,9 +524,9 @@ function runtimeNest(params: {
   const trusted = params.context.trustedContext;
   const runtimeRoot = trusted?.runtimeSessionId;
   const session = trusted?.session;
-  // A client that mints children from the spawn call names no native child
-  // id; the signed spawn call id identifies the child, as it does outside a nest.
-  const childKey = params.childNativeId ?? params.delegated?.spawnCallId;
+  // Uses the resolved child identity (native child id, signed spawn call id, or
+  // per-member fan-out `<spawnCallId>-<promptDigest12>`), matching outside a nest.
+  const childKey = params.childIdentity;
   if (
     !runtimeRoot ||
     !session ||
@@ -507,7 +555,15 @@ function runtimeNest(params: {
   const parentId = params.delegated?.parentId ?? params.recorded?.parentId;
   if (!parentId || parentId === runtimeClaim) return undefined;
   const minted = childSessionId(parentId, childKey);
-  if (params.recorded && params.recorded.childId !== minted) {
+  if (
+    params.recorded &&
+    !recordedChildMatchesParent({
+      childId: params.recorded.childId,
+      parentId,
+      mintedChild: minted,
+      preserveRecordedChildId: params.preserveRecordedChildId,
+    })
+  ) {
     throw correlationError(
       "OpenAPPA signed child lineage does not match the authenticated session root",
     );
@@ -634,4 +690,18 @@ function agentFileIds(text: string, prefix: string, suffix: string): string[] {
     from = at + prefix.length;
   }
   return ids;
+}
+
+function recordedChildMatchesParent(params: {
+  childId: string;
+  parentId: string;
+  mintedChild: string;
+  preserveRecordedChildId?: boolean;
+}): boolean {
+  if (params.childId === params.mintedChild) return true;
+  if (!params.preserveRecordedChildId) return false;
+  const prefix = `${params.parentId}:`;
+  if (!params.childId.startsWith(prefix)) return false;
+  const segment = params.childId.slice(prefix.length);
+  return segment.length > 0 && !segment.includes(":");
 }

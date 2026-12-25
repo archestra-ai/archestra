@@ -326,48 +326,49 @@ describe("informational Git sync validation", () => {
   test.each([
     { reason: "changed", values: { contentHash: "changed-during-replay" } },
     { reason: "invalidated", values: { rootRevision: -1 } },
-  ])("automatic saving refuses an effective policy that was $reason during replay", async ({
-    values,
-  }) => {
-    await configure();
-    await sync();
-    const job = (await jobs())[0];
-    await runAutomaticOpenAppaPolicyTests(job.payload);
-    const [automatic] = await OpenAppaPolicyTestsModel.listRuns(
-      ctx.organizationId,
-    );
-    await db
-      .delete(schema.openappaPolicyTestRunsTable)
-      .where(eq(schema.openappaPolicyTestRunsTable.id, automatic.id));
-    await db
-      .update(schema.tasksTable)
-      .set({ payload: job.payload })
-      .where(eq(schema.tasksTable.id, job.id));
-    await db
-      .update(schema.openappaEffectivePoliciesTable)
-      .set(values)
-      .where(
-        eq(
-          schema.openappaEffectivePoliciesTable.organizationId,
-          ctx.organizationId,
-        ),
+  ])(
+    "automatic saving refuses an effective policy that was $reason during replay",
+    async ({ values }) => {
+      await configure();
+      await sync();
+      const job = (await jobs())[0];
+      await runAutomaticOpenAppaPolicyTests(job.payload);
+      const [automatic] = await OpenAppaPolicyTestsModel.listRuns(
+        ctx.organizationId,
       );
-    const saved = await OpenAppaPolicyTestsModel.saveRun(
-      ctx.organizationId,
-      null,
-      PolicyTestRunResultSchema.parse(automatic.result),
-      {
-        files,
-        rootContent: policy,
-        effectiveContent: policy,
-        sourceRepo: source.repo,
-        directory: "traces",
-      },
-      job.payload.key as string,
-    );
-    expect(saved).toBeNull();
-    expect(
-      await OpenAppaPolicyTestsModel.listRuns(ctx.organizationId),
-    ).toHaveLength(0);
-  });
+      await db
+        .delete(schema.openappaPolicyTestRunsTable)
+        .where(eq(schema.openappaPolicyTestRunsTable.id, automatic.id));
+      await db
+        .update(schema.tasksTable)
+        .set({ payload: job.payload })
+        .where(eq(schema.tasksTable.id, job.id));
+      await db
+        .update(schema.openappaEffectivePoliciesTable)
+        .set(values)
+        .where(
+          eq(
+            schema.openappaEffectivePoliciesTable.organizationId,
+            ctx.organizationId,
+          ),
+        );
+      const saved = await OpenAppaPolicyTestsModel.saveRun(
+        ctx.organizationId,
+        null,
+        PolicyTestRunResultSchema.parse(automatic.result),
+        {
+          files,
+          rootContent: policy,
+          effectiveContent: policy,
+          sourceRepo: source.repo,
+          directory: "traces",
+        },
+        job.payload.key as string,
+      );
+      expect(saved).toBeNull();
+      expect(
+        await OpenAppaPolicyTestsModel.listRuns(ctx.organizationId),
+      ).toHaveLength(0);
+    },
+  );
 });

@@ -1,6 +1,13 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import {
@@ -14,6 +21,7 @@ import {
 } from "vitest";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import { makeSession, makeUserPermissions } from "@/mocks/data/auth";
+import { FinishSetupHost } from "./finish-setup-dialog";
 import { GithubManagedPolicyNotice } from "./github-managed-policy-notice";
 
 vi.mock("@/lib/clients/auth/auth-client");
@@ -46,58 +54,61 @@ afterAll(() => {
 test.each([
   [undefined, "blob/policy%2Fupdate/config/openappa.toml"],
   ["traces/required", "tree/policy%2Fupdate/traces/required"],
-])("offers sync recovery for %s and removes guidance after success", async (validationDirectory, path) => {
-  let lastSyncError: string | null = "GitHub returned HTTP 404";
-  server.use(
-    http.get("http://localhost:9000/api/openappa/github-sync", () =>
-      HttpResponse.json({
-        enabled: true,
-        githubWebUrl: "https://github.com",
-        source: {
-          repo: "example/policies",
-          ref: "policy/update",
-          path: "config/openappa.toml",
-          lastSyncError,
-        },
-      }),
-    ),
-  );
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <GithubManagedPolicyNotice validationDirectory={validationDirectory} />
-    </QueryClientProvider>,
-  );
-  expect(await screen.findByText("Git sync failed")).toBeVisible();
-  expect(
-    screen.getByRole("link", { name: "Review sync settings" }),
-  ).toHaveAttribute("href", "/settings/guardrails");
-  expect(screen.getByRole("link", { name: /repository/ })).toHaveAttribute(
-    "href",
-    `https://github.com/example/policies/${path}`,
-  );
-  expect(screen.getByRole("link", { name: /repository/ })).toHaveAttribute(
-    "target",
-    "_blank",
-  );
-  lastSyncError = null;
-  await client.invalidateQueries();
-  await waitFor(() =>
-    expect(screen.queryByText("Git sync failed")).not.toBeInTheDocument(),
-  );
-  expect(
-    screen.queryByRole("link", { name: "Review sync settings" }),
-  ).not.toBeInTheDocument();
-  // A healthy sync is a chip linking to the same source, not a banner.
-  expect(
-    screen.getByRole("link", { name: /Managed in GitHub/ }),
-  ).toHaveAttribute("href", `https://github.com/example/policies/${path}`);
-  client.clear();
-});
+])(
+  "offers sync recovery for %s and removes guidance after success",
+  async (validationDirectory, path) => {
+    let lastSyncError: string | null = "GitHub returned HTTP 404";
+    server.use(
+      http.get("http://localhost:9000/api/openappa/github-sync", () =>
+        HttpResponse.json({
+          enabled: true,
+          githubWebUrl: "https://github.com",
+          source: {
+            repo: "example/policies",
+            ref: "policy/update",
+            path: "config/openappa.toml",
+            lastSyncError,
+          },
+        }),
+      ),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <GithubManagedPolicyNotice validationDirectory={validationDirectory} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Git sync failed")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Review sync settings" }),
+    ).toHaveAttribute("href", "/settings/guardrails");
+    expect(screen.getByRole("link", { name: /repository/ })).toHaveAttribute(
+      "href",
+      `https://github.com/example/policies/${path}`,
+    );
+    expect(screen.getByRole("link", { name: /repository/ })).toHaveAttribute(
+      "target",
+      "_blank",
+    );
+    lastSyncError = null;
+    await client.invalidateQueries();
+    await waitFor(() =>
+      expect(screen.queryByText("Git sync failed")).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole("link", { name: "Review sync settings" }),
+    ).not.toBeInTheDocument();
+    // A healthy sync is a chip linking to the same source, not a banner.
+    expect(
+      screen.getByRole("link", { name: /Managed in GitHub/ }),
+    ).toHaveAttribute("href", `https://github.com/example/policies/${path}`);
+    client.clear();
+  },
+);
 
-test("a pending setup pull request asks for the merge on the configured GitHub host", async () => {
+test("a pending setup pull request shows the Finish setup notice, whose wizard links it on the configured GitHub host", async () => {
   let lastSyncError: string | null = null;
   server.use(
     http.get("http://localhost:9000/api/openappa/github-sync", () =>
@@ -108,6 +119,22 @@ test("a pending setup pull request asks for the merge on the configured GitHub h
           repo: "example/policies",
           ref: "main",
           path: "appa.toml",
+          interval: "1h",
+          setupPullRequestNumber: 7,
+          lastSyncError,
+        },
+      }),
+    ),
+    // The wizard's pull requests step syncs as it opens.
+    http.patch("http://localhost:9000/api/openappa/github-sync", () =>
+      HttpResponse.json({
+        enabled: true,
+        githubWebUrl: "https://github.example.com",
+        source: {
+          repo: "example/policies",
+          ref: "main",
+          path: "appa.toml",
+          interval: "1h",
           setupPullRequestNumber: 7,
           lastSyncError,
         },
@@ -120,22 +147,118 @@ test("a pending setup pull request asks for the merge on the configured GitHub h
   render(
     <QueryClientProvider client={client}>
       <GithubManagedPolicyNotice />
+      <FinishSetupHost />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText("Merge your initial policy")).toBeVisible();
+  // The one Finish setup notice, as on the Git sync settings.
+  expect(await screen.findByText("Finish the Git sync setup")).toBeVisible();
+  expect(screen.getByText("Merge PR #7.")).toBeVisible();
+  expect(screen.queryByText("Managed in GitHub")).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Finish setup" }));
   expect(
-    screen.getByRole("link", { name: "Review and merge PR" }),
+    within(
+      await screen.findByRole("dialog", { name: "Merge the pull request" }),
+    ).getByRole("link", { name: "Initial policy #7" }),
   ).toHaveAttribute(
     "href",
     "https://github.example.com/example/policies/pull/7",
   );
-  expect(screen.queryByText("Managed in GitHub")).not.toBeInTheDocument();
-  // A failed sync outranks the merge request: the error is what to act on.
+  cleanup();
+  // A failed sync outranks the setup: the error is what to act on.
   lastSyncError = "GitHub returned HTTP 403";
   await client.invalidateQueries();
+  render(
+    <QueryClientProvider client={client}>
+      <GithubManagedPolicyNotice />
+    </QueryClientProvider>,
+  );
   expect(await screen.findByText("Git sync failed")).toBeVisible();
   expect(
-    screen.queryByRole("link", { name: "Review and merge PR" }),
+    screen.queryByText("Finish the Git sync setup"),
   ).not.toBeInTheDocument();
   client.clear();
+});
+
+test("a failed sync that a missing permission does not explain shows beside the Finish setup notice; GitHub refusing the App for that permission shows the notice alone", async () => {
+  let lastSyncError = "The policy file is not valid TOML.";
+  server.use(
+    http.get("http://localhost:9000/api/openappa/github-sync", () =>
+      HttpResponse.json({
+        enabled: true,
+        githubWebUrl: "https://github.com",
+        source: {
+          repo: "example/policies",
+          ref: "main",
+          path: "appa.toml",
+          interval: "1h",
+          githubAppConfigId: "app-1",
+          lastSyncError,
+        },
+      }),
+    ),
+    http.get(
+      "http://localhost:9000/api/openappa/github-sync/app-permissions",
+      () =>
+        HttpResponse.json({
+          name: "Policy App",
+          url: "https://github.com/apps/policy-app",
+          settingsUrl:
+            "https://github.com/settings/apps/policy-app/permissions",
+          installationUrl: "https://github.com/settings/installations/7",
+          repositoryAccess: true,
+          permissions: [
+            { name: "contents", granted: true },
+            { name: "pull_requests", granted: true },
+            { name: "checks", granted: true },
+            { name: "workflows", granted: false },
+          ],
+        }),
+    ),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <GithubManagedPolicyNotice />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Finish the Git sync setup")).toBeVisible();
+  expect(screen.getByText("Git sync failed")).toBeVisible();
+
+  // The refusal that the missing permission explains is the notice's to say.
+  lastSyncError =
+    "The GitHub App cannot act on example/policies with Workflows (read and write).";
+  await client.invalidateQueries();
+  await waitFor(() =>
+    expect(screen.queryByText("Git sync failed")).not.toBeInTheDocument(),
+  );
+  expect(screen.getByText("Finish the Git sync setup")).toBeVisible();
+  client.clear();
+  cleanup();
+
+  // On a page that opens before GitHub has said what the App holds, the
+  // refusal is not announced first only to give way to the notice.
+  let announced = false;
+  const watcher = new MutationObserver(() => {
+    if (document.body.textContent?.includes("Git sync failed"))
+      announced = true;
+  });
+  watcher.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <GithubManagedPolicyNotice />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Finish the Git sync setup")).toBeVisible();
+  watcher.disconnect();
+  expect(announced).toBe(false);
 });

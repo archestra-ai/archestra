@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
@@ -112,6 +112,15 @@ describe("hook tool execution", () => {
   });
 
   // === create_hook ===
+
+  test("create_hook refuses a second hook with the same event and file name, as the route does", async () => {
+    expect((await createHook()).isError).toBe(false);
+
+    const duplicate = await createHook();
+
+    expect(duplicate.isError).toBe(true);
+    expect((duplicate.content[0] as any).text).toContain("already exists");
+  });
 
   test("create_hook persists the hook and returns it", async () => {
     const result = await createHook({ requirements: ["requests"] });

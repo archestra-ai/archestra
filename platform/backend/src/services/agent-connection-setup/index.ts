@@ -4,6 +4,7 @@ import { renderClaudeDesktopSetupScript } from "./agents/claude-desktop";
 import { codexSetup } from "./agents/codex";
 import { copilotCliSetup } from "./agents/copilot-cli";
 import { cursorSetup } from "./agents/cursor";
+import { grokSetup } from "./agents/grok";
 import { kimiCodeSetup } from "./agents/kimi-code";
 import { kiloSetup, opencodeSetup } from "./agents/opencode";
 import { piSetup } from "./agents/pi";
@@ -52,7 +53,7 @@ export type { SetupScriptContext } from "./types";
 
 /** Agents whose setup is a rendered bash/PowerShell script. */
 const SHELL_AGENTS: Record<
-  Exclude<ConnectionSetupClientId, "claude-desktop">,
+  Exclude<ConnectionSetupClientId, "claude-desktop" | "antigravity">,
   ShellAgentSetup
 > = {
   "claude-code": claudeCodeSetup,
@@ -74,11 +75,16 @@ const SHELL_AGENTS: Record<
   kilo: kiloSetup,
   pi: piSetup,
   "kimi-code": kimiCodeSetup,
+  "grok-build": grokSetup,
 };
 
 export function renderSetupScript(rawCtx: SetupScriptContext): string {
   if (rawCtx.clientId === "claude-desktop") {
     return renderClaudeDesktopSetupScript(rawCtx);
+  }
+  if (rawCtx.clientId === "antigravity") {
+    // The script route refuses it before this.
+    throw new Error("Antigravity has a plan only, no setup script");
   }
   // appName is white-label, admin-controlled text that lands in script comments
   // and bare echo strings. Collapse control characters (newlines, NUL, …) to

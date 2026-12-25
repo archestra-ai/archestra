@@ -8,7 +8,8 @@
  * 1. Library-owned (permanent — better-auth defines these, do not rename):
  *      account, apikey, invitation, jwks, member, organization, session, team,
  *      team_member, two_factor, user, verification,
- *      oauth_access_token, oauth_client, oauth_consent, oauth_refresh_token
+ *      oauth_access_token, oauth_client, oauth_client_assertion,
+      oauth_client_resource, oauth_consent, oauth_refresh_token, oauth_resource
  *
  * 2. Status-quo drift (app-code singular names predating this policy — eligible
  *    to be renamed to plural in future migrations):
@@ -53,6 +54,7 @@ export { default as a2aRemoteAgentUsersTable } from "./a2a-remote-agent-user";
 export { default as a2aTasksTable } from "./a2a-task";
 export { default as a2aTaskApprovalRequestsTable } from "./a2a-task-approval-request";
 export { default as a2aTaskEventsTable } from "./a2a-task-event";
+export { default as a2aTaskFilesTable } from "./a2a-task-file";
 export { default as accountsTable } from "./account";
 export { default as agentsTable } from "./agent";
 export { default as agentActivationSkillRulesTable } from "./agent-activation-skill-rule";
@@ -61,8 +63,10 @@ export { default as agentExcludedConnectorsTable } from "./agent-excluded-connec
 export { default as agentExcludedSkillsTable } from "./agent-excluded-skill";
 export { default as agentExcludedSubagentsTable } from "./agent-excluded-subagent";
 export { default as agentExcludedToolsTable } from "./agent-excluded-tool";
+export { default as agentIdentityBindingsTable } from "./agent-identity-binding";
 export { default as agentKnowledgeBasesTable } from "./agent-knowledge-base";
 export { default as agentLabelsTable } from "./agent-label";
+export { default as agentMcpSkillsTable } from "./agent-mcp-skill";
 export { default as agentPinsTable } from "./agent-pin";
 export { default as agentRunsTable } from "./agent-run";
 export { default as agentRunAttentionNoticesTable } from "./agent-run-attention-notice";
@@ -78,6 +82,8 @@ export {
   agentRunTranscriptChunksTable,
   agentRunTranscriptsTable,
 } from "./agent-run-transcript";
+export { default as agentRuntimeUserAccountsTable } from "./agent-runtime-user-account";
+export { default as agentSetupItemsTable } from "./agent-setup-item";
 export { default as agentSkillsTable } from "./agent-skill";
 export { default as agentSuggestedPromptsTable } from "./agent-suggested-prompt";
 export { default as agentTeamsTable } from "./agent-team";
@@ -94,7 +100,12 @@ export { default as appRenderDiagnosticsTable } from "./app-render-diagnostics";
 export { default as appRenderScreenshotTable } from "./app-render-screenshot";
 export { default as appToolsTable } from "./app-tool";
 export { default as appVersionsTable } from "./app-version";
+export { default as archestraCliGrantsTable } from "./archestra-cli-grant";
 export { default as auditLogsTable } from "./audit-log";
+export { default as autoRoutersTable } from "./auto-router";
+export { default as autoRouterVirtualApiKeysTable } from "./auto-router-virtual-api-key";
+export { default as autoRoutingTiersTable } from "./auto-routing-tier";
+export { default as blobProvidersTable } from "./blob-provider";
 export { default as browserStorageStatesTable } from "./browser-storage-state";
 export { default as browserTabStatesTable } from "./browser-tab-state";
 export {
@@ -106,13 +117,15 @@ export { default as chatopsMsTeamsUserConnectionsTable } from "./chatops-ms-team
 export { default as chatopsProcessedMessagesTable } from "./chatops-processed-message";
 export { default as chatopsThreadContextsTable } from "./chatops-thread-context";
 export { default as chatopsUserAdmissionsTable } from "./chatops-user-admission";
+export { default as codingSessionsTable } from "./coding-session";
+export { default as codingSessionFilesTable } from "./coding-session-file";
 export {
   connectionSetupPluginsTable,
   connectionSetupSkillsTable,
   default as connectionSetupsTable,
 } from "./connection-setup";
 export { default as connectorRunsTable } from "./connector-run";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed schema; inert without the feature
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
 export { default as contentEncryptionStateTable } from "./content-encryption-state.ee";
 export { default as conversationsTable } from "./conversation";
 export { default as conversationAttachmentsTable } from "./conversation-attachment";
@@ -124,6 +137,26 @@ export {
   conversationShareUsersTable,
   default as conversationSharesTable,
 } from "./conversation-share";
+export { default as costExportsTable } from "./cost-export";
+export { default as desktopDevicesTable } from "./desktop-device";
+export { default as desktopDeviceServersTable } from "./desktop-device-server";
+export { default as desktopMcpRequestsTable } from "./desktop-mcp-request";
+export { default as nocturneAppliesTable } from "./nocturne-apply";
+export {
+  nocturneCuratorTrajectoriesTable,
+  nocturneCuratorTurnsTable,
+} from "./nocturne-curator-trajectory";
+export { default as nocturneInsightsTable } from "./nocturne-insight";
+export { default as nocturneInsightEntriesTable } from "./nocturne-insight-entry";
+export { default as nocturneLabelsTable } from "./nocturne-label";
+export { default as nocturneMinerBatchesTable } from "./nocturne-miner-batch";
+export { default as nocturneProposalsTable } from "./nocturne-proposal";
+export { default as nocturneProposalInsightsTable } from "./nocturne-proposal-insight";
+export { default as nocturneRecordsTable } from "./nocturne-record";
+export { default as nocturneRunsTable } from "./nocturne-run";
+export { default as nocturneSettingsTable } from "./nocturne-settings";
+export { default as nocturneUserSettingsTable } from "./nocturne-user-settings";
+export { default as nocturneTombstonesTable } from "./nocturne-tombstone";
 export { default as encryptionKeyCanariesTable } from "./encryption-key-canary";
 export { default as environmentsTable } from "./environment";
 export { default as environmentDefaultUserLimitsTable } from "./environment-default-user-limits";
@@ -131,6 +164,7 @@ export { default as environmentLabelsTable } from "./environment-label";
 export { default as environmentResourceDefaultsTable } from "./environment-resource-default";
 export { default as externalMcpSkillUsageEventsTable } from "./external-mcp-skill-usage-event";
 export { default as filesTable } from "./file";
+export { default as githubAppAccountsTable } from "./github-app-account";
 export { default as guardrailsDeploymentTable } from "./guardrails-deployment";
 export { guardrailsPolicyRevisionsTable } from "./guardrails-policy";
 export { default as hookFilesTable } from "./hook-file";
@@ -150,6 +184,7 @@ export {
   interactionUserActivityUsersTable,
 } from "./interaction-user-activity";
 export { default as internalMcpCatalogTable } from "./internal-mcp-catalog";
+export { default as internalMcpCatalogSharedEnvironmentsTable } from "./internal-mcp-catalog-shared-environment";
 export { default as invitationsTable } from "./invitation";
 export {
   jiraChatOpsDeliveriesTable,
@@ -157,10 +192,7 @@ export {
 } from "./jira-chatops-event";
 export { default as jiraChatOpsIdentitiesTable } from "./jira-chatops-identity";
 export { default as jwksTable } from "./jwks";
-export {
-  kbBm25CorpusStatsTable,
-  kbBm25TermStatsTable,
-} from "./kb-bm25-stats";
+export { kbBm25CorpusStatsTable, kbBm25TermStatsTable } from "./kb-bm25-stats";
 export { default as kbChunksTable } from "./kb-chunk";
 export { default as kbConnectorDocumentCountsTable } from "./kb-connector-document-count";
 export { default as kbContainerAclsTable } from "./kb-container-acl";
@@ -192,11 +224,18 @@ export { default as llmProviderApiKeysTable } from "./llm-provider-api-key";
 export { default as llmProviderApiKeyLabelsTable } from "./llm-provider-api-key-label";
 export { default as llmProviderApiKeyModelsTable } from "./llm-provider-api-key-model";
 export {
+  agentUsageRollupDirtyTable,
+  llmSessionHourlyTable,
   llmUsageDailyTable,
   llmUsageHourlyTable,
   llmUsageRollupDirtyTable,
   llmUsageRollupStateTable,
+  mcpToolCallHourlyTable,
 } from "./llm-usage-hourly";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
+export { default as logArchiveTable } from "./log-archive.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
+export { default as logArchiveLocationsTable } from "./log-archive-location.ee";
 export { default as mcpCatalogLabelsTable } from "./mcp-catalog-label";
 export { default as mcpCatalogSkillsTable } from "./mcp-catalog-skill";
 export { default as mcpCatalogTeamsTable } from "./mcp-catalog-team";
@@ -220,12 +259,18 @@ export { default as modelPoolMembersTable } from "./model-pool-member";
 export { default as modelPoolVirtualApiKeysTable } from "./model-pool-virtual-api-key";
 export { default as modelTeamsTable } from "./model-team";
 export { default as modelUsersTable } from "./model-user";
+export { default as myAiInventoriesTable } from "./my-ai-inventory";
 export { default as oauthAccessTokensTable } from "./oauth-access-token";
 export { default as oauthClientsTable } from "./oauth-client";
+export { default as oauthClientAssertionsTable } from "./oauth-client-assertion";
+export { default as oauthClientFederatedCredentialsTable } from "./oauth-client-federated-credential";
 export { default as oauthClientLabelsTable } from "./oauth-client-label";
+export { default as oauthClientResourcesTable } from "./oauth-client-resource";
 export { default as oauthClientTeamsTable } from "./oauth-client-team";
+export { default as oauthClientWorkloadAgentsTable } from "./oauth-client-workload-agent";
 export { default as oauthConsentsTable } from "./oauth-consent";
 export { default as oauthRefreshTokensTable } from "./oauth-refresh-token";
+export { default as oauthResourcesTable } from "./oauth-resource";
 export * from "./openappa";
 export * from "./openappa-batteries";
 export * from "./openappa-github-sync";
@@ -234,15 +279,17 @@ export {
   openappaPolicyTestSuitesTable,
 } from "./openappa-policy-tests";
 export { openappaYellsTable } from "./openappa-yell";
-export { default as orgTrioPendingNormalTierTable } from "./org-trio-pending-normal-tier";
 export { default as organizationsTable } from "./organization";
 export { organizationRole as organizationRolesTable } from "./organization-role";
+export { default as organizationRoleLabelsTable } from "./organization-role-label";
 export { default as pluginsTable } from "./plugin";
 export { default as pluginFilesTable } from "./plugin-file";
 export { default as pluginLabelsTable } from "./plugin-label";
 export { default as pluginSkillUsageEventsTable } from "./plugin-skill-usage-event";
 export { default as pluginTeamsTable } from "./plugin-team";
 export { default as pluginUsersTable } from "./plugin-user";
+export { default as pluginVersionsTable } from "./plugin-version";
+export { default as pluginVersionFilesTable } from "./plugin-version-file";
 export { default as processedEmailsTable } from "./processed-email";
 export {
   default as projectsTable,
@@ -254,7 +301,12 @@ export { default as projectAppsTable } from "./project-app";
 export { default as projectLabelsTable } from "./project-label";
 export { default as projectPinsTable } from "./project-pin";
 export { default as proxyProviderFilesTable } from "./proxy-provider-file";
+export { default as resourceNameClaimsTable } from "./resource-name-claim";
 export { default as resourcePermissionPoliciesTable } from "./resource-permission-policy";
+export { default as roomsTable } from "./room";
+export { default as roomFilesTable } from "./room-file";
+export { default as roomMembersTable } from "./room-member";
+export { default as roomMessagesTable } from "./room-message";
 export { default as routingBackfillsTable } from "./routing-backfill";
 export { default as routingDecisionsTable } from "./routing-decision";
 export { default as routingHistoryScoresTable } from "./routing-history-score";
@@ -265,12 +317,16 @@ export { default as routingScorerVersionsTable } from "./routing-scorer-version"
 export { default as routingUsageTable } from "./routing-usage";
 export { default as runtimeCredentialConnectionsTable } from "./runtime-credential-connection";
 export { default as runtimeCredentialDefinitionsTable } from "./runtime-credential-definition";
+export { default as credentialDefinitionLabelsTable } from "./credential-definition-label";
 export { default as scheduleTriggersTable } from "./schedule-trigger";
+export { default as scheduleTriggerLabelsTable } from "./schedule-trigger-label";
 export { default as scheduleTriggerRunsTable } from "./schedule-trigger-run";
 export { default as secretsTable } from "./secret";
 export { default as serviceAccountsTable } from "./service-account";
+export { default as serviceAccountDelegationsTable } from "./service-account-delegation";
 export { default as serviceAccountFederatedCredentialsTable } from "./service-account-federated-credential";
 export { default as serviceAccountLabelsTable } from "./service-account-label";
+export { default as slackAgentBotLabelsTable } from "./slack-agent-bot-label";
 export { default as serviceAccountTokensTable } from "./service-account-token";
 export { default as sessionsTable } from "./session";
 export { default as siteNotificationsTable } from "./site-notification";
@@ -296,6 +352,7 @@ export { default as skillUsageEventsTable } from "./skill-usage-event";
 export { default as skillUsersTable } from "./skill-user";
 export { default as skillVersionsTable } from "./skill-version";
 export { default as skillVersionFilesTable } from "./skill-version-file";
+export { default as spiffeSigningKeysTable } from "./spiffe-signing-key";
 export { default as startupMigrationsTable } from "./startup-migration";
 export { default as tasksTable } from "./task";
 export { team as teamsTable, teamMember as teamMembersTable } from "./team";
@@ -317,3 +374,8 @@ export { default as virtualApiKeyLabelsTable } from "./virtual-api-key-label";
 export { default as virtualApiKeyLlmProxiesTable } from "./virtual-api-key-llm-proxy";
 export { default as virtualApiKeyProviderApiKeysTable } from "./virtual-api-key-provider-api-key";
 export { default as virtualApiKeyTeamsTable } from "./virtual-api-key-team";
+export {
+  webhookTriggerDeliveriesTable,
+  webhookTriggersTable,
+} from "./webhook-trigger";
+export { default as workloadIdentityProvidersTable } from "./workload-identity-provider";

@@ -1,11 +1,10 @@
 "use client";
 
 import { RotateCcw } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ConnectStep } from "@/components/connect-rail";
 import { StandardDialog } from "@/components/standard-dialog";
 import { TerminalCard } from "@/components/terminal-surface";
-import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -14,7 +13,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { WizardStep } from "@/components/wizard-step";
 import config from "@/lib/config/config";
 import {
   type CreateConnectionSetupResult,
@@ -27,13 +25,13 @@ import {
   resolveAdminDefaultBaseUrl,
   resolveCandidateBaseUrls,
 } from "../../connection/connection-flow.utils";
+import { ConnectionPlatformSelect } from "../../connection/platform-select";
 import {
   type ConnectPlatformOption,
   detectPlatform,
   platformLabels,
   toPlatformOption,
 } from "../../connection/platform.utils";
-import { ConnectionPlatformSelect } from "../../connection/platform-select";
 import { SetupCommandLine } from "../../connection/setup-command-line";
 import { SetupSummaryRow } from "../../connection/setup-summary-row";
 import {
@@ -45,6 +43,8 @@ type InstallablePlugin = Pick<
   PluginDetail | PluginListItem,
   "id" | "displayName" | "clientType" | "supportedPlatforms"
 >;
+
+const CONNECT_ANTIGRAVITY = "archestra connect antigravity";
 
 export function PluginInstallDialog({
   plugins,
@@ -69,9 +69,11 @@ export function PluginInstallDialog({
   const compatibility = resolvePluginInstallSelection(plugins);
   const clientType = compatibility.clientType ?? "claude-code";
   // A Claude Desktop setup writes its whole profile (gateway, tools, and
-  // plugins together), so a plugin-only setup would drop the rest. Desktop
-  // plugins install through Connect instead.
-  const installsThroughConnect = clientType === "claude-desktop";
+  // plugins together), so a plugin-only setup would drop the rest. Nothing
+  // sets Claude Desktop up yet: the dialog says so. Antigravity has no setup
+  // script: the program on the computer adds its plugins.
+  const installsThroughConnect =
+    clientType === "claude-desktop" || clientType === "antigravity";
   const pluginIdsKey = plugins.map((plugin) => plugin.id).join(",");
   const pluginIds = useMemo(
     () => pluginIdsKey.split(",").filter(Boolean),
@@ -179,7 +181,7 @@ export function PluginInstallDialog({
       }
       description={
         installsThroughConnect
-          ? "Claude Desktop installs plugins with its Connect setup."
+          ? `${CLIENT_LABELS[clientType]} installs plugins with its Connect setup.`
           : "Review the target, then run the setup command."
       }
       size="medium"
@@ -187,7 +189,7 @@ export function PluginInstallDialog({
       bodyClassName="overflow-y-auto"
     >
       <div className="space-y-5">
-        <WizardStep n={1} title="Review the setup">
+        <ConnectStep variant="wizard" number={1} title="Review the setup">
           <ul className="grid gap-2">
             <SetupSummaryRow>
               Install{" "}
@@ -258,32 +260,62 @@ export function PluginInstallDialog({
               </SetupSummaryRow>
             )}
           </ul>
-        </WizardStep>
+        </ConnectStep>
 
         {pluginsOnConnectDisabled ? (
-          <WizardStep n={2} title="Plugin setup unavailable" last>
+          <ConnectStep
+            variant="wizard"
+            number={2}
+            title="Plugin setup unavailable"
+            last
+          >
             <div className="rounded-lg border border-dashed bg-muted/30 p-6 text-center text-sm text-muted-foreground">
               Plugins on Connect is disabled for this organization. Existing
               plugin installs keep working.
             </div>
-          </WizardStep>
-        ) : installsThroughConnect ? (
-          <WizardStep n={2} title="Set up Claude Desktop from Connect" last>
-            <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
-              <p className="max-w-2xl">
-                Desktop’s setup installs its approved plugins together with its
-                gateway and tools. Run it from Connect, or run it again there to
-                pick up new plugins.
+          </ConnectStep>
+        ) : clientType === "antigravity" ? (
+          <ConnectStep
+            variant="wizard"
+            number={2}
+            title="Connect Antigravity"
+            last
+          >
+            <div className="flex flex-col gap-3">
+              <TerminalCard>
+                <SetupCommandLine
+                  command={CONNECT_ANTIGRAVITY}
+                  pending={false}
+                  failed={false}
+                  onRetry={() => {}}
+                />
+              </TerminalCard>
+              <p className="max-w-2xl text-sm text-muted-foreground">
+                Antigravity gets every plugin you can use when it connects. If
+                it is connected already, run the command again to add new ones.
               </p>
-              <Button asChild size="sm">
-                <Link href="/connection?clientId=claude-desktop">
-                  Open Connect
-                </Link>
-              </Button>
             </div>
-          </WizardStep>
+          </ConnectStep>
+        ) : installsThroughConnect ? (
+          <ConnectStep
+            variant="wizard"
+            number={2}
+            title="Claude Desktop gets its plugins with its setup"
+            last
+          >
+            <p className="max-w-2xl text-sm text-muted-foreground">
+              Desktop’s setup installs its approved plugins together with its
+              gateway and tools, so a setup of plugins alone would drop the
+              rest. That setup is not available yet.
+            </p>
+          </ConnectStep>
         ) : (
-          <WizardStep n={2} title="Run the setup script" last>
+          <ConnectStep
+            variant="wizard"
+            number={2}
+            title="Run the setup script"
+            last
+          >
             <div className="flex flex-col gap-3">
               <output className="sr-only" aria-live="polite">
                 {failed
@@ -323,7 +355,7 @@ export function PluginInstallDialog({
                 </UnstyledButton>
               </div>
             </div>
-          </WizardStep>
+          </ConnectStep>
         )}
       </div>
     </StandardDialog>

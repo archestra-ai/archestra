@@ -62,6 +62,7 @@ const virtualApiKeysTable = pgTable(
     lastUsedAt: timestamp("last_used_at", { mode: "date" }),
   },
   (table) => [
+    index("virtual_api_keys_secret_id_idx").on(table.secretId),
     index("idx_virtual_api_key_organization_id").on(table.organizationId),
     index("idx_virtual_api_key_token_start").on(table.tokenStart),
     index("idx_virtual_api_key_scope").on(table.scope),

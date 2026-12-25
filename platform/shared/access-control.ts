@@ -28,7 +28,7 @@ export const allAvailableActions: Record<Resource, Action[]> = {
   ...(defaultStatements as unknown as Record<string, Action[]>),
 
   // Agents
-  agent: ["read", "create", "delete", "configure-runtime"],
+  agent: ["read", "create", "delete"],
   skill: ["read", "create", "delete"],
   plugin: ["read", "create", "update", "delete"],
   app: ["read", "create"],
@@ -46,7 +46,8 @@ export const allAvailableActions: Record<Resource, Action[]> = {
   // frozen at creation and never gained the new action.
   llmModel: ["read", "update"],
   llmLimit: ["read", "create", "update", "delete"],
-  llmCost: ["read"],
+  usage: ["read"],
+  costExport: ["read", "create", "update", "delete"],
 
   // MCP
   mcpGateway: ["read", "create", "delete"],
@@ -61,7 +62,15 @@ export const allAvailableActions: Record<Resource, Action[]> = {
   // Other
   chat: ["read", "create", "update", "delete", "full-view"],
   project: ["read", "create", "update", "delete"],
-  log: ["read", "admin"],
+  // "read-metadata" lists the caller's own sessions with usage and tool
+  // outcomes but no content, for integrations that report on their runs
+  // without reading prompts. "read" implies it (see withDerivedPermissions).
+  log: ["read", "read-metadata", "admin"],
+  // "read" shows the consults and yells of your own sessions, and resolves
+  // those yells; "admin" widens that to the whole organization. Separate from
+  // `log`, so triaging Guardrails does not also open every member's LLM and
+  // MCP logs.
+  guardrailsLog: ["read", "admin"],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -100,7 +109,9 @@ export const editorPermissions: Record<Resource, Action[]> = {
   llmVirtualKey: ["read", "create"],
   llmModel: ["read", "update"],
   llmLimit: ["read", "create", "update", "delete"],
-  llmCost: ["read"],
+  usage: ["read"],
+  // Cost exports send organization-wide spend out of the platform.
+  costExport: [],
 
   // MCP
   mcpGateway: ["read", "create", "delete"],
@@ -115,9 +126,10 @@ export const editorPermissions: Record<Resource, Action[]> = {
   // Other
   chat: ["read", "create", "update", "delete", "full-view"],
   project: ["read", "create", "update", "delete"],
-  // Editors see only their own logs; org-wide visibility is log:admin,
-  // reserved for admin-tier roles.
-  log: ["read"],
+  // Editors see only their own logs; org-wide visibility is each log
+  // resource's `admin`, reserved for admin-tier roles.
+  log: ["read", "read-metadata"],
+  guardrailsLog: ["read"],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -160,7 +172,8 @@ export const memberPermissions: Record<Resource, Action[]> = {
   llmVirtualKey: ["read", "create"],
   llmModel: ["read"],
   llmLimit: [],
-  llmCost: [],
+  usage: [],
+  costExport: [],
 
   // MCP
   mcpGateway: ["read", "create", "delete"],
@@ -180,6 +193,7 @@ export const memberPermissions: Record<Resource, Action[]> = {
   chat: ["read", "create", "update", "delete", "full-view"],
   project: ["read", "create", "update", "delete"],
   log: [],
+  guardrailsLog: [],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -232,16 +246,22 @@ export function findUngrantablePermissions(
 }
 
 /**
- * Fills in the permissions no one grants directly. Inviting people is part of
- * adding members, so a role's `invitation` actions always follow
+ * Fills in the permissions a role holds by implication. Inviting people is
+ * part of adding members, so a role's `invitation` actions always follow
  * `member:create` — Better Auth still checks `invitation` itself, which is why
- * the stored role carries it.
+ * the stored role carries it. And `log:read` includes `log:read-metadata`.
  */
 export function withDerivedPermissions(permissions: Permissions): Permissions {
   const { invitation: _invitation, ...granted } = permissions;
-  return granted.member?.includes("create")
+  const derived: Permissions = granted.member?.includes("create")
     ? { ...granted, invitation: [...allAvailableActions.invitation] }
     : granted;
+  // Reading logs includes reading their metadata. Roles stored before
+  // `log:read-metadata` existed keep the session list without an edit.
+  if (derived.log?.includes("read") && !derived.log.includes("read-metadata")) {
+    return { ...derived, log: [...derived.log, "read-metadata"] };
+  }
+  return derived;
 }
 
 export const adminPermissions: Record<Resource, Action[]> = {
@@ -250,17 +270,22 @@ export const adminPermissions: Record<Resource, Action[]> = {
 
 /**
  * Platform Admin: runs the deployment — full user, role, and settings
- * management — while org-wide log visibility and impersonation stay withheld.
- * They keep log:read / auditLog:read, so their OWN activity stays visible to
- * them. Combined with the no-escalation rule (a role can only be granted by
+ * management — while org-wide log and yell visibility, impersonation, and
+ * identity provider setup (which decides who signs in as each member) stay
+ * withheld. They keep log:read / auditLog:read / guardrailsLog:read, so their
+ * OWN activity stays visible to them. Combined with the no-escalation rule (a role can only be granted by
  * someone holding every permission it carries), holders cannot hand
  * themselves or anyone else a role that would widen their visibility.
  */
 export const platformAdminPermissions: Record<Resource, Action[]> = {
   ...allAvailableActions,
-  log: ["read"],
+  log: ["read", "read-metadata"],
   auditLog: ["read"],
+  guardrailsLog: ["read"],
   member: allAvailableActions.member.filter((a) => a !== "impersonate"),
+  identityProvider: allAvailableActions.identityProvider.filter(
+    (a) => a !== "create" && a !== "update",
+  ),
 };
 
 /**
@@ -312,6 +337,7 @@ const SCOPED_RESOURCE_ROLE_ACTIONS: Partial<Record<ScopedResource, Resource>> =
     knowledgeFile: "knowledgeSource",
     mcpGateway: "mcpGateway",
     externalAgent: "agent",
+    agentRuntime: "organizationSettings",
   };
 
 export const predefinedPermissionsMap: Record<PredefinedRoleName, Permissions> =
@@ -334,16 +360,17 @@ export const permissionDescriptions: Record<string, string> = {
   "agent:read":
     "Open Agents, and use the code sandboxes and files of agents you can use",
   "agent:create": "Create new agents",
-  "agent:configure-runtime":
-    "Create runtime-backed agents and change or remove their runtime configuration",
   "agent:delete": "Open the trash of deleted agents",
   "skill:read": "Open Skills",
   "skill:create": "Create new agent skills",
   "skill:delete": "Permanently delete skills from the trash",
-  "plugin:read": "View plugins and their file metadata",
+  "plugin:read":
+    "Open Plugins; viewing an individual plugin requires a grant on that plugin",
   "plugin:create": "Create plugins",
-  "plugin:update": "Modify plugin metadata and files",
-  "plugin:delete": "Delete plugins",
+  "plugin:update":
+    "No standalone effect; editing a plugin requires a Can edit or Full access grant on that plugin",
+  "plugin:delete":
+    "No standalone effect; deleting a plugin requires a Full access grant on that plugin",
   "app:read": "Open Apps",
   "app:create": "Create new MCP Apps",
   "guardrailsPolicy:read": "View Guardrails policy, batteries, and coverage",
@@ -385,8 +412,12 @@ export const permissionDescriptions: Record<string, string> = {
   "llmLimit:create": "Create new usage limits",
   "llmLimit:update": "Modify existing usage limits",
   "llmLimit:delete": "Remove usage limits",
-  "llmCost:read":
-    "View organization-wide LLM usage cost statistics and analytics",
+  "usage:read":
+    "View organization-wide usage: what models cost, and how much agents and connected clients are used",
+  "costExport:read": "View scheduled cost exports and their run status",
+  "costExport:create": "Schedule cost exports to a blob provider",
+  "costExport:update": "Change, pause, resume, and run cost exports",
+  "costExport:delete": "Delete cost exports",
 
   // Other
   "chat:read": "View and access chat conversations",
@@ -402,7 +433,9 @@ export const permissionDescriptions: Record<string, string> = {
     "Edit project descriptions, instructions, sharing, and schedules",
   "project:delete": "Delete projects and schedules",
   "log:read":
-    "View your own LLM proxy, MCP tool call, and Guardrails consult logs in the active organization, and view and resolve Guardrails yells",
+    "View your own LLM proxy and MCP tool call logs in the active organization",
+  "log:read-metadata":
+    "List your own LLM sessions with usage and tool outcomes, without prompts or responses",
 
   // Administration
   "member:read": "View organization members and their roles",
@@ -419,8 +452,10 @@ export const permissionDescriptions: Record<string, string> = {
   "team:create": "Create new teams",
   "team:update": "Modify team settings",
   "team:delete": "Delete teams",
-  "identityProvider:read": "View identity provider configurations (SSO)",
-  "identityProvider:create": "Set up new identity providers",
+  "identityProvider:read":
+    "View identity provider configurations (single sign-on and workload identity)",
+  "identityProvider:create":
+    "Set up new single sign-on and workload identity providers",
   "identityProvider:update": "Modify identity provider settings",
   "identityProvider:delete": "Remove identity providers",
   "apiKey:read": "View API keys",
@@ -432,7 +467,11 @@ export const permissionDescriptions: Record<string, string> = {
   "auditLog:admin":
     "View every audit event in your organization (also requires Read)",
   "log:admin":
-    "View every LLM, MCP, and Guardrails consult log in your organization (also requires Read)",
+    "View every LLM and MCP log in your organization (also requires Read)",
+  "guardrailsLog:read":
+    "View the Guardrails consults and yells of your own sessions, and resolve those yells",
+  "guardrailsLog:admin":
+    "View and resolve every Guardrails consult and yell in your organization (also requires Read)",
   "accessPolicies:read": "View access policies for all resource types",
   "accessPolicies:update":
     "Edit access policies and grant access across all resource types",
@@ -536,8 +575,14 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetOrganization]: {},
   // The tiers' names and sizes: the agent form shows them to anyone who may edit an agent.
   [RouteId.GetAgentRuntimeTiers]: {},
+  [RouteId.GetMcpRuntimeTiers]: {},
+  [RouteId.UpdateMcpRuntimeTiers]: { organizationSettings: ["update"] },
   [RouteId.ListAgentRuntimeTemplates]: {},
-  [RouteId.GetAgentRuntimeTemplate]: {}, // Scoped create/update check in the handler.
+  [RouteId.ListBuiltInAgentRuntimeSettings]: {},
+  [RouteId.GetAgentRuntimeTemplate]: {}, // Scoped agentRuntime:use check in the handler.
+  [RouteId.ListAgentRuntimeAccess]: {},
+  [RouteId.ApplyAgentRuntimeToAgents]: { organizationSettings: ["update"] },
+  [RouteId.CountAgentsBehindRuntime]: { organizationSettings: ["update"] },
   [RouteId.GetRuntimeTemplateSettings]: { organizationSettings: ["update"] },
   [RouteId.SaveRuntimeTemplateSettings]: { organizationSettings: ["update"] },
   /** Names the default model for every member, so "Organization default" reads the same for all. */
@@ -549,10 +594,17 @@ export const requiredEndpointPermissionsMap: Partial<
   // Saved credentials: the routes below without a role action check the
   // caller's grant on the one credential they name.
   [RouteId.GetAgentRuntimePreflight]: {},
+  [RouteId.GetAgentRuntimeAccount]: {},
+  [RouteId.UpdateAgentRuntimeAccount]: {},
+  [RouteId.ClearAgentRuntimeAccount]: {},
   [RouteId.GetClaudeCodeAccount]: {},
   [RouteId.StartClaudeCodeSignIn]: {},
   [RouteId.CompleteClaudeCodeSignIn]: {},
   [RouteId.DisconnectClaudeCodeAccount]: {},
+  [RouteId.GetMyClaudeCodeAccount]: {},
+  [RouteId.StartMyClaudeCodeSignIn]: {},
+  [RouteId.CompleteMyClaudeCodeSignIn]: {},
+  [RouteId.DisconnectMyClaudeCodeAccount]: {},
   [RouteId.GetClaudeCodeModels]: {},
   [RouteId.SetAgentRuntimeCredential]: {},
   [RouteId.DeleteAgentRuntimeCredential]: {},
@@ -578,6 +630,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetMyAgentRun]: {},
   [RouteId.UpdateAgentRun]: {},
   [RouteId.CancelAgentRun]: {},
+  [RouteId.GetAgentRunOpenappaReview]: {},
+  [RouteId.DecideAgentRunOpenappaReview]: {},
   [RouteId.ContinueAgentRun]: {},
   [RouteId.DeleteAgentWorkspace]: {},
   [RouteId.ReadAgentWorkspaceFile]: {},
@@ -598,14 +652,80 @@ export const requiredEndpointPermissionsMap: Partial<
 
   // Connection setup: resource-level checks (mcpGateway/llmProxy read access,
   // skill admin) are conditional on what the setup includes and enforced in
-  // the route handler. The script GET is public (token-authenticated).
-  [RouteId.GetClientConnectionInstaller]: {},
+  // the route handler.
   [RouteId.StartClientConnection]: {},
-  [RouteId.PollClientConnection]: {},
+  [RouteId.ExchangeClientConnectionCode]: {},
+  [RouteId.RetiredClientConnectionPoll]: {},
   // Any signed-in user may review a request and approve their own setup.
   // The decision service verifies setup ownership and revalidates its scope.
   [RouteId.GetClientConnection]: {},
   [RouteId.DecideClientConnection]: {},
+  // Public calls of the `archestra` program, authenticated by an authorization
+  // code with its PKCE verifier, a ticket, the device code, a setup's legacy token or the CLI grant's connect token.
+  [RouteId.RedeemClientConnectionGrant]: {},
+  [RouteId.GetClientConnectionAccount]: {},
+  [RouteId.GetClientConnectionPlan]: {},
+  [RouteId.RefreshClientConnectionPlan]: {},
+  [RouteId.PrepareClientConnectionSetups]: {},
+  [RouteId.CheckClientConnectionSetups]: {},
+  [RouteId.ReissueClientConnectionTicket]: {},
+  [RouteId.ReportClientConnectionResult]: {},
+  [RouteId.RevokeClientConnectionSetup]: {},
+  // Session uploads of the `archestra` program, authenticated by its device
+  // key in the route.
+  [RouteId.GetSessionUploadState]: {},
+  [RouteId.PutCodingSession]: {},
+  [RouteId.PutCodingSessionFile]: {},
+  [RouteId.PutAgentSetup]: {},
+  // My AI: the `archestra` program reports with its device key, checked in
+  // the route; the page reads the caller's own report.
+  [RouteId.PutMyAiInventory]: {},
+  [RouteId.GetMyAi]: {},
+  // The Nocturne proposals the `archestra` program shows and applies,
+  // authenticated by its device key in the route.
+  [RouteId.GetNocturneDeviceProposals]: {},
+  [RouteId.GetNocturneDeviceTeamProposals]: {},
+  [RouteId.PutNocturneDevicePullRequest]: {},
+  [RouteId.GetNocturneDeviceWaitingProposals]: {},
+  [RouteId.PutNocturneDeviceApply]: {},
+  [RouteId.PutNocturneDeviceUndo]: {},
+  // Desktop devices. The program's own calls are public: registering the
+  // device carries a connect token of its CLI grant, the program download and
+  // its install scripts are not secret, and the tunnel endpoints authenticate
+  // with the device key or a connect token of the grant.
+  [RouteId.RegisterDesktopDeviceWithGrant]: {},
+  [RouteId.DownloadArchestraCli]: {},
+  [RouteId.DownloadArchestraCliApp]: {},
+  [RouteId.GetArchestraCliInfo]: {},
+  [RouteId.GetArchestraCliInstallScript]: {},
+  [RouteId.GetArchestraCliPowershellInstallScript]: {},
+  // Public: the connect manifest, the origin check and the context file
+  // reveal nothing secret.
+  [RouteId.GetArchestraCliConnectManifest]: {},
+  [RouteId.CheckArchestraCliKnownOrigins]: {},
+  [RouteId.GetArchestraCliContext]: {},
+  [RouteId.GetDesktopTunnel]: {},
+  [RouteId.PollDesktopTunnel]: {},
+  [RouteId.RespondDesktopTunnel]: {},
+  [RouteId.DeleteDesktopTunnel]: {},
+  // Any signed-in user may get a setup code for, see, and remove their own device.
+  [RouteId.CreateDesktopDeviceSetupCode]: {},
+  [RouteId.RetiredDesktopDeviceSignIn]: {},
+  [RouteId.RetiredDesktopDeviceSignInPoll]: {},
+  [RouteId.GetDesktopDevices]: {},
+  [RouteId.UpdateDesktopDeviceServer]: {},
+  [RouteId.RestartDesktopDeviceServer]: {},
+  [RouteId.TestDesktopDeviceServer]: {},
+  [RouteId.GetDesktopDeviceServerLog]: {},
+  // Any signed-in user may connect their own computer and run harnesses on
+  // it. The service limits each host and run to the person who owns it.
+  [RouteId.CreateAgentBridgeHostToken]: {},
+  [RouteId.GetAgentBridgeHosts]: {},
+  [RouteId.GetAgentBridgeRuns]: {},
+  [RouteId.CreateAgentBridgeRun]: {},
+  [RouteId.GetAgentBridgeRun]: {},
+  [RouteId.SendAgentBridgeRunInput]: {},
+  [RouteId.StopAgentBridgeRun]: {},
   [RouteId.CreateConnectionSetup]: {},
   // A signed-in member may start a short connection window for their own user.
   // Reports whether a pre-built VAF Add On package exists for this
@@ -613,23 +733,10 @@ export const requiredEndpointPermissionsMap: Partial<
   // never a known 404. Reads nothing protected — the answer is the same for
   // every caller — so any authenticated member may ask.
   [RouteId.GetMfilesVafAddOnDistribution]: {},
-  // Provisions a personal virtual key for the manual /connection flow. The
-  // llmVirtualKey:create check is enforced in the handler (mirrors the
-  // virtual-key branch of CreateConnectionSetup).
-  [RouteId.CreateConnectionVirtualKey]: {},
-  // Provisions a personal passthrough key for the manual /connection flow
-  // (X-Archestra-Virtual-Key attribution). llmVirtualKey:create + llmProxy read
-  // access are enforced in the handler.
-  [RouteId.CreateConnectionPassthroughKey]: {},
-  // A signed-in member lists and disconnects only their own connected clients.
+  // A signed-in member lists only their own connected clients.
   [RouteId.GetConnectedClients]: {},
-  [RouteId.DisconnectConnectedClient]: {},
-  // Who connected which agent is per-employee activity, so the org-wide log
-  // of it takes org-wide log visibility (admin tier) plus reading members.
-  [RouteId.GetConnectedClientLog]: { log: ["admin"], member: ["read"] },
-  // The same per-employee activity, summarized per member.
-  [RouteId.GetAgentAdoption]: { log: ["admin"], member: ["read"] },
-  [RouteId.GetAgentAdoptionUsage]: { log: ["admin"], member: ["read"] },
+  [RouteId.GetConnectedDevices]: {},
+  [RouteId.RevokeConnectedDevice]: {},
   /**
    * Existence check for a connected remote, used by the Claude Code startup
    * guard on machines with no session. Returns only ok/missing.
@@ -639,6 +746,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.RenderStartupGuard]: {},
   // Installation credential and live access are checked by the refresh handler.
   [RouteId.GetConnectionInstructions]: {},
+  [RouteId.ReportCursorHookEvent]: {},
   [RouteId.GetConnectionRuntime]: {},
 
   // Generic agent CRUD routes - enforcement is handled dynamically in route handlers
@@ -654,6 +762,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetAgent]: {},
   // Agent read access is checked in the handler (requireReadableAgent).
   [RouteId.GetAgentDefaultSuggestedPrompts]: {},
+  // Agent read access is checked in the handler (requireReadableAgent); a
+  // change also takes identityProvider:update, checked by the binding guard.
+  [RouteId.GetAgentIdentityBindings]: {},
+  [RouteId.ReplaceAgentIdentityBindings]: {},
   // Agent type and instance visibility are dynamic and checked by PinAgent's
   // handler. Unpin is deliberately ungated beyond authentication so a stale
   // pin can be cleared after access is lost.
@@ -664,7 +776,7 @@ export const requiredEndpointPermissionsMap: Partial<
   // Ownership transfers on per-entry resources need update and
   // manage-permissions grants on the entry itself (authorizeOwnershipTransfer).
   [RouteId.TransferSkillOwnership]: {},
-  [RouteId.TransferPluginOwnership]: { plugin: ["update"] },
+  [RouteId.TransferPluginOwnership]: {},
   [RouteId.TransferProjectOwnership]: { project: ["update"] },
   [RouteId.TransferAppOwnership]: {},
   [RouteId.TransferMcpCatalogOwnership]: {},
@@ -724,9 +836,17 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.UpdateLlmProxy]: {
     llmProxy: ["update"],
   },
-  [RouteId.GetAutoRoutingSettings]: { llmProxy: ["read"] },
-  [RouteId.UpdateAutoRoutingSettings]: { llmProxy: ["update"] },
+  [RouteId.GetAutoRoutingState]: { llmProxy: ["read"] },
+  [RouteId.UpdateAutoRoutingState]: { llmProxy: ["update"] },
+  [RouteId.GetAutoRouters]: { llmProxy: ["read"] },
+  // Names only, for whoever assigns routers to a virtual key.
+  [RouteId.GetAvailableAutoRouters]: { llmProviderApiKey: ["read"] },
+  [RouteId.CreateAutoRouter]: { llmProxy: ["update"] },
+  [RouteId.GetAutoRouter]: { llmProxy: ["read"] },
+  [RouteId.UpdateAutoRouter]: { llmProxy: ["update"] },
+  [RouteId.DeleteAutoRouter]: { llmProxy: ["update"] },
   [RouteId.GetAutoRoutingPlans]: { llmProxy: ["read"] },
+  [RouteId.GetAutoRoutingUsage]: { llmProxy: ["read"] },
   [RouteId.GetAutoRoutingPlan]: { llmProxy: ["read"] },
   [RouteId.ReplanAutoRouting]: { llmProxy: ["update"] },
   // Preview spends on the scorer, so it needs the same right as changing settings.
@@ -775,8 +895,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetUniqueUserIds]: {
     log: ["read"],
   },
+  // `log:read-metadata` is enough for the session list: without `log:read`
+  // the handler returns the caller's sessions with their previews and
+  // titles withheld.
   [RouteId.GetInteractionSessions]: {
-    log: ["read"],
+    log: ["read-metadata"],
   },
   [RouteId.GetInteractionSessionLineage]: {
     log: ["read"],
@@ -787,8 +910,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetLlmProxyLogAutoRouting]: { log: ["read"] },
   [RouteId.GetLlmProxyLogExternalAgentIds]: { log: ["read"] },
   [RouteId.GetLlmProxyLogUserIds]: { log: ["read"] },
-  [RouteId.GetLlmProxyLogSessions]: { log: ["read"] },
+  [RouteId.GetLlmProxyLogSessions]: { log: ["read-metadata"] },
   [RouteId.GetLlmProxyLogSessionLineage]: { log: ["read"] },
+  [RouteId.GetLlmProxyLogSessionChatErrors]: { log: ["read"] },
   [RouteId.GetLlmProxyLogSessionHandoffs]: { log: ["read"] },
   [RouteId.GetInternalMcpCatalog]: {},
   // Like the full list: the handlers read only what the caller may list.
@@ -863,6 +987,13 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.RestoreMcpServer]: {
     mcpServerInstallation: ["delete"],
   },
+  [RouteId.UpdateMcpServerDesktopArguments]: {
+    // The arguments belong to an installation the caller made, so the route
+    // is gated like installation (:create). The handler then admits only the
+    // owner of the installation: nobody sets what runs on another user's
+    // device.
+    mcpServerInstallation: ["create"],
+  },
   [RouteId.ReauthenticateMcpServer]: {
     // Re-authentication re-supplies credentials for a connection the caller can
     // already install, so it is gated like installation (:create), not :update.
@@ -914,6 +1045,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.HandleOAuthCallback]: {
     mcpServerInstallation: ["create"],
   },
+  // Public: remote MCP servers' authorization servers fetch this instance's
+  // Client ID Metadata Document to identify it as an OAuth client.
+  [RouteId.GetMcpOAuthClientMetadataDocument]: {},
   [RouteId.GetTeams]: {
     team: ["read"],
   },
@@ -923,12 +1057,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateTeam]: {
     team: ["create"],
   },
-  // The handler accepts organization team managers or this team's own admins.
+  // The handlers accept organization team managers, or whoever holds the
+  // matching permission on this one team.
   [RouteId.UpdateTeam]: {},
   [RouteId.BulkDeleteTeams]: { team: ["delete"] },
-  [RouteId.DeleteTeam]: {
-    team: ["delete"],
-  },
+  [RouteId.DeleteTeam]: {},
   [RouteId.GetTeamMembers]: {
     team: ["read"],
   },
@@ -936,9 +1069,6 @@ export const requiredEndpointPermissionsMap: Partial<
     team: ["read"],
   },
   [RouteId.AddTeamMember]: {
-    team: ["read"],
-  },
-  [RouteId.UpdateTeamMember]: {
     team: ["read"],
   },
   [RouteId.RemoveTeamMember]: {
@@ -1123,6 +1253,10 @@ export const requiredEndpointPermissionsMap: Partial<
   // only obtains the caller's own OAuth credential for a new personal xAI
   // (SuperGrok subscription) key.
   [RouteId.XaiSubscriptionDeviceAuthStart]: {},
+  [RouteId.XaiNativeMetadataWithDefaultAgent]: {},
+  [RouteId.XaiNativeMetadataWithAgent]: {},
+  [RouteId.XaiNativePrivacyWithDefaultAgent]: {},
+  [RouteId.XaiNativePrivacyWithAgent]: {},
   [RouteId.XaiSubscriptionDeviceAuthPoll]: {},
   [RouteId.GetLlmProviderApiKey]: {},
   [RouteId.UpdateLlmProviderApiKey]: {},
@@ -1178,9 +1312,20 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateServiceAccountFederatedCredential]: {},
   [RouteId.UpdateServiceAccountFederatedCredential]: {},
   [RouteId.DeleteServiceAccountFederatedCredential]: {},
+  // Any member: each acts only on delegations that name the caller.
+  [RouteId.GetMyServiceAccountDelegations]: {},
+  [RouteId.ApproveServiceAccountDelegation]: {},
+  [RouteId.RevokeServiceAccountDelegation]: {},
   // Public: the OIDC token in the body is the proof, checked in the handler
   // against the account's federated credentials. The authnz layer exempts it.
   [RouteId.ExchangeWorkloadIdentityToken]: {},
+  // Public: verifiers fetch the SPIFFE issuer's keys to trust agents' SVIDs.
+  [RouteId.GetSpiffeDiscoveryDocument]: {},
+  [RouteId.GetSpiffeJwks]: {},
+  [RouteId.GetSpiffeTrustBundle]: {},
+  [RouteId.GetWorkloadGrantIssuerDiscoveryDocument]: {},
+  [RouteId.GetWorkloadGrantIssuerMetadata]: {},
+  [RouteId.GetWorkloadGrantIssuerJwks]: {},
   // SPDX-SnippetEnd
   [RouteId.GetAllVirtualApiKeys]: {},
   [RouteId.GetVirtualApiKeyLabelKeys]: { llmVirtualKey: ["read"] },
@@ -1198,6 +1343,14 @@ export const requiredEndpointPermissionsMap: Partial<
   // grant on the client. Creating one still takes the role action: there is
   // no client to hold a grant yet.
   [RouteId.GetOauthClients]: {},
+  // Per-client grants are checked in the route, as for update and delete.
+  [RouteId.GetOauthClient]: {},
+  [RouteId.GetOauthClientFederatedCredentials]: {},
+  [RouteId.CreateOauthClientFederatedCredential]: {},
+  [RouteId.UpdateOauthClientFederatedCredential]: {},
+  [RouteId.DeleteOauthClientFederatedCredential]: {},
+  [RouteId.GetOauthClientWorkloadAgents]: {},
+  [RouteId.DeleteOauthClientWorkloadAgent]: {},
   [RouteId.GetOauthClientLabelKeys]: { oauthClient: ["read"] },
   [RouteId.GetOauthClientLabelValues]: { oauthClient: ["read"] },
   [RouteId.CreateOauthClient]: { oauthClient: ["create"] },
@@ -1205,25 +1358,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.RotateOauthClientSecret]: {},
   [RouteId.DeleteOauthClient]: {},
   [RouteId.BulkDeleteOauthClients]: {},
-  [RouteId.GetLlmOauthClients]: {},
-  [RouteId.GetLlmOauthClientLabelKeys]: { oauthClient: ["read"] },
-  [RouteId.GetLlmOauthClientLabelValues]: { oauthClient: ["read"] },
-  [RouteId.CreateLlmOauthClient]: {
-    oauthClient: ["create"],
-  },
-  [RouteId.UpdateLlmOauthClient]: {},
-  [RouteId.RotateLlmOauthClientSecret]: {},
-  [RouteId.DeleteLlmOauthClient]: {},
-  [RouteId.BulkDeleteLlmOauthClients]: {},
-  [RouteId.GetMcpOauthClients]: {},
-  [RouteId.GetMcpOauthClientLabelKeys]: { oauthClient: ["read"] },
-  [RouteId.GetMcpOauthClientLabelValues]: { oauthClient: ["read"] },
-  [RouteId.CreateMcpOauthClient]: {
-    oauthClient: ["create"],
-  },
-  [RouteId.UpdateMcpOauthClient]: {},
-  [RouteId.RotateMcpOauthClientSecret]: {},
-  [RouteId.DeleteMcpOauthClient]: {},
   [RouteId.GetModelsWithApiKeys]: {},
   [RouteId.GetLlmModelIdsByKey]: {},
   [RouteId.GetLlmModelOptions]: {},
@@ -1303,6 +1437,7 @@ export const requiredEndpointPermissionsMap: Partial<
     environment: ["read"],
   },
   [RouteId.GetEnvironment]: { environment: ["read"] },
+  [RouteId.ListEnvironmentPlaywrightBrowsers]: { environment: ["read"] },
   [RouteId.GetEnvironmentLabelKeys]: { environment: ["read"] },
   [RouteId.GetEnvironmentLabelValues]: { environment: ["read"] },
   [RouteId.CreateEnvironment]: {
@@ -1355,6 +1490,34 @@ export const requiredEndpointPermissionsMap: Partial<
   },
   [RouteId.UpdateGithubPat]: {},
   [RouteId.DeleteGithubPat]: {},
+  // Blob providers hold organization-wide storage credentials, so they sit
+  // with the other organization settings.
+  // organizationSettings:read, or costExport:create/update to pick a
+  // destination: checked in the handler.
+  [RouteId.ListBlobProviders]: {},
+  [RouteId.CreateBlobProvider]: { organizationSettings: ["update"] },
+  [RouteId.UpdateBlobProvider]: { organizationSettings: ["update"] },
+  [RouteId.DeleteBlobProvider]: { organizationSettings: ["update"] },
+  [RouteId.TestBlobProvider]: { organizationSettings: ["update"] },
+  [RouteId.GetLogArchive]: { organizationSettings: ["read"] },
+  [RouteId.UpdateLogArchive]: { organizationSettings: ["update"] },
+  // A cost export ships organization-wide spend out of the platform: changing
+  // one also needs cost visibility, so the permission cannot be used to read
+  // spend its holder could not see.
+  [RouteId.ListCostExports]: { costExport: ["read"] },
+  [RouteId.CreateCostExport]: {
+    costExport: ["create"],
+    usage: ["read"],
+  },
+  [RouteId.UpdateCostExport]: {
+    costExport: ["update"],
+    usage: ["read"],
+  },
+  [RouteId.DeleteCostExport]: { costExport: ["delete"] },
+  [RouteId.RunCostExport]: {
+    costExport: ["update"],
+    usage: ["read"],
+  },
   [RouteId.UpdateKnowledgeSettings]: {
     organizationSettings: ["update"],
   },
@@ -1438,24 +1601,49 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.DeleteIdentityProvider]: {
     identityProvider: ["delete"],
   },
+  // Workload identity providers sit beside single sign-on on the Identity
+  // Providers page, under the same permissions.
+  [RouteId.GetWorkloadIdentityProviders]: {
+    identityProvider: ["read"],
+  },
+  [RouteId.GetWorkloadIdentityProvider]: {
+    identityProvider: ["read"],
+  },
+  [RouteId.CreateWorkloadIdentityProvider]: {
+    identityProvider: ["create"],
+  },
+  [RouteId.UpdateWorkloadIdentityProvider]: {
+    identityProvider: ["update"],
+  },
+  [RouteId.DeleteWorkloadIdentityProvider]: {
+    identityProvider: ["delete"],
+  },
   [RouteId.GetIdentityProviderIdpLogoutUrl]: {},
 
   [RouteId.GetOnboardingStatus]: {}, // Onboarding status route - available to all authenticated users (no specific permissions required)
   [RouteId.GetOnboardingSeenNavItems]: {}, // Per-user onboarding red-dot state - available to all authenticated users
   [RouteId.MarkOnboardingNavItemsSeen]: {}, // Per-user onboarding red-dot state - available to all authenticated users
-  [RouteId.GetOnboardingSurveyEligibility]: {
-    organizationSettings: ["update"],
-  }, // First-login survey - admins only (same gate as appearance settings)
-  [RouteId.SubmitOnboardingSurvey]: { organizationSettings: ["update"] }, // First-login survey - admins only
+  [RouteId.GetFirstRunSetup]: { organizationSettings: ["update"] }, // First-run setup dialog - admins only
+  [RouteId.CompleteFirstRunSetup]: { organizationSettings: ["update"] }, // First-run setup dialog - admins only
   [RouteId.GetMemberSignupStatus]: {}, // Member signup status - available to all authenticated users
   [RouteId.GetMembers]: { member: ["read"] }, // List organization members (paginated)
   [RouteId.BulkDeleteMembers]: { member: ["delete"] },
+  // Shown in the Remove user dialog, to whoever may remove the member.
+  [RouteId.GetMemberOwnedResources]: { member: ["delete"] },
   // Visibility is scoped in the handler: member:read sees every member,
   // everyone else only the users they share a team with, so the route itself
   // is open to any authenticated user.
   [RouteId.GetOrganizationMemberOptions]: {},
   [RouteId.GetOrganizationMember]: { member: ["read"] }, // Get organization member by ID or email
   [RouteId.DeletePendingSignupMember]: { member: ["delete"] }, // Delete auto-provisioned member who hasn't signed up
+  // SCIM 2.0 user provisioning, called by an identity provider with a service-account token
+  [RouteId.ScimGetServiceProviderConfig]: { member: ["read"] },
+  [RouteId.ScimListUsers]: { member: ["read"] },
+  [RouteId.ScimGetUser]: { member: ["read"] },
+  [RouteId.ScimCreateUser]: { member: ["create"] },
+  [RouteId.ScimReplaceUser]: { member: ["update", "delete"] },
+  [RouteId.ScimPatchUser]: { member: ["update", "delete"] },
+  [RouteId.ScimDeleteUser]: { member: ["delete"] },
   [RouteId.GetUserPermissionSources]: {},
   [RouteId.GetUserPermissions]: {}, // User permissions route - available to all authenticated users (no specific permissions required)
   // Other members' saved browser logins: managing someone else's sessions is a
@@ -1472,27 +1660,27 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetUserToken]: {},
   [RouteId.GetUserTokenValue]: {},
   [RouteId.RotateUserToken]: {},
-  // Handlers require llmCost:read, or scope a team admin to the teams they
+  // Handlers require usage:read, or scope a team admin to the teams they
   // administer (see services/cost-access.ts).
   [RouteId.GetTeamStatistics]: {},
-  [RouteId.GetModelUsage]: { llmCost: ["read"] },
+  [RouteId.GetModelUsage]: { usage: ["read"] },
   [RouteId.GetMyModelUsage]: {},
-  [RouteId.GetProxyCostStatistics]: { llmCost: ["read"] },
+  [RouteId.GetProxyCostStatistics]: { usage: ["read"] },
   [RouteId.GetAgentStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   [RouteId.GetModelStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   // Per-user usage is employee-level data, so the route additionally checks
   // `member:read` at request time: callers without it see only their own usage
   // rather than the whole org (see the GetUserStatistics handler).
   [RouteId.GetUserStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   // Deliberately open to any authenticated user: it reports only the caller's
   // own usage, so it needs no permission over other people's data. This is what
-  // keeps the Costs page useful to someone without `llmCost:read`, who sees the
+  // keeps the Costs page useful to someone without `usage:read`, who sees the
   // personal summary and none of the organization-wide charts.
   [RouteId.GetMyStatistics]: {},
   // Open for the same reason as GetMyStatistics: it explains the caller's own
@@ -1503,40 +1691,43 @@ export const requiredEndpointPermissionsMap: Partial<
   // the routes resolve the same visibility the Apps page and the skills list use,
   // so cost reporting never lists an app or skill the caller has no access to.
   [RouteId.GetAppStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
     app: ["read"],
   },
   [RouteId.GetSkillStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
     skill: ["read"],
   },
   [RouteId.GetOverviewStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   // Same team admin scoping as GetTeamStatistics.
   [RouteId.GetCostStatistics]: {},
   [RouteId.GetCostSavingsStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   // Grouped usage reporting. Like GetUserStatistics, the routes additionally
   // require member:read before returning anyone else's usage, and app/skill
   // usage narrow to the apps and skills the caller can see.
   [RouteId.GetMcpToolCallUsage]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   // Same organization-wide totals as GetTeamStatistics and
   // GetProxyCostStatistics, cut finer. Like GetProxyCostStatistics, a
   // credential breakdown narrows to the caller's own usage without member:read,
   // since a virtual key can be one person's own (see the handler).
   [RouteId.GetLlmUsage]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
+  // Agents built in the app and connected clients. Like GetLlmUsage, the
+  // handler narrows to the caller's own usage without member:read.
+  [RouteId.GetAgentUsage]: { usage: ["read"] },
   [RouteId.GetAppUsage]: {
-    llmCost: ["read"],
+    usage: ["read"],
     app: ["read"],
   },
   [RouteId.GetSkillUsage]: {
-    llmCost: ["read"],
+    usage: ["read"],
     skill: ["read"],
   },
   // Secrets Routes
@@ -1662,6 +1853,16 @@ export const requiredEndpointPermissionsMap: Partial<
     organizationSettings: ["read"],
   },
   // Schedule Trigger Routes
+  // Webhook triggers: agent read or update access, checked in the service
+  // (requireAgentAccess) like the agent routes themselves.
+  [RouteId.GetWebhookTriggers]: {},
+  [RouteId.CreateWebhookTrigger]: {},
+  [RouteId.GetWebhookTrigger]: {},
+  [RouteId.UpdateWebhookTrigger]: {},
+  [RouteId.DeleteWebhookTrigger]: {},
+  [RouteId.EnableWebhookTrigger]: {},
+  [RouteId.DisableWebhookTrigger]: {},
+  [RouteId.GetWebhookTriggerDeliveries]: {},
   [RouteId.GetScheduleTriggers]: {
     project: ["read"],
   },
@@ -1785,11 +1986,13 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.UpdateSkill]: {},
   [RouteId.DeleteSkill]: {},
   [RouteId.BulkDeleteSkills]: {},
+  [RouteId.BulkRestoreSkills]: {},
   [RouteId.RestoreSkill]: {},
   // Permanent deletion is irreversible, so the handler narrows this further to
   // a built-in admin ROLE — no skill permission, `skill:admin` included, gets
   // you past the trash.
   [RouteId.PermanentlyDeleteSkill]: { skill: ["delete"] },
+  [RouteId.BulkPermanentlyDeleteSkills]: { skill: ["delete"] },
   [RouteId.ResetSkill]: {},
   // Any member: the Connect page shows whether guardrails apply to their
   // agent. It reveals only the on/off switch and the unrecognized-client
@@ -1797,6 +2000,16 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetGuardrailsDeployment]: {},
   [RouteId.UpdateGuardrailsDeployment]: { organizationSettings: ["update"] },
   [RouteId.GetAppaGithubSync]: { organizationSettings: ["read"] },
+  [RouteId.GetAppaRepositoryProtection]: { organizationSettings: ["read"] },
+  [RouteId.GetAppaGithubAppGrants]: { organizationSettings: ["read"] },
+  [RouteId.GetAppaGithubAppPermissions]: { organizationSettings: ["read"] },
+  // Whoever may open the MCP registry learns whether its servers' editors
+  // change their own rules: the registry shows the action only then.
+  [RouteId.GetAppaSelfService]: { mcpRegistry: ["read"] },
+  // A server's own rules take no Guardrails permission: the handlers list and
+  // return only the files of servers the caller may open in the MCP registry.
+  [RouteId.GetOpenappaServerRulesFiles]: { mcpRegistry: ["read"] },
+  [RouteId.GetOpenappaServerRulesSource]: { mcpRegistry: ["read"] },
   [RouteId.ConfigureAppaGithubSync]: { organizationSettings: ["update"] },
   [RouteId.CreateAppaGithubRepository]: { organizationSettings: ["update"] },
   [RouteId.StartAppaGithubApp]: { organizationSettings: ["update"] },
@@ -1826,6 +2039,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.UpdateAppaGithubSync]: { organizationSettings: ["update"] },
   [RouteId.GetOpenappaBatteries]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaBatteryPolicySource]: { guardrailsPolicy: ["read"] },
+  [RouteId.GetOpenappaBatterySource]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaEffectivePolicy]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaBatteryMatches]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaBatteryInstall]: { guardrailsPolicy: ["read"] },
@@ -1852,16 +2066,19 @@ export const requiredEndpointPermissionsMap: Partial<
   // Loopback-only `builtin = "archestra"` annotator; authenticated by the same
   // per-process bridge bearer inside the route.
   [RouteId.AnnotateOpenappaToolWithArchestra]: {},
-  // Log readers see and resolve all yells and read their own consults;
-  // log:admin widens consult visibility to the whole organization.
-  [RouteId.GetOpenAppaYells]: { log: ["read"] },
-  [RouteId.GetOpenAppaYellsSummary]: { log: ["read"] },
-  [RouteId.DownloadOpenAppaYell]: { log: ["read"] },
-  [RouteId.GetOpenAppaYell]: { log: ["read"] },
-  [RouteId.UpdateOpenAppaYell]: { log: ["read"] },
-  [RouteId.GetOpenappaExternalConsults]: { log: ["read"] },
-  [RouteId.GetOpenappaExternalConsult]: { log: ["read"] },
-  [RouteId.GetOpenappaLabelChanges]: { log: ["read"] },
+  // Guardrails log readers see their own consults and yells, and resolve
+  // those yells; guardrailsLog:admin widens both to the whole organization.
+  [RouteId.GetOpenAppaYells]: { guardrailsLog: ["read"] },
+  [RouteId.GetOpenAppaYellsSummary]: { guardrailsLog: ["read"] },
+  [RouteId.DownloadOpenAppaYell]: { guardrailsLog: ["read"] },
+  [RouteId.GetOpenAppaYell]: { guardrailsLog: ["read"] },
+  [RouteId.UpdateOpenAppaYell]: { guardrailsLog: ["read"] },
+  [RouteId.GetOpenappaExternalConsults]: { guardrailsLog: ["read"] },
+  // Consults and yells in one timeline, each scoped as its own list is.
+  [RouteId.GetOpenappaGuardrailEvents]: { guardrailsLog: ["read"] },
+  [RouteId.GetOpenappaExternalConsultSources]: { guardrailsLog: ["read"] },
+  [RouteId.GetOpenappaExternalConsult]: { guardrailsLog: ["read"] },
+  [RouteId.GetOpenappaLabelChanges]: { guardrailsLog: ["read"] },
   // Read-only views of what the policy covers; nothing here changes state.
   [RouteId.GetOpenappaCoverageEntities]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaCoverageTools]: { guardrailsPolicy: ["read"] },
@@ -1870,34 +2087,40 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetOpenappaRemedies]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaRemediesActivity]: { guardrailsPolicy: ["read"] },
   [RouteId.UpdateSkillGithubSync]: {},
-  [RouteId.GetPlugins]: { plugin: ["read"] },
-  [RouteId.GetPluginLabelKeys]: { plugin: ["read"] },
-  [RouteId.GetPluginLabelValues]: { plugin: ["read"] },
+  // Plugin Routes - access to one plugin is a grant on it, enforced in the
+  // handlers; only creating a plugin is a role action.
+  [RouteId.GetPlugins]: {},
+  [RouteId.GetPluginLabelKeys]: {},
+  [RouteId.GetPluginLabelValues]: {},
   [RouteId.CreatePlugin]: { plugin: ["create"] },
-  [RouteId.GetPlugin]: { plugin: ["read"] },
-  [RouteId.UpdatePlugin]: { plugin: ["update"] },
-  [RouteId.DeletePlugin]: { plugin: ["delete"] },
+  [RouteId.GetPlugin]: {},
+  [RouteId.UpdatePlugin]: {},
+  [RouteId.DeletePlugin]: {},
+  // Reading a plugin's history takes what reading the plugin takes.
+  [RouteId.GetPluginVersions]: {},
+  [RouteId.GetPluginVersion]: {},
+  // Authorized per plugin by its grants, like the delete it undoes.
+  [RouteId.RestorePlugin]: {},
+  // Irreversible, so the handler narrows this to a built-in admin role, as
+  // the skills purge does.
+  [RouteId.PermanentlyDeletePlugin]: {},
   [RouteId.PreviewGithubPlugin]: { plugin: ["create"] },
   [RouteId.ImportGithubPlugin]: { plugin: ["create"] },
-  [RouteId.PreviewGithubPluginUpdate]: { plugin: ["update"] },
-  [RouteId.ApplyGithubPluginUpdate]: { plugin: ["update"] },
+  [RouteId.PreviewGithubPluginUpdate]: {},
+  [RouteId.ApplyGithubPluginUpdate]: {},
   [RouteId.DiscoverGithubPluginMarketplace]: {
     plugin: ["create"],
   },
   [RouteId.ImportGithubPluginMarketplace]: {
     plugin: ["create"],
   },
-  [RouteId.UpdatePluginGithubSync]: { plugin: ["update"] },
-  [RouteId.TriggerPluginGithubSync]: { plugin: ["update"] },
+  [RouteId.UpdatePluginGithubSync]: {},
+  [RouteId.TriggerPluginGithubSync]: {},
   // Skills projected from plugin file trees: a Skills surface over plugin
-  // metadata, so it needs both floors — per-plugin visibility is enforced
-  // in the handlers.
-  [RouteId.GetPluginSkills]: { skill: ["read"], plugin: ["read"] },
-  [RouteId.GetPluginSkill]: { skill: ["read"], plugin: ["read"] },
-  [RouteId.GetPluginSkillUsageStatistics]: {
-    skill: ["read"],
-    plugin: ["read"],
-  },
+  // metadata, where per-plugin read grants decide visibility in the handlers.
+  [RouteId.GetPluginSkills]: { skill: ["read"] },
+  [RouteId.GetPluginSkill]: { skill: ["read"] },
+  [RouteId.GetPluginSkillUsageStatistics]: { skill: ["read"] },
   [RouteId.DiscoverGithubSkills]: { skill: ["read"] },
   [RouteId.SearchSkillCatalog]: { skill: ["read"] },
   [RouteId.PreviewGithubSkill]: { skill: ["read"] },
@@ -1959,6 +2182,11 @@ export const requiredEndpointPermissionsMap: Partial<
   // Editing a file's text content shares the delete path's authorization
   // (author / project access), enforced per-file in the store handler.
   [RouteId.UpdateSkillSandboxArtifactContent]: { agent: ["read"] },
+
+  // One timeline over every log type: the handler reads each type under its
+  // own permission and refuses a caller who can read none.
+  [RouteId.GetLogEvents]: {},
+  [RouteId.GetLogStats]: {},
 
   // Audit Log Routes
   [RouteId.GetAuditLogs]: {
@@ -2038,6 +2266,54 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDevFeedbackReplies]: {},
   [RouteId.CreateDevFeedbackReply]: {},
   [RouteId.ResolveDevFeedbackComment]: {},
+  // Rooms: any signed-in user; the service checks who is in a room.
+  [RouteId.CreateRoom]: {},
+  [RouteId.GetRooms]: {},
+  [RouteId.UpdateRoom]: {},
+  [RouteId.DeleteRoom]: {},
+  [RouteId.GetRoomsWaiting]: {},
+  [RouteId.GetAllRooms]: {},
+  [RouteId.PostRoomMessage]: {},
+  [RouteId.GetRoomMessages]: {},
+  [RouteId.GetRoomThreads]: {},
+  [RouteId.CloseRoomMessageAsk]: {},
+  [RouteId.UploadRoomFile]: {},
+  [RouteId.GetRoomFile]: {},
+  // Nocturne: open to every member, where the deployment turns it on; the
+  // models decide which items a caller sees.
+  [RouteId.GetNocturneRecords]: {},
+  [RouteId.GetNocturneRecord]: {},
+  [RouteId.StartNocturneRun]: {},
+  [RouteId.StopNocturneRun]: {},
+  [RouteId.GetNocturneRuns]: {},
+  [RouteId.GetNocturneRun]: {},
+  // Nocturne admins only (`NocturneCaller.admin`): trajectories quote sessions.
+  [RouteId.GetNocturneRunTrajectories]: {},
+  [RouteId.GetNocturneTrajectory]: {},
+  [RouteId.GetNocturneInsights]: {},
+  [RouteId.GetNocturneInsight]: {},
+  [RouteId.GetNocturneProposals]: {},
+  [RouteId.GetNocturneProposal]: {},
+  [RouteId.ApplyNocturneProposal]: {},
+  [RouteId.UndoNocturneProposal]: {},
+  [RouteId.PutNocturneLabel]: {},
+  [RouteId.DeleteNocturneLabel]: {},
+  // Only the record's person may delete it; the service checks.
+  [RouteId.DeleteNocturneRecord]: {},
+  // Deletes everyone's: organization admins only.
+  [RouteId.CleanNocturneData]: { organizationSettings: ["update"] },
+  [RouteId.GetNocturneSettings]: {},
+  [RouteId.GetNocturnePeople]: {},
+  [RouteId.PutNocturneSettings]: {},
+  // The Curator reads private repositories with an organization credential:
+  // organization admins decide which App and which repositories.
+  [RouteId.GetNocturneRepoAccess]: { organizationSettings: ["read"] },
+  [RouteId.PutNocturneRepoAccess]: { organizationSettings: ["update"] },
+  // Steering every Curator reads and the key every decision spends.
+  [RouteId.PutNocturneAdminSettings]: { organizationSettings: ["update"] },
+  // The caller's own steering; the route scopes it to the caller.
+  [RouteId.GetNocturneUserSettings]: {},
+  [RouteId.PutNocturneUserSettings]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.
@@ -2172,8 +2448,11 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/llm/model-pools": { llmModel: ["read"] },
   // Intentionally ungated: this page is fixed to the caller's own usage.
   "/llm/usage": {},
-  "/llm/costs": { llmCost: ["read"] },
+  // Intentionally ungated: the page shows only the caller's own computer.
+  "/my-ai": {},
+  "/usage": { usage: ["read"] },
   "/llm/limits": { llmLimit: ["read"] },
+  "/llm/cost-exports": { costExport: ["read"] },
   "/llm/auto-routing": { llmProxy: ["read"] },
   "/llm/auto-routing/plans": { llmProxy: ["read"] },
   "/llm/auto-routing/diagnostics": { llmProxy: ["read"] },
@@ -2185,17 +2464,37 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/mcp/gateways/new": { mcpGateway: ["create"] },
 
   "/openappa": { guardrailsPolicy: ["read"] },
+  // Also open to a member who may read some MCP server's rules file: the
+  // page then lists only those files (`useServerRulesAccess`).
   "/openappa/policy": { guardrailsPolicy: ["read"] },
+  // The file workspace over the same policy; not linked from the navigation.
+  "/openappa/policy/workspace": { guardrailsPolicy: ["read"] },
   "/openappa/batteries": { guardrailsPolicy: ["read"] },
-  "/openappa/yells": { log: ["read"] },
+  // One MCP server's tools and the rules that judge them (`/next` only).
+  "/openappa/servers/[id]": { guardrailsPolicy: ["read"] },
 
   // Logs
+  // One timeline for every log type: each type's own `read` opens it
+  // (`alternativePagePermissionsMap`), and the page shows what the caller
+  // may read.
+  "/logs": { log: ["read"] },
+  // The per-type log pages the sidebar opens; `/logs` above is not linked
+  // from the navigation yet.
   "/llm/logs": { log: ["read"] },
   "/mcp/logs": { log: ["read"] },
   "/audit/logs": { auditLog: ["read"] },
-  "/consults/logs": { log: ["read"] },
-  "/consults/logs/[id]": { log: ["read"] },
-  "/connections/logs": { log: ["admin"], member: ["read"] },
+  "/consults/logs": { guardrailsLog: ["read"] },
+  "/consults/logs/[id]": { guardrailsLog: ["read"] },
+  "/consults/logs/yells/[id]": { guardrailsLog: ["read"] },
+  "/audit/logs/[id]": { auditLog: ["read"] },
+
+  // Nocturne: open to every member, shown only where the deployment turns it
+  // on.
+  "/nocturne": {},
+  "/nocturne/proposals/[id]": {},
+  "/nocturne/insights/[id]": {},
+  "/nocturne/records/[id]": {},
+  "/nocturne/runs/[id]/trajectories": {},
 
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },
@@ -2213,6 +2512,7 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/settings/mcp": { organizationSettings: ["read"] },
   "/settings/skills": { organizationSettings: ["read"] },
   "/settings/agents": { organizationSettings: ["read"] },
+  "/settings/agents/runtimes": { organizationSettings: ["read"] },
   "/settings/messaging-channels": { organizationSettings: ["read"] },
   "/settings/messaging-channels/slack": { organizationSettings: ["read"] },
   "/settings/messaging-channels/ms-teams": { organizationSettings: ["read"] },
@@ -2220,7 +2520,10 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/settings/messaging-channels/email": { organizationSettings: ["read"] },
   "/settings/apps": { organizationSettings: ["read"] },
   "/settings/environments": { environment: ["update"] },
+  // An environment's page and the New page (`/next` only).
+  "/settings/environments/[id]": { environment: ["update"] },
   "/settings/knowledge": { organizationSettings: ["read"] },
+  "/settings/files": { organizationSettings: ["read"] },
   "/settings/users": { member: ["read"] },
   "/settings/teams": { team: ["read"] },
   "/settings/roles": { ac: ["read"] },
@@ -2230,13 +2533,38 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   // Type-wide grants are an access decision, not a role definition, so the
   // page answers to the same permission that opens the roles screen.
   "/settings/identity-providers": { identityProvider: ["read"] },
+  "/settings/identity-providers/workload-identity": {
+    identityProvider: ["read"],
+  },
+  // A provider's own page (`/next` only): a sign-in provider by its slot
+  // ("okta"), a workload identity provider by id or `new`.
+  "/settings/identity-providers/[provider]": { identityProvider: ["read"] },
+  "/settings/identity-providers/workload-identity/new": {
+    identityProvider: ["create"],
+  },
+  "/settings/identity-providers/workload-identity/[id]": {
+    identityProvider: ["read"],
+  },
   "/settings/secrets": { organizationSettings: ["read"] },
   "/settings/credentials": { credential: ["read"] },
+  "/settings/blob-providers": { organizationSettings: ["read"] },
+  // A blob provider's own page (`/next` only).
+  "/settings/blob-providers/new": { organizationSettings: ["update"] },
+  "/settings/blob-providers/[id]": { organizationSettings: ["read"] },
   "/settings/guardrails": { organizationSettings: ["read"] },
   "/settings/appearance": { organizationSettings: ["read"] },
   "/settings/appearance/[section]": { organizationSettings: ["read"] },
   "/settings/auth": { organizationSettings: ["read"] },
   "/settings/connection": { organizationSettings: ["read"] },
+};
+
+/**
+ * Pages that also open with other sets of permissions, for a page that shows
+ * several kinds of record each gated on its own: holding any one set opens it,
+ * and the page shows what the caller may read.
+ */
+export const alternativePagePermissionsMap: Record<string, Permissions[]> = {
+  "/logs": [{ guardrailsLog: ["read"] }, { auditLog: ["read"] }],
 };
 
 // === Internal helpers

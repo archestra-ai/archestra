@@ -1,7 +1,7 @@
 "use client";
 
 import { ExternalLink } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/link";
 import { getVisibleDocsUrl } from "@/lib/docs/docs";
 import { cn } from "@/lib/utils/tailwind";
 

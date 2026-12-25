@@ -4,20 +4,14 @@ import type { archestraApiTypes } from "@archestra/shared";
 import { Info, Plus } from "lucide-react";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
+import { AgentChannelAccessNote } from "@/components/agent-channel-access-note";
 import { AgentSelector } from "@/components/agent-selector";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { FormDialog } from "@/components/form-dialog";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RemoteUserSelect } from "@/components/remote-user-select";
-import { Badge } from "@/components/ui/badge";
+import { ServiceAccountSelect } from "@/components/service-account-select";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   DialogBody,
   DialogForm,
@@ -26,7 +20,6 @@ import {
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SecretInput } from "@/components/ui/secret-input";
 import {
   Select,
@@ -44,10 +37,49 @@ import {
 } from "@/lib/chatops/jira.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useServiceAccounts } from "@/lib/service-account.query";
+import {
+  ChannelPanel,
+  ChannelSection,
+  StatusBadge,
+} from "../_parts/channel-layout";
+import { SetupStep } from "../_parts/setup-step";
 import { JiraProjectBindingForm } from "./jira-project-bindings";
 
 type JiraConfig = archestraApiTypes.GetJiraChatOpsConfigResponses["200"];
 type JiraBot = JiraConfig["bots"][number];
+
+/**
+ * The second setup step: the first Jira identity people mention. Further bots
+ * are connected from the Bots section, which appears once this one is done.
+ */
+export function ConnectJiraBotStep({
+  config,
+  canEdit,
+}: {
+  config: JiraConfig;
+  canEdit: boolean;
+}) {
+  const appName = useAppName();
+  const [adding, setAdding] = useState(false);
+  return (
+    <>
+      <SetupStep
+        title="Connect a Jira bot"
+        description={`Connect an existing Atlassian account to one agent. People mention it in an issue comment to talk to its ${appName} agent, and each issue is a conversation. This verifies the account; it does not create a Jira account.`}
+        done={config.bots.length > 0}
+        ctaLabel={canEdit ? "Connect Jira bot" : undefined}
+        ctaDisabled={!config.id}
+        onAction={canEdit ? () => setAdding(true) : undefined}
+      />
+      {adding && (
+        <ConnectJiraBot
+          excludedAgentIds={config.bots.map((bot) => bot.agentId)}
+          onClose={() => setAdding(false)}
+        />
+      )}
+    </>
+  );
+}
 
 export function JiraBotsSection({
   config,
@@ -61,54 +93,41 @@ export function JiraBotsSection({
     ids: config.bots.map((bot) => bot.agentId),
   });
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <CardTitle>2. Connect Jira bots</CardTitle>
-          {canEdit && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!config.id}
-              onClick={() => setAdding(true)}
-            >
-              <Plus />
-              <span>Connect Jira bot</span>
-            </Button>
-          )}
-        </div>
-        <CardDescription>
-          Connect an existing Atlassian account to one agent. This verifies the
-          account; it does not create a Jira account. Each additional bot needs
-          a distinct Jira identity.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {config.bots.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            No Jira bots connected. Save the site, then connect the Jira
-            identity people will mention.
-          </p>
-        )}
-        {config.bots.map((bot) => (
-          <JiraBotCard
-            key={bot.id}
-            bot={bot}
-            agentName={
-              agents.find((agent) => agent.id === bot.agentId)?.name ??
-              bot.agentId
-            }
-            canEdit={canEdit}
-          />
-        ))}
-      </CardContent>
+    <ChannelSection
+      title="Bots"
+      description="Each bot is an Atlassian account that answers as one agent. Each additional bot needs a distinct Jira identity."
+      actions={
+        canEdit && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!config.id}
+            onClick={() => setAdding(true)}
+          >
+            <Plus />
+            <span>Connect Jira bot</span>
+          </Button>
+        )
+      }
+    >
+      {config.bots.map((bot) => (
+        <JiraBotCard
+          key={bot.id}
+          bot={bot}
+          agentName={
+            agents.find((agent) => agent.id === bot.agentId)?.name ??
+            bot.agentId
+          }
+          canEdit={canEdit}
+        />
+      ))}
       {adding && (
         <ConnectJiraBot
           excludedAgentIds={config.bots.map((bot) => bot.agentId)}
           onClose={() => setAdding(false)}
         />
       )}
-    </Card>
+    </ChannelSection>
   );
 }
 
@@ -126,14 +145,14 @@ function JiraBotCard({
   const update = useUpdateJiraChatOpsBot(bot.id);
   const remove = useDeleteJiraChatOpsBot();
   return (
-    <section className="flex flex-col gap-4 rounded-lg border p-4">
+    <ChannelPanel className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <h3 className="font-medium">{bot.displayName}</h3>
-            <Badge variant="secondary">
+            <StatusBadge tone={bot.enabled ? "success" : "neutral"}>
               {bot.enabled ? "Enabled" : "Paused"}
-            </Badge>
+            </StatusBadge>
           </div>
           <p className="text-sm text-muted-foreground">
             {bot.email} → {agentName}
@@ -167,6 +186,10 @@ function JiraBotCard({
           </div>
         )}
       </div>
+      <AgentChannelAccessNote agentId={bot.agentId}>
+        Anyone who can use {agentName} can have it read and comment on issues in
+        these projects.
+      </AgentChannelAccessNote>
       <p className="text-xs text-muted-foreground">
         {bot.fallbackServiceAccountId
           ? "Hidden-email requests use the configured service account and approval reviewer for foreground agents. Runtime agents require a linked human identity."
@@ -191,7 +214,7 @@ function JiraBotCard({
           onClose={() => setFallbackOpen(false)}
         />
       )}
-    </section>
+    </ChannelPanel>
   );
 }
 
@@ -401,28 +424,23 @@ function JiraFallbackSettings({
                 name="serviceAccountId"
                 control={form.control}
                 render={({ field }) => (
-                  <SearchableSelect
+                  <ServiceAccountSelect
                     id="jira-fallback-account"
                     ariaLabel="Fallback service account"
                     className="w-full"
-                    value={field.value || "none"}
+                    value={field.value || null}
                     onValueChange={(value) => {
-                      field.onChange(value === "none" ? "" : value);
-                      if (value === "none")
+                      field.onChange(value ?? "");
+                      if (value === null)
                         form.setValue("reviewerUserId", "", {
                           shouldDirty: true,
                         });
                     }}
                     disabled={accounts.isLoading}
-                    items={(accounts.data ?? [])
-                      .filter((account) => !account.disabled)
-                      .map((account) => ({
-                        value: account.id,
-                        label: account.name,
-                      }))}
-                    pinnedItems={[
-                      { value: "none", label: "Fallback disabled" },
-                    ]}
+                    accounts={(accounts.data ?? []).filter(
+                      (account) => !account.disabled,
+                    )}
+                    noneOption={{ label: "Fallback disabled" }}
                   />
                 )}
               />

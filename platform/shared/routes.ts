@@ -1,6 +1,10 @@
 export const RouteId = {
   ListAgentRuntimeTemplates: "listAgentRuntimeTemplates",
+  ListBuiltInAgentRuntimeSettings: "listBuiltInAgentRuntimeSettings",
   GetAgentRuntimeTemplate: "getAgentRuntimeTemplate",
+  ListAgentRuntimeAccess: "listAgentRuntimeAccess",
+  ApplyAgentRuntimeToAgents: "applyAgentRuntimeToAgents",
+  CountAgentsBehindRuntime: "countAgentsBehindRuntime",
   GetRuntimeTemplateSettings: "getRuntimeTemplateSettings",
   SaveRuntimeTemplateSettings: "saveRuntimeTemplateSettings",
   AzureAudioSpeechWithDefaultAgent: "azureAudioSpeechWithDefaultAgent",
@@ -52,14 +56,23 @@ export const RouteId = {
   CloneAgent: "cloneAgent",
   GetAgent: "getAgent",
   GetAgentDefaultSuggestedPrompts: "getAgentDefaultSuggestedPrompts",
+  GetAgentIdentityBindings: "getAgentIdentityBindings",
+  ReplaceAgentIdentityBindings: "replaceAgentIdentityBindings",
   PinAgent: "pinAgent",
   UnpinAgent: "unpinAgent",
   GetDefaultMcpGateway: "getDefaultMcpGateway",
   GetLlmProxy: "getLlmProxy",
   UpdateLlmProxy: "updateLlmProxy",
-  GetAutoRoutingSettings: "getAutoRoutingSettings",
-  UpdateAutoRoutingSettings: "updateAutoRoutingSettings",
+  GetAutoRoutingState: "getAutoRoutingState",
+  UpdateAutoRoutingState: "updateAutoRoutingState",
+  GetAutoRouters: "getAutoRouters",
+  GetAvailableAutoRouters: "getAvailableAutoRouters",
+  CreateAutoRouter: "createAutoRouter",
+  GetAutoRouter: "getAutoRouter",
+  UpdateAutoRouter: "updateAutoRouter",
+  DeleteAutoRouter: "deleteAutoRouter",
   GetAutoRoutingPlans: "getAutoRoutingPlans",
+  GetAutoRoutingUsage: "getAutoRoutingUsage",
   GetAutoRoutingPlan: "getAutoRoutingPlan",
   ReplanAutoRouting: "replanAutoRouting",
   PreviewAutoRouting: "previewAutoRouting",
@@ -115,6 +128,14 @@ export const RouteId = {
   GetScheduleTriggerRuns: "getScheduleTriggerRuns",
   GetScheduleTriggerRun: "getScheduleTriggerRun",
   CreateScheduleTriggerRunConversation: "createScheduleTriggerRunConversation",
+  GetWebhookTriggers: "getWebhookTriggers",
+  CreateWebhookTrigger: "createWebhookTrigger",
+  GetWebhookTrigger: "getWebhookTrigger",
+  UpdateWebhookTrigger: "updateWebhookTrigger",
+  DeleteWebhookTrigger: "deleteWebhookTrigger",
+  EnableWebhookTrigger: "enableWebhookTrigger",
+  DisableWebhookTrigger: "disableWebhookTrigger",
+  GetWebhookTriggerDeliveries: "getWebhookTriggerDeliveries",
 
   // Agent Tool Routes
   AssignToolToAgent: "assignToolToAgent",
@@ -145,6 +166,48 @@ export const RouteId = {
   GetDevFeedbackReplies: "getDevFeedbackReplies",
   CreateDevFeedbackReply: "createDevFeedbackReply",
   ResolveDevFeedbackComment: "resolveDevFeedbackComment",
+
+  // Room Routes
+  CreateRoom: "createRoom",
+  GetRooms: "getRooms",
+  UpdateRoom: "updateRoom",
+  DeleteRoom: "deleteRoom",
+  GetRoomsWaiting: "getRoomsWaiting",
+  GetAllRooms: "getAllRooms",
+  PostRoomMessage: "postRoomMessage",
+  GetRoomMessages: "getRoomMessages",
+  GetRoomThreads: "getRoomThreads",
+  CloseRoomMessageAsk: "closeRoomMessageAsk",
+  UploadRoomFile: "uploadRoomFile",
+  GetRoomFile: "getRoomFile",
+
+  // Nocturne Routes
+  GetNocturneRecords: "getNocturneRecords",
+  GetNocturneRecord: "getNocturneRecord",
+  StartNocturneRun: "startNocturneRun",
+  StopNocturneRun: "stopNocturneRun",
+  GetNocturneRuns: "getNocturneRuns",
+  GetNocturneRun: "getNocturneRun",
+  GetNocturneRunTrajectories: "getNocturneRunTrajectories",
+  GetNocturneTrajectory: "getNocturneTrajectory",
+  GetNocturneInsights: "getNocturneInsights",
+  GetNocturneInsight: "getNocturneInsight",
+  GetNocturneProposals: "getNocturneProposals",
+  GetNocturneProposal: "getNocturneProposal",
+  ApplyNocturneProposal: "applyNocturneProposal",
+  UndoNocturneProposal: "undoNocturneProposal",
+  PutNocturneLabel: "putNocturneLabel",
+  DeleteNocturneLabel: "deleteNocturneLabel",
+  DeleteNocturneRecord: "deleteNocturneRecord",
+  CleanNocturneData: "cleanNocturneData",
+  GetNocturneSettings: "getNocturneSettings",
+  GetNocturnePeople: "getNocturnePeople",
+  PutNocturneSettings: "putNocturneSettings",
+  GetNocturneRepoAccess: "getNocturneRepoAccess",
+  PutNocturneRepoAccess: "putNocturneRepoAccess",
+  PutNocturneAdminSettings: "putNocturneAdminSettings",
+  GetNocturneUserSettings: "getNocturneUserSettings",
+  PutNocturneUserSettings: "putNocturneUserSettings",
 
   // Config Routes
   GetConfig: "getConfig",
@@ -199,6 +262,7 @@ export const RouteId = {
   DeleteMcpServer: "deleteMcpServer",
   BulkDeleteMcpServers: "bulkDeleteMcpServers",
   RestoreMcpServer: "restoreMcpServer",
+  UpdateMcpServerDesktopArguments: "updateMcpServerDesktopArguments",
   ReauthenticateMcpServer: "reauthenticateMcpServer",
   ReinstallMcpServer: "reinstallMcpServer",
   HardResetMcpServer: "hardResetMcpServer",
@@ -220,11 +284,13 @@ export const RouteId = {
   InitiateOAuth: "initiateOAuth",
   HandleOAuthCallback: "handleOAuthCallback",
   GetOAuthClientInfo: "getOAuthClientInfo",
+  GetMcpOAuthClientMetadataDocument: "getMcpOAuthClientMetadataDocument",
   SubmitOAuthConsent: "submitOAuthConsent",
 
   // Team Routes
   GetMembers: "getMembers",
   BulkDeleteMembers: "bulkDeleteMembers",
+  GetMemberOwnedResources: "getMemberOwnedResources",
   GetTeams: "getTeams",
   CreateTeam: "createTeam",
   GetTeam: "getTeam",
@@ -234,7 +300,6 @@ export const RouteId = {
   GetTeamMembers: "getTeamMembers",
   GetTeamMembersPage: "getTeamMembersPage",
   AddTeamMember: "addTeamMember",
-  UpdateTeamMember: "updateTeamMember",
   RemoveTeamMember: "removeTeamMember",
   GetTeamLabelKeys: "getTeamLabelKeys",
   GetTeamLabelValues: "getTeamLabelValues",
@@ -278,6 +343,7 @@ export const RouteId = {
   GetLlmProxyLogAutoRouting: "getLlmProxyLogAutoRouting",
   GetLlmProxyLogSessions: "getLlmProxyLogSessions",
   GetLlmProxyLogSessionLineage: "getLlmProxyLogSessionLineage",
+  GetLlmProxyLogSessionChatErrors: "getLlmProxyLogSessionChatErrors",
   GetLlmProxyLogSessionHandoffs: "getLlmProxyLogSessionHandoffs",
   GetLlmProxyLogExternalAgentIds: "getLlmProxyLogExternalAgentIds",
   GetLlmProxyLogUserIds: "getLlmProxyLogUserIds",
@@ -374,6 +440,12 @@ export const RouteId = {
   // Proxy Routes - xAI
   XaiChatCompletionsWithDefaultAgent: "xaiChatCompletionsWithDefaultAgent",
   XaiChatCompletionsWithAgent: "xaiChatCompletionsWithAgent",
+  XaiListModelsWithDefaultAgent: "xaiListModelsWithDefaultAgent",
+  XaiListModelsWithAgent: "xaiListModelsWithAgent",
+  XaiNativeMetadataWithDefaultAgent: "xaiNativeMetadataWithDefaultAgent",
+  XaiNativeMetadataWithAgent: "xaiNativeMetadataWithAgent",
+  XaiNativePrivacyWithDefaultAgent: "xaiNativePrivacyWithDefaultAgent",
+  XaiNativePrivacyWithAgent: "xaiNativePrivacyWithAgent",
   // Proxy Routes - xAI Responses (served over xAI's chat completions)
   XaiResponsesWithDefaultAgent: "xaiResponsesWithDefaultAgent",
   XaiResponsesWithAgent: "xaiResponsesWithAgent",
@@ -435,6 +507,10 @@ export const RouteId = {
     "bedrockConverseStreamWithDefaultAgent",
   BedrockConverseStreamWithAgent: "bedrockConverseStreamWithAgent",
   // AI SDK compatible routes (model ID in URL)
+  BedrockConverseWithDefaultAgentAndModel:
+    "bedrockConverseWithDefaultAgentAndModel",
+  BedrockConverseStreamWithDefaultAgentAndModel:
+    "bedrockConverseStreamWithDefaultAgentAndModel",
   BedrockConverseWithAgentAndModel: "bedrockConverseWithAgentAndModel",
   BedrockConverseStreamWithAgentAndModel:
     "bedrockConverseStreamWithAgentAndModel",
@@ -442,6 +518,11 @@ export const RouteId = {
   BedrockInvokeWithDefaultAgentAndModel:
     "bedrockInvokeWithDefaultAgentAndModel",
   BedrockInvokeWithAgentAndModel: "bedrockInvokeWithAgentAndModel",
+  BedrockEmbeddingsWithDefaultAgent: "bedrockEmbeddingsWithDefaultAgent",
+  BedrockEmbeddingsWithAgent: "bedrockEmbeddingsWithAgent",
+  BedrockCountTokensWithDefaultAgentAndModel:
+    "bedrockCountTokensWithDefaultAgentAndModel",
+  BedrockCountTokensWithAgentAndModel: "bedrockCountTokensWithAgentAndModel",
   BedrockInvokeStreamWithDefaultAgentAndModel:
     "bedrockInvokeStreamWithDefaultAgentAndModel",
   BedrockInvokeStreamWithAgentAndModel: "bedrockInvokeStreamWithAgentAndModel",
@@ -470,6 +551,12 @@ export const RouteId = {
 
   // Proxy Routes - GitHub Copilot Responses API (the surface Copilot's
   // Codex/GPT-5.x models are served on; they reject /chat/completions)
+  GithubCopilotMessagesWithDefaultAgent:
+    "githubCopilotMessagesWithDefaultAgent",
+  GithubCopilotMessagesWithAgent: "githubCopilotMessagesWithAgent",
+  GithubCopilotCountTokensWithDefaultAgent:
+    "githubCopilotCountTokensWithDefaultAgent",
+  GithubCopilotCountTokensWithAgent: "githubCopilotCountTokensWithAgent",
   GithubCopilotResponsesWithDefaultAgent:
     "githubCopilotResponsesWithDefaultAgent",
   GithubCopilotResponsesWithAgent: "githubCopilotResponsesWithAgent",
@@ -511,6 +598,12 @@ export const RouteId = {
   AzureRealtimeTurnWithAgent: "azureRealtimeTurnWithAgent",
   AzureImagesWithDefaultAgent: "azureImagesWithDefaultAgent",
   AzureImagesWithAgent: "azureImagesWithAgent",
+  AzureDecisionsWithDefaultAgent: "azureDecisionsWithDefaultAgent",
+  AzureDecisionsWithAgent: "azureDecisionsWithAgent",
+  AzureRerankWithDefaultAgent: "azureRerankWithDefaultAgent",
+  AzureRerankWithAgent: "azureRerankWithAgent",
+  AzureParseWithDefaultAgent: "azureParseWithDefaultAgent",
+  AzureParseWithAgent: "azureParseWithAgent",
   AzureImageEditsWithDefaultAgent: "azureImageEditsWithDefaultAgent",
   AzureImageEditsWithAgent: "azureImageEditsWithAgent",
   AzureCreateFile: "azureCreateFile",
@@ -606,14 +699,31 @@ export const RouteId = {
     "updateServiceAccountFederatedCredential",
   DeleteServiceAccountFederatedCredential:
     "deleteServiceAccountFederatedCredential",
+  GetMyServiceAccountDelegations: "getMyServiceAccountDelegations",
+  ApproveServiceAccountDelegation: "approveServiceAccountDelegation",
+  RevokeServiceAccountDelegation: "revokeServiceAccountDelegation",
   ExchangeWorkloadIdentityToken: "exchangeWorkloadIdentityToken",
+  GetSpiffeDiscoveryDocument: "getSpiffeDiscoveryDocument",
+  GetSpiffeJwks: "getSpiffeJwks",
+  GetSpiffeTrustBundle: "getSpiffeTrustBundle",
+  GetWorkloadGrantIssuerDiscoveryDocument:
+    "getWorkloadGrantIssuerDiscoveryDocument",
+  GetWorkloadGrantIssuerMetadata: "getWorkloadGrantIssuerMetadata",
+  GetWorkloadGrantIssuerJwks: "getWorkloadGrantIssuerJwks",
 
   // Agent Runtime
   GetAgentRuntimePreflight: "getAgentRuntimePreflight",
+  GetAgentRuntimeAccount: "getAgentRuntimeAccount",
+  UpdateAgentRuntimeAccount: "updateAgentRuntimeAccount",
+  ClearAgentRuntimeAccount: "clearAgentRuntimeAccount",
   GetClaudeCodeAccount: "getClaudeCodeAccount",
   StartClaudeCodeSignIn: "startClaudeCodeSignIn",
   CompleteClaudeCodeSignIn: "completeClaudeCodeSignIn",
   DisconnectClaudeCodeAccount: "disconnectClaudeCodeAccount",
+  GetMyClaudeCodeAccount: "getMyClaudeCodeAccount",
+  StartMyClaudeCodeSignIn: "startMyClaudeCodeSignIn",
+  CompleteMyClaudeCodeSignIn: "completeMyClaudeCodeSignIn",
+  DisconnectMyClaudeCodeAccount: "disconnectMyClaudeCodeAccount",
   GetClaudeCodeModels: "getClaudeCodeModels",
   SetAgentRuntimeCredential: "setAgentRuntimeCredential",
   DeleteAgentRuntimeCredential: "deleteAgentRuntimeCredential",
@@ -637,6 +747,8 @@ export const RouteId = {
   StartAgentRun: "startAgentRun",
   GetMyAgentRuns: "getMyAgentRuns",
   GetMyAgentRun: "getMyAgentRun",
+  GetAgentRunOpenappaReview: "getAgentRunOpenappaReview",
+  DecideAgentRunOpenappaReview: "decideAgentRunOpenappaReview",
   UpdateAgentRun: "updateAgentRun",
   CancelAgentRun: "cancelAgentRun",
   ContinueAgentRun: "continueAgentRun",
@@ -668,6 +780,18 @@ export const RouteId = {
 
   // Unified OAuth Client Routes
   GetOauthClients: "getOauthClients",
+  GetOauthClient: "getOauthClient",
+  GetOauthClientFederatedCredentials: "getOauthClientFederatedCredentials",
+  CreateOauthClientFederatedCredential: "createOauthClientFederatedCredential",
+  UpdateOauthClientFederatedCredential: "updateOauthClientFederatedCredential",
+  DeleteOauthClientFederatedCredential: "deleteOauthClientFederatedCredential",
+  GetWorkloadIdentityProviders: "getWorkloadIdentityProviders",
+  GetWorkloadIdentityProvider: "getWorkloadIdentityProvider",
+  CreateWorkloadIdentityProvider: "createWorkloadIdentityProvider",
+  UpdateWorkloadIdentityProvider: "updateWorkloadIdentityProvider",
+  DeleteWorkloadIdentityProvider: "deleteWorkloadIdentityProvider",
+  GetOauthClientWorkloadAgents: "getOauthClientWorkloadAgents",
+  DeleteOauthClientWorkloadAgent: "deleteOauthClientWorkloadAgent",
   GetOauthClientLabelKeys: "oauthClientLabelKeys",
   GetOauthClientLabelValues: "oauthClientLabelValues",
   CreateOauthClient: "createOauthClient",
@@ -675,25 +799,6 @@ export const RouteId = {
   RotateOauthClientSecret: "rotateOauthClientSecret",
   DeleteOauthClient: "deleteOauthClient",
   BulkDeleteOauthClients: "bulkDeleteOauthClients",
-
-  // LLM OAuth Client Routes
-  GetLlmOauthClients: "getLlmOauthClients",
-  GetLlmOauthClientLabelValues: "llmOauthClientLabelValues",
-  GetLlmOauthClientLabelKeys: "llmOauthClientLabelKeys",
-  CreateLlmOauthClient: "createLlmOauthClient",
-  UpdateLlmOauthClient: "updateLlmOauthClient",
-  RotateLlmOauthClientSecret: "rotateLlmOauthClientSecret",
-  DeleteLlmOauthClient: "deleteLlmOauthClient",
-  BulkDeleteLlmOauthClients: "bulkDeleteLlmOauthClients",
-
-  // MCP OAuth Client Routes
-  GetMcpOauthClients: "getMcpOauthClients",
-  GetMcpOauthClientLabelValues: "mcpOauthClientLabelValues",
-  GetMcpOauthClientLabelKeys: "mcpOauthClientLabelKeys",
-  CreateMcpOauthClient: "createMcpOauthClient",
-  UpdateMcpOauthClient: "updateMcpOauthClient",
-  RotateMcpOauthClientSecret: "rotateMcpOauthClientSecret",
-  DeleteMcpOauthClient: "deleteMcpOauthClient",
 
   // Models with API Keys Routes
   GetModelsWithApiKeys: "getModelsWithApiKeys",
@@ -728,8 +833,8 @@ export const RouteId = {
   // Onboarding Routes
   GetOnboardingSeenNavItems: "getOnboardingSeenNavItems",
   MarkOnboardingNavItemsSeen: "markOnboardingNavItemsSeen",
-  GetOnboardingSurveyEligibility: "getOnboardingSurveyEligibility",
-  SubmitOnboardingSurvey: "submitOnboardingSurvey",
+  GetFirstRunSetup: "getFirstRunSetup",
+  CompleteFirstRunSetup: "completeFirstRunSetup",
 
   // Organization Routes
   GetOrganization: "getOrganization",
@@ -739,6 +844,13 @@ export const RouteId = {
   GetOrganizationMemberOptions: "getOrganizationMemberOptions",
   GetOrganizationMember: "getOrganizationMember",
   DeletePendingSignupMember: "deletePendingSignupMember",
+  ScimGetServiceProviderConfig: "scimGetServiceProviderConfig",
+  ScimListUsers: "scimListUsers",
+  ScimGetUser: "scimGetUser",
+  ScimCreateUser: "scimCreateUser",
+  ScimReplaceUser: "scimReplaceUser",
+  ScimPatchUser: "scimPatchUser",
+  ScimDeleteUser: "scimDeleteUser",
   CompleteOnboarding: "completeOnboarding",
 
   // Appearance Settings Routes
@@ -756,6 +868,8 @@ export const RouteId = {
 
   // Agent Settings Routes (organization-level)
   UpdateAgentSettings: "updateAgentSettings",
+  GetMcpRuntimeTiers: "getMcpRuntimeTiers",
+  UpdateMcpRuntimeTiers: "updateMcpRuntimeTiers",
   GetAgentRuntimeTiers: "getAgentRuntimeTiers",
   GetDefaultModelRuntimeDependents: "getDefaultModelRuntimeDependents",
 
@@ -771,6 +885,7 @@ export const RouteId = {
   // Org-level deployment environments
   ListEnvironments: "listEnvironments",
   GetEnvironment: "getEnvironment",
+  ListEnvironmentPlaywrightBrowsers: "listEnvironmentPlaywrightBrowsers",
   GetEnvironmentLabelValues: "environmentLabelValues",
   GetEnvironmentLabelKeys: "environmentLabelKeys",
   CreateEnvironment: "createEnvironment",
@@ -797,6 +912,24 @@ export const RouteId = {
   CreateGithubPat: "createGithubPat",
   UpdateGithubPat: "updateGithubPat",
   DeleteGithubPat: "deleteGithubPat",
+
+  // Blob providers (organization object storage destinations)
+  ListBlobProviders: "listBlobProviders",
+  CreateBlobProvider: "createBlobProvider",
+  UpdateBlobProvider: "updateBlobProvider",
+  DeleteBlobProvider: "deleteBlobProvider",
+  TestBlobProvider: "testBlobProvider",
+
+  // Log archive (old LLM and MCP log content moved to a blob provider)
+  GetLogArchive: "getLogArchive",
+  UpdateLogArchive: "updateLogArchive",
+
+  // Scheduled cost exports to blob providers
+  ListCostExports: "listCostExports",
+  CreateCostExport: "createCostExport",
+  UpdateCostExport: "updateCostExport",
+  DeleteCostExport: "deleteCostExport",
+  RunCostExport: "runCostExport",
 
   // Knowledge Settings Routes (organization-level)
   UpdateKnowledgeSettings: "updateKnowledgeSettings",
@@ -854,6 +987,7 @@ export const RouteId = {
   GetAppUsage: "getAppUsage",
   GetSkillUsage: "getSkillUsage",
   GetLlmUsage: "getLlmUsage",
+  GetAgentUsage: "getAgentUsage",
 
   // Secrets Routes
   GetSecretsType: "getSecretsType",
@@ -997,12 +1131,20 @@ export const RouteId = {
   UpdateSkill: "updateSkill",
   DeleteSkill: "deleteSkill",
   BulkDeleteSkills: "bulkDeleteSkills",
+  BulkRestoreSkills: "bulkRestoreSkills",
+  BulkPermanentlyDeleteSkills: "bulkPermanentlyDeleteSkills",
   RestoreSkill: "restoreSkill",
   PermanentlyDeleteSkill: "permanentlyDeleteSkill",
   ResetSkill: "resetSkill",
   GetGuardrailsDeployment: "getGuardrailsDeployment",
   UpdateGuardrailsDeployment: "updateGuardrailsDeployment",
   GetAppaGithubSync: "getAppaGithubSync",
+  GetAppaRepositoryProtection: "getAppaRepositoryProtection",
+  GetAppaGithubAppGrants: "getAppaGithubAppGrants",
+  GetAppaGithubAppPermissions: "getAppaGithubAppPermissions",
+  GetAppaSelfService: "getAppaSelfService",
+  GetOpenappaServerRulesFiles: "getOpenappaServerRulesFiles",
+  GetOpenappaServerRulesSource: "getOpenappaServerRulesSource",
   ConfigureAppaGithubSync: "configureAppaGithubSync",
   CreateAppaGithubRepository: "createAppaGithubRepository",
   StartAppaGithubApp: "startAppaGithubApp",
@@ -1026,6 +1168,7 @@ export const RouteId = {
   UpdateAppaGithubSync: "updateAppaGithubSync",
   GetOpenappaBatteries: "getOpenappaBatteries",
   GetOpenappaBatteryPolicySource: "getOpenappaBatteryPolicySource",
+  GetOpenappaBatterySource: "getOpenappaBatterySource",
   GetOpenappaEffectivePolicy: "getOpenappaEffectivePolicy",
   GetOpenappaBatteryMatches: "getOpenappaBatteryMatches",
   GetOpenappaBatteryInstall: "getOpenappaBatteryInstall",
@@ -1048,6 +1191,8 @@ export const RouteId = {
   GetOpenAppaYell: "getOpenAppaYell",
   UpdateOpenAppaYell: "updateOpenAppaYell",
   GetOpenappaExternalConsults: "getOpenappaExternalConsults",
+  GetOpenappaGuardrailEvents: "getOpenappaGuardrailEvents",
+  GetOpenappaExternalConsultSources: "getOpenappaExternalConsultSources",
   GetOpenappaExternalConsult: "getOpenappaExternalConsult",
   GetOpenappaLabelChanges: "getOpenappaLabelChanges",
   GetOpenappaCoverageEntities: "getOpenappaCoverageEntities",
@@ -1072,6 +1217,10 @@ export const RouteId = {
   GetPlugin: "getPlugin",
   UpdatePlugin: "updatePlugin",
   DeletePlugin: "deletePlugin",
+  RestorePlugin: "restorePlugin",
+  GetPluginVersions: "getPluginVersions",
+  GetPluginVersion: "getPluginVersion",
+  PermanentlyDeletePlugin: "permanentlyDeletePlugin",
   PreviewGithubPlugin: "previewGithubPlugin",
   ImportGithubPlugin: "importGithubPlugin",
   PreviewGithubPluginUpdate: "previewGithubPluginUpdate",
@@ -1115,6 +1264,10 @@ export const RouteId = {
   DeleteSkillSandboxArtifact: "deleteSkillSandboxArtifact",
   UpdateSkillSandboxArtifactContent: "updateSkillSandboxArtifactContent",
 
+  // Unified Logs
+  GetLogEvents: "getLogEvents",
+  GetLogStats: "getLogStats",
+
   // Audit Log Routes
   GetAuditLogs: "getAuditLogs",
   GetAuditLog: "getAuditLog",
@@ -1136,27 +1289,90 @@ export const RouteId = {
   RotateSkillShareLink: "rotateSkillShareLink",
 
   // Connection Setup Routes
-  GetClientConnectionInstaller: "getClientConnectionInstaller",
   StartClientConnection: "startClientConnection",
-  PollClientConnection: "pollClientConnection",
+  ExchangeClientConnectionCode: "exchangeClientConnectionCode",
+  RetiredClientConnectionPoll: "retiredClientConnectionPoll",
   GetClientConnection: "getClientConnection",
   DecideClientConnection: "decideClientConnection",
+  RedeemClientConnectionGrant: "redeemClientConnectionGrant",
+  GetClientConnectionAccount: "getClientConnectionAccount",
+  GetClientConnectionPlan: "getClientConnectionPlan",
+  RefreshClientConnectionPlan: "refreshClientConnectionPlan",
+  PrepareClientConnectionSetups: "prepareClientConnectionSetups",
+  CheckClientConnectionSetups: "checkClientConnectionSetups",
+  ReissueClientConnectionTicket: "reissueClientConnectionTicket",
+  ReportClientConnectionResult: "reportClientConnectionResult",
+  RevokeClientConnectionSetup: "revokeClientConnectionSetup",
+
+  // Session uploads of the `archestra` program
+  GetSessionUploadState: "getSessionUploadState",
+  PutCodingSession: "putCodingSession",
+  PutCodingSessionFile: "putCodingSessionFile",
+  PutAgentSetup: "putAgentSetup",
+  // My AI: the MCP servers and skills the `archestra` program finds
+  PutMyAiInventory: "putMyAiInventory",
+  GetMyAi: "getMyAi",
+  // Nocturne proposals the `archestra` program shows and applies
+  GetNocturneDeviceProposals: "getNocturneDeviceProposals",
+  GetNocturneDeviceTeamProposals: "getNocturneDeviceTeamProposals",
+  PutNocturneDevicePullRequest: "putNocturneDevicePullRequest",
+  GetNocturneDeviceWaitingProposals: "getNocturneDeviceWaitingProposals",
+  PutNocturneDeviceApply: "putNocturneDeviceApply",
+  PutNocturneDeviceUndo: "putNocturneDeviceUndo",
+  // Desktop devices: computers that run the tunnel client for desktop MCP servers
+  GetDesktopDevices: "getDesktopDevices",
+  UpdateDesktopDeviceServer: "updateDesktopDeviceServer",
+  RestartDesktopDeviceServer: "restartDesktopDeviceServer",
+  TestDesktopDeviceServer: "testDesktopDeviceServer",
+  GetDesktopDeviceServerLog: "getDesktopDeviceServerLog",
+  // Agent bridge: coding harnesses run on a person's own computer
+  CreateAgentBridgeHostToken: "createAgentBridgeHostToken",
+  GetAgentBridgeHosts: "getAgentBridgeHosts",
+  GetAgentBridgeRuns: "getAgentBridgeRuns",
+  CreateAgentBridgeRun: "createAgentBridgeRun",
+  GetAgentBridgeRun: "getAgentBridgeRun",
+  SendAgentBridgeRunInput: "sendAgentBridgeRunInput",
+  StopAgentBridgeRun: "stopAgentBridgeRun",
+  // white-label-ok: wire identifier of the `archestra` program's download, not copy
+  DownloadArchestraCli: "downloadArchestraCli",
+  // white-label-ok: wire identifier of the `archestra` program's macOS app download, not copy
+  DownloadArchestraCliApp: "downloadArchestraCliApp",
+  // white-label-ok: wire identifier of the `archestra` program's update check, not copy
+  GetArchestraCliInfo: "getArchestraCliInfo",
+  // white-label-ok: wire identifier of the `archestra` program's install script, not copy
+  GetArchestraCliInstallScript: "getArchestraCliInstallScript",
+  // white-label-ok: wire identifier of the `archestra` program's install script, not copy
+  GetArchestraCliPowershellInstallScript:
+    "getArchestraCliPowershellInstallScript",
+  // white-label-ok: wire identifier of the `archestra` program's connect manifest, not copy
+  GetArchestraCliConnectManifest: "getArchestraCliConnectManifest",
+  // white-label-ok: wire identifier of the `archestra` program's origin check, not copy
+  CheckArchestraCliKnownOrigins: "checkArchestraCliKnownOrigins",
+  // white-label-ok: wire identifier of the `archestra` program's context file, not copy
+  GetArchestraCliContext: "getArchestraCliContext",
+  // white-label-ok: wire identifier of the `archestra` program's brand icon, not copy
+  RegisterDesktopDeviceWithGrant: "registerDesktopDeviceWithGrant",
+  CreateDesktopDeviceSetupCode: "createDesktopDeviceSetupCode",
+  RetiredDesktopDeviceSignIn: "retiredDesktopDeviceSignIn",
+  RetiredDesktopDeviceSignInPoll: "retiredDesktopDeviceSignInPoll",
+  // Tunnel endpoints the tunnel client calls (OpenAI tunnel-client wire protocol)
+  GetDesktopTunnel: "getDesktopTunnel",
+  PollDesktopTunnel: "pollDesktopTunnel",
+  RespondDesktopTunnel: "respondDesktopTunnel",
+  DeleteDesktopTunnel: "deleteDesktopTunnel",
   CreateConnectionSetup: "createConnectionSetup",
   GetMfilesVafAddOnScript: "getMfilesVafAddOnScript",
   GetMfilesVafAddOnPackage: "getMfilesVafAddOnPackage",
   GetMfilesVafAddOnDistribution: "getMfilesVafAddOnDistribution",
   GetConnectionSetupScript: "getConnectionSetupScript",
-  CreateConnectionVirtualKey: "createConnectionVirtualKey",
-  CreateConnectionPassthroughKey: "createConnectionPassthroughKey",
   GetConnectionInstructions: "getConnectionInstructions",
+  ReportCursorHookEvent: "reportCursorHookEvent",
   GetConnectionRuntime: "getConnectionRuntime",
   GetConnectionHealth: "getConnectionHealth",
   RenderStartupGuard: "renderStartupGuard",
   GetConnectedClients: "getConnectedClients",
-  DisconnectConnectedClient: "disconnectConnectedClient",
-  GetConnectedClientLog: "getConnectedClientLog",
-  GetAgentAdoption: "getAgentAdoption",
-  GetAgentAdoptionUsage: "getAgentAdoptionUsage",
+  GetConnectedDevices: "getConnectedDevices",
+  RevokeConnectedDevice: "revokeConnectedDevice",
 
   // MCP App Routes
   GetApps: "getApps",

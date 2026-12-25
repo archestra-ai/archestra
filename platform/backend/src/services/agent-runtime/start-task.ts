@@ -6,10 +6,10 @@ import {
   A2AProtocolRole,
   type A2AProtocolTask,
 } from "@/agents/a2a/a2a-protocol";
+import logger from "@/logging";
 import { A2ATaskModel } from "@/models";
 import type { A2ATask } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
-import { persistAgentRunInputs } from "./input-files";
 
 /**
  * Launch one durable Agent task and return its handle before the work settles.
@@ -28,7 +28,9 @@ export async function startDetachedAgentTask(params: {
   /** Persist the caller's durable task association before execution starts. */
   onTaskCreated?: (taskId: string) => Promise<void>;
 }): Promise<A2ATask> {
-  const response = await (await taskManager.get()).sendMessage({
+  const response = await (
+    await taskManager.get()
+  ).sendMessage({
     actor: params.actor,
     agentId: params.agentId,
     request: {
@@ -45,15 +47,6 @@ export async function startDetachedAgentTask(params: {
     taskRun: { createTask: true, detached: true },
     onDetachedTaskRun: async ({ taskId }) => {
       await params.onTaskCreated?.(taskId);
-      if (params.attachments && params.attachments.length > 0) {
-        await persistAgentRunInputs({
-          taskId,
-          organizationId: params.actor.organizationId,
-          uploadedByUserId:
-            params.actor.kind === "user" ? params.actor.id : null,
-          attachments: params.attachments,
-        });
-      }
     },
   });
   if (!response.task) {
@@ -72,11 +65,51 @@ export async function cancelDetachedAgentTask(params: {
   agentId: string;
   taskId: string;
 }): Promise<A2AProtocolTask> {
-  return await (await taskManager.get()).cancelTask({
+  return await (
+    await taskManager.get()
+  ).cancelTask({
     actor: params.actor,
     agentId: params.agentId,
     request: { id: params.taskId },
   });
+}
+
+/**
+ * Cancel every task a user still has in progress, such as their Agent Runtime
+ * runs, when the user may no longer act. A task that cannot be canceled is
+ * logged and skipped, so the caller's own change still goes through.
+ */
+export async function cancelUnfinishedTasksOfUser(params: {
+  userId: string;
+  organizationId: string;
+  statusReason: string;
+}): Promise<void> {
+  const tasks = await A2ATaskModel.findUnfinishedByActor({
+    actorKind: "user",
+    actorId: params.userId,
+  });
+  if (tasks.length === 0) return;
+  const manager = await taskManager.get();
+  for (const task of tasks) {
+    if (!task.agentId) continue;
+    try {
+      await manager.cancelTask({
+        actor: {
+          kind: "user",
+          id: params.userId,
+          organizationId: params.organizationId,
+        },
+        agentId: task.agentId,
+        request: { id: task.id },
+        statusReason: params.statusReason,
+      });
+    } catch (error) {
+      logger.warn(
+        { err: error, taskId: task.id, userId: params.userId },
+        "Could not cancel a task of a user who may no longer act",
+      );
+    }
+  }
 }
 
 // === Internal helpers ===

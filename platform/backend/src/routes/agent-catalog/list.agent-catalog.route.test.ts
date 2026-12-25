@@ -1,13 +1,13 @@
 import {
   ADMIN_ROLE_NAME,
   BUILT_IN_AGENT_IDS,
+  BUILT_IN_AGENT_NAMES,
   buildAgentCatalogRuntime,
   buildCustomAgentRuntime,
   MEMBER_ROLE_NAME,
 } from "@archestra/shared";
 import { and, eq } from "drizzle-orm";
 import { vi } from "vitest";
-import config from "@/config";
 import db, { schema } from "@/database";
 import {
   AgentPinModel,
@@ -28,6 +28,59 @@ import agentCatalogRoutes from "./agent-catalog.routes";
 
 describe("GET /api/agent-catalog", () => {
   const ctx = useRouteTestApp(agentCatalogRoutes);
+
+  test("returns the computed built-in flag for every system agent config", async ({
+    makeAgent,
+    makeMember,
+  }) => {
+    await makeMember(ctx.user.id, ctx.organizationId, {
+      role: ADMIN_ROLE_NAME,
+    });
+    const builtIns = await Promise.all(
+      Object.entries(BUILT_IN_AGENT_IDS).map(([key, name]) =>
+        makeAgent({
+          organizationId: ctx.organizationId,
+          agentType: "agent",
+          name: BUILT_IN_AGENT_NAMES[key as keyof typeof BUILT_IN_AGENT_NAMES],
+          builtInAgentConfig: { name },
+        }),
+      ),
+    );
+    const custom = await makeAgent({
+      organizationId: ctx.organizationId,
+      agentType: "agent",
+      authorId: ctx.user.id,
+      name: "Custom assistant",
+    });
+    const ids = [...builtIns, custom].map((agent) => agent.id).join(",");
+
+    const response = await ctx.app.inject({
+      method: "GET",
+      url: `/api/agent-catalog?includeBuiltIn=true&access=mine,shared,org,others&ids=${ids}`,
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().data).toEqual(
+      expect.arrayContaining([
+        ...builtIns.map((agent) => ({
+          type: "agent",
+          value: expect.objectContaining({
+            id: agent.id,
+            builtIn: true,
+            builtInAgentConfig: agent.builtInAgentConfig,
+          }),
+        })),
+        {
+          type: "agent",
+          value: expect.objectContaining({
+            id: custom.id,
+            builtIn: false,
+            builtInAgentConfig: null,
+          }),
+        },
+      ]),
+    );
+  });
 
   test("filters runtimes before pagination and combines runtime with name and access", async ({
     makeAgent,
@@ -749,76 +802,73 @@ describe("GET /api/agent-catalog", () => {
     });
   });
 
-  test.for([
-    ADMIN_ROLE_NAME,
-    MEMBER_ROLE_NAME,
-  ])("keeps every agent the Show filter reaches by each kind of grant (%s)", async (role, {
-    makeAgent,
-    makeMember,
-    makeTeam,
-    makeTeamMember,
-    makeUser,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role });
-    const otherUser = await makeUser();
-    await makeMember(otherUser.id, ctx.organizationId, {
-      role: MEMBER_ROLE_NAME,
-    });
-    const callerTeam = await makeTeam(ctx.organizationId, otherUser.id);
-    await makeTeamMember(callerTeam.id, ctx.user.id);
-    const otherTeam = await makeTeam(ctx.organizationId, otherUser.id);
-    const suffix = crypto.randomUUID().slice(0, 8);
-    const agent = (
-      name: string,
-      access: NonNullable<Parameters<typeof makeAgent>[0]>["access"],
-      authorId = otherUser.id,
-    ) =>
-      makeAgent({
+  test.for([ADMIN_ROLE_NAME, MEMBER_ROLE_NAME])(
+    "keeps every agent the Show filter reaches by each kind of grant (%s)",
+    async (
+      role,
+      { makeAgent, makeMember, makeTeam, makeTeamMember, makeUser },
+    ) => {
+      await makeMember(ctx.user.id, ctx.organizationId, { role });
+      const otherUser = await makeUser();
+      await makeMember(otherUser.id, ctx.organizationId, {
+        role: MEMBER_ROLE_NAME,
+      });
+      const callerTeam = await makeTeam(ctx.organizationId, otherUser.id);
+      await makeTeamMember(callerTeam.id, ctx.user.id);
+      const otherTeam = await makeTeam(ctx.organizationId, otherUser.id);
+      const suffix = crypto.randomUUID().slice(0, 8);
+      const agent = (
+        name: string,
+        access: NonNullable<Parameters<typeof makeAgent>[0]>["access"],
+        authorId = otherUser.id,
+      ) =>
+        makeAgent({
+          organizationId: ctx.organizationId,
+          agentType: "agent",
+          name: `${name} ${suffix}`,
+          authorId,
+          access,
+        });
+
+      await agent("Team", { teams: [callerTeam.id], level: "use" });
+      await agent("Direct", { users: [ctx.user.id], preset: "use" });
+      await agent("Org", "org");
+      await agent("Own", "personal", ctx.user.id);
+      await agent("Other team", { teams: [otherTeam.id], level: "use" });
+      await agent("Theirs", "personal");
+      // A grant to a role, and nothing else, puts an agent in "org".
+      const roleOnly = await agent("Role", "personal");
+      const policyKey = {
         organizationId: ctx.organizationId,
-        agentType: "agent",
-        name: `${name} ${suffix}`,
-        authorId,
-        access,
+        resource: "agent" as const,
+        scope: roleOnly.id,
+      };
+      const policy = await ResourcePermissionPolicyModel.find(policyKey);
+      await ResourcePermissionPolicyModel.replace({
+        ...policyKey,
+        revision: policy?.revision ?? 0,
+        grants: [
+          ...(policy?.grants ?? []),
+          { subject: { type: "role", id: role }, actions: ["read", "use"] },
+        ],
       });
 
-    await agent("Team", { teams: [callerTeam.id], level: "use" });
-    await agent("Direct", { users: [ctx.user.id], preset: "use" });
-    await agent("Org", "org");
-    await agent("Own", "personal", ctx.user.id);
-    await agent("Other team", { teams: [otherTeam.id], level: "use" });
-    await agent("Theirs", "personal");
-    // A grant to a role, and nothing else, puts an agent in "org".
-    const roleOnly = await agent("Role", "personal");
-    const policyKey = {
-      organizationId: ctx.organizationId,
-      resource: "agent" as const,
-      scope: roleOnly.id,
-    };
-    const policy = await ResourcePermissionPolicyModel.find(policyKey);
-    await ResourcePermissionPolicyModel.replace({
-      ...policyKey,
-      revision: policy?.revision ?? 0,
-      grants: [
-        ...(policy?.grants ?? []),
-        { subject: { type: "role", id: role }, actions: ["read", "use"] },
-      ],
-    });
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/agent-catalog?limit=50&offset=0&name=${suffix}&access=mine,shared,org`,
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(
-      response
-        .json()
-        .data.map((row: { value: { name: string } }) =>
-          row.value.name.replace(` ${suffix}`, ""),
-        )
-        .sort(),
-    ).toEqual(["Direct", "Org", "Own", "Role", "Team"]);
-    expect(response.json().pagination.total).toBe(5);
-  });
+      const response = await ctx.app.inject({
+        method: "GET",
+        url: `/api/agent-catalog?limit=50&offset=0&name=${suffix}&access=mine,shared,org`,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(
+        response
+          .json()
+          .data.map((row: { value: { name: string } }) =>
+            row.value.name.replace(` ${suffix}`, ""),
+          )
+          .sort(),
+      ).toEqual(["Direct", "Org", "Own", "Role", "Team"]);
+      expect(response.json().pagination.total).toBe(5);
+    },
+  );
 
   test("counts native, plugin and MCP activation skills without summarizing their usage", async ({
     makeAgent,
@@ -829,7 +879,6 @@ describe("GET /api/agent-catalog", () => {
     await makeMember(ctx.user.id, ctx.organizationId, {
       role: ADMIN_ROLE_NAME,
     });
-    config.mcpGateway.skillsEnabled = true;
     const suffix = crypto.randomUUID().slice(0, 8);
     // includeTools=false hides explicit assignments, so the count is driven by
     // the agent's dynamic load_skill availability.
@@ -931,5 +980,91 @@ describe("GET /api/agent-catalog", () => {
     ]);
     expect(pluginSummaries).not.toHaveBeenCalled();
     expect(externalSummaries).not.toHaveBeenCalled();
+  });
+
+  test("populates personal subscription provider info for runtime agents", async ({
+    makeAgent,
+    makeLlmProviderApiKey,
+    makeMember,
+  }) => {
+    await makeMember(ctx.user.id, ctx.organizationId, {
+      role: ADMIN_ROLE_NAME,
+    });
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const claudeUnlocked = await makeAgent({
+      organizationId: ctx.organizationId,
+      agentType: "agent",
+      name: `Claude unlocked ${suffix}`,
+      runtime: buildAgentCatalogRuntime({
+        id: "claude-code",
+        image: "registry.test/claude-code:latest",
+      }),
+    });
+    const grokCompanyKey = await makeLlmProviderApiKey(
+      ctx.organizationId,
+      null,
+      {
+        name: "Company xAI",
+        provider: "xai",
+      },
+    );
+    const grokLockedToSubscription = await makeAgent({
+      organizationId: ctx.organizationId,
+      agentType: "agent",
+      name: `Grok sub ${suffix}`,
+      llmApiKeyId: grokCompanyKey.id,
+      runtime: {
+        ...buildAgentCatalogRuntime({
+          id: "grok",
+          image: "registry.test/grok:latest",
+        }),
+        accountLock: "subscription",
+      },
+    });
+    const grokOnCompanyKey = await makeAgent({
+      organizationId: ctx.organizationId,
+      agentType: "agent",
+      name: `Grok key ${suffix}`,
+      llmApiKeyId: grokCompanyKey.id,
+      runtime: {
+        ...buildAgentCatalogRuntime({
+          id: "grok",
+          image: "registry.test/grok:latest",
+        }),
+        accountLock: "key",
+      },
+    });
+
+    const response = await ctx.app.inject({
+      method: "GET",
+      url: `/api/agent-catalog?limit=20&offset=0&name=${suffix}`,
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    const rowsById = new Map(
+      response
+        .json()
+        .data.map(
+          (row: { value: Record<string, unknown> }) =>
+            [row.value.id, row.value] as const,
+        ),
+    );
+    expect(rowsById.get(claudeUnlocked.id)).toMatchObject({
+      resolvedLlmProvider: "anthropic",
+      resolvedLlmProviderKeyName: null,
+      resolvedLlmPersonalSubscription: true,
+    });
+    expect(rowsById.get(grokLockedToSubscription.id)).toMatchObject({
+      resolvedLlmProvider: "xai",
+      resolvedLlmProviderKeyName: null,
+      resolvedLlmPersonalSubscription: true,
+    });
+    expect(rowsById.get(grokOnCompanyKey.id)).toMatchObject({
+      resolvedLlmProvider: "xai",
+      resolvedLlmProviderKeyName: "Company xAI",
+    });
+    expect(rowsById.get(grokOnCompanyKey.id)).not.toHaveProperty(
+      "resolvedLlmPersonalSubscription",
+    );
   });
 });

@@ -11,7 +11,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -23,12 +22,13 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { organizationKeys } from "@/lib/organization.query";
 import { makeSession } from "@/mocks/data/auth";
 import { makeOrganization } from "@/mocks/data/organization";
 import { AppearanceSettings } from "./appearance-settings";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");
@@ -70,6 +70,10 @@ beforeEach(() => {
     expiresAt: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     isActive: true,
+    dismissible: true,
+    tone: "info",
+    linkText: null,
+    linkUrl: null,
   };
   patches = [];
   noticeWrites = [];
@@ -109,6 +113,10 @@ beforeEach(() => {
       const body = (await request.json()) as {
         content: string;
         expiresAt?: string;
+        dismissible?: boolean;
+        tone?: "info" | "warning" | "critical";
+        linkText?: string | null;
+        linkUrl?: string | null;
       };
       noticeWrites.push({ method: "POST", body });
       notification = {
@@ -116,6 +124,10 @@ beforeEach(() => {
         content: body.content,
         expiresAt: body.expiresAt ?? null,
         isActive: true,
+        dismissible: body.dismissible ?? true,
+        tone: body.tone ?? "info",
+        linkText: body.linkText ?? null,
+        linkUrl: body.linkUrl ?? null,
         createdAt: "2026-01-01T00:00:00.000Z",
       };
       return HttpResponse.json(notification);
@@ -191,7 +203,7 @@ describe("Appearance settings", () => {
       "Workspace",
     );
     expect(setHeader).toHaveBeenLastCalledWith({
-      title: "Appearance",
+      title: "Branding",
       description: "Name, logos, and colors for your organization.",
     });
   });
@@ -297,28 +309,23 @@ describe("Appearance settings", () => {
       await screen.findByRole("button", { name: "Edit site notification" }),
     );
     let dialog = screen.getByRole("dialog");
-    fireEvent.change(
-      within(dialog).getByRole("textbox", { name: "Notification content" }),
-      { target: { value: "# Discard this" } },
-    );
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Message" }), {
+      target: { value: "# Discard this" },
+    });
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await user.click(
       screen.getByRole("button", { name: "Edit site notification" }),
     );
     dialog = screen.getByRole("dialog");
     expect(
-      within(dialog).getByRole("textbox", { name: "Notification content" }),
+      within(dialog).getByRole("textbox", { name: "Message" }),
     ).toHaveValue("**Welcome** to the workspace.");
-    fireEvent.change(
-      within(dialog).getByRole("textbox", { name: "Notification content" }),
-      { target: { value: "# Maintenance" } },
-    );
-    await user.click(
-      within(dialog).getByRole("button", { name: "Preview Markdown" }),
-    );
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Message" }), {
+      target: { value: "# Maintenance" },
+    });
     expect(
-      within(dialog).getByRole("heading", { name: "Maintenance" }),
-    ).toBeVisible();
+      within(dialog).getByRole("region", { name: "Preview" }),
+    ).toHaveTextContent("Maintenance");
     await user.click(within(dialog).getByRole("button", { name: "Expires" }));
     await user.click(screen.getByRole("button", { name: "7 days" }));
     await user.click(
@@ -333,6 +340,10 @@ describe("Appearance settings", () => {
           body: {
             content: "# Maintenance",
             expiresAt: expect.any(String),
+            dismissible: true,
+            tone: "info",
+            linkText: null,
+            linkUrl: null,
             isActive: true,
           },
         },
@@ -359,6 +370,99 @@ describe("Appearance settings", () => {
     expect(screen.getByText("No announcement configured.")).toBeVisible();
   });
 
+  it("saves a notification that users cannot dismiss", async () => {
+    const user = userEvent.setup();
+    vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");
+    renderSettings();
+    await user.click(
+      await screen.findByRole("button", { name: "Edit site notification" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const toggle = within(dialog).getByRole("switch", {
+      name: "Allow users to dismiss",
+    });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep changes" }),
+    );
+    expect(screen.getByText(/Users can't dismiss it/)).toBeVisible();
+    await user.click(save());
+    await waitFor(() =>
+      expect(noticeWrites).toEqual([
+        {
+          method: "PUT",
+          body: {
+            content: "**Welcome** to the workspace.",
+            expiresAt: null,
+            dismissible: false,
+            tone: "info",
+            linkText: null,
+            linkUrl: null,
+            isActive: true,
+          },
+        },
+      ]),
+    );
+  });
+
+  it("saves the tone and link, and a Critical one can't be dismissed", async () => {
+    const user = userEvent.setup();
+    vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");
+    renderSettings();
+    await user.click(
+      await screen.findByRole("button", { name: "Edit site notification" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("radio", { name: /Critical/ }));
+    const toggle = within(dialog).getByRole("switch", {
+      name: "Allow users to dismiss",
+    });
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+    const preview = within(dialog).getByRole("region", { name: "Preview" });
+    expect(
+      within(preview).queryByRole("button", { name: "Dismiss announcement" }),
+    ).not.toBeInTheDocument();
+
+    // A link needs both its text and a web address.
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Link text (optional)" }),
+      "Status page",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep changes" }),
+    );
+    expect(within(dialog).getByText("Enter the link URL.")).toBeVisible();
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Link URL (optional)" }),
+      "https://status.example.com",
+    );
+    expect(
+      within(preview).getByRole("link", { name: "Status page" }),
+    ).toHaveAttribute("href", "https://status.example.com");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep changes" }),
+    );
+    await user.click(save());
+    await waitFor(() =>
+      expect(noticeWrites).toEqual([
+        {
+          method: "PUT",
+          body: {
+            content: "**Welcome** to the workspace.",
+            expiresAt: null,
+            dismissible: true,
+            tone: "critical",
+            linkText: "Status page",
+            linkUrl: "https://status.example.com",
+            isActive: true,
+          },
+        },
+      ]),
+    );
+  });
+
   it("creates a notification only after the page is saved", async () => {
     notification = null;
     vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");
@@ -367,16 +471,24 @@ describe("Appearance settings", () => {
     await user.click(
       await screen.findByRole("button", { name: "Add notification" }),
     );
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Notification content" }),
-      { target: { value: "New announcement" } },
-    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+      target: { value: "New announcement" },
+    });
     await user.click(screen.getByRole("button", { name: "Keep changes" }));
     expect(noticeWrites).toEqual([]);
     await user.click(save());
     await waitFor(() =>
       expect(noticeWrites).toEqual([
-        { method: "POST", body: { content: "New announcement" } },
+        {
+          method: "POST",
+          body: {
+            content: "New announcement",
+            dismissible: true,
+            tone: "info",
+            linkText: null,
+            linkUrl: null,
+          },
+        },
       ]),
     );
     await waitFor(() =>
@@ -396,7 +508,7 @@ describe("Appearance settings", () => {
         files: [new File(["bad"], "image.jpg", { type: "image/jpeg" })],
       },
     });
-    expect(screen.getByText("Upload a PNG or SVG file.")).toBeVisible();
+    expect(screen.getByText("Not a PNG or SVG file.")).toBeVisible();
     fireEvent.change(input, {
       target: {
         files: [new File(["image"], "image.png", { type: "image/png" })],
@@ -412,6 +524,41 @@ describe("Appearance settings", () => {
     await waitFor(() =>
       expect(patches).toEqual([{ logo: "data:image/png;base64,aW1hZ2U=" }]),
     );
+  });
+
+  it("refuses a favicon larger than a favicon needs to be, and says what to do", async () => {
+    renderSettings();
+    await screen.findByRole("textbox", { name: "App Name" });
+    const input = screen.getByLabelText("Favicon", { exact: true });
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File([new Uint8Array(1_250_000)], "favicon.png", {
+            type: "image/png",
+          }),
+        ],
+      },
+    });
+
+    expect(screen.getByText("1.2 MB is too large. Max 100 KB.")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Replace Favicon" }),
+    ).not.toBeInTheDocument();
+
+    // A file within the limit clears the message and is staged.
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["icon"], "favicon.png", { type: "image/png" })],
+      },
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Replace Favicon" }),
+      ).toBeVisible(),
+    );
+    expect(screen.queryByText(/is too large/)).not.toBeInTheDocument();
   });
 
   it("retains a notification draft after a failed save and can retry", async () => {
@@ -432,10 +579,9 @@ describe("Appearance settings", () => {
     await user.click(
       await screen.findByRole("button", { name: "Edit site notification" }),
     );
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Notification content" }),
-      { target: { value: "Retry this announcement" } },
-    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+      target: { value: "Retry this announcement" },
+    });
     await user.click(screen.getByRole("button", { name: "Keep changes" }));
     await user.click(save());
     await waitFor(() => expect(save()).toBeEnabled());
@@ -447,6 +593,42 @@ describe("Appearance settings", () => {
         screen.queryByRole("button", { name: "Save" }),
       ).not.toBeInTheDocument(),
     );
+  });
+
+  it("says in place of the hint why an onboarding page's image was refused", async () => {
+    const user = userEvent.setup();
+    vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");
+    renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Add page" }));
+    const input = screen.getByLabelText("Onboarding page image");
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File([new Uint8Array(3 * 1024 * 1024)], "page.png", {
+            type: "image/png",
+          }),
+        ],
+      },
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "3.0 MB is too large. Max 2 MB.",
+    );
+    expect(
+      screen.queryByText("Optional · PNG or GIF · 2 MB max"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["page"], "page.png", { type: "image/png" })],
+      },
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Replace image" }),
+    ).toBeVisible();
+    expect(screen.getByText("Optional · PNG or GIF · 2 MB max")).toBeVisible();
   });
 
   it("stages onboarding pages in the dialog and rejects empty pages", async () => {

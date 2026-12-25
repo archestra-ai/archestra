@@ -322,7 +322,7 @@ function applyUnifiedDiff(before: string, diff: string): string {
   const old = before.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const lines = diff.split("\n");
   expect(lines.slice(0, 2)).toEqual(["--- a/p", "+++ b/p"]);
-  let out: string[] = [];
+  const out: string[] = [];
   let pos = 0;
   let k = 2;
   while (k < lines.length - 1) {
@@ -333,7 +333,7 @@ function applyUnifiedDiff(before: string, diff: string): string {
       .map(Number);
     const start = oldCount === 0 ? oldStart : oldStart - 1;
     expect(start).toBeGreaterThanOrEqual(pos);
-    out = [...out, ...old.slice(pos, start)];
+    out.push(...old.slice(pos, start));
     pos = start;
     expect(newCount === 0 ? newStart : newStart - 1).toBe(out.length);
     let seenOld = 0;

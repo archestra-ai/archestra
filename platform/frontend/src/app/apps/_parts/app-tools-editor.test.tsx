@@ -138,12 +138,12 @@ function makeCatalog(over: Record<string, unknown> = {}) {
     serverType: "local",
     environmentId: null,
     ...over,
-    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    // oxlint-disable-next-line typescript/no-explicit-any -- test fixture
   } as any;
 }
 
 function makeTool(id: string, name: string) {
-  // biome-ignore lint/suspicious/noExplicitAny: test fixture
+  // oxlint-disable-next-line typescript/no-explicit-any -- test fixture
   return { id, name, description: null, catalogId: JIRA_CATALOG_ID } as any;
 }
 

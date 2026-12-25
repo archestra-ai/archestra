@@ -2,6 +2,7 @@ import { CacheKey, cacheManager } from "@/cache-manager";
 import logger from "@/logging";
 import { McpGatewayTaskModel } from "@/models";
 import LlmThroughputModel from "@/models/llm-throughput";
+import ModelPoolUsageModel from "@/models/model-pool-usage";
 import { TASK_TTL_MS } from "@/routes/mcp-gateway/tasks";
 
 /**
@@ -61,6 +62,10 @@ class McpGatewayTaskReaper {
       // Keyv expires on reads; disconnected streams and old review history
       // can be abandoned without another reader.
       await cacheManager.deleteExpiredByPrefix(CacheKey.LegacySseMessages);
+      // A person who stops opening the Connect page leaves their entry.
+      await cacheManager.deleteExpiredByPrefix(
+        CacheKey.ConnectedClientLastSeen,
+      );
       await cacheManager.deleteExpiredByPrefix(CacheKey.LegacySseSession);
       await cacheManager.deleteExpiredByPrefix(CacheKey.OAuthTokenRateLimit);
       await cacheManager.deleteExpiredByPrefix(CacheKey.McpGatewayRateLimit);
@@ -70,6 +75,10 @@ class McpGatewayTaskReaper {
         CacheKey.GitHubActionsTokenRateLimit,
       );
       await LlmThroughputModel.deleteExpired();
+      await ModelPoolUsageModel.deleteExpired().catch(() => {
+        // Routing hints must not prevent unrelated task/cache maintenance.
+        logger.warn("Unable to sweep model pool routing usage");
+      });
       await cacheManager.deleteExpiredByPrefix(
         CacheKey.OpenAppaHitlReviewHistory,
       );
@@ -83,6 +92,12 @@ class McpGatewayTaskReaper {
         CacheKey.AgentWorkspaceTransferTicket,
       );
       await cacheManager.deleteExpiredByPrefix(CacheKey.SubagentLoadBalancer);
+      // A tool call the client never ran through the gateway is never read.
+      await cacheManager.deleteExpiredByPrefix(CacheKey.LlmToolCallSession);
+      // Nor is the notice of a call whose turn the client abandoned.
+      await cacheManager.deleteExpiredByPrefix(
+        CacheKey.OpenAppaUnansweredAnnotationNotice,
+      );
       if (failed > 0 || purged > 0) {
         logger.info(
           { failed, purged },

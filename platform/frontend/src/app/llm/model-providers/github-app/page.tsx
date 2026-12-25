@@ -1,11 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { AppLogo } from "@/components/app-logo";
 import { AuthCallbackLayout } from "@/components/auth-callback-layout";
 import { notifyGithubAppSetup } from "@/components/github-app-setup/github-app-window";
 import { shortGithubAppError } from "@/components/github-app-setup/short-error";
+import Link from "@/components/link";
 import { LoadingState } from "@/components/loading";
 import { Button } from "@/components/ui/button";
 import {

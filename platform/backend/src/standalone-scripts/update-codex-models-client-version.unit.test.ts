@@ -43,16 +43,16 @@ const CODEX_MODELS_CLIENT_VERSION = "0.158.0";
   );
 });
 
-test.each([
-  "rust-v0.158.0",
-  "rust-v0.157.9",
-])("leaves the source unchanged for %s", (tag) => {
-  const source = 'const CODEX_MODELS_CLIENT_VERSION = "0.158.0";\n';
-  const result = runUpdater(source, tag);
+test.each(["rust-v0.158.0", "rust-v0.157.9"])(
+  "leaves the source unchanged for %s",
+  (tag) => {
+    const source = 'const CODEX_MODELS_CLIENT_VERSION = "0.158.0";\n';
+    const result = runUpdater(source, tag);
 
-  expect(result.status).toBe(0);
-  expect(result.updatedSource).toBe(source);
-});
+    expect(result.status).toBe(0);
+    expect(result.updatedSource).toBe(source);
+  },
+);
 
 test("rejects syntax errors elsewhere in the source file", () => {
   const source =
@@ -64,17 +64,16 @@ test("rejects syntax errors elsewhere in the source file", () => {
   expect(result.updatedSource).toBe(source);
 });
 
-test.each([
-  "rust-v0.159.0-alpha.1",
-  "v0.159.0",
-  "rust-v0.159.0\nnext",
-])("rejects an invalid stable release tag %s", (tag) => {
-  const source = 'const CODEX_MODELS_CLIENT_VERSION = "0.158.0";\n';
-  const result = runUpdater(source, tag);
+test.each(["rust-v0.159.0-alpha.1", "v0.159.0", "rust-v0.159.0\nnext"])(
+  "rejects an invalid stable release tag %s",
+  (tag) => {
+    const source = 'const CODEX_MODELS_CLIENT_VERSION = "0.158.0";\n';
+    const result = runUpdater(source, tag);
 
-  expect(result.status).not.toBe(0);
-  expect(result.updatedSource).toBe(source);
-});
+    expect(result.status).not.toBe(0);
+    expect(result.updatedSource).toBe(source);
+  },
+);
 
 test.each([
   'const OTHER_VERSION = "0.158.0";\n',

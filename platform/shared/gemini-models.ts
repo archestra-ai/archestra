@@ -11,12 +11,21 @@
  * alongside first-class embeddings.
  */
 
+import type { ReasoningEffortLevel } from "./model-constants";
 import type { ThinkingEffort } from "./thinking-effort";
 
 /** Families whose transport is not supported by Gemini Chat. */
 const NON_CHAT_GEMINI_PATTERNS = ["tts", "audio", "live"];
-/** Image models can chat, but do not accept text-model thinking settings. */
-const NON_TEXT_GEMINI_PATTERNS = [...NON_CHAT_GEMINI_PATTERNS, "image"];
+/**
+ * Image and transcription models can chat, but do not accept text-model
+ * thinking settings: Gemini answers `thinking_level is not supported by this
+ * model` for `gemini-3.5-transcribe` (verified live).
+ */
+const NON_TEXT_GEMINI_PATTERNS = [
+  ...NON_CHAT_GEMINI_PATTERNS,
+  "image",
+  "transcribe",
+];
 
 /** Lowest Gemini-family generation kept in the catalog. */
 const GEMINI_FAMILY_MIN_VERSION: GeminiVersion = [2, 5];
@@ -31,10 +40,48 @@ const GEMINI_FAMILY_LEGACY_MAX_VERSION: GeminiVersion = [3, 0];
 const GEMINI_EMBEDDING_PREFIX = "gemini-embedding-";
 const RETIRED_GEMINI_EMBEDDING_MODELS = new Set(["gemini-embedding-2-preview"]);
 
-// Named image releases do not encode a Gemini generation. In particular, the
-// "2.1" in Nano Banana's name must not be compared to Gemini's 2.5 minimum.
+// Named Nano Banana image releases do not encode a Gemini generation. In
+// particular, the "2.1" in Nano Banana's name must not be compared to Gemini's
+// 2.5 minimum. Every release so far is image output and served only from
+// `locations/global`:
 // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-2-1
-const NAMED_GEMINI_IMAGE_MODELS = new Set(["gemini-nano-banana-2.1"]);
+// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-3
+const NAMED_GEMINI_IMAGE_MODEL_RE = /^gemini-nano-banana-\d+(?:\.\d+)?$/;
+
+// Gemini Robotics ER: a GenerateContent text model (built on Gemini 3.5 Flash)
+// served only from `locations/global`. Its id carries the release, not a
+// Gemini generation. `gemini-robotics-er-2-preview-info` is listed in the
+// catalog but has no model page, so it is left out.
+// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/robotics-er-2
+const NAMED_GEMINI_ROBOTICS_MODEL_RE =
+  /^gemini-robotics-er-\d+(?:\.\d+)?(?:-preview)?(?:-\d[\d-]*)?$/;
+const UNDOCUMENTED_GEMINI_ROBOTICS_MODEL_RE = /^gemini-robotics-er-.*-info$/;
+
+// Gemini Helium: a GA GenerateContent text model whose id drops the generation
+// (it succeeds `gemini-4-hydrogen`). Served from `global` and the `us`
+// multi-region, not from ordinary regions. It takes a `thinkingLevel`
+// (`MINIMAL` through `XHIGH`, `HIGH` by default), returns thought summaries,
+// and rejects `thinking_budget` with a 400.
+// https://docs.cloud.google.com/gemini/platform/models/gemini/helium
+// https://docs.cloud.google.com/gemini/platform/models/guides/gemini-helium
+const NAMED_GEMINI_THINKING_LEVEL_MODEL_RE =
+  /^gemini-helium(?:-preview)?(?:-\d[\d-]*)?$/;
+
+/**
+ * Named Gemini release lines the chat cannot serve, with the reason:
+ * - Gemini Omni (`gemini-omni-*`): video output through the Interactions API
+ *   only; GenerateContent is not supported.
+ *   https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/omni-1-2-flash
+ * - Gemini Transcribe (`gemini-transcribe-N`): speech-to-text that takes audio
+ *   input only (no text prompt or system instructions), served only from the
+ *   `us` and `eu` multi-regions.
+ *   https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/transcribe-1
+ */
+const NON_CHAT_NAMED_GEMINI_MODEL_RES = [
+  /^gemini-omni-/,
+  /^gemini-transcribe-\d/,
+  UNDOCUMENTED_GEMINI_ROBOTICS_MODEL_RE,
+];
 
 /**
  * Lowest chat generation Vertex AI serves only from its `global` endpoint. The
@@ -68,31 +115,61 @@ const GEMINI_THINKING_MIN_VERSION: GeminiVersion = [2, 5];
 const GEMINI_THINKING_LEVEL_MIN_VERSION: GeminiVersion = [3, 0];
 
 /**
- * True when the model should appear in the selectable catalog: first-class
- * Gemini embeddings, or a text/image `gemini-`/`gemma-` chat model at or above
- * {@link GEMINI_FAMILY_MIN_VERSION}. Drops TTS/audio/live variants and
- * unbranded families (learnlm, aqa, *-bison, legacy embedding-001/text-embedding-*).
+ * Why a provider catalog id is or is not offered:
+ * - `usable` — first-class Gemini embeddings, named Nano Banana, Robotics ER
+ *   and Helium releases, and text/image `gemini-`/`gemma-` chat models at or above
+ *   {@link GEMINI_FAMILY_MIN_VERSION}.
+ * - `excluded` — deliberately left out: TTS/audio/live transports, named
+ *   releases the chat cannot serve (Omni, Transcribe), older generations,
+ *   retired embeddings.
+ * - `other-family` — not a `gemini-`/`gemma-` model (learnlm, aqa, *-bison,
+ *   imagen, veo, legacy text-embedding-*).
+ * - `unrecognized` — a `gemini-` id none of these rules can place, such as a
+ *   new named release. These are dropped from the catalog; the scheduled
+ *   Gemini catalog check reports them so a rule can be added.
  */
-export function isUsableGeminiCatalogModel(modelId: string): boolean {
+export type GeminiCatalogClassification =
+  | "usable"
+  | "excluded"
+  | "other-family"
+  | "unrecognized";
+
+export function classifyGeminiCatalogModel(
+  modelId: string,
+): GeminiCatalogClassification {
   const id = modelId.toLowerCase();
 
   if (RETIRED_GEMINI_EMBEDDING_MODELS.has(id)) {
-    return false;
+    return "excluded";
   }
   if (id.startsWith(GEMINI_EMBEDDING_PREFIX)) {
-    return true;
+    return "usable";
   }
-  if (NAMED_GEMINI_IMAGE_MODELS.has(id)) {
-    return true;
+  if (isNamedGlobalGeminiModel(id)) {
+    return "usable";
   }
-  if (NON_CHAT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern))) {
-    return false;
+  if (!id.startsWith("gemini-") && !id.startsWith("gemma-")) {
+    return "other-family";
+  }
+  if (
+    NON_CHAT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern)) ||
+    NON_CHAT_NAMED_GEMINI_MODEL_RES.some((pattern) => pattern.test(id))
+  ) {
+    return "excluded";
   }
 
   const version = parseGeminiFamilyVersion(id);
-  return (
-    version !== null && compareVersion(version, GEMINI_FAMILY_MIN_VERSION) >= 0
-  );
+  if (version === null) {
+    return id.startsWith("gemini-") ? "unrecognized" : "other-family";
+  }
+  return compareVersion(version, GEMINI_FAMILY_MIN_VERSION) >= 0
+    ? "usable"
+    : "excluded";
+}
+
+/** True when the model should appear in the selectable catalog. */
+export function isUsableGeminiCatalogModel(modelId: string): boolean {
+  return classifyGeminiCatalogModel(modelId) === "usable";
 }
 
 /**
@@ -106,7 +183,8 @@ export function isUsableGeminiCatalogModel(modelId: string): boolean {
  *   {@link GEMINI_GLOBAL_ENDPOINT_MIN_EMBEDDING_VERSION} on.
  * - `gemini-<major>.<minor>` chat models — global from
  *   {@link GEMINI_GLOBAL_ENDPOINT_MIN_VERSION} on.
- * - Named Nano Banana image releases — global-only.
+ * - Named Nano Banana image, Robotics ER and Helium releases — global (Helium
+ *   also answers on the `us` multi-region, but not on ordinary regions).
  *
  * Only meaningful in Vertex AI mode; the Gemini API (API-key mode) has one
  * global host and no notion of a location.
@@ -118,7 +196,7 @@ export function requiresGlobalVertexEndpoint(modelId: string): boolean {
     return false;
   }
 
-  if (NAMED_GEMINI_IMAGE_MODELS.has(id)) {
+  if (isNamedGlobalGeminiModel(id)) {
     return true;
   }
 
@@ -164,7 +242,7 @@ export function isGeminiImageGenerationModel(modelId: string): boolean {
   const id = modelId.toLowerCase();
   return (
     id.startsWith("gemini-") &&
-    (id.includes("image") || NAMED_GEMINI_IMAGE_MODELS.has(id))
+    (id.includes("image") || NAMED_GEMINI_IMAGE_MODEL_RE.test(id))
   );
 }
 
@@ -181,6 +259,9 @@ export function supportsGeminiThoughtSummaries(modelId: string): boolean {
 
   if (!id.startsWith("gemini-") || id.includes("flash-lite")) {
     return false;
+  }
+  if (NAMED_GEMINI_THINKING_LEVEL_MODEL_RE.test(id)) {
+    return true;
   }
   if (NON_TEXT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern))) {
     return false;
@@ -214,6 +295,9 @@ export function geminiMinimalThinkingConfig(
   if (NON_TEXT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern))) {
     return null;
   }
+  if (NAMED_GEMINI_THINKING_LEVEL_MODEL_RE.test(id)) {
+    return { thinkingLevel: "low" };
+  }
 
   const version = parseGeminiFamilyVersion(id);
   if (
@@ -239,6 +323,9 @@ export function supportsGeminiThinkingEffort(modelId: string): boolean {
 
   if (!id.startsWith("gemini-")) {
     return false;
+  }
+  if (NAMED_GEMINI_THINKING_LEVEL_MODEL_RE.test(id)) {
+    return true;
   }
   if (NON_TEXT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern))) {
     return false;
@@ -280,14 +367,66 @@ export function geminiThinkingConfigForEffort(
 /**
  * Pro is the exception: asking it for less than `low` is a hard 400
  * ("Thinking level MINIMAL is not supported"), not a silently-ignored hint.
+ * Helium documents `MINIMAL` on the API.
  */
 function acceptsGeminiMinimalThinking(modelId: string): boolean {
-  return modelId.toLowerCase().includes("flash");
+  const id = modelId.toLowerCase();
+  return id.includes("flash") || NAMED_GEMINI_THINKING_LEVEL_MODEL_RE.test(id);
+}
+
+/**
+ * The OpenAI `reasoning_effort` values the Unified Model API's Gemini
+ * translation accepts for a model; it rejects every other value with a 400.
+ *
+ * Gemini 2.5 takes them as thinking budgets, and only Flash and Flash-Lite can
+ * turn thinking off (`none`). Later text generations take them as thinking
+ * levels, minus the levels a family is documented to lack. `xhigh` and `max`
+ * have no Gemini equivalent.
+ */
+export function geminiAcceptedReasoningEfforts(
+  modelId: string,
+): ReasoningEffortLevel[] {
+  const family = geminiFamily(modelId);
+  if (family?.startsWith("gemini-2.5-")) {
+    return family === "gemini-2.5-flash" || family === "gemini-2.5-flash-lite"
+      ? ["none", "minimal", "low", "medium", "high"]
+      : ["minimal", "low", "medium", "high"];
+  }
+  if (!supportsGeminiThinkingEffort(modelId)) return [];
+  return (["minimal", "low", "medium", "high"] as const).filter(
+    (level) =>
+      !(
+        (level === "medium" && family === "gemini-3-pro") ||
+        (level === "minimal" &&
+          (family === "gemini-3.7-flash" || family === "gemini-3.8-flash"))
+      ),
+  );
+}
+
+/**
+ * The documented family of a Gemini text model id (`gemini-2.5-flash`),
+ * including its dated, preview and `-latest` aliases; undefined for anything
+ * else.
+ */
+export function geminiFamily(modelId: string): string | undefined {
+  return GEMINI_TEXT_FAMILY_RE.exec(modelId.toLowerCase())?.[1];
 }
 
 // ===========================================================================
 // Internal helpers
 // ===========================================================================
+
+const GEMINI_TEXT_FAMILY_RE =
+  /^(gemini-\d+(?:\.\d+)?-(?:flash-lite|flash|pro))(?:-(?:preview(?:-(?:customtools|\d[\d-]*))?|latest|\d[\d-]*))?$/;
+
+/** Named releases whose id carries no Gemini generation, all routed to global. */
+function isNamedGlobalGeminiModel(lowerId: string): boolean {
+  return (
+    NAMED_GEMINI_IMAGE_MODEL_RE.test(lowerId) ||
+    NAMED_GEMINI_ROBOTICS_MODEL_RE.test(lowerId) ||
+    NAMED_GEMINI_THINKING_LEVEL_MODEL_RE.test(lowerId)
+  );
+}
 
 type GeminiVersion = readonly [major: number, minor: number];
 

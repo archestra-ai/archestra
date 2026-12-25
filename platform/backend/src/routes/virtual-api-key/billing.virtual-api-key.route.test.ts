@@ -19,9 +19,8 @@ describe("virtual key billing team and spend cap", () => {
       Object.assign(request, { user: caller, organizationId });
     });
     registerAuditLogHook(app);
-    const { default: virtualApiKeysRoutes } = await import(
-      "./virtual-api-key.routes"
-    );
+    const { default: virtualApiKeysRoutes } =
+      await import("./virtual-api-key.routes");
     await app.register(virtualApiKeysRoutes);
   });
 
@@ -47,7 +46,7 @@ describe("virtual key billing team and spend cap", () => {
     const team = await makeTeam(organizationId, caller.id, {
       name: "Platform",
     });
-    await makeTeamMember(team.id, caller.id, { role: "admin" });
+    await makeTeamMember(team.id, caller.id, { manages: true });
 
     const response = await createKey({
       billingTeamId: team.id,
@@ -75,7 +74,7 @@ describe("virtual key billing team and spend cap", () => {
     caller = await makeUser();
     await makeMember(caller.id, organizationId, { role: "member" });
     const team = await makeTeam(organizationId, caller.id);
-    await makeTeamMember(team.id, caller.id, { role: "member" });
+    await makeTeamMember(team.id, caller.id);
 
     const response = await createKey({ billingTeamId: team.id });
 

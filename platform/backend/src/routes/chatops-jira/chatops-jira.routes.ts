@@ -3,6 +3,7 @@ import { CHANNEL_INSTRUCTIONS_MAX_LENGTH, RouteId } from "@archestra/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { grantAgentChannelTools } from "@/agents/chatops/agent-channel-tools";
 import { chatOpsManager } from "@/agents/chatops/chatops-manager";
 import {
   getJiraProject,
@@ -242,6 +243,7 @@ const jiraChatOpsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
         return { ...latest, bots: [...latest.bots, bot] };
       });
+      await grantAgentChannelTools(bot.agentId);
       await chatOpsManager.reloadJiraProviders();
       return botView(bot);
     },
@@ -652,7 +654,13 @@ async function validateFallback(params: {
       400,
       "Select an enabled service account in this organization",
     );
-  if (!reviewer || !member || !reviewer.emailVerified || reviewer.banned) {
+  if (
+    !reviewer ||
+    !member ||
+    !reviewer.emailVerified ||
+    reviewer.banned ||
+    reviewer.softDeleted
+  ) {
     throw new ApiError(
       400,
       "Select an active reviewer with a verified email in this organization",

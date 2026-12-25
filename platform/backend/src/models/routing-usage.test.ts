@@ -6,6 +6,7 @@ import RoutingDecisionModel from "@/models/routing-decision";
 import RoutingUsageModel from "@/models/routing-usage";
 import { describe, expect, test } from "@/test";
 import {
+  ensureAutoRouter,
   makeRoutingModel,
   makeScorerVersion,
   plannedDecision,
@@ -18,7 +19,7 @@ describe("routing usage", () => {
     makeAgent,
     makeOrganization,
   }) => {
-    const { organizationId, profileId, decision, scorer } = await setup({
+    const { routerId, profileId, decision, scorer } = await setup({
       makeAgent,
       makeOrganization,
     });
@@ -32,7 +33,7 @@ describe("routing usage", () => {
     );
 
     const [row] = await fitHistory({
-      organizationId,
+      routerId,
       scorerVersionId: scorer.id,
       inputWatermark: twoDaysAhead(),
     });
@@ -82,7 +83,7 @@ describe("routing usage", () => {
     makeAgent,
     makeOrganization,
   }) => {
-    const { organizationId, profileId, decision, scorer } = await setup({
+    const { routerId, profileId, decision, scorer } = await setup({
       makeAgent,
       makeOrganization,
     });
@@ -97,7 +98,7 @@ describe("routing usage", () => {
     );
 
     const [row] = await fitHistory({
-      organizationId,
+      routerId,
       scorerVersionId: scorer.id,
       inputWatermark: twoDaysAhead(),
     });
@@ -105,6 +106,7 @@ describe("routing usage", () => {
       input: 100 * completions,
       cacheRead: 1_000 * completions,
       cacheWrite: 50 * completions,
+      cacheWrite1h: 10 * completions,
       output: 20 * completions,
     });
   });
@@ -113,12 +115,12 @@ describe("routing usage", () => {
     makeAgent,
     makeOrganization,
   }) => {
-    const { organizationId, profileId, decision, scorer } = await setup({
+    const { routerId, profileId, decision, scorer } = await setup({
       makeAgent,
       makeOrganization,
     });
     const looked = await RoutingDecisionModel.find({
-      organizationId,
+      routerId,
       sessionKey: decision.sessionKey,
     });
     expect(looked?.id).toBe(decision.id);
@@ -141,7 +143,7 @@ describe("routing usage", () => {
     expect(await db.select().from(schema.routingUsageTable)).toHaveLength(1);
     expect(
       await fitHistory({
-        organizationId,
+        routerId,
         scorerVersionId: scorer.id,
         inputWatermark: twoDaysAhead(),
       }),
@@ -153,12 +155,14 @@ describe("routing usage", () => {
       makeAgent,
       makeOrganization,
     }) => {
-      const { organizationId, profileId, decision, scorer } = await setup({
-        makeAgent,
-        makeOrganization,
-      });
+      const { organizationId, routerId, profileId, decision, scorer } =
+        await setup({
+          makeAgent,
+          makeOrganization,
+        });
       const idle = await addDecision({
         organizationId,
+        routerId,
         sessionId: "idle",
         scorerVersionId: scorer.id,
       });
@@ -167,7 +171,7 @@ describe("routing usage", () => {
       await recordAt({ profileId, decisionId: idle.id, ago: 25 * HOUR_MS });
 
       const rows = await fitHistory({
-        organizationId,
+        routerId,
         scorerVersionId: scorer.id,
       });
 
@@ -178,24 +182,28 @@ describe("routing usage", () => {
       makeAgent,
       makeOrganization,
     }) => {
-      const { organizationId, profileId, decision, scorer } = await setup({
-        makeAgent,
-        makeOrganization,
-      });
+      const { organizationId, routerId, profileId, decision, scorer } =
+        await setup({
+          makeAgent,
+          makeOrganization,
+        });
       const otherScorer = await makeScorerVersion();
       const otherVersion = await addDecision({
         organizationId,
+        routerId,
         sessionId: "other-version",
         scorerVersionId: otherScorer.id,
       });
       const scorerError = await addDecision({
         organizationId,
+        routerId,
         sessionId: "scorer-error",
         scorerVersionId: scorer.id,
         overrides: { reason: "scorer_error", features: null },
       });
       const tooOld = await addDecision({
         organizationId,
+        routerId,
         sessionId: "too-old",
         scorerVersionId: scorer.id,
       });
@@ -213,18 +221,69 @@ describe("routing usage", () => {
       }
 
       const rows = await fitHistory({
-        organizationId,
+        routerId,
         scorerVersionId: scorer.id,
       });
 
       expect(rows.map((row) => row.createdAt)).toEqual([decision.createdAt]);
     });
 
+    test("reaches back past 35 days for the minimum sessions, and no further", async ({
+      makeAgent,
+      makeOrganization,
+    }) => {
+      const { organizationId, routerId, profileId, decision, scorer } =
+        await setup({
+          makeAgent,
+          makeOrganization,
+        });
+      const older: Date[] = [];
+      for (const days of [40, 60, 80]) {
+        const session = await addDecision({
+          organizationId,
+          routerId,
+          sessionId: `${days}-days-old`,
+          scorerVersionId: scorer.id,
+        });
+        const createdAt = new Date(Date.now() - days * DAY_MS);
+        await db
+          .update(schema.routingDecisionsTable)
+          .set({ createdAt })
+          .where(eq(schema.routingDecisionsTable.id, session.id));
+        await recordAt({
+          profileId,
+          decisionId: session.id,
+          ago: days * DAY_MS,
+        });
+        older.push(createdAt);
+      }
+      await recordAt({ profileId, decisionId: decision.id, ago: 2 * DAY_MS });
+      const window = { routerId, scorerVersionId: scorer.id };
+      const createdAt = async (minSessions: number) =>
+        (await fitHistory({ ...window, minSessions })).map(
+          (row) => row.createdAt,
+        );
+
+      expect(await createdAt(1)).toEqual([decision.createdAt]);
+      expect(await createdAt(3)).toEqual([
+        older[1],
+        older[0],
+        decision.createdAt,
+      ]);
+      expect(
+        await RoutingUsageModel.findFitVolume({
+          ...window,
+          inputWatermark: new Date(),
+          minSessions: 3,
+        }),
+      ).toMatchObject({ sessions: 3, firstCreatedAt: older[1] });
+    });
+
     test("splits usage at the long-context threshold, strictly above it", async ({
       makeAgent,
       makeOrganization,
     }) => {
-      const { organizationId, profileId, decision, scorer } = await setup({
+      const { routerId, profileId, decision, scorer } = await setup({
         makeAgent,
         makeOrganization,
       });
@@ -238,7 +297,7 @@ describe("routing usage", () => {
       });
 
       const [row] = await fitHistory({
-        organizationId,
+        routerId,
         scorerVersionId: scorer.id,
         longContextThreshold: 1_150,
       });
@@ -269,14 +328,17 @@ async function setup(fixtures: {
 }) {
   const organization = await fixtures.makeOrganization();
   const agent = await fixtures.makeAgent({ organizationId: organization.id });
+  const router = await ensureAutoRouter(organization.id);
   const scorer = await makeScorerVersion();
   const decision = await addDecision({
     organizationId: organization.id,
+    routerId: router.id,
     sessionId: "session",
     scorerVersionId: scorer.id,
   });
   return {
     organizationId: organization.id,
+    routerId: router.id,
     profileId: agent.id,
     decision,
     scorer,
@@ -285,6 +347,7 @@ async function setup(fixtures: {
 
 async function addDecision(params: {
   organizationId: string;
+  routerId: string;
   sessionId: string;
   scorerVersionId: string;
   overrides?: Partial<ReturnType<typeof plannedDecision>>;
@@ -293,6 +356,7 @@ async function addDecision(params: {
   const { decision } = await RoutingDecisionModel.insertOrGet({
     ...plannedDecision({
       organizationId: params.organizationId,
+      routerId: params.routerId,
       sessionKey: RoutingSessionKeySchema.parse(params.sessionId),
       modelId: model.id,
       scorerVersionId: params.scorerVersionId,
@@ -359,14 +423,16 @@ async function recordAt(params: {
 }
 
 async function fitHistory(params: {
-  organizationId: string;
+  routerId: string;
   scorerVersionId: string;
   longContextThreshold?: number;
   inputWatermark?: Date;
+  minSessions?: number;
 }) {
   const history = await RoutingUsageModel.findFitHistory({
     ...params,
     inputWatermark: params.inputWatermark ?? new Date(),
+    minSessions: params.minSessions ?? 0,
     longContextThreshold: params.longContextThreshold ?? null,
   });
   return history.sample;

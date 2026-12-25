@@ -3,13 +3,51 @@ import {
   compareModelsForDisplay,
   MAX_CONFIGURABLE_NUM_CTX,
   MAX_CUSTOM_MODEL_TOKEN_LIMIT,
+  type ReasoningEffortLevel,
+  SUPPORTED_EMBEDDING_DIMENSIONS,
 } from "@archestra/shared";
 
-export type ModelsPageModelTypeFilter = "all" | "chat" | "embedding";
+export type ModelsPageModelTypeFilter =
+  | "all"
+  | "chat"
+  | "embedding"
+  | "decisions";
+
+/**
+ * Narrows the page by price: to free models, or to models with no price of
+ * their own — all of them, or only those that served requests recently
+ * (`used`).
+ */
+export type ModelsPagePricingFilter = "all" | "free" | "unpriced" | "used";
 
 /** The generated update-route payload shape — never re-declared by hand. */
 type ConfiguredParametersBody =
   archestraApiTypes.UpdateModelData["body"]["configuredParameters"];
+
+type UpdateModelEmbeddingDimensions = NonNullable<
+  archestraApiTypes.UpdateModelData["body"]["embeddingDimensions"]
+>;
+
+/** The model dialog's embedding-size select value: a supported size, or "" for none. */
+export type EditModelEmbeddingDimensionsValue =
+  | ""
+  | `${UpdateModelEmbeddingDimensions}`;
+
+export function getEmbeddingDimensionsString(
+  value: UpdateModelEmbeddingDimensions,
+): EditModelEmbeddingDimensionsValue {
+  return SUPPORTED_EMBEDDING_DIMENSIONS.includes(value) ? `${value}` : "";
+}
+
+export function getEmbeddingDimensionsValue(
+  value: EditModelEmbeddingDimensionsValue,
+): UpdateModelEmbeddingDimensions | null {
+  return (
+    SUPPORTED_EMBEDDING_DIMENSIONS.find(
+      (dimension) => `${dimension}` === value,
+    ) ?? null
+  );
+}
 
 /**
  * String-typed form fields for the native Ollama configured parameters.
@@ -27,7 +65,8 @@ export interface ConfiguredParametersFormValues {
   repeat_penalty: string;
   temperature: string;
   stop: string;
-  reasoning_effort: "" | "none" | "low" | "medium" | "high";
+  /** The model's default reasoning effort; "" sends none. */
+  reasoning_effort: "" | ReasoningEffortLevel;
 }
 
 /** The subset of a model row these helpers read. */
@@ -201,6 +240,17 @@ export function buildConfiguredParameters(
   return Object.keys(result).length > 0 ? result : null;
 }
 
+/** How a reasoning effort level reads in the model dialog. */
+export const REASONING_EFFORT_LABELS: Record<ReasoningEffortLevel, string> = {
+  none: "None",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
+
 /** The subset of a model row {@link resolveDisplayContextLength} reads. */
 type DisplayContextLengthModel = {
   contextLength?: number | null;
@@ -302,19 +352,40 @@ export type ModelsPageAvailableApiKey = {
   readonly provider: string;
 };
 
-export const OBSERVED_MODEL_SOURCE_LABEL = "Observed in requests";
-export const OBSERVED_MODEL_SOURCE_DESCRIPTION =
-  "This model was first seen in traffic through a model gateway. It may not appear in a provider catalog.";
-
 export type ModelsPageFilterableModel = {
   modelId: string;
   description?: string | null;
   provider: string;
   apiKeys: readonly { id: string }[];
   embeddingDimensions: number | null;
+  outputModalities?: readonly string[] | null;
   isFree: boolean;
   isBest?: boolean | null;
+  priceSource?: string;
+  pricePerMillionInput?: string | null;
+  pricePerMillionOutput?: string | null;
+  mediaPricing?: unknown;
 };
+
+/**
+ * Whether a model has no price of its own, so its requests are charged at the
+ * default estimate (or, with no estimate, recorded at $0). A self-hosted
+ * model whose default is free is priced; a media model is charged by its
+ * media rates.
+ */
+export function isUnpricedModel(model: {
+  priceSource?: string;
+  pricePerMillionInput?: string | null;
+  pricePerMillionOutput?: string | null;
+  mediaPricing?: unknown;
+}): boolean {
+  if (model.priceSource !== "default" || model.mediaPricing) return false;
+  const free = (price: string | null | undefined) =>
+    price != null && Number(price) === 0;
+  return !(
+    free(model.pricePerMillionInput) && free(model.pricePerMillionOutput)
+  );
+}
 
 /**
  * Whether this model row is the one the knowledge base resolves for embeddings:
@@ -365,16 +436,19 @@ export function filterModelsForPage<
   search: string;
   apiKeyFilter: string;
   modelTypeFilter: ModelsPageModelTypeFilter;
-  freeOnly: boolean;
   canFilterFreeModels: boolean;
+  pricingFilter?: ModelsPagePricingFilter;
+  /** Requests per model id in the recent window, for the `used` filter. */
+  recentRequests?: ReadonlyMap<string, number>;
 }): T[] {
   const {
     models,
     search,
     apiKeyFilter,
     modelTypeFilter,
-    freeOnly,
     canFilterFreeModels,
+    pricingFilter = "all",
+    recentRequests,
   } = params;
   let result = models;
 
@@ -394,17 +468,58 @@ export function filterModelsForPage<
       model.apiKeys.some((key) => key.id === apiKeyFilter),
     );
   }
+  // A decision model answers typed questions with probabilities (the
+  // `decisions` output); one with no text output is not a chat model.
+  const decides = (model: T) =>
+    model.outputModalities?.includes("decisions") ?? false;
+  const decidesOnly = (model: T) =>
+    decides(model) && !model.outputModalities?.includes("text");
   if (modelTypeFilter === "embedding") {
     result = result.filter((model) => model.embeddingDimensions !== null);
   } else if (modelTypeFilter === "chat") {
-    result = result.filter((model) => model.embeddingDimensions === null);
+    result = result.filter(
+      (model) => model.embeddingDimensions === null && !decidesOnly(model),
+    );
+  } else if (modelTypeFilter === "decisions") {
+    result = result.filter(decides);
   }
-  if (freeOnly && canFilterFreeModels) {
+  if (pricingFilter === "free" && canFilterFreeModels) {
     result = result.filter((model) => model.isFree);
+  }
+  if (pricingFilter === "unpriced" || pricingFilter === "used") {
+    result = result.filter(isUnpricedModel);
+  }
+  if (pricingFilter === "used") {
+    result = result.filter(
+      (model) => (recentRequests?.get(model.modelId) ?? 0) > 0,
+    );
   }
 
   return [...result].sort(
     (a, b) =>
       a.provider.localeCompare(b.provider) || compareModelsForDisplay(a, b),
   );
+}
+
+/**
+ * Whether a model's display name says something its ID does not, so it is
+ * worth showing beside it. "Claude Sonnet 5.5" adds nothing to
+ * `claude-sonnet-5-5`, nor "Claude Haiku 3" to `claude-3-haiku-20240307`;
+ * "Auto Router" does to `openrouter/auto`.
+ */
+export function displayNameAddsToModelId(
+  modelId: string,
+  displayName: string,
+): boolean {
+  const words = (value: string) =>
+    value
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+  const idWords = words(modelId);
+  const nameWords = words(displayName);
+  if (nameWords.length === 0) return false;
+  if (idWords.join("").includes(nameWords.join(""))) return false;
+  const idWordSet = new Set(idWords);
+  return !nameWords.every((word) => idWordSet.has(word));
 }

@@ -15,12 +15,12 @@ import {
   Sparkles,
   UsersRound,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getModelProvidersNavigationUrl } from "@/app/_parts/model-providers-navigation";
 import {
-  AUTO_ROUTING_URL,
   chatsNavItems,
   contentNavGroups,
+  settingsNavItem,
   isNavItemPermitted,
 } from "@/app/_parts/studio-nav";
 import { useNavPermissionMap } from "@/app/_parts/use-settings-area-access";
@@ -59,22 +59,24 @@ import { useApps } from "@/lib/app.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIsAuthenticated } from "@/lib/auth/use-is-authenticated";
 import {
+  getConversationDisplayTitle,
+  getConversationShareTooltip,
+} from "@/lib/chat/chat-utils";
+import {
   useConversations,
   useDeleteConversation,
   usePinConversation,
 } from "@/lib/chat/chat.query";
-import {
-  getConversationDisplayTitle,
-  getConversationShareTooltip,
-} from "@/lib/chat/chat-utils";
 import { conversationHref } from "@/lib/chat/conversation-href";
 import { getDateBucketLabel } from "@/lib/chat/group-conversations-by-date";
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
 import { useEnvironments } from "@/lib/environment.query";
+import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
 import { usePlatform } from "@/lib/hooks/use-platform";
 import { useKnowledgeBases } from "@/lib/knowledge/knowledge-base.query";
 import { useMcpRegistryPage } from "@/lib/mcp/mcp-registry.query";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { usePlugins } from "@/lib/plugins/plugin.query";
 import { useProjects } from "@/lib/projects/projects.query";
 import { useSkillsPaginated } from "@/lib/skills/skill.query";
@@ -85,7 +87,7 @@ import { useTeams } from "@/lib/teams/team.query";
  * Includes all messages (user + AI) to provide search context.
  */
 function extractTextFromMessages(
-  // biome-ignore lint/suspicious/noExplicitAny: UIMessage structure from AI SDK is dynamic
+  // oxlint-disable-next-line typescript/no-explicit-any -- UIMessage structure from AI SDK is dynamic
   messages?: any[],
 ): string {
   if (!messages || messages.length === 0) return "";
@@ -127,9 +129,8 @@ const NAVIGATION_KEYWORDS: Record<string, string> = {
   "/openappa": "openappa guardrails v2 policy toml",
   "/llm/proxy": "proxy llm network",
   "/llm/proxy/virtual-keys": "virtual keys credentials",
-  "/llm/model-providers": "provider api keys models llm",
-  "/llm/models": "models catalog",
-  "/llm/costs": "usage cost dashboard limits budget spend",
+  "/llm/model-providers": "provider api keys subscriptions models catalog llm",
+  "/usage": "usage cost dashboard limits budget spend",
   "/knowledge/connectors": "knowledge connectors sources sync",
   "/knowledge/files": "knowledge files documents uploads",
   "/knowledge/knowledge-bases": "knowledge bases embeddings retrieval rag",
@@ -150,12 +151,7 @@ function useNavigationDestinations(
   permissionMap: Record<string, boolean> | null,
 ) {
   const openappaEnabled = useFeature("openappaEnabled");
-  const autoRoutingEnabled = useFeature("autoRoutingEnabled");
-  // Connect is useful with either half, exactly as the sidebar gates its row.
-  const { data: canReadLlmProxy } = useHasPermissions({ llmProxy: ["read"] });
-  const { data: canReadMcpGateway } = useHasPermissions({
-    mcpGateway: ["read"],
-  });
+  const { visible: showConnect } = useConnectNavigation();
 
   return useMemo(() => {
     // null, not an empty list: an empty list would read as "no pages", when
@@ -166,16 +162,14 @@ function useNavigationDestinations(
       // would offer the same destination twice.
       ...chatsNavItems.filter((item) => item.url !== "/chat"),
       ...contentNavGroups.flatMap((group) => group.items),
+      settingsNavItem,
     ];
     return items
       .filter((item) => {
         if (item.url === "/connection") {
-          return canReadLlmProxy === true || canReadMcpGateway === true;
+          return showConnect;
         }
         if (item.url === "/openappa" && openappaEnabled !== true) return false;
-        if (item.url === AUTO_ROUTING_URL && autoRoutingEnabled !== true) {
-          return false;
-        }
         return isNavItemPermitted(item, permissionMap);
       })
       .map((item) => ({
@@ -183,15 +177,12 @@ function useNavigationDestinations(
         label: item.tooltipLabel ?? item.title,
         value: item.url,
         keywords: NAVIGATION_KEYWORDS[item.url] ?? "",
-        href: item.url,
+        href:
+          item.url === "/llm/model-providers"
+            ? getModelProvidersNavigationUrl(permissionMap)
+            : item.url,
       }));
-  }, [
-    permissionMap,
-    openappaEnabled,
-    autoRoutingEnabled,
-    canReadLlmProxy,
-    canReadMcpGateway,
-  ]);
+  }, [permissionMap, openappaEnabled, showConnect]);
 }
 
 interface ConversationSearchPaletteProps {
@@ -321,6 +312,7 @@ export function ConversationSearchPalette({
   const { data: teams = [] } = useTeams({
     includeRelations: false,
     name: entitySearch,
+    firstPage: true,
     enabled: canSearchEntities && canOpenPage("/settings/teams"),
   });
   // MCP servers are searched by the server like skills: the first name
@@ -570,7 +562,6 @@ export function ConversationSearchPalette({
   // Reset state on every open/close transition.
   // Clearing on open handles stale chars from macOS dead keys (e.g. Option+N inserts ˜
   // via a composition event AFTER the dialog closes, bypassing the close cleanup).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reacting to open changes to reset all dialog state
   useEffect(() => {
     setSearchQuery("");
     setSelectedValue("");
@@ -579,7 +570,6 @@ export function ConversationSearchPalette({
   }, [open]);
 
   // Reset pending deletion when selection or search query changes
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reacting to selectedValue/searchQuery changes to clear stale deletion state
   useEffect(() => {
     setIsPendingDeletion(null);
   }, [selectedValue, searchQuery]);
@@ -588,7 +578,6 @@ export function ConversationSearchPalette({
   // only auto-selects the first item when the value is falsy — a stale
   // selection leaves the fresh list with no selected option, so ArrowUp and
   // Enter dead-end (WCAG 2.1.1). Clear it as soon as the query changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reacting to searchQuery changes to reset the selection
   useEffect(() => {
     setSelectedValue("");
   }, [searchQuery]);
@@ -713,7 +702,7 @@ export function ConversationSearchPalette({
 
   /** Generates a contextual preview snippet with search term context */
   const getPreviewText = (
-    // biome-ignore lint/suspicious/noExplicitAny: UIMessage structure from AI SDK is dynamic
+    // oxlint-disable-next-line typescript/no-explicit-any -- UIMessage structure from AI SDK is dynamic
     messages?: any[],
     query?: string,
   ): string => {
@@ -751,7 +740,6 @@ export function ConversationSearchPalette({
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
-    // biome-ignore lint/suspicious/noAssignInExpressions: Standard regex exec pattern
     while ((match = regex.exec(text)) !== null) {
       if (match.index > lastIndex) {
         parts.push(text.slice(lastIndex, match.index));
@@ -866,8 +854,9 @@ export function ConversationSearchPalette({
           )}
           {isPending && (
             <Badge
+              size="xs"
               variant="destructive"
-              className="absolute right-3 top-2.5 text-[10px] shadow-sm animate-in fade-in zoom-in duration-200"
+              className="absolute right-3 top-2.5 shadow-sm animate-in fade-in zoom-in duration-200"
             >
               Press "{altKey} {SHORTCUT_DELETE.label}" to confirm
             </Badge>
@@ -1098,8 +1087,10 @@ export function ConversationSearchPalette({
                               }),
                         )}
                         {hiddenRecentCount > 0 && (
-                          // Indented to the title column so it reads as part of the list.
-                          <p className="py-1 pl-9 text-xs text-muted-foreground">
+                          // On the left edge shared by the group heading and the
+                          // row icons. A fixed indent to the title column missed
+                          // it by a few px once the dialog resized the icons.
+                          <p className="px-2 py-1 text-xs text-muted-foreground">
                             Type to search older chats
                           </p>
                         )}

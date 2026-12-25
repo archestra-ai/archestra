@@ -1,9 +1,10 @@
 import { HttpResponse, http } from "msw";
 import config from "@/config";
 import db, { schema } from "@/database";
-import AutoRoutingSettingsModel from "@/models/auto-routing-settings";
+import AutoRouterModel from "@/models/auto-router";
 import { beforeEach, describe, expect, test } from "@/test";
 import {
+  autoRouterId,
   configureAutoRouting,
   makeScorerVersion,
   publishFittedPlan,
@@ -27,13 +28,12 @@ const SMART_ANSWERS = {
   usage: { input_tokens: 420, output_tokens: 6, cost: 0.0001 },
 };
 
-describe("POST /api/auto-routing/preview", () => {
+describe("POST /api/auto-routing/routers/:id/preview", () => {
   const ctx = useRouteTestApp(autoRoutingRoutes);
   const server = useMswServer();
   let jevStates: unknown[];
 
   beforeEach(async ({ makeSecret, makeLlmProviderApiKey }) => {
-    config.autoRouting.enabled = true;
     jevStates = [];
     server.use(
       http.post(config.llm.jev.baseUrl, async ({ request }) => {
@@ -48,12 +48,14 @@ describe("POST /api/auto-routing/preview", () => {
     });
   });
 
-  const preview = (payload: Record<string, unknown>) =>
+  const preview = async (payload: Record<string, unknown>) =>
     ctx.app.inject({
       method: "POST",
-      url: "/api/auto-routing/preview",
+      url: `/api/auto-routing/routers/${await autoRouterId(ctx.organizationId)}/preview`,
       payload,
     });
+  const findRouter = async () =>
+    AutoRouterModel.find(await autoRouterId(ctx.organizationId));
 
   test("scores the text and decides with the active plan, storing nothing", async () => {
     const trio = await configureAutoRouting(ctx.organizationId);
@@ -61,7 +63,7 @@ describe("POST /api/auto-routing/preview", () => {
       organizationId: ctx.organizationId,
       trio,
     });
-    const before = await AutoRoutingSettingsModel.find(ctx.organizationId);
+    const before = await findRouter();
 
     const response = await preview({ text: "Refactor the billing module" });
 
@@ -82,9 +84,7 @@ describe("POST /api/auto-routing/preview", () => {
     expect(jevStates).toEqual([{ prompt: "Refactor the billing module" }]);
     expect(await db.$count(schema.routingDecisionsTable)).toBe(0);
     expect(await db.$count(schema.routingUsageTable)).toBe(0);
-    expect(await AutoRoutingSettingsModel.find(ctx.organizationId)).toEqual(
-      before,
-    );
+    expect(await findRouter()).toEqual(before);
   });
 
   test("a plan fitted for another scorer version reports a cold start", async () => {
@@ -153,22 +153,25 @@ describe("POST /api/auto-routing/preview", () => {
         },
       ],
     },
-  ])("scores request context through the live extractor without saving a decision (shape %#)", async (request) => {
-    await configureAutoRouting(ctx.organizationId);
+  ])(
+    "scores request context through the live extractor without saving a decision (shape %#)",
+    async (request) => {
+      await configureAutoRouting(ctx.organizationId);
 
-    const response = await preview({ request });
+      const response = await preview({ request });
 
-    expect(response.statusCode, response.body).toBe(200);
-    expect(jevStates).toEqual([
-      {
-        prompt: "Review this change.",
-        system_prompt: "Review migration locking.",
-        tools: "Available tools: 1\ninspect_schema",
-      },
-    ]);
-    expect(await db.$count(schema.routingDecisionsTable)).toBe(0);
-    expect(await db.$count(schema.routingUsageTable)).toBe(0);
-  });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(jevStates).toEqual([
+        {
+          prompt: "Review this change.",
+          system_prompt: "Review migration locking.",
+          tools: "Available tools: 1\ninspect_schema",
+        },
+      ]);
+      expect(await db.$count(schema.routingDecisionsTable)).toBe(0);
+      expect(await db.$count(schema.routingUsageTable)).toBe(0);
+    },
+  );
 
   test.each([
     {
@@ -179,12 +182,15 @@ describe("POST /api/auto-routing/preview", () => {
     { text: "Task", request: { input: "Ambiguous task" } },
     { request: [] },
     { request: { input: "Task" }, client: "   " },
-  ])("rejects invalid request previews before scoring (case %#)", async (payload) => {
-    await configureAutoRouting(ctx.organizationId);
-    const response = await preview(payload);
-    expect(response.statusCode, response.body).toBe(400);
-    expect(jevStates).toEqual([]);
-  });
+  ])(
+    "rejects invalid request previews before scoring (case %#)",
+    async (payload) => {
+      await configureAutoRouting(ctx.organizationId);
+      const response = await preview(payload);
+      expect(response.statusCode, response.body).toBe(400);
+      expect(jevStates).toEqual([]);
+    },
+  );
 
   test("rejects request previews above the body limit before scoring", async () => {
     await configureAutoRouting(ctx.organizationId);
@@ -214,7 +220,7 @@ describe("POST /api/auto-routing/preview", () => {
     const trio = await configureAutoRouting(ctx.organizationId);
     await publishFittedPlan({ organizationId: ctx.organizationId, trio });
     const repriced = await configureAutoRouting(ctx.organizationId);
-    const before = await AutoRoutingSettingsModel.find(ctx.organizationId);
+    const before = await findRouter();
 
     const response = await preview({ text: "Fix a typo" });
 
@@ -223,9 +229,7 @@ describe("POST /api/auto-routing/preview", () => {
       reason: "plan_stale",
       chosen: { tier: "normal", model: { id: repriced[1].id } },
     });
-    expect(await AutoRoutingSettingsModel.find(ctx.organizationId)).toEqual(
-      before,
-    );
+    expect(await findRouter()).toEqual(before);
   });
 
   test("rejects text over the cap without calling the scorer", async () => {

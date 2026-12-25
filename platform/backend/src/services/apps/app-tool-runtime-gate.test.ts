@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   APP_FILE_ARCHESTRA_TOOL_SHORT_NAMES,
   ARCHESTRA_MCP_CATALOG_ID,
@@ -11,6 +11,11 @@ import {
   TOOL_DOWNLOAD_FILE_SHORT_NAME,
   TOOL_EDIT_APP_SHORT_NAME,
   TOOL_EDIT_FILE_SHORT_NAME,
+  TOOL_GET_APP_USAGE_SHORT_NAME,
+  TOOL_GET_LLM_USAGE_SHORT_NAME,
+  TOOL_GET_MCP_TOOL_CALL_USAGE_SHORT_NAME,
+  TOOL_GET_MY_STATISTICS_SHORT_NAME,
+  TOOL_GET_TEAM_STATISTICS_SHORT_NAME,
   TOOL_LIST_AGENT_RUNS_SHORT_NAME,
   TOOL_PUBLISH_APP_SHORT_NAME,
   TOOL_READ_FILE_RAW_SHORT_NAME,
@@ -177,6 +182,24 @@ test("refuses a management Archestra tool, allows the reserved app built-ins", a
     toolName: getArchestraToolFullName(TOOL_LIST_AGENT_RUNS_SHORT_NAME),
   });
   expect(executions).toEqual({ allowed: true, kind: "app-builtin" });
+
+  // The usage reports: read-only, authorized per call as the viewer.
+  for (const shortName of [
+    TOOL_GET_TEAM_STATISTICS_SHORT_NAME,
+    TOOL_GET_LLM_USAGE_SHORT_NAME,
+    TOOL_GET_APP_USAGE_SHORT_NAME,
+    TOOL_GET_MCP_TOOL_CALL_USAGE_SHORT_NAME,
+    TOOL_GET_MY_STATISTICS_SHORT_NAME,
+  ] as const) {
+    const report = await gateAppToolCall({
+      appId,
+      toolName: getArchestraToolFullName(shortName),
+    });
+    expect(report, `${shortName} must be app-callable`).toEqual({
+      allowed: true,
+      kind: "app-builtin",
+    });
+  }
 
   // The file tools: an app's own per-viewer file store, dispatchable in-process
   // like the data store. They exist only under the sandbox runtime flag.

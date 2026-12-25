@@ -2,16 +2,49 @@
 /* eslint-disable */
 export declare function admitPeerMessage(input: string, policy: DispatchPolicy): Promise<string>
 
+/**
+ * What `proposed` shadows, changes and auto-approves next to `current` (absent: a
+ * first policy), each side composed as `composeOpenappaPolicy` composes it. Advisory:
+ * no call is checked. The result is OpenAPPA's `PolicyAnalysis` as JSON.
+ */
+export declare function analyzeOpenappaPolicy(current: ComposePolicyInput | undefined | null, proposed: ComposePolicyInput): Promise<string>
+
+/** What a battery calls one variable it reads. */
+export interface BatteryCredentialNote {
+  variable: string
+  label: string
+  description?: string
+}
+
 export interface BatteryExternal {
   kind: string
   name: string
   command: Array<string>
-  tokenEnv?: string
+  /** The variables it reads that everyone shares. */
+  tokenEnv: Array<string>
+  /** The variables it reads with the value of the person the session acts for. */
+  principalTokenEnv: Array<string>
+  /** The one of `tokenEnv` that serves a person without a value of their own. */
+  principalTokenFallback?: string
+  /** Whether it acts for that person, with or without their credential. */
+  principal: boolean
 }
 
 export interface BatteryFileInput {
   path: string
   text: string
+}
+
+/** One folder of the policy repository's `batteries/`, by its name. */
+export interface BatteryFolderInput {
+  name: string
+  files: Array<BatteryFileInput>
+}
+
+/** One folder's battery, or why the policy cannot include it. */
+export interface BatteryFolderResult {
+  battery?: BatteryPackage
+  error?: string
 }
 
 export interface BatteryPackage {
@@ -29,6 +62,8 @@ export interface BatteryPackage {
   externals: Array<BatteryExternal>
   benefit?: string
   setup?: string
+  /** What the battery calls the variables it reads, for the person who supplies them. */
+  credentialNotes: Array<BatteryCredentialNote>
   files: Array<BatteryFileInput>
   /** What a multi-user deployment composes, when the battery declares targets. */
   multiUser?: BatteryTargetView
@@ -44,17 +79,43 @@ export interface BatteryTargetView {
   credentials: Array<string>
   /** The variables the target policy itself reads, without the base's. */
   targetCredentials: Array<string>
+  /** The `credentials` the battery works without. */
+  optionalCredentials: Array<string>
+  /** The variables each person supplies their own value for, apart from `credentials`. */
+  principalCredentials: Array<string>
+  /**
+   * The `credentials` variable that serves a person who supplied no value of their own,
+   * by the variable of `principalCredentials`.
+   */
+  principalFallbacks: Record<string, string>
   externals: Array<BatteryExternal>
   annotators: Array<string>
   routedAnnotators: Array<string>
   setup?: string
 }
 
+/**
+ * Composes the named variant lines (absent: each one) over a document already composed
+ * by the host, as a dispatch would, and says why any of them cannot carry its
+ * approvers. Such a line serves the document alone, and sessions meant for it open on
+ * the Enforce line. A line that adds approvers also reports the marks they withhold
+ * from tools without the `enforced` tag.
+ */
+export declare function checkOpenappaLines(content: string, enforcedMarks: Array<string>, variants?: Array<'observe' | 'enforce-approved'>): Promise<LineCheck>
+
 export interface ChildAddressRecord {
   /** Fully scoped session id of the parent that addressed the child. */
   parentSessionId: string
   /** The exact message the parent addressed to the child. */
   value: string
+}
+
+export interface ChildRejectionRecord {
+  childSessionId: string
+  spawnCallId: string
+  childNativeId: string
+  /** Host diagnostic, never an admitted child value. */
+  notice: string
 }
 
 export interface ChildReturnLookup {
@@ -141,6 +202,28 @@ export interface CredentialDeclaration {
   line: number
 }
 
+export interface DeferredReturn {
+  /** The text the spawn's tool result carries in place of the subagent's answer. */
+  notice: string
+  /** What the session's control call quotes to take the answer, and to drop it. */
+  accept: string
+  discard: string
+}
+
+export interface DeferredReturnLookup {
+  organizationId: string
+  /** The session that proposed the spawn. */
+  sessionId: string
+  /** The provider's id of the spawn's tool call. */
+  spawnCallId: string
+  /** The control tool and reporting tool, spelled the way this session's model calls them. */
+  controlTool: string
+  supportsDelegation: boolean
+  yellTool?: string
+  /** Who presents the lookup, as the host authenticated the request. */
+  presenter: 'runtime' | 'attended' | 'delegated' | 'unknown'
+}
+
 export declare function dispatchHook(input: string, policy: DispatchPolicy, encryption?: ContentEncryption | undefined | null): Promise<string>
 
 /**
@@ -157,7 +240,12 @@ export interface DispatchPolicy {
    * and is refused as retryable; absent, nothing is checked.
    */
   compositionHash?: string
+  /** Absent, every new session opens on the Enforce line. */
+  guardrails?: GuardrailsSettings
 }
+
+/** Decide a turn's ordinary proposals under one authenticated session envelope. */
+export declare function dispatchToolCalls(input: string, policy: DispatchPolicy, encryption?: ContentEncryption | undefined | null): Promise<string>
 
 export interface EditedPolicy {
   /** The edited document, absent when an edit was refused. */
@@ -183,13 +271,28 @@ export declare function executeRemedyByOffer(input: string, policy: DispatchPoli
 export declare function getOpenappaReplayEngineVersion(): string
 
 /**
+ * Read the immutable deployment line variant (`"enforce"`, `"observe"`, or
+ * `"enforce-approved"`) that a started session opened on, without mutating or
+ * publishing any deployment. Returns `None` before the session starts or for
+ * a legacy family opened before deployment lines.
+ */
+export declare function getOpenappaSessionLineVariant(organizationId: string, sessionId: string, encryption?: ContentEncryption | undefined | null): Promise<'enforce' | 'observe' | 'enforce-approved' | null>
+
+/**
  * Read the current label of a started session without mutating its trajectory.
  * The read runs through a view pinned to the organization's deployment line, as
  * a dispatch does: a family is read on the line it follows.
  * None before the session started, and for a family opened under the earlier
  * policy model, whose next event is refused instead.
  */
-export declare function getOpenappaStatus(organizationId: string, sessionId: string, policy: DispatchPolicy, encryption?: ContentEncryption | undefined | null): Promise<OpenappaStatus | null>
+export declare function getOpenappaStatus(organizationId: string, sessionId: string, presenter: 'runtime' | 'attended' | 'delegated' | 'unknown', policy: DispatchPolicy, encryption?: ContentEncryption | undefined | null): Promise<OpenappaStatus | null>
+
+/** The deployment's Guardrails settings, as the host resolved them. */
+export interface GuardrailsSettings {
+  mode: 'observe' | 'enforce'
+  personApproval: 'ask' | 'auto_unattended' | 'auto_everywhere'
+  enforcedMarks: Array<string>
+}
 
 export interface HelperBindingInput {
   /**
@@ -207,7 +310,7 @@ export interface IncludeDeclaration {
   line: number
 }
 
-export declare function initializeOpenappa(databaseUrl: string, postgresMaxConnections: number, reporting?: ReportingOptions | undefined | null): Promise<void>
+export declare function initializeOpenappa(databaseUrl: string, postgresMaxConnections: number, reporting?: ReportingOptions | undefined | null, cacheMaxBytes?: number | undefined | null): Promise<void>
 
 /**
  * Validates an uploaded battery package with the marketplace's own checks and reads
@@ -216,10 +319,32 @@ export declare function initializeOpenappa(databaseUrl: string, postgresMaxConne
 export declare function inspectOpenappaBattery(files: Array<BatteryFileInput>): Promise<BatteryPackage>
 
 /**
+ * Checks the batteries an organization keeps in its policy repository together:
+ * each by the marketplace's checks, held to its own servers and credentials, and
+ * apart from the others and the shipped ones. Answers in the order given.
+ */
+export declare function inspectOpenappaBatteryFolders(folders: Array<BatteryFolderInput>): Promise<Array<BatteryFolderResult>>
+
+/**
  * Parse scenario files into tools and assertion counts without loading a policy
  * or evaluating any call.
  */
 export declare function inspectOpenappaPolicyTests(input: string): Promise<string>
+
+/**
+ * What a line check found: the lines that cannot carry their approvers, and the marks
+ * the approvers of the lines that do skip beyond the tools that caused it.
+ */
+export interface LineCheck {
+  refusals: Array<LineRefusal>
+  withheld: Array<WithheldMark>
+}
+
+/** A line that cannot carry its approvers over a composed document. */
+export interface LineRefusal {
+  variant: 'observe' | 'enforce-approved'
+  error: string
+}
 
 /**
  * The batteries bundled with the pinned OpenAPPA checkout that govern MCP tools,
@@ -237,6 +362,12 @@ export declare function listPeerMessages(input: string, policy: DispatchPolicy):
 export declare function loadChildAddresses(organizationId: string, childSessionId: string): Promise<Array<ChildAddressRecord>>
 
 /**
+ * Reads completed ChildEnd rejections separately from admitted returns.
+ * Only the recorded diagnostic leaves storage; rejected child output never does.
+ */
+export declare function loadChildRejections(organizationId: string, parentSessionId: string): Promise<Array<ChildRejectionRecord>>
+
+/**
  * Loads the child returns a parent's family durably crossed, from the
  * retained ChildEnd and admitted ChildReturn operations in PostgreSQL. This
  * is the authority the parent side verifies an arriving completion against;
@@ -245,10 +376,23 @@ export declare function loadChildAddresses(organizationId: string, childSessionI
 export declare function loadChildReturns(organizationId: string, parentSessionId: string, lookup?: ChildReturnLookup | undefined | null): Promise<Array<ChildReturnRecord>>
 
 /**
+ * The deferral notice of one spawn, from the stop that deferred its subagent's answer on,
+ * before and after the session decides. `None` for a spawn with no deferred return and for
+ * a session that never started.
+ */
+export declare function loadDeferredReturn(lookup: DeferredReturnLookup, policy: DispatchPolicy, encryption?: ContentEncryption | undefined | null): Promise<DeferredReturn | null>
+
+/**
  * Loads the review entry for an offer from the retained DenyCall in PostgreSQL.
  * Session routing comes from the proxy-stamped current trajectory; no offer-owner lookup.
  */
-export declare function loadOfferReview(organizationId: string, sessionId: string, offerId: string, encryption?: ContentEncryption | undefined | null): Promise<OfferReviewOutput | null>
+export declare function loadOfferReview(organizationId: string, sessionId: string, offerId: string, presenter: 'runtime' | 'attended' | 'delegated' | 'unknown' | 'reviewer', encryption?: ContentEncryption | undefined | null): Promise<OfferReviewOutput | null>
+
+/**
+ * All deferred returns owned by a parent session, paired with each child's scoped session id,
+ * native child id, and bound spawn call id.
+ */
+export declare function loadParentDeferredReturns(lookup: ParentDeferredReturnsLookup, policy: DispatchPolicy, encryption?: ContentEncryption | undefined | null): Promise<Array<ParentDeferredReturn>>
 
 export interface OfferReviewOutput {
   offerId: string
@@ -262,6 +406,19 @@ export interface OfferReviewOutput {
    * values cannot.
    */
   arguments?: string
+  /**
+   * The review's coverage items as JSON text. Absent means unknown (a
+   * review stored before the runtime typed it, or one that joins several
+   * authorities), so show `text`; `[]` means the ruling accepts nothing else.
+   */
+  scope?: string
+  /** The ruling authority's own hint to the reviewer, when it declares one. */
+  hint?: string
+  /**
+   * The deployment line the session's family follows, whose head moving retires
+   * the offer.
+   */
+  deployment: string
 }
 
 /**
@@ -277,6 +434,32 @@ export interface OpenappaStatus {
   audience: string
   /** The organization's policy revision the session's next event is decided under. */
   policyRevision: number
+}
+
+export interface ParentDeferredReturn {
+  /** The parent's spawn tool call id, when bound. */
+  spawnCallId?: string
+  /** Fully scoped child session id. */
+  childSessionId: string
+  /** Client-native child id, when present. */
+  childNativeId?: string
+  /** The text presented to the parent in place of the subagent's answer. */
+  notice: string
+  /** What the session's control call quotes to take the answer, and to drop it. */
+  accept: string
+  discard: string
+}
+
+export interface ParentDeferredReturnsLookup {
+  organizationId: string
+  /** The parent session that owns the deferred returns. */
+  sessionId: string
+  /** The control tool and reporting tool, spelled the way this session's model calls them. */
+  controlTool: string
+  supportsDelegation: boolean
+  yellTool?: string
+  /** Who presents the lookup, as the host authenticated the request. */
+  presenter: 'runtime' | 'attended' | 'delegated' | 'unknown'
 }
 
 /**
@@ -326,6 +509,20 @@ export interface PolicyEditInput {
 export declare function readPeerMessage(input: string, policy: DispatchPolicy): Promise<string>
 
 /**
+ * The outcome the gateway's dispatch recorded for a session's tracked remedy call. Read
+ * only: that dispatch is the receipt's one writer, so this claims, recovers and repairs
+ * neither the operation nor the call's processed result.
+ */
+export declare function readRemedyOutcome(organizationId: string, sessionId: string, toolCallId: string, encryption?: ContentEncryption | undefined | null): Promise<RecordedRemedy>
+
+/** What a tracked remedy's operation receipt holds. */
+export interface RecordedRemedy {
+  state: 'absent' | 'pending' | 'complete'
+  /** The remedy's answer as JSON, once its dispatch completed the receipt. */
+  decision?: string
+}
+
+/**
  * Evaluate bounded `.appa` scenarios against the supplied effective policy with the
  * credential values the host resolved for it. Every consult the policy declares is
  * made live, as a dispatch makes it; no tool runs and every trajectory stays in memory.
@@ -373,3 +570,13 @@ export interface TokenEnvReader {
  * Validation defers secret lookup and opens no store or network connection.
  */
 export declare function validateHostedOpenappaPolicy(content: string): Promise<Array<string>>
+
+/**
+ * A mark the approvers a line adds skip for every tool, because an `enforced` tool may
+ * require it, that tools without the tag require too.
+ */
+export interface WithheldMark {
+  mark: string
+  enforcedTools: Array<string>
+  otherTools: Array<string>
+}

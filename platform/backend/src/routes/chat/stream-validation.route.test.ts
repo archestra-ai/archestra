@@ -37,17 +37,20 @@ describe("POST /api/chat message validation", () => {
     { role: "user", parts: [null] },
     { role: "user", parts: [{ text: "Hello" }] },
     null,
-  ])("rejects malformed message %j before running the handler", async (message) => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: { id: uuidv7(), messages: [message] },
-    });
+  ])(
+    "rejects malformed message %j before running the handler",
+    async (message) => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/chat",
+        payload: { id: uuidv7(), messages: [message] },
+      });
 
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("messages");
-    expect(validatedBody).toBeUndefined();
-  });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toContain("messages");
+      expect(validatedBody).toBeUndefined();
+    },
+  );
 
   test("preserves UI message content, tool results, and custom data parts", async () => {
     const payload = {

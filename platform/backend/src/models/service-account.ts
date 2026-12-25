@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { CreatedBy } from "@archestra/shared";
 import {
   ALL_ARCHESTRA_TOKEN_PREFIXES,
+  ApiError,
   ARCHESTRA_TOKEN_PREFIX,
   MEMBER_ROLE_NAME,
   type Permissions,
@@ -15,6 +16,7 @@ import {
   getTableColumns,
   gt,
   inArray,
+  isNotNull,
   isNull,
   lte,
   max,
@@ -30,6 +32,7 @@ import type {
   ServiceAccountResponse,
   ServiceAccountTokenResponse,
 } from "@/types";
+import { isUniqueConstraintError } from "@/utils/db";
 import CreatedByModel, { lookupCreator } from "./created-by";
 import { ServiceAccountLabelModel } from "./entity-labels";
 import OrganizationRoleModel from "./organization-role";
@@ -42,6 +45,13 @@ import ResourcePermissionSubjectModel from "./resource-permission-subject";
  * saves an UPDATE on every service-account request.
  */
 const TOKEN_LAST_USED_REFRESH_MS = 60_000;
+
+/** A create or rename onto a name another account in the organization holds. */
+export class ServiceAccountNameTakenError extends ApiError {
+  constructor(name: string | undefined) {
+    super(409, `A service account named "${name}" already exists`);
+  }
+}
 
 class ServiceAccountModel {
   static readonly MAX_TOKENS_PER_SERVICE_ACCOUNT = 50;
@@ -268,6 +278,7 @@ class ServiceAccountModel {
       id: serviceAccount.id,
       organizationId: serviceAccount.organizationId,
       name: serviceAccount.name,
+      description: serviceAccount.description,
       icon: serviceAccount.icon,
       role: serviceAccount.role,
       teamId: serviceAccount.teamId,
@@ -279,8 +290,11 @@ class ServiceAccountModel {
   }
 
   static async create(params: {
+    /** A fixed ID, for accounts declared ahead of time (the Helm bootstrap). */
+    id?: string;
     organizationId: string;
     name: string;
+    description?: string | null;
     icon?: string | null;
     role: string;
     teamId?: string | null;
@@ -303,8 +317,10 @@ class ServiceAccountModel {
         .values(
           await CreatedByModel.forInsert({
             data: {
+              ...(params.id ? { id: params.id } : {}),
               organizationId: params.organizationId,
               name: params.name,
+              description: params.description ?? null,
               icon: params.icon,
               role: params.role,
               teamId: params.teamId ?? null,
@@ -332,7 +348,7 @@ class ServiceAccountModel {
       });
       // SPDX-SnippetEnd
       return created;
-    });
+    }).catch((error) => rethrowIfNameTaken(error, params.name));
 
     if (params.labels?.length) {
       await ServiceAccountLabelModel.syncLabels(
@@ -360,7 +376,7 @@ class ServiceAccountModel {
     data: Partial<
       Pick<
         SelectServiceAccount,
-        "name" | "icon" | "role" | "disabled" | "teamId"
+        "name" | "description" | "icon" | "role" | "disabled" | "teamId"
       >
     > & {
       labels?: LabelWithDetails[];
@@ -382,7 +398,8 @@ class ServiceAccountModel {
           eq(schema.serviceAccountsTable.organizationId, organizationId),
         ),
       )
-      .returning();
+      .returning()
+      .catch((error) => rethrowIfNameTaken(error, columns.name));
 
     if (!serviceAccount) return null;
 
@@ -498,8 +515,14 @@ class ServiceAccountModel {
     federatedCredentialId: string;
     name: string;
     expiresAt: Date;
+    /**
+     * The workload's own OIDC token, when it is sent as a bearer token rather
+     * than traded for one: stored hashed, so the next request finds it. When
+     * another request stored it first, that row stands.
+     */
+    bearerToken?: string;
   }): Promise<{ token: string; expiresAt: Date }> {
-    const token = createTokenValue();
+    const token = params.bearerToken ?? createTokenValue();
     await withDbTransaction(async (tx) => {
       await tx
         .delete(schema.serviceAccountTokensTable)
@@ -512,14 +535,19 @@ class ServiceAccountModel {
             lte(schema.serviceAccountTokensTable.expiresAt, new Date()),
           ),
         );
-      await tx.insert(schema.serviceAccountTokensTable).values({
-        serviceAccountId: params.serviceAccountId,
-        federatedCredentialId: params.federatedCredentialId,
-        name: params.name,
-        tokenHash: hashToken(token),
-        tokenStart: token.slice(0, 16),
-        expiresAt: params.expiresAt,
-      });
+      await tx
+        .insert(schema.serviceAccountTokensTable)
+        .values({
+          serviceAccountId: params.serviceAccountId,
+          federatedCredentialId: params.federatedCredentialId,
+          name: params.name,
+          tokenHash: hashToken(token),
+          tokenStart: token.slice(0, 16),
+          expiresAt: params.expiresAt,
+        })
+        .onConflictDoNothing({
+          target: schema.serviceAccountTokensTable.tokenHash,
+        });
     });
     return { token, expiresAt: params.expiresAt };
   }
@@ -633,6 +661,15 @@ class ServiceAccountModel {
     organizationId: string,
     name: string,
   ): Promise<boolean> {
+    return (
+      (await ServiceAccountModel.findIdByName(organizationId, name)) !== null
+    );
+  }
+
+  static async findIdByName(
+    organizationId: string,
+    name: string,
+  ): Promise<string | null> {
     const [row] = await db
       .select({ id: schema.serviceAccountsTable.id })
       .from(schema.serviceAccountsTable)
@@ -643,7 +680,7 @@ class ServiceAccountModel {
         ),
       )
       .limit(1);
-    return Boolean(row);
+    return row?.id ?? null;
   }
 
   static async isTokenImported(value: string): Promise<boolean> {
@@ -655,61 +692,31 @@ class ServiceAccountModel {
     return Boolean(row);
   }
 
-  static async verifyToken(token: string): Promise<{
-    serviceAccount: SelectServiceAccount;
-    token: SelectServiceAccountToken;
-  } | null> {
+  static async verifyToken(
+    token: string,
+  ): Promise<VerifiedServiceAccountToken | null> {
     // Imported team and organization tokens keep their original value, which
     // may carry a legacy prefix.
     if (
       !ALL_ARCHESTRA_TOKEN_PREFIXES.some((prefix) => token.startsWith(prefix))
     )
       return null;
-
-    const tokenHash = hashToken(token);
-    const [row] = await db
-      .select({
-        serviceAccount: getTableColumns(schema.serviceAccountsTable),
-        token: getTableColumns(schema.serviceAccountTokensTable),
-      })
-      .from(schema.serviceAccountTokensTable)
-      .innerJoin(
-        schema.serviceAccountsTable,
-        eq(
-          schema.serviceAccountsTable.id,
-          schema.serviceAccountTokensTable.serviceAccountId,
-        ),
-      )
-      .where(
-        and(
-          eq(schema.serviceAccountTokensTable.tokenHash, tokenHash),
-          eq(schema.serviceAccountsTable.disabled, false),
-          eq(schema.serviceAccountTokensTable.disabled, false),
-          or(
-            isNull(schema.serviceAccountTokensTable.expiresAt),
-            gt(schema.serviceAccountTokensTable.expiresAt, new Date()),
-          ),
-        ),
-      )
-      .limit(1);
-
-    if (!row || !isTokenHashEqual(row.token.tokenHash, tokenHash)) {
-      return null;
-    }
-
-    // last_used_at feeds a "last used" label; writing it on every request put
-    // an UPDATE on the hot path of every service-account call. Refresh it at
-    // most once per TOKEN_LAST_USED_REFRESH_MS per token.
-    const lastUsedAt = row.token.lastUsedAt?.getTime() ?? 0;
-    if (Date.now() - lastUsedAt >= TOKEN_LAST_USED_REFRESH_MS) {
-      await db
-        .update(schema.serviceAccountTokensTable)
-        .set({ lastUsedAt: new Date() })
-        .where(eq(schema.serviceAccountTokensTable.id, row.token.id));
-    }
-
-    return row;
+    return ServiceAccountModel.findActiveToken({ token, federatedOnly: false });
   }
+
+  // SPDX-SnippetBegin
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  /**
+   * The account a workload's own OIDC token acts as when sent as a bearer
+   * token, once it has been verified: it is stored, hashed, as a federated
+   * token of that account (see `createFederatedToken`).
+   */
+  static async verifyFederatedBearerToken(
+    token: string,
+  ): Promise<VerifiedServiceAccountToken | null> {
+    return ServiceAccountModel.findActiveToken({ token, federatedOnly: true });
+  }
+  // SPDX-SnippetEnd
 
   /**
    * The columns the authorization path needs for a synthetic service-account
@@ -748,6 +755,57 @@ class ServiceAccountModel {
       serviceAccount.organizationId,
     );
   }
+  private static async findActiveToken(params: {
+    token: string;
+    federatedOnly: boolean;
+  }): Promise<VerifiedServiceAccountToken | null> {
+    const tokenHash = hashToken(params.token);
+    const [row] = await db
+      .select({
+        serviceAccount: getTableColumns(schema.serviceAccountsTable),
+        token: getTableColumns(schema.serviceAccountTokensTable),
+      })
+      .from(schema.serviceAccountTokensTable)
+      .innerJoin(
+        schema.serviceAccountsTable,
+        eq(
+          schema.serviceAccountsTable.id,
+          schema.serviceAccountTokensTable.serviceAccountId,
+        ),
+      )
+      .where(
+        and(
+          eq(schema.serviceAccountTokensTable.tokenHash, tokenHash),
+          eq(schema.serviceAccountsTable.disabled, false),
+          eq(schema.serviceAccountTokensTable.disabled, false),
+          or(
+            isNull(schema.serviceAccountTokensTable.expiresAt),
+            gt(schema.serviceAccountTokensTable.expiresAt, new Date()),
+          ),
+          params.federatedOnly
+            ? isNotNull(schema.serviceAccountTokensTable.federatedCredentialId)
+            : undefined,
+        ),
+      )
+      .limit(1);
+
+    if (!row || !isTokenHashEqual(row.token.tokenHash, tokenHash)) {
+      return null;
+    }
+
+    // last_used_at feeds a "last used" label; writing it on every request put
+    // an UPDATE on the hot path of every service-account call. Refresh it at
+    // most once per TOKEN_LAST_USED_REFRESH_MS per token.
+    const lastUsedAt = row.token.lastUsedAt?.getTime() ?? 0;
+    if (Date.now() - lastUsedAt >= TOKEN_LAST_USED_REFRESH_MS) {
+      await db
+        .update(schema.serviceAccountTokensTable)
+        .set({ lastUsedAt: new Date() })
+        .where(eq(schema.serviceAccountTokensTable.id, row.token.id));
+    }
+
+    return row;
+  }
 }
 
 export default ServiceAccountModel;
@@ -769,6 +827,7 @@ function normalizeServiceAccount(
     id: serviceAccount.id,
     organizationId: serviceAccount.organizationId,
     name: serviceAccount.name,
+    description: serviceAccount.description,
     icon: serviceAccount.icon,
     role: serviceAccount.role,
     teamId: serviceAccount.teamId,
@@ -883,4 +942,25 @@ function isTokenHashEqual(left: string, right: string): boolean {
     leftBuffer.length === rightBuffer.length &&
     timingSafeEqual(leftBuffer, rightBuffer)
   );
+}
+
+export type VerifiedServiceAccountToken = {
+  serviceAccount: SelectServiceAccount;
+  token: SelectServiceAccountToken;
+};
+
+/**
+ * Names are unique per organization. Without this, a create or rename onto a
+ * taken name surfaces the raw unique violation as a 500.
+ */
+function rethrowIfNameTaken(error: unknown, name: string | undefined): never {
+  if (
+    isUniqueConstraintError(
+      error,
+      "service_accounts_organization_id_name_unique_idx",
+    )
+  ) {
+    throw new ServiceAccountNameTakenError(name);
+  }
+  throw error;
 }

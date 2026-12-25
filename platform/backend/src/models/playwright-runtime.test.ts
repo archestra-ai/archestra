@@ -74,9 +74,8 @@ describe("PlaywrightRuntimeModel", () => {
     await OrganizationModel.patch(organization.id, {
       playwrightMcpEnabled: false,
     });
-    const { McpServerRuntimeManager } = await import(
-      "@/k8s/mcp-server-runtime/manager"
-    );
+    const { McpServerRuntimeManager } =
+      await import("@/k8s/mcp-server-runtime/manager");
     await expect(
       new McpServerRuntimeManager().startServer(servers[0]),
     ).rejects.toThrow("built-in browser MCP is disabled");

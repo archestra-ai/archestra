@@ -1,12 +1,14 @@
 "use client";
 
-import { DEFAULT_CREDENTIAL_GRANTS } from "@archestra/shared";
+import { defaultCredentialGrants } from "@archestra/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft } from "lucide-react";
 import { type ReactNode, useCallback, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
 import { AgentIconPicker } from "@/components/agent-icon-picker";
+import type { ProfileLabelsRef } from "@/components/agent-labels";
 import type { InitialPermissionGrant } from "@/components/initial-resource-permissions";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { RuntimeCredentialIcon } from "@/components/runtime-credential-icon";
@@ -101,18 +103,10 @@ export function RuntimeCredentialDefinitionDialog({
   );
   const [permissionsDirty, setPermissionsDirty] = useState(false);
   // A new credential has no policy yet, so its starting grants travel with it.
-  // It starts shared with everyone; remove that to keep it to a team. A
-  // personal one starts with nobody: an empty list, since omitting it would
-  // apply the server's default audience.
-  const [chosenGrants, setChosenGrants] = useState<InitialPermissionGrant[]>(
-    () =>
-      personal
-        ? []
-        : DEFAULT_CREDENTIAL_GRANTS.map((grant) => ({
-            ...grant,
-            name: "Everyone in the organization",
-          })),
-  );
+  // Until its creator edits them they are the default for its ownership.
+  const [chosenGrants, setChosenGrants] = useState<
+    InitialPermissionGrant[] | null
+  >(null);
   // Only someone who may share a credential with everyone starts there. The
   // server offers Everyone as a recipient exactly to them.
   const recipients = usePermissionRecipients({
@@ -123,13 +117,14 @@ export function RuntimeCredentialDefinitionDialog({
   const offersEveryone = recipients.data?.some(
     (recipient) => recipient.subject.type === "organization",
   );
-  const initialGrants =
-    offersEveryone === false
-      ? chosenGrants.filter((grant) => grant.subject.type !== "organization")
-      : chosenGrants;
+  const labelsRef = useRef<ProfileLabelsRef>(null);
   const form = useForm<DefinitionFormValues>({
     resolver: zodResolver(DefinitionFormSchema),
     defaultValues: {
+      labels: (definition?.labels ?? []).map(({ key, value }) => ({
+        key,
+        value,
+      })),
       name: definition?.name ?? initialValues?.name ?? "",
       kind: definition?.kind ?? initialKind ?? "secret",
       githubUrl: definition?.githubUrl ?? "https://api.github.com",
@@ -146,9 +141,26 @@ export function RuntimeCredentialDefinitionDialog({
           : (initialScope ?? "personal"),
     },
   });
+  // A Personal Settings one starts with nobody: an empty list, since omitting
+  // it would apply the server's default audience.
+  const startingGrants =
+    chosenGrants ??
+    (personal
+      ? []
+      : defaultCredentialGrants({
+          allowOrganization: form.watch("scope") === "organization",
+        }).map((grant) => ({
+          ...grant,
+          name: "Everyone in the organization",
+        })));
+  const initialGrants =
+    offersEveryone === false
+      ? startingGrants.filter((grant) => grant.subject.type !== "organization")
+      : startingGrants;
   const pending = create.isPending || update.isPending;
 
   const save = async (values: DefinitionFormValues) => {
+    const labels = labelsRef.current?.saveUnsavedLabel() ?? values.labels;
     if (definition) {
       await permissionsSave.current?.();
       update.mutate(
@@ -171,6 +183,7 @@ export function RuntimeCredentialDefinitionDialog({
                 : null,
             description: values.description.trim(),
             icon: values.icon,
+            labels,
           },
         },
         { onSuccess: onClose },
@@ -197,6 +210,7 @@ export function RuntimeCredentialDefinitionDialog({
         icon: values.icon,
         allowPersonal: values.scope === "personal",
         allowOrganization: values.scope === "organization",
+        labels,
         initialGrants: initialGrants.map(({ subject, actions }) => ({
           subject,
           actions,
@@ -366,19 +380,23 @@ export function RuntimeCredentialDefinitionDialog({
             {!definition &&
               initialKind !== "github_app" &&
               credentialsFailed && (
-                <InlineNotice variant="error">
+                <InlineNotice
+                  variant="error"
+                  action={
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="h-auto p-0 text-xs"
+                      onClick={() => refetchCredentials()}
+                    >
+                      Retry
+                    </Button>
+                  }
+                >
                   <InlineNoticeText>
                     Couldn&apos;t check GitHub Apps.
                   </InlineNoticeText>
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    className="ml-auto h-auto p-0 text-xs"
-                    onClick={() => refetchCredentials()}
-                  >
-                    Retry
-                  </Button>
                 </InlineNotice>
               )}
             <FormMessage />
@@ -549,6 +567,15 @@ export function RuntimeCredentialDefinitionDialog({
     >
       <fieldset disabled={!!definition && !canUpdate} className="space-y-4">
         <Form {...form}>{fields}</Form>
+        <AdvancedLabelsSection
+          collapsible
+          defaultOpen={form.getValues("labels").length > 0}
+          ref={labelsRef}
+          labels={form.watch("labels")}
+          onLabelsChange={(labels) =>
+            form.setValue("labels", labels, { shouldDirty: true })
+          }
+        />
       </fieldset>
       {/* SPDX-SnippetBegin
           SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -584,6 +611,7 @@ const DefinitionFormSchema = z
       .regex(/[a-z0-9]/i, "Name must include a letter or number"),
     description: z.string().max(1_000),
     icon: z.string().nullable(),
+    labels: z.array(z.object({ key: z.string(), value: z.string() })),
     scope: z.enum(["personal", "organization"]),
     // A GitLab token is added from a Git setup; here it is only renamed.
     kind: z.enum(["secret", "github_app", "github_app_user", "gitlab_token"]),

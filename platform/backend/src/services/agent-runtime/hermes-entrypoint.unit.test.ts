@@ -20,32 +20,29 @@ const ENTRYPOINT = path.resolve(
 );
 
 describe("Hermes image entrypoint", () => {
-  test.each([
-    "one_shot",
-    "interactive",
-    "continuation",
-    "isolated",
-  ] as const)("configures and starts %s run in the native TUI", async (mode) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-hermes-"));
-    try {
-      const entrypoint = await makeFastImageEntrypoint(
-        root,
-        "archestra-hermes",
-      );
-      const bin = path.join(root, "bin");
-      const runtime = path.join(root, "runtime");
-      const stateDir =
-        mode === "isolated" ? path.join(root, "separate-state") : runtime;
-      const workspace = path.join(root, "workspace");
-      const home = path.join(root, "home");
-      await Promise.all([
-        mkdir(bin, { recursive: true }),
-        mkdir(workspace, { recursive: true }),
-        mkdir(home, { recursive: true }),
-      ]);
-      await writeExecutable(
-        path.join(bin, "hermes"),
-        `#!/bin/sh
+  test.each(["one_shot", "interactive", "continuation", "isolated"] as const)(
+    "configures and starts %s run in the native TUI",
+    async (mode) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-hermes-"));
+      try {
+        const entrypoint = await makeFastImageEntrypoint(
+          root,
+          "archestra-hermes",
+        );
+        const bin = path.join(root, "bin");
+        const runtime = path.join(root, "runtime");
+        const stateDir =
+          mode === "isolated" ? path.join(root, "separate-state") : runtime;
+        const workspace = path.join(root, "workspace");
+        const home = path.join(root, "home");
+        await Promise.all([
+          mkdir(bin, { recursive: true }),
+          mkdir(workspace, { recursive: true }),
+          mkdir(home, { recursive: true }),
+        ]);
+        await writeExecutable(
+          path.join(bin, "hermes"),
+          `#!/bin/sh
 printf '%s\n' "$@" > "$ARCHESTRA_AGENT_RUNTIME_DIR/captured-args"
   hook_script="$(jq -r '.hooks.post_llm_call[0].command' "$HERMES_HOME/config.yaml")"
   printf '%s' '{"hook_event_name":"on_session_start","session_id":"main-session","extra":{}}' | "$hook_script"
@@ -106,190 +103,193 @@ finally:
 PYTHON
 fi
 `,
-      );
+        );
 
-      const attentionCommand = path.join(bin, "attention");
-      await writeExecutable(
-        attentionCommand,
-        `#!/bin/sh
+        const attentionCommand = path.join(bin, "attention");
+        await writeExecutable(
+          attentionCommand,
+          `#!/bin/sh
 printf '%s\n' "$*" >> "$ARCHESTRA_AGENT_RUNTIME_DIR/attention-calls"
 `,
-      );
-
-      const env = {
-        ...process.env,
-        HOME: home,
-        PATH: `${bin}:${process.env.PATH}`,
-        ARCHESTRA_LLM_PROXY_PROTOCOL: "openai_chat",
-        ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
-        ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: "test-model",
-        ARCHESTRA_AGENT_RUNTIME_TASK_ID: "12345678-abcd-4000-8000-123456789abc",
-        ARCHESTRA_AGENT_RUNTIME_WORKSPACE_ID: "agent-run-hermes-12345678",
-        ARCHESTRA_AGENT_RUNTIME_TASK: "Run the task.",
-        ARCHESTRA_AGENT_RUNTIME_SYSTEM_PROMPT:
-          "Follow the configured Agent instructions.",
-        ARCHESTRA_AGENT_RUNTIME_MODE:
-          mode === "interactive" ? mode : "one_shot",
-        ARCHESTRA_AGENT_RUNTIME_CONTINUE: mode === "continuation" ? "1" : "0",
-        ARCHESTRA_AGENT_RUNTIME_NATIVE_STATE_DIR: stateDir,
-        ARCHESTRA_MCP_GATEWAY_URL: "http://localhost:9000/v1/mcp/test",
-        ARCHESTRA_MCP_GATEWAY_TOKEN: "test-token",
-        ARCHESTRA_AGENT_ATTENTION_COMMAND: attentionCommand,
-        OPENAI_API_KEY: "test-key",
-        OPENAI_BASE_URL: "http://localhost:9000/v1/unified-model/test",
-      };
-
-      if (mode === "continuation") {
-        await mkdir(runtime, { recursive: true });
-        await writeFile(
-          path.join(runtime, "hermes-main-session"),
-          "main-session",
         );
-      }
 
-      const result = await execFileAsync("bash", [entrypoint], {
-        cwd: workspace,
-        env,
-      });
+        const env = {
+          ...process.env,
+          HOME: home,
+          PATH: `${bin}:${process.env.PATH}`,
+          ARCHESTRA_LLM_PROXY_PROTOCOL: "openai_chat",
+          ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
+          ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: "test-model",
+          ARCHESTRA_AGENT_RUNTIME_TASK_ID:
+            "12345678-abcd-4000-8000-123456789abc",
+          ARCHESTRA_AGENT_RUNTIME_WORKSPACE_ID: "agent-run-hermes-12345678",
+          ARCHESTRA_AGENT_RUNTIME_TASK: "Run the task.",
+          ARCHESTRA_AGENT_RUNTIME_SYSTEM_PROMPT:
+            "Follow the configured Agent instructions.",
+          ARCHESTRA_AGENT_RUNTIME_MODE:
+            mode === "interactive" ? mode : "one_shot",
+          ARCHESTRA_AGENT_RUNTIME_CONTINUE: mode === "continuation" ? "1" : "0",
+          ARCHESTRA_AGENT_RUNTIME_NATIVE_STATE_DIR: stateDir,
+          ARCHESTRA_MCP_GATEWAY_URL: "http://localhost:9000/v1/mcp/test",
+          ARCHESTRA_MCP_GATEWAY_TOKEN: "test-token",
+          ARCHESTRA_AGENT_ATTENTION_COMMAND: attentionCommand,
+          OPENAI_API_KEY: "test-key",
+          OPENAI_BASE_URL: "http://localhost:9000/v1/unified-model/test",
+        };
 
-      const config = JSON.parse(
-        await readFile(path.join(stateDir, "hermes", "config.yaml"), "utf8"),
-      );
-      expect(config.plugins.enabled).toEqual(["archestra-attention"]);
-      expect(config.providers.archestra.transport).toBe("openai_chat");
-      // Gateway tools must be declared directly, and nothing Hermes says on a
-      // first run (update notices, consent, onboarding) may hold or join a turn.
-      expect(config.tools.tool_search.enabled).toBe("off");
-      expect(config.updates.check).toBe(false);
-      expect(config.telemetry.shared_metrics).toMatchObject({
-        enabled: false,
-        send: false,
-      });
-      expect(config.onboarding.profile_build).toBe("off");
-      expect(config.mcp_servers.archestra.headers.Authorization).toBe(
-        "Bearer test-token",
-      );
-      // Hermes reports no native session, so without this header every run of
-      // the user on this Agent would share one OpenAPPA fallback root.
-      for (const headers of [
-        config.model.default_headers,
-        config.mcp_servers.archestra.headers,
-      ])
-        expect(headers).toMatchObject({
-          "X-Archestra-Session-Id": "agent-run-hermes-12345678",
-          "X-Appa-Session-ID": "agent-run-hermes-12345678",
+        if (mode === "continuation") {
+          await mkdir(runtime, { recursive: true });
+          await writeFile(
+            path.join(runtime, "hermes-main-session"),
+            "main-session",
+          );
+        }
+
+        const result = await execFileAsync("bash", [entrypoint], {
+          cwd: workspace,
+          env,
         });
-      expect(config.hooks).toEqual({
-        on_session_start: [{ command: `${runtime}/hermes-runtime-hook.sh` }],
-        post_llm_call: [{ command: `${runtime}/hermes-runtime-hook.sh` }],
-        on_session_end: [{ command: `${runtime}/hermes-runtime-hook.sh` }],
-      });
-      expect(config.hooks_auto_accept).toBe(true);
-      if (mode !== "interactive") {
-        expect(result.stdout).toContain("===ARCHESTRA-FINAL-ANSWER===");
-        expect(result.stdout).toContain("Hermes finished the task.");
-        expect(
-          JSON.parse(
+
+        const config = JSON.parse(
+          await readFile(path.join(stateDir, "hermes", "config.yaml"), "utf8"),
+        );
+        expect(config.plugins.enabled).toEqual(["archestra-attention"]);
+        expect(config.providers.archestra.transport).toBe("openai_chat");
+        // Gateway tools must be declared directly, and nothing Hermes says on a
+        // first run (update notices, consent, onboarding) may hold or join a turn.
+        expect(config.tools.tool_search.enabled).toBe("off");
+        expect(config.updates.check).toBe(false);
+        expect(config.telemetry.shared_metrics).toMatchObject({
+          enabled: false,
+          send: false,
+        });
+        expect(config.onboarding.profile_build).toBe("off");
+        expect(config.mcp_servers.archestra.headers.Authorization).toBe(
+          "Bearer test-token",
+        );
+        // Hermes reports no native session, so without this header every run of
+        // the user on this Agent would share one OpenAPPA fallback root.
+        for (const headers of [
+          config.model.default_headers,
+          config.mcp_servers.archestra.headers,
+        ])
+          expect(headers).toMatchObject({
+            "X-Archestra-Session-Id": "agent-run-hermes-12345678",
+            "X-Appa-Session-ID": "agent-run-hermes-12345678",
+          });
+        expect(config.hooks).toEqual({
+          on_session_start: [{ command: `${runtime}/hermes-runtime-hook.sh` }],
+          post_llm_call: [{ command: `${runtime}/hermes-runtime-hook.sh` }],
+          on_session_end: [{ command: `${runtime}/hermes-runtime-hook.sh` }],
+        });
+        expect(config.hooks_auto_accept).toBe(true);
+        if (mode !== "interactive") {
+          expect(result.stdout).toContain("===ARCHESTRA-FINAL-ANSWER===");
+          expect(result.stdout).toContain("Hermes finished the task.");
+          expect(
+            JSON.parse(
+              await readFile(
+                path.join(runtime, "readable-transcript.json"),
+                "utf8",
+              ),
+            ),
+          ).toEqual({
+            version: 1,
+            provider: "hermes",
+            entries: [
+              ...(mode === "continuation"
+                ? [
+                    {
+                      type: "message",
+                      role: "assistant",
+                      text: "Previous turn answer.",
+                      timestamp: "2026-09-04T09:59:59Z",
+                    },
+                  ]
+                : []),
+              {
+                type: "message",
+                role: "user",
+                text: "Run the task.",
+                timestamp: "2026-09-04T10:00:00Z",
+              },
+              {
+                type: "message",
+                role: "assistant",
+                text: "I will inspect it.",
+                timestamp: "2026-09-04T10:00:01Z",
+              },
+              {
+                type: "tool_call",
+                name: "read_file",
+                input: '{"path":"src/app.ts"}',
+                toolCallId: "call-1",
+                timestamp: "2026-09-04T10:00:01Z",
+              },
+              {
+                type: "tool_result",
+                text: "export const ready = true;",
+                toolCallId: "call-1",
+                timestamp: "2026-09-04T10:00:02Z",
+              },
+              {
+                type: "message",
+                role: "assistant",
+                text: "Hermes finished the task.",
+                timestamp: "2026-09-04T10:00:03Z",
+              },
+            ],
+          });
+        } else {
+          const transcript = JSON.parse(
             await readFile(
               path.join(runtime, "readable-transcript.json"),
               "utf8",
             ),
-          ),
-        ).toEqual({
-          version: 1,
-          provider: "hermes",
-          entries: [
-            ...(mode === "continuation"
-              ? [
-                  {
-                    type: "message",
-                    role: "assistant",
-                    text: "Previous turn answer.",
-                    timestamp: "2026-09-04T09:59:59Z",
-                  },
-                ]
-              : []),
-            {
-              type: "message",
-              role: "user",
-              text: "Run the task.",
-              timestamp: "2026-09-04T10:00:00Z",
-            },
-            {
-              type: "message",
-              role: "assistant",
-              text: "I will inspect it.",
-              timestamp: "2026-09-04T10:00:01Z",
-            },
-            {
-              type: "tool_call",
-              name: "read_file",
-              input: '{"path":"src/app.ts"}',
-              toolCallId: "call-1",
-              timestamp: "2026-09-04T10:00:01Z",
-            },
-            {
-              type: "tool_result",
-              text: "export const ready = true;",
-              toolCallId: "call-1",
-              timestamp: "2026-09-04T10:00:02Z",
-            },
-            {
-              type: "message",
-              role: "assistant",
-              text: "Hermes finished the task.",
-              timestamp: "2026-09-04T10:00:03Z",
-            },
-          ],
-        });
-      } else {
-        const transcript = JSON.parse(
-          await readFile(
-            path.join(runtime, "readable-transcript.json"),
-            "utf8",
-          ),
-        );
-        expect(
-          transcript.entries.map((entry: { type: string }) => entry.type),
-        ).toEqual([
-          "message",
-          "message",
-          "tool_call",
-          "tool_result",
-          "message",
-        ]);
-        expect(transcript.entries.at(-1).text).toBe(
-          "Hermes finished the task.",
-        );
-        await writeFile(path.join(runtime, "attention-calls"), "");
-        const plugin = path.join(
-          runtime,
-          "hermes",
-          "plugins",
-          "archestra-attention",
-          "__init__.py",
-        );
-        await runPluginCallbacks({ plugin, env });
-        expect(
-          await readFile(path.join(runtime, "attention-calls"), "utf8"),
-        ).toBe(
-          "set Input requested\nclear\nset Permission needed\nclear\nclear\nset Waiting for input\n",
-        );
-      }
+          );
+          expect(
+            transcript.entries.map((entry: { type: string }) => entry.type),
+          ).toEqual([
+            "message",
+            "message",
+            "tool_call",
+            "tool_result",
+            "message",
+          ]);
+          expect(transcript.entries.at(-1).text).toBe(
+            "Hermes finished the task.",
+          );
+          await writeFile(path.join(runtime, "attention-calls"), "");
+          const plugin = path.join(
+            runtime,
+            "hermes",
+            "plugins",
+            "archestra-attention",
+            "__init__.py",
+          );
+          await runPluginCallbacks({ plugin, env });
+          expect(
+            await readFile(path.join(runtime, "attention-calls"), "utf8"),
+          ).toBe(
+            "set Input requested\nclear\nset Permission needed\nclear\nclear\nset Waiting for input\n",
+          );
+        }
 
-      const args = (await readFile(path.join(runtime, "captured-args"), "utf8"))
-        .trim()
-        .split("\n");
-      expect(args[0]).toBe("chat");
-      expect(args).toContain("--tui");
-      expect(args).toContain("--accept-hooks");
-      expect(args.at(-1)).toBe("Run the task.");
-      if (mode === "continuation") {
-        expect(args[args.indexOf("--resume") + 1]).toBe("main-session");
-        expect(args).not.toContain("--continue");
-        await execFileAsync("python3", [
-          "-c",
-          `
+        const args = (
+          await readFile(path.join(runtime, "captured-args"), "utf8")
+        )
+          .trim()
+          .split("\n");
+        expect(args[0]).toBe("chat");
+        expect(args).toContain("--tui");
+        expect(args).toContain("--accept-hooks");
+        expect(args.at(-1)).toBe("Run the task.");
+        if (mode === "continuation") {
+          expect(args[args.indexOf("--resume") + 1]).toBe("main-session");
+          expect(args).not.toContain("--continue");
+          await execFileAsync("python3", [
+            "-c",
+            `
 import pathlib, sqlite3, subprocess, sys, time
 runtime = pathlib.Path(sys.argv[1])
 done = runtime / "repeated-prompt-complete"
@@ -311,13 +311,14 @@ finally:
         watcher.terminate()
     watcher.wait(timeout=5)
 `,
-          runtime,
-        ]);
+            runtime,
+          ]);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   test("rejects a non-Chat protocol before starting Hermes", async () => {
     await expect(

@@ -1,5 +1,5 @@
 import type { ClientMark } from "@archestra/shared";
-import Image from "next/image";
+import Image from "@/components/image";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -47,6 +47,7 @@ export function ClientMarkTile({
         viewBox={mark.viewBox}
         width={size * 0.6}
         height={size * 0.6}
+        style={{ width: size * 0.6, height: size * 0.6 }}
         role="img"
         aria-label={`${label} logo`}
       >

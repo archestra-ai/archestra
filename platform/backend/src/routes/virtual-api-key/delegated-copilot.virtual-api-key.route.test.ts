@@ -245,188 +245,183 @@ describe("service-account owner-matched Copilot mappings", () => {
     ["nonmember", 404],
     ["other member", 403],
     ["foreign member", 404],
-  ] as const)("rejects %s create owner without persisting a key or secret", async ([
-    scenario,
-    status,
-  ], { makeUser, makeMember, makeOrganization }) => {
-    let ownerId: string | undefined;
-    if (scenario === "unknown") ownerId = randomUUID();
-    else if (scenario !== "omitted") {
-      ownerId = (await makeUser()).id;
-      if (scenario === "other member")
-        await makeMember(ownerId, organizationId);
-      if (scenario === "foreign member")
-        await makeMember(ownerId, (await makeOrganization()).id);
-    }
-    const before = await creationState();
-    const response = await create({ ownerId });
-    expect(response.statusCode, response.body).toBe(status);
-    expect(await creationState()).toEqual(before);
-  });
+  ] as const)(
+    "rejects %s create owner without persisting a key or secret",
+    async ([scenario, status], { makeUser, makeMember, makeOrganization }) => {
+      let ownerId: string | undefined;
+      if (scenario === "unknown") ownerId = randomUUID();
+      else if (scenario !== "omitted") {
+        ownerId = (await makeUser()).id;
+        if (scenario === "other member")
+          await makeMember(ownerId, organizationId);
+        if (scenario === "foreign member")
+          await makeMember(ownerId, (await makeOrganization()).id);
+      }
+      const before = await creationState();
+      const response = await create({ ownerId });
+      expect(response.statusCode, response.body).toBe(status);
+      expect(await creationState()).toEqual(before);
+    },
+  );
 
-  test.for([
-    "missing",
-    "mismatched",
-    "nonmember",
-  ] as const)("rejects a %s persisted owner before PATCH writes", async (scenario, {
-    makeUser,
-    makeMember,
-    makeVirtualApiKey,
-    makeLlmProviderApiKey,
-  }) => {
-    const other = await makeUser();
-    if (scenario === "mismatched") await makeMember(other.id, organizationId);
-    const key = await makeVirtualApiKey(organizationId, {
-      name: "Unchanged",
-      authorId: scenario === "missing" ? null : other.id,
-      access: "personal",
-    });
-    const providerKey =
-      scenario === "nonmember"
-        ? await makeLlmProviderApiKey(organizationId, copilotKey.secretId, {
-            provider: "github-copilot",
-            userId: other.id,
-          })
-        : copilotKey;
-    const before = await keyState(key.id);
-    const response = await patch(key.id, {
-      ownerId: owner.id,
-      providerApiKeys: mapping(providerKey),
-    });
-    expect(response.statusCode, response.body).toBe(403);
-    expect(await keyState(key.id)).toEqual(before);
-  });
+  test.for(["missing", "mismatched", "nonmember"] as const)(
+    "rejects a %s persisted owner before PATCH writes",
+    async (
+      scenario,
+      { makeUser, makeMember, makeVirtualApiKey, makeLlmProviderApiKey },
+    ) => {
+      const other = await makeUser();
+      if (scenario === "mismatched") await makeMember(other.id, organizationId);
+      const key = await makeVirtualApiKey(organizationId, {
+        name: "Unchanged",
+        authorId: scenario === "missing" ? null : other.id,
+        access: "personal",
+      });
+      const providerKey =
+        scenario === "nonmember"
+          ? await makeLlmProviderApiKey(organizationId, copilotKey.secretId, {
+              provider: "github-copilot",
+              userId: other.id,
+            })
+          : copilotKey;
+      const before = await keyState(key.id);
+      const response = await patch(key.id, {
+        ownerId: owner.id,
+        providerApiKeys: mapping(providerKey),
+      });
+      expect(response.statusCode, response.body).toBe(403);
+      expect(await keyState(key.id)).toEqual(before);
+    },
+  );
 
-  test.for([
-    "none",
-    "read only",
-    "object only",
-  ] as const)("rejects %s authority even for a retained owner-matched mapping", async (authority, {
-    makeVirtualApiKey,
-  }) => {
-    await setWildcardAuthority(authority === "read only" ? ["read"] : []);
-    const key = await makeVirtualApiKey(organizationId, {
-      authorId: owner.id,
-      access: "personal",
-      providerApiKeys: mapping(),
-    });
-    if (authority === "object only") {
-      const current = await ResourcePermissionPolicyModel.find({
-        organizationId,
-        resource: "llmVirtualKey",
-        scope: key.id,
+  test.for(["none", "read only", "object only"] as const)(
+    "rejects %s authority even for a retained owner-matched mapping",
+    async (authority, { makeVirtualApiKey }) => {
+      await setWildcardAuthority(authority === "read only" ? ["read"] : []);
+      const key = await makeVirtualApiKey(organizationId, {
+        authorId: owner.id,
+        access: "personal",
+        providerApiKeys: mapping(),
       });
-      await ResourcePermissionPolicyModel.replace({
-        organizationId,
-        resource: "llmVirtualKey",
-        scope: key.id,
-        revision: current?.revision ?? 0,
-        grants: [
-          ...(current?.grants ?? []),
-          {
-            subject: { type: "serviceAccount", id: serviceAccountId },
-            actions: ["read", "use", "update"],
-          },
-        ],
-      });
-      expect(
-        await ResourcePermissions.allows({
+      if (authority === "object only") {
+        const current = await ResourcePermissionPolicyModel.find({
           organizationId,
-          userId: serviceAccountUserId(serviceAccountId),
           resource: "llmVirtualKey",
           scope: key.id,
-          action: "update",
-        }),
-      ).toBe(true);
-    }
-    const beforeCreate = await creationState();
-    const deniedCreate = await create();
-    expect(deniedCreate.statusCode, deniedCreate.body).toBe(403);
-    expect(await creationState()).toEqual(beforeCreate);
-    const beforePatch = await keyState(key.id);
-    const deniedPatch = await patch(key.id);
-    expect(deniedPatch.statusCode, deniedPatch.body).toBe(403);
-    expect(await keyState(key.id)).toEqual(beforePatch);
-  });
+        });
+        await ResourcePermissionPolicyModel.replace({
+          organizationId,
+          resource: "llmVirtualKey",
+          scope: key.id,
+          revision: current?.revision ?? 0,
+          grants: [
+            ...(current?.grants ?? []),
+            {
+              subject: { type: "serviceAccount", id: serviceAccountId },
+              actions: ["read", "use", "update"],
+            },
+          ],
+        });
+        expect(
+          await ResourcePermissions.allows({
+            organizationId,
+            userId: serviceAccountUserId(serviceAccountId),
+            resource: "llmVirtualKey",
+            scope: key.id,
+            action: "update",
+          }),
+        ).toBe(true);
+      }
+      const beforeCreate = await creationState();
+      const deniedCreate = await create();
+      expect(deniedCreate.statusCode, deniedCreate.body).toBe(403);
+      expect(await creationState()).toEqual(beforeCreate);
+      const beforePatch = await keyState(key.id);
+      const deniedPatch = await patch(key.id);
+      expect(deniedPatch.statusCode, deniedPatch.body).toBe(403);
+      expect(await keyState(key.id)).toEqual(beforePatch);
+    },
+  );
 
-  test.for([
-    "microsoft-365-copilot",
-    "openai",
-    "anthropic",
-  ] as const)("does not delegate personal %s credentials alongside Copilot", async (provider, {
-    makeSecret,
-    makeLlmProviderApiKey,
-    makeVirtualApiKey,
-  }) => {
-    const secret = await makeSecret({
-      secret: {
-        apiKey:
-          provider === "openai"
-            ? encodeOpenAiCodexCredential({
-                refreshToken: "rt_owner",
-                accountId: "account_owner",
-              })
-            : "personal-provider-token",
-      },
-    });
-    const providerKey = await makeLlmProviderApiKey(organizationId, secret.id, {
+  test.for(["microsoft-365-copilot", "openai", "anthropic"] as const)(
+    "does not delegate personal %s credentials alongside Copilot",
+    async (
       provider,
-      userId: owner.id,
-    });
-    const providerApiKeys = [...mapping(), ...mapping(providerKey)];
-    const beforeCreate = await creationState();
-    const deniedCreate = await create({ providerApiKeys });
-    expect(deniedCreate.statusCode, deniedCreate.body).toBe(403);
-    expect(await creationState()).toEqual(beforeCreate);
-    const key = await makeVirtualApiKey(organizationId, {
-      authorId: owner.id,
-      access: "personal",
-    });
-    const beforePatch = await keyState(key.id);
-    const deniedPatch = await patch(key.id, { providerApiKeys });
-    expect(deniedPatch.statusCode, deniedPatch.body).toBe(403);
-    expect(await keyState(key.id)).toEqual(beforePatch);
-  });
+      { makeSecret, makeLlmProviderApiKey, makeVirtualApiKey },
+    ) => {
+      const secret = await makeSecret({
+        secret: {
+          apiKey:
+            provider === "openai"
+              ? encodeOpenAiCodexCredential({
+                  refreshToken: "rt_owner",
+                  accountId: "account_owner",
+                })
+              : "personal-provider-token",
+        },
+      });
+      const providerKey = await makeLlmProviderApiKey(
+        organizationId,
+        secret.id,
+        {
+          provider,
+          userId: owner.id,
+        },
+      );
+      const providerApiKeys = [...mapping(), ...mapping(providerKey)];
+      const beforeCreate = await creationState();
+      const deniedCreate = await create({ providerApiKeys });
+      expect(deniedCreate.statusCode, deniedCreate.body).toBe(403);
+      expect(await creationState()).toEqual(beforeCreate);
+      const key = await makeVirtualApiKey(organizationId, {
+        authorId: owner.id,
+        access: "personal",
+      });
+      const beforePatch = await keyState(key.id);
+      const deniedPatch = await patch(key.id, { providerApiKeys });
+      expect(deniedPatch.statusCode, deniedPatch.body).toBe(403);
+      expect(await keyState(key.id)).toEqual(beforePatch);
+    },
+  );
 
-  test.for([
-    "organization",
-    "provider",
-  ] as const)("keeps %s consistency checks on create and PATCH", async (mismatch, {
-    makeOrganization,
-    makeLlmProviderApiKey,
-    makeVirtualApiKey,
-  }) => {
-    const providerKey =
-      mismatch === "organization"
-        ? await makeLlmProviderApiKey(
-            (await makeOrganization()).id,
-            copilotKey.secretId,
-            { provider: "github-copilot", userId: owner.id },
-          )
-        : copilotKey;
-    const providerApiKeys = [
-      {
-        provider: mismatch === "provider" ? "openai" : "github-copilot",
-        providerApiKeyId: providerKey.id,
-      },
-    ];
-    const beforeCreate = await creationState();
-    const deniedCreate = await create({ providerApiKeys });
-    expect(deniedCreate.statusCode, deniedCreate.body).toBe(
-      mismatch === "organization" ? 404 : 400,
-    );
-    expect(await creationState()).toEqual(beforeCreate);
-    const key = await makeVirtualApiKey(organizationId, {
-      authorId: owner.id,
-      access: "personal",
-    });
-    const beforePatch = await keyState(key.id);
-    const deniedPatch = await patch(key.id, { providerApiKeys });
-    expect(deniedPatch.statusCode, deniedPatch.body).toBe(
-      mismatch === "organization" ? 404 : 400,
-    );
-    expect(await keyState(key.id)).toEqual(beforePatch);
-  });
+  test.for(["organization", "provider"] as const)(
+    "keeps %s consistency checks on create and PATCH",
+    async (
+      mismatch,
+      { makeOrganization, makeLlmProviderApiKey, makeVirtualApiKey },
+    ) => {
+      const providerKey =
+        mismatch === "organization"
+          ? await makeLlmProviderApiKey(
+              (await makeOrganization()).id,
+              copilotKey.secretId,
+              { provider: "github-copilot", userId: owner.id },
+            )
+          : copilotKey;
+      const providerApiKeys = [
+        {
+          provider: mismatch === "provider" ? "openai" : "github-copilot",
+          providerApiKeyId: providerKey.id,
+        },
+      ];
+      const beforeCreate = await creationState();
+      const deniedCreate = await create({ providerApiKeys });
+      expect(deniedCreate.statusCode, deniedCreate.body).toBe(
+        mismatch === "organization" ? 404 : 400,
+      );
+      expect(await creationState()).toEqual(beforeCreate);
+      const key = await makeVirtualApiKey(organizationId, {
+        authorId: owner.id,
+        access: "personal",
+      });
+      const beforePatch = await keyState(key.id);
+      const deniedPatch = await patch(key.id, { providerApiKeys });
+      expect(deniedPatch.statusCode, deniedPatch.body).toBe(
+        mismatch === "organization" ? 404 : 400,
+      );
+      expect(await keyState(key.id)).toEqual(beforePatch);
+    },
+  );
 
   test("rejects sharing on create and an already-shared PATCH without partial writes", async ({
     makeUser,

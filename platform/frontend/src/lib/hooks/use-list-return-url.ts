@@ -1,7 +1,7 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 
 /**
  * Remembers the query string every pathname is visited with in this tab, so

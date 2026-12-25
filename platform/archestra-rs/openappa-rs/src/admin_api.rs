@@ -1,9 +1,9 @@
 use crate::{
-    State, batteries, declarations, deployments,
+    Sql, State, batteries, declarations, deployments,
     errors::{
         BindingFailure, Failure, failure, invalid_input, invariant, panicked, read_failure, storage,
     },
-    initialized, metrics, on_deployment, policy, replay,
+    initialized, metrics, on_deployment, policy, replay, repository_batteries,
     session::{SessionKey, recorded_root, session_status},
     state_mutex,
 };
@@ -111,6 +111,18 @@ pub struct DispatchPolicy {
     /// dispatch whose composition is no longer the stored one publishes nothing
     /// and is refused as retryable; absent, nothing is checked.
     pub composition_hash: Option<String>,
+    /// Absent, every new session opens on the Enforce line.
+    pub guardrails: Option<GuardrailsSettings>,
+}
+
+/// The deployment's Guardrails settings, as the host resolved them.
+#[napi(object)]
+pub struct GuardrailsSettings {
+    #[napi(ts_type = "'observe' | 'enforce'")]
+    pub mode: String,
+    #[napi(ts_type = "'ask' | 'auto_unattended' | 'auto_everywhere'")]
+    pub person_approval: String,
+    pub enforced_marks: Vec<String>,
 }
 
 #[napi(object)]
@@ -121,13 +133,25 @@ pub struct OpenappaStatus {
     pub policy_revision: i64,
 }
 
-impl From<DispatchPolicy> for deployments::HostedPolicy {
-    fn from(policy: DispatchPolicy) -> Self {
-        deployments::HostedPolicy {
+impl TryFrom<DispatchPolicy> for deployments::HostedPolicy {
+    type Error = napi::Error;
+
+    fn try_from(policy: DispatchPolicy) -> napi::Result<Self> {
+        let guardrails = match policy.guardrails {
+            Some(GuardrailsSettings {
+                mode,
+                person_approval,
+                enforced_marks,
+            }) => crate::lines::Guardrails::parse(&mode, &person_approval, enforced_marks)
+                .map_err(invalid_input)?,
+            None => crate::lines::Guardrails::enforce(),
+        };
+        Ok(deployments::HostedPolicy {
             content: policy.content,
             credentials: deployments::HostCredentials::new(policy.credentials),
             composition: policy.composition_hash,
-        }
+            guardrails,
+        })
     }
 }
 
@@ -140,6 +164,7 @@ pub async fn initialize_openappa(
     database_url: String,
     postgres_max_connections: u32,
     reporting: Option<ReportingOptions>,
+    cache_max_bytes: Option<u32>,
 ) -> napi::Result<()> {
     let max_connections = usize::try_from(postgres_max_connections)
         .ok()
@@ -160,10 +185,13 @@ pub async fn initialize_openappa(
         let mut config = policy::compile(INITIAL_POLICY, |_| None)?;
         config.reporting.agent_yell = reporting.is_some();
         let store = Arc::new(
-            LogStore::open(Backend::Postgres {
-                url: database_url,
-                max_connections,
-            })
+            LogStore::open_with_cache_budget(
+                Backend::Postgres {
+                    url: database_url,
+                    max_connections,
+                },
+                cache_max_bytes.unwrap_or(256 * 1024 * 1024) as usize,
+            )
             .map_err(storage)?,
         );
         let runtime = policy::open(config, store.clone())?;
@@ -173,6 +201,7 @@ pub async fn initialize_openappa(
             deployments: Arc::default(),
             reporting,
             served: None,
+            missing_facts: None,
         })
     })
     .await
@@ -191,6 +220,88 @@ pub async fn validate_hosted_openappa_policy(content: String) -> napi::Result<Ve
         std::panic::catch_unwind(|| policy::validate_hosted(&content))
             .map(|result| result.err().into_iter().collect())
             .map_err(|_| panicked("OpenAPPA hosted policy validation failed"))
+    })
+    .await
+    .map_err(panicked)?
+}
+
+/// A line that cannot carry its approvers over a composed document.
+#[napi(object)]
+pub struct LineRefusal {
+    #[napi(ts_type = "'observe' | 'enforce-approved'")]
+    pub variant: String,
+    pub error: String,
+}
+
+/// A mark the approvers a line adds skip for every tool, because an `enforced` tool may
+/// require it, that tools without the tag require too.
+#[napi(object)]
+pub struct WithheldMark {
+    pub mark: String,
+    pub enforced_tools: Vec<String>,
+    pub other_tools: Vec<String>,
+}
+
+/// What a line check found: the lines that cannot carry their approvers, and the marks
+/// the approvers of the lines that do skip beyond the tools that caused it.
+#[napi(object)]
+pub struct LineCheck {
+    pub refusals: Vec<LineRefusal>,
+    pub withheld: Vec<WithheldMark>,
+}
+
+/// Composes the named variant lines (absent: each one) over a document already composed
+/// by the host, as a dispatch would, and says why any of them cannot carry its
+/// approvers. Such a line serves the document alone, and sessions meant for it open on
+/// the Enforce line. A line that adds approvers also reports the marks they withhold
+/// from tools without the `enforced` tag.
+#[napi(js_name = "checkOpenappaLines")]
+pub async fn check_openappa_lines(
+    content: String,
+    enforced_marks: Vec<String>,
+    #[napi(ts_arg_type = "Array<'observe' | 'enforce-approved'>")] variants: Option<Vec<String>>,
+) -> napi::Result<LineCheck> {
+    let enforced: std::collections::BTreeSet<String> = enforced_marks.into_iter().collect();
+    let checked: Vec<crate::lines::Variant> = match variants {
+        None => crate::lines::VARIANTS.to_vec(),
+        Some(tokens) => tokens
+            .iter()
+            .map(|token| {
+                crate::lines::VARIANTS
+                    .into_iter()
+                    .find(|variant| variant.token() == token)
+                    .ok_or_else(|| invalid_input(format!("unknown line variant {token:?}")))
+            })
+            .collect::<napi::Result<_>>()?,
+    };
+    tokio::task::spawn_blocking(move || {
+        std::panic::catch_unwind(|| {
+            let mut refusals = Vec::new();
+            let mut adds_approvers = false;
+            for variant in checked {
+                match crate::fragments::compose(&content, variant, &enforced) {
+                    Ok(composed) => adds_approvers |= composed != content,
+                    Err(error) => refusals.push(LineRefusal {
+                        variant: variant.token().to_owned(),
+                        error,
+                    }),
+                }
+            }
+            let withheld = match adds_approvers {
+                true => crate::fragments::shared_withheld_marks(&content, &enforced)
+                    .map_err(invalid_input)?
+                    .into_iter()
+                    .map(|shared| WithheldMark {
+                        mark: shared.mark,
+                        enforced_tools: shared.enforced_tools,
+                        other_tools: shared.other_tools,
+                    })
+                    .collect(),
+                false => Vec::new(),
+            };
+            Ok(LineCheck { refusals, withheld })
+        })
+        .map_err(|_| panicked("OpenAPPA line check failed"))?
     })
     .await
     .map_err(panicked)?
@@ -244,43 +355,75 @@ pub struct ComposedPolicy {
 #[napi(js_name = "composeOpenappaPolicy")]
 pub async fn compose_openappa_policy(input: ComposePolicyInput) -> napi::Result<ComposedPolicy> {
     tokio::task::spawn_blocking(move || {
-        let batteries: Vec<policy::ResolvedBattery> = input
-            .batteries
-            .into_iter()
-            .map(|battery| policy::ResolvedBattery {
-                entry: battery.entry,
-                name: battery.name,
-                policy: battery.policy,
-                target: battery.target_policy,
-                helpers: battery.helpers.map(|helpers| policy::HelperBinding {
-                    url_base: helpers.url_base,
-                    token_env: helpers.token_env,
-                }),
-            })
-            .collect();
-        let rosters: policy::MemberRosters = input
-            .member_rosters
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(name, readers)| (name, readers.into_iter().collect()))
-            .collect();
-        std::panic::catch_unwind(|| policy::compose_with_rosters(&input.root, &batteries, &rosters))
-            .map(|result| match result {
-                Ok(composed) => ComposedPolicy {
-                    content: Some(composed.content),
-                    credentials: Some(composed.credentials.into_iter().collect()),
-                    errors: Vec::new(),
-                },
-                Err(message) => ComposedPolicy {
-                    content: None,
-                    credentials: None,
-                    errors: vec![message],
-                },
-            })
-            .map_err(|_| panicked("OpenAPPA policy composition failed"))
+        let source = policy::PolicySource::from(input);
+        std::panic::catch_unwind(|| {
+            policy::compose_with_rosters(&source.root, &source.batteries, &source.rosters)
+        })
+        .map(|result| match result {
+            Ok(composed) => ComposedPolicy {
+                content: Some(composed.content),
+                credentials: Some(composed.credentials.into_iter().collect()),
+                errors: Vec::new(),
+            },
+            Err(message) => ComposedPolicy {
+                content: None,
+                credentials: None,
+                errors: vec![message],
+            },
+        })
+        .map_err(|_| panicked("OpenAPPA policy composition failed"))
     })
     .await
     .map_err(panicked)?
+}
+
+/// What `proposed` shadows, changes and auto-approves next to `current` (absent: a
+/// first policy), each side composed as `composeOpenappaPolicy` composes it. Advisory:
+/// no call is checked. The result is OpenAPPA's `PolicyAnalysis` as JSON.
+#[napi(js_name = "analyzeOpenappaPolicy")]
+pub async fn analyze_openappa_policy(
+    current: Option<ComposePolicyInput>,
+    proposed: ComposePolicyInput,
+) -> napi::Result<String> {
+    tokio::task::spawn_blocking(move || {
+        let current = current.map(policy::PolicySource::from);
+        let proposed = policy::PolicySource::from(proposed);
+        std::panic::catch_unwind(|| {
+            let analysis = policy::analyze(current.as_ref(), &proposed).map_err(invalid_input)?;
+            serde_json::to_string(&analysis).map_err(invariant)
+        })
+        .map_err(|_| panicked("OpenAPPA policy analysis failed"))?
+    })
+    .await
+    .map_err(panicked)?
+}
+
+impl From<ComposePolicyInput> for policy::PolicySource {
+    fn from(input: ComposePolicyInput) -> Self {
+        policy::PolicySource {
+            root: input.root,
+            batteries: input
+                .batteries
+                .into_iter()
+                .map(|battery| policy::ResolvedBattery {
+                    entry: battery.entry,
+                    name: battery.name,
+                    policy: battery.policy,
+                    target: battery.target_policy,
+                    helpers: battery.helpers.map(|helpers| policy::HelperBinding {
+                        url_base: helpers.url_base,
+                        token_env: helpers.token_env,
+                    }),
+                })
+                .collect(),
+            rosters: input
+                .member_rosters
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, readers)| (name, readers.into_iter().collect()))
+                .collect(),
+        }
+    }
 }
 
 #[napi(object)]
@@ -454,7 +597,22 @@ pub struct BatteryExternal {
     pub kind: String,
     pub name: String,
     pub command: Vec<String>,
-    pub token_env: Option<String>,
+    /// The variables it reads that everyone shares.
+    pub token_env: Vec<String>,
+    /// The variables it reads with the value of the person the session acts for.
+    pub principal_token_env: Vec<String>,
+    /// The one of `tokenEnv` that serves a person without a value of their own.
+    pub principal_token_fallback: Option<String>,
+    /// Whether it acts for that person, with or without their credential.
+    pub principal: bool,
+}
+
+/// What a battery calls one variable it reads.
+#[napi(object)]
+pub struct BatteryCredentialNote {
+    pub variable: String,
+    pub label: String,
+    pub description: Option<String>,
 }
 
 #[napi(object)]
@@ -473,6 +631,8 @@ pub struct BatteryPackage {
     pub externals: Vec<BatteryExternal>,
     pub benefit: Option<String>,
     pub setup: Option<String>,
+    /// What the battery calls the variables it reads, for the person who supplies them.
+    pub credential_notes: Vec<BatteryCredentialNote>,
     pub files: Vec<BatteryFileInput>,
     /// What a multi-user deployment composes, when the battery declares targets.
     pub multi_user: Option<BatteryTargetView>,
@@ -487,6 +647,13 @@ pub struct BatteryTargetView {
     pub credentials: Vec<String>,
     /// The variables the target policy itself reads, without the base's.
     pub target_credentials: Vec<String>,
+    /// The `credentials` the battery works without.
+    pub optional_credentials: Vec<String>,
+    /// The variables each person supplies their own value for, apart from `credentials`.
+    pub principal_credentials: Vec<String>,
+    /// The `credentials` variable that serves a person who supplied no value of their own,
+    /// by the variable of `principalCredentials`.
+    pub principal_fallbacks: std::collections::HashMap<String, String>,
     pub externals: Vec<BatteryExternal>,
     pub annotators: Vec<String>,
     pub routed_annotators: Vec<String>,
@@ -501,6 +668,9 @@ fn battery_externals(externals: &[batteries::HelperExternal]) -> Vec<BatteryExte
             name: external.name.clone(),
             command: external.command.clone(),
             token_env: external.token_env.clone(),
+            principal_token_env: external.principal_token_env.clone(),
+            principal_token_fallback: external.principal_token_fallback.clone(),
+            principal: external.principal,
         })
         .collect()
 }
@@ -519,6 +689,15 @@ impl From<&batteries::BatteryInfo> for BatteryPackage {
             externals: battery_externals(&info.externals),
             benefit: info.benefit.clone(),
             setup: info.setup.clone(),
+            credential_notes: info
+                .credential_notes
+                .iter()
+                .map(|note| BatteryCredentialNote {
+                    variable: note.variable.clone(),
+                    label: note.label.clone(),
+                    description: note.description.clone(),
+                })
+                .collect(),
             files: info
                 .files
                 .iter()
@@ -531,6 +710,9 @@ impl From<&batteries::BatteryInfo> for BatteryPackage {
                 policy: target.policy.clone(),
                 credentials: target.credentials.clone(),
                 target_credentials: target.target_credentials.clone(),
+                optional_credentials: target.optional_credentials.clone(),
+                principal_credentials: target.principal_credentials.clone(),
+                principal_fallbacks: target.principal_fallbacks.clone().into_iter().collect(),
                 externals: battery_externals(&target.externals),
                 annotators: target.annotators.clone(),
                 routed_annotators: target.routed_annotators.clone(),
@@ -555,6 +737,68 @@ pub async fn list_bundled_openappa_batteries() -> napi::Result<Vec<BatteryPackag
     .map_err(panicked)?
 }
 
+/// One folder of the policy repository's `batteries/`, by its name.
+#[napi(object)]
+pub struct BatteryFolderInput {
+    pub name: String,
+    pub files: Vec<BatteryFileInput>,
+}
+
+/// One folder's battery, or why the policy cannot include it.
+#[napi(object)]
+pub struct BatteryFolderResult {
+    pub battery: Option<BatteryPackage>,
+    pub error: Option<String>,
+}
+
+/// Checks the batteries an organization keeps in its policy repository together:
+/// each by the marketplace's checks, held to its own servers and credentials, and
+/// apart from the others and the shipped ones. Answers in the order given.
+#[napi(js_name = "inspectOpenappaBatteryFolders")]
+pub async fn inspect_openappa_battery_folders(
+    folders: Vec<BatteryFolderInput>,
+) -> napi::Result<Vec<BatteryFolderResult>> {
+    tokio::task::spawn_blocking(move || {
+        let folders: Vec<repository_batteries::BatteryFolder> = folders
+            .into_iter()
+            .map(|folder| repository_batteries::BatteryFolder {
+                name: folder.name,
+                files: battery_files(folder.files),
+            })
+            .collect();
+        std::panic::catch_unwind(|| repository_batteries::inspect_folders(&folders))
+            .map_err(|_| panicked("OpenAPPA battery inspection failed"))?
+            .map_err(invariant)
+            .map(|checked| {
+                checked
+                    .into_iter()
+                    .map(|result| match result {
+                        Ok(info) => BatteryFolderResult {
+                            battery: Some(BatteryPackage::from(&info)),
+                            error: None,
+                        },
+                        Err(error) => BatteryFolderResult {
+                            battery: None,
+                            error: Some(error),
+                        },
+                    })
+                    .collect()
+            })
+    })
+    .await
+    .map_err(panicked)?
+}
+
+fn battery_files(files: Vec<BatteryFileInput>) -> Vec<batteries::BatteryFile> {
+    files
+        .into_iter()
+        .map(|file| batteries::BatteryFile {
+            path: file.path,
+            text: file.text,
+        })
+        .collect()
+}
+
 /// Validates an uploaded battery package with the marketplace's own checks and reads
 /// what the host needs from it. The message names the first refusal.
 #[napi(js_name = "inspectOpenappaBattery")]
@@ -562,13 +806,7 @@ pub async fn inspect_openappa_battery(
     files: Vec<BatteryFileInput>,
 ) -> napi::Result<BatteryPackage> {
     tokio::task::spawn_blocking(move || {
-        let files: Vec<batteries::BatteryFile> = files
-            .into_iter()
-            .map(|file| batteries::BatteryFile {
-                path: file.path,
-                text: file.text,
-            })
-            .collect();
+        let files = battery_files(files);
         std::panic::catch_unwind(|| batteries::inspect(&files, batteries::PackageOrigin::Uploaded))
             .map_err(|_| panicked("OpenAPPA battery inspection failed"))?
             .map(|info| BatteryPackage::from(&info))
@@ -618,9 +856,11 @@ pub async fn openappa_root_kinds(roots: Vec<String>) -> napi::Result<Vec<Option<
 pub async fn get_openappa_status(
     organization_id: String,
     session_id: String,
+    #[napi(ts_arg_type = "'runtime' | 'attended' | 'delegated' | 'unknown'")] presenter: String,
     policy: DispatchPolicy,
     encryption: Option<ContentEncryption>,
 ) -> napi::Result<Option<OpenappaStatus>> {
+    let presenter = crate::lines::Presenter::parse(&presenter)?.beyond_review()?;
     if organization_id.is_empty()
         || organization_id.len() > 512
         || organization_id.chars().any(char::is_control)
@@ -631,19 +871,33 @@ pub async fn get_openappa_status(
     {
         return Err(invalid_input("invalid session identity"));
     }
-    let policy: deployments::HostedPolicy = policy.into();
+    let policy: deployments::HostedPolicy = policy.try_into()?;
     let result = AssertUnwindSafe(async move {
         let state = initialized().await?.encrypted(encryption)?;
         let session = SessionKey::new(&organization_id, &session_id);
         let lookup = state.clone();
-        let root = tokio::task::spawn_blocking(move || recorded_root(&lookup, &session))
-            .await
-            .map_err(panicked)??;
+        let root =
+            tokio::task::spawn_blocking(move || recorded_root(&Sql(&lookup.store), &session))
+                .await
+                .map_err(panicked)??;
         // An unstarted session has no status, and is no reason to publish.
-        if root.is_none() {
+        let Some(root) = root else {
             return Ok(None);
-        }
-        on_deployment(&state, &organization_id, &policy, |pinned| {
+        };
+        // A family opened under the earlier policy model has no label to report:
+        // its next event is refused with `legacy_family`.
+        let variant = match state
+            .variant_of(&organization_id, Some(&root), presenter)
+            .await
+        {
+            Err(error) if crate::errors::is_legacy_family(&error) => return Ok(None),
+            variant => variant?,
+        };
+        let line = crate::lines::Line {
+            organization_id: organization_id.clone(),
+            variant,
+        };
+        on_deployment(&state, &line, &policy, |pinned| {
             let key = SessionKey::new(&organization_id, &session_id);
             async move { session_status(pinned, key).await }
         })
@@ -654,5 +908,55 @@ pub async fn get_openappa_status(
     match result {
         Ok(result) => result,
         Err(_) => Err(panicked("OpenAPPA panicked while reading status")),
+    }
+}
+
+/// Read the immutable deployment line variant (`"enforce"`, `"observe"`, or
+/// `"enforce-approved"`) that a started session opened on, without mutating or
+/// publishing any deployment. Returns `None` before the session starts or for
+/// a legacy family opened before deployment lines.
+#[napi(
+    js_name = "getOpenappaSessionLineVariant",
+    ts_return_type = "Promise<'enforce' | 'observe' | 'enforce-approved' | null>"
+)]
+pub async fn get_openappa_session_line_variant(
+    organization_id: String,
+    session_id: String,
+    encryption: Option<ContentEncryption>,
+) -> napi::Result<Option<String>> {
+    if organization_id.is_empty()
+        || organization_id.len() > 512
+        || organization_id.chars().any(char::is_control)
+    {
+        return Err(invalid_input("invalid organization identity"));
+    }
+    if session_id.is_empty() || session_id.len() > 1024 || session_id.chars().any(char::is_control)
+    {
+        return Err(invalid_input("invalid session identity"));
+    }
+    let result = AssertUnwindSafe(async move {
+        let state = initialized().await?.encrypted(encryption)?;
+        let session = SessionKey::new(&organization_id, &session_id);
+        let lookup = state.clone();
+        let root =
+            tokio::task::spawn_blocking(move || recorded_root(&Sql(&lookup.store), &session))
+                .await
+                .map_err(panicked)??;
+        let Some(root) = root else {
+            return Ok(None);
+        };
+        match state.followed(&organization_id, &root).await {
+            Err(error) if crate::errors::is_legacy_family(&error) => Ok(None),
+            Ok(family) => Ok(family.map(|family| family.variant.token().to_owned())),
+            Err(error) => Err(error),
+        }
+    })
+    .catch_unwind()
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(_) => Err(panicked(
+            "OpenAPPA panicked while reading session line variant",
+        )),
     }
 }

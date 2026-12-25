@@ -3,6 +3,14 @@ import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import { schema } from "@/database/schema";
 import { LabelWithDetailsSchema } from "./label";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import {
+  OnBehalfOfInputSchema,
+  OnBehalfOfResponseSchema,
+} from "./service-account-delegation";
+// SPDX-SnippetEnd
 
 export const SelectServiceAccountSchema = createSelectSchema(
   schema.serviceAccountsTable,
@@ -30,6 +38,8 @@ export const ServiceAccountResponseSchema = z.object({
   createdBy: CreatedByNullableSchema,
   organizationId: z.string(),
   name: z.string(),
+  /** What the account is for; null when nobody wrote it down. */
+  description: z.string().nullable(),
   icon: z.string().nullable(),
   role: z.string(),
   /**
@@ -71,6 +81,15 @@ export const ServiceAccountResponseSchema = z.object({
 export const ServiceAccountDetailResponseSchema =
   ServiceAccountResponseSchema.extend({
     tokens: z.array(ServiceAccountTokenResponseSchema),
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    /**
+     * The person the account acts on behalf of, for the agents named, and
+     * whether they approved it. Null when it acts only as itself.
+     */
+    onBehalfOf: OnBehalfOfResponseSchema.nullable().optional(),
+    // SPDX-SnippetEnd
   });
 
 export const ServiceAccountTokenWithValueResponseSchema =
@@ -78,22 +97,54 @@ export const ServiceAccountTokenWithValueResponseSchema =
     token: z.string(),
   });
 
+/**
+ * Optional free text. A blank value clears it, so the form can send what the
+ * field holds without a separate "remove" control.
+ */
+const ServiceAccountDescriptionSchema = z
+  .string()
+  .trim()
+  .max(1000)
+  .nullable()
+  .optional()
+  .transform((value) => (value === "" ? null : value));
+
 export const CreateServiceAccountBodySchema = z.object({
   name: z.string().trim().min(1).max(256),
+  description: ServiceAccountDescriptionSchema,
   icon: z.string().nullable().optional(),
   role: z.string().trim().min(1).max(256),
   teamId: z.string().min(1).nullable().optional(),
   labels: z.array(LabelWithDetailsSchema).optional(),
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  /**
+   * Act on behalf of a person: runs of these agents use the person's
+   * connections once the person approves. Null removes it.
+   */
+  onBehalfOf: OnBehalfOfInputSchema.nullable().optional(),
+  // SPDX-SnippetEnd
 });
 
 export const UpdateServiceAccountBodySchema = z
   .object({
     name: z.string().trim().min(1).max(256).optional(),
+    description: ServiceAccountDescriptionSchema,
     icon: z.string().nullable().optional(),
     role: z.string().trim().min(1).max(256).optional(),
     teamId: z.string().min(1).nullable().optional(),
     disabled: z.boolean().optional(),
     labels: z.array(LabelWithDetailsSchema).optional(),
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    /**
+     * Act on behalf of a person: runs of these agents use the person's
+     * connections once the person approves. Null removes it.
+     */
+    onBehalfOf: OnBehalfOfInputSchema.nullable().optional(),
+    // SPDX-SnippetEnd
   })
   .strict();
 

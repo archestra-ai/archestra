@@ -46,6 +46,21 @@ still hold their claims, so a ReadWriteOnce claim would leave it unschedulable.
 {{- $jobExtraVolumeMounts = append $jobExtraVolumeMounts . -}}
 {{- end -}}
 {{- end }}
+{{- $iamAuth := (.Values.archestra.database).iamAuth | default dict }}
+{{- /* The Job's own mounts, so a read-only root filesystem gets an emptyDir only where none of them is. */}}
+{{- $jobMountPaths := list -}}
+{{- if .Values.archestra.initContainers.vaultSecrets.enabled -}}
+{{- $jobMountPaths = append $jobMountPaths "/vault/secrets" -}}
+{{- end -}}
+{{- if $iamAuth.injectWebIdentityTokenVolume -}}
+{{- $jobMountPaths = append $jobMountPaths "/var/run/secrets/aws-iam-token/serviceaccount" -}}
+{{- end -}}
+{{- range $jobExtraVolumeMounts -}}
+{{- $jobMountPaths = append $jobMountPaths .mountPath -}}
+{{- end -}}
+{{- $_ := set $migrationContext "jobMountPaths" $jobMountPaths -}}
+{{- $writableDirMounts := include "archestra-platform.writableDirMounts" $migrationContext | trim -}}
+{{- $writableDirVolumes := include "archestra-platform.writableDirVolumes" $migrationContext | trim }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -66,18 +81,31 @@ spec:
     metadata:
       labels:
         {{- include "archestra-platform.migrationJobLabels" . | nindent 8 }}
-        {{- with .Values.archestra.podLabels }}
-        {{- toYaml . | nindent 8 }}
+        {{- with include "archestra-platform.podLabels" . }}
+        {{- . | nindent 8 }}
         {{- end }}
     spec:
       serviceAccountName: {{ include "archestra-platform.migrationJobServiceAccountName" . }}
+      {{- /*
+      Migrations reach only PostgreSQL. The Vault Kubernetes login is the one
+      startup path here that reads the pod's API token.
+      */}}
+      {{- $automount := .Values.archestra.migrationJob.automountServiceAccountToken }}
+      {{- if kindIs "invalid" $automount }}
+      {{- $automount = .Values.archestra.initContainers.vaultSecrets.enabled | default false }}
+      {{- end }}
+      automountServiceAccountToken: {{ $automount }}
       restartPolicy: Never
+      {{- with include "archestra-platform.podSecurityContext" . }}
+      {{- . | nindent 6 }}
+      {{- end }}
       initContainers:
         {{- include "archestra-platform.initContainers" $migrationContext | nindent 8 }}
       containers:
         - name: {{ .Chart.Name }}-migrate
           image: {{ include "archestra-platform.image" . }}
           imagePullPolicy: {{ .Values.archestra.imagePullPolicy | default "IfNotPresent" }}
+          {{- include "archestra-platform.containerSecurityContext" . | nindent 10 }}
           workingDir: /app/backend
           {{- if .Values.archestra.initContainers.vaultSecrets.enabled }}
           {{- include "archestra-platform.vaultSecretsCommand" "node ./scripts/migrate-with-lock.mjs" | nindent 10 }}
@@ -123,7 +151,7 @@ spec:
             - name: ARCHESTRA_DATABASE_URL
               value: {{ index .Values.archestra.env "ARCHESTRA_DATABASE_URL" | quote }}
             {{- end }}
-            {{- range $dbEnvKey := list "ARCHESTRA_DATABASE_IAM_AUTH_ENABLED" "ARCHESTRA_DATABASE_AWS_REGION" "AWS_REGION" "AWS_DEFAULT_REGION" "AWS_ROLE_ARN" "AWS_WEB_IDENTITY_TOKEN_FILE" "AWS_ROLE_SESSION_NAME" "AWS_SHARED_CREDENTIALS_FILE" "AWS_CONFIG_FILE" "AWS_PROFILE" "AWS_SDK_LOAD_CONFIG" "AWS_ACCESS_KEY_ID" "PGSSLMODE" "PGSSLROOTCERT" "NODE_EXTRA_CA_CERTS" }}
+            {{- range $dbEnvKey := list "ARCHESTRA_DATABASE_IAM_AUTH_ENABLED" "ARCHESTRA_DATABASE_ENTRA_AUTH_ENABLED" "AZURE_CLIENT_ID" "AZURE_TENANT_ID" "AZURE_AUTHORITY_HOST" "ARCHESTRA_DATABASE_AWS_REGION" "AWS_REGION" "AWS_DEFAULT_REGION" "AWS_ROLE_ARN" "AWS_WEB_IDENTITY_TOKEN_FILE" "AWS_ROLE_SESSION_NAME" "AWS_SHARED_CREDENTIALS_FILE" "AWS_CONFIG_FILE" "AWS_PROFILE" "AWS_SDK_LOAD_CONFIG" "AWS_ACCESS_KEY_ID" "PGSSLMODE" "PGSSLROOTCERT" "NODE_EXTRA_CA_CERTS" }}
             {{- if and (hasKey $.Values.archestra.env $dbEnvKey) (not (hasKey $migrationOverrides $dbEnvKey)) }}
             - name: {{ $dbEnvKey }}
               value: {{ index $.Values.archestra.env $dbEnvKey | quote }}
@@ -177,8 +205,7 @@ spec:
           other PVCs stay off because the hook overlaps running web/worker
           pods during upgrades.
           */}}
-          {{- $iamAuth := (.Values.archestra.database).iamAuth | default dict }}
-          {{- if or .Values.archestra.initContainers.vaultSecrets.enabled $iamAuth.injectWebIdentityTokenVolume $jobExtraVolumeMounts }}
+          {{- if or .Values.archestra.initContainers.vaultSecrets.enabled $iamAuth.injectWebIdentityTokenVolume $jobExtraVolumeMounts $writableDirMounts }}
           volumeMounts:
             {{- if .Values.archestra.initContainers.vaultSecrets.enabled }}
             - name: vault-secrets
@@ -193,6 +220,9 @@ spec:
             {{- with $jobExtraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- with $writableDirMounts }}
+            {{- . | nindent 12 }}
+            {{- end }}
           {{- end }}
       {{- with .Values.archestra.nodeSelector }}
       nodeSelector:
@@ -202,7 +232,7 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if or .Values.archestra.initContainers.vaultSecrets.enabled $iamAuth.injectWebIdentityTokenVolume $jobExtraVolumes }}
+      {{- if or .Values.archestra.initContainers.vaultSecrets.enabled $iamAuth.injectWebIdentityTokenVolume $jobExtraVolumes $writableDirVolumes }}
       volumes:
         {{- if .Values.archestra.initContainers.vaultSecrets.enabled }}
         - name: vault-secrets
@@ -221,6 +251,9 @@ spec:
         {{- end }}
         {{- with $jobExtraVolumes }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with $writableDirVolumes }}
+        {{- . | nindent 8 }}
         {{- end }}
       {{- end }}
 {{- end }}

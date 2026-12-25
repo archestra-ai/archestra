@@ -1,6 +1,6 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { handleApiError, throwOnApiError } from "./utils";
+import { handleApiError, throwOnApiError } from "./utils/api";
 
 const { getSecretsType, checkSecretsConnectivity } = archestraApiSdk;
 

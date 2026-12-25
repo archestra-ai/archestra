@@ -32,7 +32,9 @@ test("a commit inside packages checks only those packages", () => {
 
 test("check configuration at the platform root checks every package", () => {
   for (const path of [
-    "platform/biome.json",
+    "platform/.oxlintrc.json",
+    "platform/.oxfmtrc.json",
+    "platform/tools/oxlint-plugins/archestra.mjs",
     "platform/turbo.json",
     "platform/package.json",
     "platform/pnpm-lock.yaml",

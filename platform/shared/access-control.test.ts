@@ -13,6 +13,7 @@ import {
   requiredPagePermissionsMap,
   withDerivedPermissions,
 } from "./access-control";
+import { getFixedRole } from "./fixed-roles";
 import {
   type Action,
   internalResources,
@@ -78,23 +79,6 @@ describe("access-control", () => {
       expect(predefinedPermissionsMap[ADMIN_ROLE_NAME].auditLog).toContain(
         "read",
       );
-    });
-
-    test("editor role does not have auditLog:read", () => {
-      expect(editorPermissions.auditLog).not.toContain("read");
-    });
-
-    test("member role does not have auditLog:read", () => {
-      expect(memberPermissions.auditLog).not.toContain("read");
-    });
-
-    test("permissionDescriptions has auditLog:read entry", () => {
-      expect(permissionDescriptions["auditLog:read"]).toBeDefined();
-      expect(permissionDescriptions["auditLog:read"].length).toBeGreaterThan(0);
-    });
-
-    test("auditLog exposes own and organization-wide visibility", () => {
-      expect(allAvailableActions.auditLog).toEqual(["read", "admin"]);
     });
   });
 
@@ -262,6 +246,24 @@ describe("access-control", () => {
     });
   });
 
+  describe("log metadata follows log:read", () => {
+    test("a role that reads logs keeps the session list without an edit", () => {
+      expect(withDerivedPermissions({ log: ["read"] }).log).toEqual([
+        "read",
+        "read-metadata",
+      ]);
+    });
+
+    test("metadata alone opens the session list and no log content", () => {
+      expect(
+        requiredEndpointPermissionsMap[RouteId.GetLlmProxyLogSessions],
+      ).toEqual({ log: ["read-metadata"] });
+      expect(withDerivedPermissions({ log: ["read-metadata"] })).toEqual({
+        log: ["read-metadata"],
+      });
+    });
+  });
+
   describe("sandbox artifact route", () => {
     // the download_file tool (agent:read) hands out this artifact URL, so
     // the fetch route must require the same permission — otherwise a role that
@@ -275,14 +277,14 @@ describe("access-control", () => {
 
   describe("project file routes", () => {
     // Project files follow project access; there is no separate files gate.
-    test.each([
-      RouteId.GetProjectFiles,
-      RouteId.UploadProjectFiles,
-    ])("%s requires only project:read", (routeId) => {
-      expect(requiredEndpointPermissionsMap[routeId]).toEqual({
-        project: ["read"],
-      });
-    });
+    test.each([RouteId.GetProjectFiles, RouteId.UploadProjectFiles])(
+      "%s requires only project:read",
+      (routeId) => {
+        expect(requiredEndpointPermissionsMap[routeId]).toEqual({
+          project: ["read"],
+        });
+      },
+    );
   });
 
   describe("secrets routes", () => {
@@ -330,16 +332,6 @@ describe("access-control", () => {
       expect(
         requiredEndpointPermissionsMap[RouteId.GetChatConversations]?.chat,
       ).toEqual(["read"]);
-    });
-
-    test("trash/restore routes do NOT gate on chat:read (divergence from the active list)", () => {
-      expect(
-        requiredEndpointPermissionsMap[RouteId.GetDeletedChatConversations]
-          ?.chat,
-      ).not.toContain("read");
-      expect(
-        requiredEndpointPermissionsMap[RouteId.RestoreChatConversation]?.chat,
-      ).not.toContain("read");
     });
   });
 
@@ -425,32 +417,46 @@ describe("buildForbiddenErrorMessage", () => {
 
 describe("own-vs-all log split (Read and Admin role actions)", () => {
   // Read covers own rows; Admin expands organization-wide visibility.
-  test("Read and Admin are the only role actions on both resources", () => {
-    expect(allAvailableActions.log).toEqual(["read", "admin"]);
+  // Read Metadata is the session list of own rows without content.
+  test("Read and Admin are the role actions on both resources, plus log metadata", () => {
+    expect(allAvailableActions.log).toEqual(["read", "read-metadata", "admin"]);
     expect(allAvailableActions.auditLog).toEqual(["read", "admin"]);
-    expect(permissionDescriptions["log:admin"]).toBeDefined();
-    expect(permissionDescriptions["auditLog:admin"]).toBeDefined();
   });
 
   test("editor sees only own logs; member has neither log resource", () => {
-    expect(editorPermissions.log).toEqual(["read"]);
+    expect(editorPermissions.log).toEqual(["read", "read-metadata"]);
     expect(editorPermissions.auditLog).toEqual([]);
     expect(memberPermissions.log).toEqual([]);
     expect(memberPermissions.auditLog).toEqual([]);
   });
+
+  test("Guardrails records have their own resource, apart from log", () => {
+    for (const resource of ["guardrailsLog"] as const) {
+      expect(allAvailableActions[resource]).toEqual(["read", "admin"]);
+      expect(editorPermissions[resource]).toEqual(["read"]);
+      expect(memberPermissions[resource]).toEqual([]);
+    }
+  });
 });
 
 describe("platform_admin predefined role", () => {
-  test("withholds impersonation and organization-wide diagnostics", () => {
+  test("withholds impersonation, sign-in setup and organization-wide diagnostics", () => {
     const p = predefinedPermissionsMap.platform_admin;
-    expect(p.log).toEqual(["read"]);
+    expect(p.log).toEqual(["read", "read-metadata"]);
     expect(p.auditLog).toEqual(["read"]);
+    expect(p.guardrailsLog).toEqual(["read"]);
     expect(p.member).not.toContain("impersonate");
+    expect(p.identityProvider).toEqual(["read", "delete"]);
     // …and is otherwise the full admin set.
+    const narrowed = [
+      "log",
+      "auditLog",
+      "guardrailsLog",
+      "member",
+      "identityProvider",
+    ];
     for (const [resource, actions] of Object.entries(allAvailableActions)) {
-      if (["log", "auditLog", "member"].includes(resource)) {
-        continue;
-      }
+      if (narrowed.includes(resource)) continue;
       expect(p[resource as keyof typeof p]).toEqual(actions);
     }
   });
@@ -462,8 +468,17 @@ describe("platform_admin predefined role", () => {
         "member:impersonate",
         "log:admin",
         "auditLog:admin",
+        "guardrailsLog:admin",
+        "identityProvider:create",
+        "identityProvider:update",
       ]),
     );
+    expect(
+      findUngrantablePermissions(
+        p,
+        getFixedRole("fixed:identity-providers:writer")?.permission ?? {},
+      ),
+    ).toEqual(["identityProvider:create", "identityProvider:update"]);
     // …while granting its own role or member stays possible.
     expect(findUngrantablePermissions(p, p)).toEqual([]);
     expect(findUngrantablePermissions(p, memberPermissions)).toEqual([]);

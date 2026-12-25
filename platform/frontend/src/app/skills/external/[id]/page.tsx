@@ -1,12 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import { ExternalMcpSkillPage } from "./page.client";
 
-export const dynamic = "force-dynamic";
-
-export default async function ExternalMcpSkillPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  return <ExternalMcpSkillPage id={decodeURIComponent(id)} />;
+export default function ExternalMcpSkillPageServer() {
+  const { id } = useParams<{ id: string }>();
+  return <ExternalMcpSkillPage id={id} />;
 }

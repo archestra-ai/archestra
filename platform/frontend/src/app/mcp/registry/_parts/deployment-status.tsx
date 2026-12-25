@@ -390,7 +390,7 @@ export function computeDeploymentStatusSummary(
               /* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */
               waking > 0
               ? "waking"
-              : "hibernated" /* SPDX-SnippetEnd */;
+              : "hibernated"; /* SPDX-SnippetEnd */
 
   return {
     total,

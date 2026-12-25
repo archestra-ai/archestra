@@ -12,6 +12,14 @@ export const METRICS_PATH = "/metrics";
 export const WELL_KNOWN_OAUTH_PREFIX = "/.well-known/oauth-";
 /** Public OAuth redirect target; callback state is the authentication proof. */
 export const OAUTH_CALLBACK_PATH = "/api/oauth/callback";
+/** Frontend page a remote MCP server's authorization server redirects back to. */
+export const MCP_OAUTH_REDIRECT_PAGE_PATH = "/oauth-callback";
+/**
+ * Public Client ID Metadata Document of this instance as an OAuth client of
+ * remote MCP servers. Its full URL is the `client_id` it presents to them.
+ */
+export const MCP_OAUTH_CLIENT_METADATA_PATH =
+  "/api/mcp/oauth/client-metadata.json";
 /**
  * Where a Teams user starts and finishes signing in to the bot so it can read
  * the files they share in channels and group chats. Public: the pending sign-in key and OAuth state are
@@ -19,6 +27,9 @@ export const OAUTH_CALLBACK_PATH = "/api/oauth/callback";
  */
 export const MS_TEAMS_SIGN_IN_PATH = "/api/webhooks/chatops/ms-teams/sign-in";
 export const MS_TEAMS_SIGN_IN_CALLBACK_PATH = `${MS_TEAMS_SIGN_IN_PATH}/callback`;
+/** Images a model drew, shown in Teams messages through a signed link. */
+export const MS_TEAMS_GENERATED_IMAGE_PATH =
+  "/api/webhooks/chatops/ms-teams/images";
 /**
  * Public token exchange for GitHub Actions pull-request jobs. The OIDC token
  * in the body is the proof; the handler checks it against the gateway's
@@ -31,9 +42,40 @@ export const GITHUB_ACTIONS_TOKEN_PATH = "/api/github-actions/token";
  * against the account's federated credentials.
  */
 export const WORKLOAD_IDENTITY_TOKEN_PATH = "/api/workload-identity/token";
+/**
+ * Archestra's issuer of agents' SPIFFE JWT-SVIDs, and its public discovery
+ * document, key set and SPIFFE trust bundle below it.
+ */
+export const SPIFFE_ISSUER_PATH = "/api/agent-identity/spiffe";
+export const SPIFFE_DISCOVERY_PATH = `${SPIFFE_ISSUER_PATH}/.well-known/openid-configuration`;
+export const SPIFFE_JWKS_PATH = `${SPIFFE_ISSUER_PATH}/keys`;
+export const SPIFFE_BUNDLE_PATH = `${SPIFFE_ISSUER_PATH}/bundle`;
+/**
+ * Archestra's issuers of agents' Workload Authorization Grants, one per
+ * organization below this path, each with its own public metadata and keys.
+ */
+export const WORKLOAD_GRANT_ISSUER_PATH = "/api/agent-identity/wag";
+/**
+ * RFC 8414 puts an issuer's metadata between the host and the issuer's path,
+ * so this is where a client that knows only the issuer looks first.
+ */
+export const WORKLOAD_GRANT_ISSUER_METADATA_PATH = `/.well-known/oauth-authorization-server${WORKLOAD_GRANT_ISSUER_PATH}`;
 export const WELL_KNOWN_ACME_PREFIX = "/.well-known/acme-challenge/";
 export const MCP_GATEWAY_PREFIX = "/v1/mcp";
 export const PROXY_API_PREFIX = "/v1";
+/**
+ * Endpoints the tunnel client of a desktop device calls. They follow the
+ * OpenAI tunnel-client wire protocol and authenticate with the device key.
+ */
+export const DESKTOP_TUNNEL_PREFIX = "/v1/tunnels";
+/** Download of the `archestra` program, one file per system and CPU. */
+export const ARCHESTRA_CLI_DOWNLOAD_PREFIX = "/api/archestra-cli";
+export const DESKTOP_DEVICES_PATH = "/api/desktop-devices";
+/** The `archestra` program registers its device with its CLI grant. */
+export const DESKTOP_DEVICE_GRANT_PATH = `${DESKTOP_DEVICES_PATH}/grant`;
+/** The MCP bridge's own sign-in of programs before the one login: retired. */
+export const RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH = `${DESKTOP_DEVICES_PATH}/sign-in`;
+export const DESKTOP_DEVICE_SETUP_CODES_PATH = `${DESKTOP_DEVICES_PATH}/setup-codes`;
 export const MODEL_ROUTER_PREFIX = `${PROXY_API_PREFIX}/model-router`;
 export const UNIFIED_MODEL_PREFIX = `${PROXY_API_PREFIX}/unified-model`;
 
@@ -53,6 +95,13 @@ export function isLlmProxyPath(url: string): boolean {
  * are allowlisted in the auth middleware in the same shape as MCP_GATEWAY_PREFIX.
  */
 export const SKILL_MARKETPLACE_PREFIX = "/skills/m";
+
+/**
+ * The marketplace of one connection setup, with the token of its share link
+ * as the HTTP Basic password instead of in the path. git gives an address to
+ * its helper as a process argument, which every user of a computer can read.
+ */
+export const SKILL_MARKETPLACE_SETUP_PATH = `${SKILL_MARKETPLACE_PREFIX}/setup/repo.git`;
 
 /**
  * The deployment's single, static marketplace git endpoint. Unlike
@@ -119,6 +168,12 @@ export const CONNECTION_HEALTH_PATH = "/v1/health";
 export const INCOMING_EMAIL_WEBHOOK_PREFIX = "/api/webhooks/incoming-email";
 
 /**
+ * Webhook triggers: a sender posts to `${prefix}<trigger id>`. Allowlisted in
+ * the auth middleware; the route verifies the sender's signature.
+ */
+export const WEBHOOK_TRIGGERS_PREFIX = "/api/webhooks/triggers/";
+
+/**
  * Where Google returns the browser after an individual Google Drive
  * authorization. Fixed, because Google matches the redirect URI exactly
  * against the one registered on the OAuth client — which is why the connector
@@ -136,10 +191,7 @@ export const GOOGLE_DRIVE_OAUTH_CALLBACK_PATH =
 
 /**
  * Reverse proxy to the public Archestra MCP catalog. Lets the browser fetch
- * catalog data via `/api/archestra-catalog/*` on its own origin (avoids CORS)
- * — this backend route is the fallback for deployments whose ingress sends
- * `/api/*` directly to the backend, bypassing the Next.js rewrite at
- * `frontend/next.config.ts`.
+ * catalog data via `/api/archestra-catalog/*` on its own origin (avoids CORS).
  */
 export const ARCHESTRA_CATALOG_PROXY_PREFIX = "/api/archestra-catalog";
 
@@ -169,3 +221,6 @@ export const OPENAPPA_ARCHESTRA_ANNOTATOR_PATH =
 
 /** Authenticated read-only instruction refresh for installed connection wrappers. */
 export const CONNECTION_INSTRUCTIONS_PATH = "/v1/connection-instructions";
+
+/** Cursor hooks report each chat step to Guardrails with an installation credential. */
+export const CONNECTION_HOOKS_CURSOR_PATH = "/v1/connection-hooks/cursor";

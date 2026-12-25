@@ -94,16 +94,26 @@ test.describe("Quickstart", { tag: "@quickstart" }, () => {
           waitForRow: false,
         });
         // After the org's first provider key, first-run shows a "set a default
-        // model" step before the chat composer opens. Skip it to advance to
+        // model" step, with its model picker already open, before the chat
+        // composer opens. Close the picker and skip the step to advance to
         // chat. Defensive because a shared-DB org that already has a default
         // model skips the step and lands straight on chat.
-        await page
-          .getByTestId(E2eTestId.OnboardingDefaultModelSkip)
+        const skipDefaultModel = page.getByTestId(
+          E2eTestId.OnboardingDefaultModelSkip,
+        );
+        const onDefaultModelStep = await skipDefaultModel
           .waitFor({ state: "visible", timeout: 10_000 })
-          .then(() =>
-            page.getByTestId(E2eTestId.OnboardingDefaultModelSkip).click(),
-          )
-          .catch(() => {});
+          .then(
+            () => true,
+            () => false,
+          );
+        if (onDefaultModelStep) {
+          await page
+            .getByRole("dialog", { name: "Choose a default model" })
+            .getByRole("button", { name: "Cancel" })
+            .click();
+          await skipDefaultModel.click();
+        }
       } else {
         await expect(chatPrompt).toBeVisible({ timeout: 15_000 });
       }

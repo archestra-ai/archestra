@@ -38,6 +38,8 @@ export type FormDialogProps = {
    * and outside-click both still work).
    */
   headerAction?: React.ReactNode;
+  /** Leave out the corner close button; a footer button closes instead. */
+  hideCloseButton?: boolean;
   /** Metadata on the right of the title and description, before the close button. */
   headerExtra?: React.ReactNode;
   size?: DialogSize;
@@ -58,6 +60,11 @@ export type FormDialogProps = {
   headerClassName?: string;
   /** Receives focus when the dialog opens instead of the first body control. */
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  /**
+   * Receives focus when the dialog closes instead of the control that opened
+   * it. Needed when no control opened it, such as a dialog that opens on mount.
+   */
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
 };
 
 // Flex column + overflow-hidden come from the base DialogContent.
@@ -73,6 +80,7 @@ export function FormDialog({
   title,
   description,
   titleAdornment,
+  hideCloseButton = false,
   headerAction,
   headerExtra,
   size = "medium",
@@ -83,6 +91,7 @@ export function FormDialog({
   className,
   headerClassName,
   initialFocusRef,
+  returnFocusRef,
   onClick,
 }: FormDialogProps) {
   const [view, setView] = useState<{
@@ -161,7 +170,7 @@ export function FormDialog({
       <Dialog open={open} onOpenChange={guard.handleOpenChange}>
         <DialogContent
           className={cn(sizeClasses[size], className)}
-          showCloseButton={!headerAction}
+          showCloseButton={!headerAction && !hideCloseButton}
           onClick={onClick}
           onInteractOutside={
             preventCloseOnInteractOutside
@@ -176,6 +185,14 @@ export function FormDialog({
               ? (event) => {
                   event.preventDefault();
                   initialFocusRef.current?.focus();
+                }
+              : undefined
+          }
+          onCloseAutoFocus={
+            returnFocusRef
+              ? (event) => {
+                  event.preventDefault();
+                  returnFocusRef.current?.focus();
                 }
               : undefined
           }

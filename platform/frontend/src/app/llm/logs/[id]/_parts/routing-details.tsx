@@ -1,15 +1,14 @@
 "use client";
 
 import { Check, Minus, X } from "lucide-react";
-import Link from "next/link";
 import { shortModelName } from "@/app/llm/logs/_parts/logs-table-format";
+import Link from "@/components/link";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useFeature } from "@/lib/config/config.query";
 import { useInteractionAutoRouting } from "@/lib/interactions/interaction.query";
 import { useModelPools } from "@/lib/model-pools.query";
 import { formatLatency } from "@/lib/utils/format-duration";
@@ -95,7 +94,8 @@ function AutoRoutingSection({ row }: { row: InteractionSummary }) {
       title="Auto routing"
       aside={
         <span className="truncate text-[11px] text-muted-foreground">
-          auto → {shortModelName(decision.model.modelId)}
+          {decision.router?.name ?? "auto"} →{" "}
+          {shortModelName(decision.model.modelId)}
         </span>
       }
     >
@@ -215,14 +215,12 @@ function PoolSection({
   row: InteractionSummary;
   requests: InteractionSummary[];
 }) {
-  // Model pools are a beta feature: while it is off, their API is gone.
-  const poolsEnabled = useFeature("llmModelPoolsEnabled") === true;
   const { data: canReadPools } = useHasPermissions({ llmModel: ["read"] });
   const { data: pools = [], isSuccess: poolsLoaded } = useModelPools({
-    enabled: poolsEnabled && Boolean(canReadPools) && Boolean(row.modelPoolId),
+    enabled: Boolean(canReadPools) && Boolean(row.modelPoolId),
     toastOnError: false,
   });
-  if (!row.modelPoolId || !poolsEnabled) return null;
+  if (!row.modelPoolId) return null;
   const pool = pools.find((candidate) => candidate.id === row.modelPoolId);
   const members = pool?.members ?? [];
   // Without the pool config (no access, or not loaded) names are unknown, not
@@ -255,16 +253,14 @@ function PoolSection({
     ...(complete ? members : [])
       .filter((m) => m.enabled && !tried.has(m.providerApiKeyId))
       .sort((a, b) => a.priority - b.priority || b.weight - a.weight)
-      .map(
-        (m): Rung => ({
-          key: m.id,
-          keyName: m.providerApiKeyName,
-          meta: `priority ${m.priority} · weight ${m.weight}`,
-          state: "not_tried",
-          outcome: "not needed",
-          current: false,
-        }),
-      ),
+      .map((m): Rung => ({
+        key: m.id,
+        keyName: m.providerApiKeyName,
+        meta: `priority ${m.priority} · weight ${m.weight}`,
+        state: "not_tried",
+        outcome: "not needed",
+        current: false,
+      })),
   ];
 
   return (

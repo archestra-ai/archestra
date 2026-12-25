@@ -1,4 +1,8 @@
-import { LOG_CONTENT_POLICY_REDACTED_VALUE } from "./log-content";
+import {
+  isLogArchived,
+  LOG_ARCHIVE_REDACTED_VALUE,
+  LOG_CONTENT_POLICY_REDACTED_VALUE,
+} from "./log-content";
 
 /**
  * The two ways an encrypted chat's audit content can be unavailable to a
@@ -45,11 +49,14 @@ const LEGACY_ENCRYPTED_CHAT_REDACTED_VALUES = [
  *
  * The Log Content mode's marker is here too: it also means "never
  * stored", outside any locked chat, so the same readers have to recognize it.
+ * So is the log archive's: its content is not in the row either, and only the
+ * detail endpoints load it back from blob storage.
  */
 export const ENCRYPTED_CHAT_REDACTED_VALUES = [
   ENCRYPTED_CHAT_REDACTED_MARKER.__redacted,
   ...LEGACY_ENCRYPTED_CHAT_REDACTED_VALUES,
   LOG_CONTENT_POLICY_REDACTED_VALUE,
+  LOG_ARCHIVE_REDACTED_VALUE,
 ] as const;
 
 /**
@@ -92,6 +99,9 @@ export function isEncryptedChatRedactedContent(
 ): value is EncryptedChatRedactedContent {
   if (typeof value !== "object" || value === null) return false;
   const marker = (value as EncryptedChatRedactedContent).__redacted;
+  // A log archive marker only counts in its exact stored shape: the same
+  // field in content a client wrote is content.
+  if (marker === LOG_ARCHIVE_REDACTED_VALUE) return isLogArchived(value);
   return (ENCRYPTED_CHAT_REDACTED_VALUES as readonly unknown[]).includes(
     marker,
   );

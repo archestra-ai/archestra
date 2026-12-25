@@ -1,12 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { SESSION_ID_HEADER } from "@archestra/shared";
+import { context as otelContext } from "@opentelemetry/api";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { executeA2AMessage } from "@/agents/a2a-executor";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
-import { AgentModel, AgentTeamModel, TeamModel, UserModel } from "@/models";
-import { RouteCategory, startActiveChatSpan } from "@/observability/tracing";
+import {
+  AgentModel,
+  AgentTeamModel,
+  ManagedOauthClientModel,
+  TeamModel,
+  UserModel,
+} from "@/models";
+import { productAnalytics } from "@/observability/product-analytics";
+import {
+  applyCallerTrace,
+  RouteCategory,
+  readCallerTraceContext,
+  startActiveChatSpan,
+} from "@/observability/tracing";
 import { ProviderError } from "@/routes/chat/errors";
 import {
   extractBearerToken,
@@ -139,7 +152,7 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       // Construct base URL from request
       const protocol = request.headers["x-forwarded-proto"] || "http";
-      const host = request.headers.host || "localhost:9000";
+      const host = request.headers.host || "localhost:3000";
       const baseUrl = `${protocol}://${host}`;
 
       // Build skills array with a single skill representing the agent
@@ -283,6 +296,19 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId = "system";
       }
 
+      productAnalytics.capture("a2a_message_received", {
+        userId: tokenAuth.userId,
+        properties: {
+          api_version: "v1",
+          streaming: false,
+          actor_kind: tokenAuth.userId
+            ? "user"
+            : tokenAuth.serviceAccountId
+              ? "serviceAccount"
+              : "system",
+        },
+      });
+
       // Extract user message: from JSON-RPC message parts when enveloped,
       // otherwise stringify the raw payload and pass it through to the agent.
       let userMessage: string;
@@ -325,43 +351,62 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ? await UserModel.getById(tokenAuth.userId)
             : null;
 
+        // A client that continues its caller's trace gets the run's spans in
+        // the trace its request names; everyone else keeps session grouping,
+        // with a link back to the span the request names.
+        const requestedTrace = readCallerTraceContext(request.headers);
+        const runContext = applyCallerTrace(
+          otelContext.active(),
+          requestedTrace && {
+            context: requestedTrace,
+            continued: Boolean(
+              tokenAuth.oauthClientId &&
+              (await ManagedOauthClientModel.continuesCallerTrace(
+                tokenAuth.oauthClientId,
+              )),
+            ),
+          },
+        );
+
         // Wrap A2A execution with a parent span so all LLM and MCP tool calls
         // within this request appear as children of a single unified trace.
-        const result = await startActiveChatSpan({
-          agentName: agent.name,
-          agentId,
-          agentType: agent.agentType ?? undefined,
-          sessionId,
-          teams: await AgentTeamModel.getTeamLabelInfoForAgent(agentId),
-          userTeams: a2aUser
-            ? await TeamModel.getTeamLabelInfoForUser({
-                userId: a2aUser.id,
-                organizationId: agent.organizationId,
-              })
-            : [],
-          routeCategory: RouteCategory.A2A,
-          user: a2aUser
-            ? { id: a2aUser.id, email: a2aUser.email, name: a2aUser.name }
-            : null,
-          callback: async () => {
-            return executeA2AMessage({
-              agentId,
-              message: userMessage,
-              organizationId,
-              userId,
-              sessionId,
-              oauthExecution:
-                tokenAuth.oauthClientId && !tokenAuth.userId
-                  ? {
-                      tokenId: tokenAuth.tokenId,
-                      clientId: tokenAuth.oauthClientId,
-                      serviceAccountId: tokenAuth.serviceAccountId,
-                    }
-                  : undefined,
-              parentDelegationChain: undefined, // This is the root call, chain starts with agentId
-            });
-          },
-        });
+        const result = await otelContext.with(runContext, async () =>
+          startActiveChatSpan({
+            agentName: agent.name,
+            agentId,
+            agentType: agent.agentType ?? undefined,
+            sessionId,
+            teams: await AgentTeamModel.getTeamLabelInfoForAgent(agentId),
+            userTeams: a2aUser
+              ? await TeamModel.getTeamLabelInfoForUser({
+                  userId: a2aUser.id,
+                  organizationId: agent.organizationId,
+                })
+              : [],
+            routeCategory: RouteCategory.A2A,
+            user: a2aUser
+              ? { id: a2aUser.id, email: a2aUser.email, name: a2aUser.name }
+              : null,
+            callback: async () => {
+              return executeA2AMessage({
+                agentId,
+                message: userMessage,
+                organizationId,
+                userId,
+                sessionId,
+                oauthExecution:
+                  tokenAuth.oauthClientId && !tokenAuth.userId
+                    ? {
+                        tokenId: tokenAuth.tokenId,
+                        clientId: tokenAuth.oauthClientId,
+                        serviceAccountId: tokenAuth.serviceAccountId,
+                      }
+                    : undefined,
+                parentDelegationChain: undefined, // This is the root call, chain starts with agentId
+              });
+            },
+          }),
+        );
 
         return reply.send({
           jsonrpc: "2.0" as const,

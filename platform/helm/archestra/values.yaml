@@ -9,7 +9,14 @@ archestra:
   # We use the "generic" updater with inline annotation to preserve YAML comments throughout the file.
   # See: https://github.com/googleapis/release-please/blob/main/docs/customizing.md#updating-arbitrary-files
   # See: https://github.com/googleapis/release-please/issues/2195
-  imageTag: "1.5.0-rc.27" # x-release-please-version
+  imageTag: "1.6.0-rc.9" # x-release-please-version
+
+  # Which build of the image the chart runs, as a suffix on imageTag.
+  # `slim` (the default) is the Kubernetes image: no bundled PostgreSQL and no
+  # quickstart tooling, so it is smaller and carries fewer packages to patch.
+  # Set "" for the full image (archestra/platform:<version>), which `docker run`
+  # uses. Ignored when `image` names a tag.
+  imageVariant: slim
 
   # Image pull policy for the Archestra container
   # Options: Always, IfNotPresent, Never
@@ -20,10 +27,16 @@ archestra:
   # as the HPA will manage the replica count dynamically
   replicaCount: 1
 
-  # null derives max(request drain, worker timeout) + cleanup + 40 seconds.
-  # An explicit value must cover that budget. Applies to web and worker pods.
+  # null derives pre-stop delay + max(request drain, worker timeout) + cleanup
+  # + 40 seconds. An explicit value must cover that budget. Applies to web and
+  # worker pods.
   terminationGracePeriodSeconds: null
   shutdown:
+    # Seconds a terminating web pod keeps serving before it gets the stop
+    # signal and refuses new requests. Load balancers and proxies stop routing
+    # to the pod in this time. Raise it if clients see "Server is shutting
+    # down" during rollouts; 0 removes the delay.
+    preStopSeconds: 30
     # null preserves envFrom, envFromSecrets and envWithValueFrom sources.
     # Runtime defaults are 60s drain, 20s cleanup and 30s worker task timeout.
     # Set explicit values here to override imported environment settings.
@@ -37,14 +50,20 @@ archestra:
   database:
     # null preserves existing pool configuration or the backend default of 50
     # query connections per pod. Set a budget to enable automatic pool sizing.
-    # Each peak pod needs at least 13 connections: 1 query, 10 cache, 2 listeners.
-    # Explicitly undersized budgets fail Helm rendering.
+    # With the default Guardrails limit, each peak pod needs at least 25 connections:
+    # 1 query, 10 cache, 2 listeners, and 12 Guardrails. To budget a different
+    # limit, set archestra.env.ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS.
+    # When the limit can come from a runtime reference, Helm reserves 64.
+    # Budgets that leave no query connection fail Helm rendering. Budgets that
+    # leave a pod fewer than 5 query connections render, and Helm prints a
+    # warning after install or upgrade.
     # Keep the budget below PostgreSQL max_connections, reserving capacity for
     # migrations, monitoring, administration, and other database clients.
     # For the bundled database, 200 leaves 50 of its 250 connections in reserve.
     connectionBudget: null
-    # Optional fixed per-pod override. Prefer connectionBudget so scaling the
-    # chart automatically reduces each pod's pool allocation.
+    # Optional fixed per-pod query pool size, used instead of the budget split.
+    # Prefer connectionBudget so scaling the chart automatically reduces each
+    # pod's pool allocation.
     poolMax: null
     # With unprefixed envFrom, null preserves inherited pool configuration on
     # upgrade (or the backend default if the source supplies no pool limit).
@@ -82,6 +101,22 @@ archestra:
       # Expiration (in seconds) for the projected ServiceAccount token when
       # injectWebIdentityTokenVolume is true.
       webIdentityTokenExpirationSeconds: 3600
+    # Microsoft Entra ID database authentication for Azure Database for
+    # PostgreSQL flexible server. Each new connection in the query pool, cache
+    # pool, LISTEN/NOTIFY client, and migration Job signs in with an Entra
+    # access token for the pod's Azure identity (AKS Workload Identity, a
+    # managed identity, or AZURE_* variables), with TLS verification.
+    # Put the managed identity's name as the user in ARCHESTRA_DATABASE_URL.
+    # Enable at most one of iamAuth and entraAuth.
+    entraAuth:
+      enabled: false
+      # Optional client ID of the user-assigned managed identity for AKS
+      # Workload Identity. Sets the `azure.workload.identity/client-id`
+      # annotation on the platform ServiceAccount (unless already set in
+      # `archestra.orchestrator.kubernetes.serviceAccount.annotations`) and
+      # the `azure.workload.identity/use: "true"` label on the web, worker,
+      # and migration Job pods.
+      clientId: ""
     # Google Cloud SQL Auth Proxy, run as a native sidecar (Kubernetes 1.29+)
     # in the web, worker, and migration Job pods. The proxy opens a TLS
     # connection to the instance with an ephemeral client certificate and, with
@@ -116,6 +151,39 @@ archestra:
           memory: 64Mi
         limits:
           memory: 256Mi
+    # Google AlloyDB Auth Proxy, run the same way as cloudSqlProxy: a native
+    # sidecar in the web, worker, and migration Job pods that connects over
+    # the instance's private IP and, with --auto-iam-authn, logs in as the
+    # pod's Google service account. Enable at most one of the two proxies.
+    # Google publishes this image for linux/amd64 only.
+    #
+    # Point postgresql.external_database_url at the proxy and the IAM user:
+    #   postgresql://<sa-name>%40<project>.iam@127.0.0.1:5432/<database>?sslmode=disable
+    # set postgresql.enabled=false, and annotate the platform ServiceAccount
+    # with iam.gke.io/gcp-service-account.
+    alloyDbProxy:
+      enabled: false
+      # projects/PROJECT/locations/REGION/clusters/CLUSTER/instances/INSTANCE
+      instanceUri: ""
+      image:
+        repository: gcr.io/alloydb-connectors/alloydb-auth-proxy
+        tag: "1.17.2"
+        digest: "sha256:a6ca5f3f344dd8c8bd5e5d81661bf395e78cdff2265e9dddeaadc8c2ffcd66dd"
+      # Local port the application connects to on 127.0.0.1.
+      port: 5432
+      # Port of the proxy's health endpoints, used by the startup probe.
+      healthPort: 9801
+      # Extra flags. The proxy connects over private IP by default; add --psc
+      # for a Private Service Connect instance.
+      args:
+        - --auto-iam-authn
+        - --structured-logs
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
 
   # Annotations to add to the web and worker pods (the worker always points
   # prometheus.io/port and prometheus.io/path at its own metrics endpoint)
@@ -139,6 +207,49 @@ archestra:
   #   podLabels:
   #     azure.workload.identity/use: "true"
   podLabels: {}
+
+  # Run the web, worker, and migration pods as the image's non-root archestra
+  # user (UID 10001), as the restricted Pod Security level and OpenShift
+  # require. It adds runAsNonRoot, runAsUser, runAsGroup and fsGroup to
+  # podSecurityContext and drops all capabilities in containerSecurityContext;
+  # a value set there wins. fsGroup lets these users write the file-storage
+  # and diagnostics volumes, including files a root pod wrote before, on
+  # volume types that support ownership changes (NFS and hostPath do not:
+  # chown them to 10001 first). Set false on OpenShift, whose restricted SCC
+  # assigns its own non-root UID instead. The -slim image itself runs as 10001,
+  # so to run the pods as root, also set podSecurityContext.runAsUser: 0.
+  runAsNonRoot: true
+
+  # With runAsNonRoot, also run the web, worker, and migration containers and
+  # the chart's init containers with a read-only root filesystem. The chart
+  # mounts an emptyDir at each path the platform image writes: /tmp
+  # (the backend's temporary files), /run/archestra (the entrypoint's state),
+  # /app/data (Node diagnostic reports), and /home/archestra (HOME: the skill marketplace
+  # cache). A volume of your own mounted at one of these paths
+  # through extraVolumes and extraVolumeMounts, or the file-storage volume,
+  # replaces its emptyDir, for example to set a sizeLimit. Set false if a
+  # custom image or command writes anywhere else; readOnlyRootFilesystem in
+  # containerSecurityContext wins over this value.
+  readOnlyRootFilesystem: true
+
+  # Pod-level securityContext for the web, worker, and migration pods.
+  # RuntimeDefault applies the container runtime's default syscall filter,
+  # which the platform image runs under unchanged.
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+
+  # Container-level securityContext for the web, worker, and migration
+  # containers and the chart's init containers (the Cloud SQL Auth Proxy
+  # sidecar keeps its own). Processes in the platform image never gain
+  # privileges through setuid binaries, so privilege escalation stays off.
+  # To harden further, add for example:
+  #   capabilities:
+  #     drop: ["ALL"]
+  # runAsNonRoot and readOnlyRootFilesystem above add the non-root and
+  # read-only settings; a value set here wins over them.
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
 
   # Shared scheduling defaults for web and worker pods.
   # Each field can be overridden independently in archestra.web / archestra.worker.
@@ -339,21 +450,19 @@ archestra:
   #         optional: true
   envFrom: []
 
-  # code execution runtime configuration. The chart deploys no Dagger Engine: the
-  # backend provisions one per organization (and per environment) through the
-  # Kubernetes API, using the mcp-manager Role below.
+  # code execution runtime configuration. The backend runs each code sandbox
+  # as an unprivileged pod through the Kubernetes API, using the mcp-manager
+  # Role below.
   codeRuntime:
     # backend gate for the code execution runtime, surfaced as
     # ARCHESTRA_CODE_RUNTIME_ENABLED. Enabled by default: with the orchestrator
-    # (Kubernetes) configured, the backend provisions per-organization Dagger
-    # engines in code. Set to false to deploy without a code sandbox.
+    # (Kubernetes) configured, sandboxes run as pods. Set to false to deploy
+    # without a code sandbox.
     enabled: true
 
-    # runtime limits (timeouts, concurrency, output caps) and engine sizing are
-    # env-driven via ARCHESTRA_SKILLS_SANDBOX_* / ARCHESTRA_DAGGER_RUNTIME_* in
-    # archestra.env. To run your own engine instead of the code-managed ones, set
-    # archestra.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST and grant the
-    # platform ServiceAccount pods/exec in that engine's namespace.
+    # runtime limits (timeouts, concurrency, output caps) and pod sizing are
+    # env-driven via ARCHESTRA_SKILLS_SANDBOX_* / ARCHESTRA_CODE_RUNTIME_* in
+    # archestra.env.
 
   # Additional volumes to mount into the platform and worker pods, and into the
   # migration Job (except persistentVolumeClaim volumes, which the Job skips
@@ -395,9 +504,14 @@ archestra:
     # Set to a positive integer such as 1 to enable during targeted investigations.
     heapSnapshotsNearHeapLimit: 0
 
-  # Persistent "My Files" file storage. provider "db" (default) keeps bytes in
-  # Postgres; "filesystem" stores them on a PVC. When filesystem, the chart
-  # creates a PVC unless `existingClaim` names a pre-provisioned one.
+  # A volume for uploaded files. provider "db" (default) mounts nothing;
+  # "filesystem" mounts a PVC into the web and worker pods, for filesystem
+  # blob providers. The chart creates the PVC unless `existingClaim` names a
+  # pre-provisioned one. Which store uploaded files go to is an organization
+  # setting (Settings > Agents > File Storage); on the first start with
+  # "filesystem", a blob provider for the volume is created and selected there.
+  # Keep mountPath at /data/archestra_results: from 1.7.0 filesystem blob
+  # providers only use that path.
   fileStorage:
     provider: db
     filesystem:
@@ -453,14 +567,19 @@ archestra:
     #         key: value
     vaultSecrets:
       enabled: false
-      # Container entrypoint to exec after loading secrets (must match Dockerfile ENTRYPOINT)
-      entrypoint: /docker-entrypoint.sh
+      # Command the platform container runs after loading the secrets. Empty
+      # runs the image's Node entrypoint (node /app/entrypoint.mjs).
+      entrypoint: ""
       # Each entry: envVar (env var name), path (Vault API path after /v1/), key (key within secret data)
       secrets: []
 
     # Image used by the wait-for-postgres init container.
     # Override to pull from a private registry when Docker Hub is inaccessible.
     busyboxImage: "docker.io/library/busybox:1.36"
+    # Digest pinned onto the default busyboxImage when no busyboxImageRegistry
+    # is set, so a moved upstream tag cannot change what runs. A custom image
+    # or registry is used as configured. Empty disables the pin.
+    busyboxImageDigest: "sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
     # Optional registry (and mirror path prefix) replacing the image's registry.
     # Preserves its repository and tag/digest, including future chart updates.
     # Example: mirror.example.com/dockerhub -> mirror.example.com/dockerhub/library/busybox:1.36
@@ -529,6 +648,13 @@ archestra:
       # the Google service account; on EKS, the role's trust-policy subject
       # system:serviceaccount:<namespace>:<fullname>-migrate.
       create: false
+    # Whether the migration pod mounts a Kubernetes API token. Migrations
+    # never call the Kubernetes API, so null (the default) mounts none unless
+    # initContainers.vaultSecrets is enabled, whose Vault Kubernetes login
+    # reads it. Cloud identities (GKE Workload Identity, EKS IRSA and Pod
+    # Identity, Azure Workload Identity) and iamAuth.injectWebIdentityTokenVolume
+    # do not depend on it. Set true or false to override.
+    automountServiceAccountToken: null
 
   # Verifies that this cluster actually enforces NetworkPolicy, by running the
   # experiment rather than inferring it. After each install/upgrade two throwaway
@@ -575,8 +701,8 @@ archestra:
       memory: "3Gi"
 
   # Memory inside the web container that is NOT available to the backend's V8
-  # heap, because the same container also runs the Next.js server (and
-  # supervisord) under one memory limit.
+  # heap, because the same container also runs the supervisor under one
+  # memory limit.
   #
   # The launcher sizes --max-old-space-size as a percentage of the container's
   # memory limit. Without this, that percentage is taken over memory the backend
@@ -587,10 +713,10 @@ archestra:
   # Subtracting the reservation first restores the intended ordering: V8 reaches
   # its ceiling, throws, and leaves a stack behind.
   #
-  # Sized from a measured Next.js server (~150 MiB resident) plus headroom for
-  # growth under load and for supervisord. Only the web container sets this — the
-  # workers run a single Node process and reserve nothing.
-  webContainerReservedMemoryMib: 384
+  # Sized from a measured supervisor (~60 MiB resident) plus headroom. Only
+  # the web container sets this — the workers run a single Node process and
+  # reserve nothing.
+  webContainerReservedMemoryMib: 128
 
   # Kubernetes probe configuration for the platform and worker containers.
   # See: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
@@ -626,10 +752,45 @@ archestra:
   # release ship none, so the images follow their version tags.
   releaseImageDigests: {}
 
+  # Resources Archestra creates on startup, after database migrations, so an
+  # installation can be automated end to end without first minting an API key.
+  bootstrap:
+    # Service accounts with federated credentials (Enterprise license). A
+    # workload whose OIDC token matches a credential exactly (such as the
+    # Crossplane or Terraform provider with a projected Kubernetes token) can
+    # then sign in as the account. Missing accounts and credentials are created
+    # by name on every start; existing ones are never changed, so later edits
+    # in the UI, API or Terraform stick. Set `id` to a UUID to know the
+    # account's ID before the first install.
+    serviceAccounts: []
+    # - id: 6f1d7d2e-4a52-4c3e-9c1f-0d5b8a7e2b10
+    #   name: crossplane
+    #   description: Crossplane provider
+    #   # Every role the account holds. Compose exactly the access it needs
+    #   # from granular roles (`fixed:<area>:reader` or `fixed:<area>:writer`,
+    #   # see the permissions reference), predefined roles (`member`,
+    #   # `editor`, `admin`) or custom role identifiers.
+    #   roles:
+    #     - fixed:agents:reader
+    #     - fixed:skills:writer
+    #   federatedCredentials:
+    #     - name: crossplane provider
+    #       issuer: https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE
+    #       audience: https://archestra.example.com
+    #       subject: system:serviceaccount:crossplane-system:provider-archestra
+    #       # Optional: other top-level claims that must match exactly.
+    #       claimConditions: {}
+
   # Configuration for the MCP Server Runtime
   orchestrator:
+    # Set to false to turn the Kubernetes orchestrator off: the platform loads
+    # no Kubernetes credentials and touches nothing in the cluster, and the
+    # chart skips the orchestrator RBAC (rbac, mcpServerRbac). For an install
+    # that shares its database with another install that runs the MCP servers.
+    enabled: true
+
     # Base image for MCP server containers
-    # Default: "ghcr.io/archestra-ai/mcp-server-base:1.5.0-rc.27" # x-release-please-version
+    # Default: "ghcr.io/archestra-ai/mcp-server-base:1.6.0-rc.9" # x-release-please-version
     # (released charts pin it to its digest; see releaseImageDigests)
     baseImage: ""
 
@@ -688,6 +849,10 @@ archestra:
       # use a different libc. Override this with a static private mirror when
       # Docker Hub is unavailable.
       bootstrapImage: "docker.io/library/busybox:1.36-musl"
+      # Digest pinned onto the default bootstrapImage when no
+      # bootstrapImageRegistry is set. A custom image or registry is used as
+      # configured. Empty disables the pin.
+      bootstrapImageDigest: "sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213"
       # Optional registry (and mirror path prefix), preserving the repository
       # and static musl tag/digest from bootstrapImage as the chart is updated.
       # Example: mirror.example.com -> mirror.example.com/library/busybox:1.36-musl
@@ -719,6 +884,21 @@ archestra:
       # namespace. The chart automatically grants its platform ServiceAccount
       # MCP-manager permissions there.
       namespace: ""
+
+      # Namespace for Agent Runtime pods (ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE),
+      # so runs live apart from MCP servers. An Agent's Environment namespace
+      # still wins. Empty keeps runs in the organization's default Environment
+      # namespace, or else the namespace above. Create this namespace before
+      # installing; the chart grants its platform ServiceAccount the same
+      # permissions there.
+      agentRuntimeNamespace: ""
+
+      # Namespace for code sandbox pods and their snapshot stores
+      # (ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE), apart from MCP servers. When
+      # set, every sandbox runs here, whatever its Environment's namespace.
+      # Create this namespace before installing; the chart grants its platform
+      # ServiceAccount the same permissions there.
+      codeRuntimeNamespace: ""
 
       # Kubernetes cluster DNS domain for internal service URL construction (streamable-http MCP servers)
       # If not set, defaults to cluster.local
@@ -821,6 +1001,21 @@ archestra:
         #     - staging
         #     - production
         environmentNamespaces: []
+        # Namespaces workloads ran in before you changed `namespace`,
+        # `agentRuntimeNamespace`, `codeRuntimeNamespace` or an environment
+        # namespace. List the old namespace here instead of just dropping it:
+        # the chart keeps the platform's Roles there, so Agent Runtime sessions
+        # still running there can finish, and the platform cleans up what it
+        # left (MCP servers, warm pools, code sandboxes and their snapshots).
+        # Once the platform logs that a namespace is clean, remove it from this
+        # list. Only objects this release created are deleted. A namespace that
+        # is still in use above is ignored. Surfaced to the app as
+        # ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES.
+        #
+        # Example:
+        #   retiredNamespaces:
+        #     - archestra-mcp-old
+        retiredNamespaces: []
 
       # RBAC configuration for MCP server pods that need Kubernetes API access
       # Creates a dedicated service account with namespace-scoped permissions for K8s resources
@@ -919,10 +1114,12 @@ archestra:
         maxSurge: "25%"
 
   # Optional dedicated listener that aliases the publicly-exposable endpoints
-  # — currently the MS Teams incoming webhook (/api/webhooks/chatops/ms-teams)
-  # — on their own port, so a firewall / load balancer can expose only these
+  # — the MS Teams incoming webhook and the image links in its messages
+  # (/api/webhooks/chatops/ms-teams), incoming email
+  # (/api/webhooks/incoming-email), and webhook triggers
+  # (/api/webhooks/triggers/) — on their own port, so a firewall / load balancer can expose only these
   # endpoints without exposing the whole API.
-  # The main backend port (9000) keeps serving them either way.
+  # The main port (3000) keeps serving them either way.
   # Setting the port injects ARCHESTRA_PUBLIC_ENDPOINTS_PORT into the backend
   # container and adds a named container port + Service port.
   publicEndpointsPort: null
@@ -1108,9 +1305,12 @@ archestra:
       # If not set, uses GKE default (30 seconds)
       timeoutSec: null
 
-      # Connection draining configuration
-      # connectionDraining:
-      #   drainingTimeoutSec: 60
+      # Connection draining: while a pod shuts down, the load balancer sends
+      # it no new requests and lets in-flight ones finish for up to this long.
+      # null follows archestra.shutdown.requestDrainSeconds (60 by default);
+      # 0 turns draining off.
+      connectionDraining:
+        drainingTimeoutSec: null
 
       # Health check configuration for the backend service
       healthCheck:
@@ -1128,9 +1328,12 @@ archestra:
       # If not set, uses GKE default (30 seconds)
       timeoutSec: null
 
-      # Connection draining configuration
-      # connectionDraining:
-      #   drainingTimeoutSec: 60
+      # Connection draining: while a pod shuts down, the load balancer sends
+      # it no new requests and lets in-flight ones finish for up to this long.
+      # null follows archestra.shutdown.requestDrainSeconds (60 by default);
+      # 0 turns draining off.
+      connectionDraining:
+        drainingTimeoutSec: null
 
       # Health check configuration for the frontend service
       healthCheck:
@@ -1187,7 +1390,7 @@ postgresql:
         grant-superuser.sql: |
           ALTER USER archestra WITH SUPERUSER;
     # Appended to postgresql.conf. max_connections must cover every backend
-    # pod's query and cache pools, notification listeners, and non-app clients.
+    # pod's query, cache and Guardrails pools, notification listeners, and non-app clients.
     # When set, Helm allocates database.connectionBudget across rollout pods, leaving
     # the remainder for migrations, administration, and monitoring.
     # Raise this ceiling before increasing database.connectionBudget.

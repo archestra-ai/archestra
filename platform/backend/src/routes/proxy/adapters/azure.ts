@@ -12,6 +12,7 @@
  */
 
 import { ArchestraInternalErrorCode } from "@archestra/shared";
+import type { ReasoningEffortLevel } from "@archestra/shared/model-constants";
 import { get } from "lodash-es";
 import OpenAIProvider from "openai";
 import type {
@@ -19,6 +20,7 @@ import type {
   ChatCompletionCreateParamsStreaming,
 } from "openai/resources/chat/completions/completions";
 import {
+  getAzureCognitiveServicesBearerTokenProvider,
   getAzureOpenAiBearerTokenProvider,
   isAzureOpenAiEntraIdEnabled,
 } from "@/clients/azure-openai-credentials";
@@ -26,12 +28,12 @@ import {
   buildAzureDeploymentBaseUrl,
   createAzureFetchWithRequestQuery,
   isAzureOpenAiFirstPartyModelName,
-  isAzureThinkingModelName,
   normalizeAzureApiKey,
   shouldUseAzureOpenAiApiVersion,
 } from "@/clients/azure-url";
 import config from "@/config";
 import { metrics } from "@/observability";
+import { azureClaudeChatCompletionsGuidance } from "@/services/azure-model-capabilities";
 import type {
   Azure,
   CreateClientOptions,
@@ -42,8 +44,7 @@ import type {
   OpenAi,
   StreamAccumulatorState,
 } from "@/types";
-import { ApiError } from "@/types";
-import type { ReasoningEffort } from "@/types/model";
+import { ApiError, type AzureIdentity } from "@/types";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import {
   makeOpenAiCompatibleEmbeddingsAdapterFactory,
@@ -65,67 +66,18 @@ type AzureStreamChunk = Azure.Types.ChatCompletionChunk;
 
 type AzureClient = {
   apiKey: string | undefined;
+  azureIdentity?: AzureIdentity | null;
   baseUrl: string | undefined;
   apiVersion: string;
   defaultHeaders: Record<string, string> | undefined;
   fetch: typeof globalThis.fetch | undefined;
   openai: OpenAIProvider;
+  backingModel?: string;
 };
 
 // =============================================================================
 // ADAPTER CLASSES (delegate to OpenAI adapters, override provider)
 // =============================================================================
-
-class AzureRequestAdapter
-  implements LLMRequestAdapter<AzureRequest, AzureMessages>
-{
-  readonly provider = "azure" as const;
-  private delegate: OpenAIRequestAdapter;
-
-  constructor(request: AzureRequest) {
-    this.delegate = new OpenAIRequestAdapter(request);
-  }
-
-  getModel() {
-    return this.delegate.getModel();
-  }
-  isStreaming() {
-    return this.delegate.isStreaming();
-  }
-  getMessages() {
-    return this.delegate.getMessages();
-  }
-  getToolResults() {
-    return this.delegate.getToolResults();
-  }
-  getTools() {
-    return this.delegate.getTools();
-  }
-  hasTools() {
-    return this.delegate.hasTools();
-  }
-  getProviderMessages() {
-    return this.delegate.getProviderMessages();
-  }
-  getOriginalRequest() {
-    return this.delegate.getOriginalRequest();
-  }
-  setModel(model: string) {
-    return this.delegate.setModel(model);
-  }
-  updateToolResult(toolCallId: string, newContent: string) {
-    return this.delegate.updateToolResult(toolCallId, newContent);
-  }
-  applyToolResultUpdates(updates: Record<string, string>) {
-    return this.delegate.applyToolResultUpdates(updates);
-  }
-  convertToolResultContent(messages: AzureMessages) {
-    return this.delegate.convertToolResultContent(messages);
-  }
-  toProviderRequest(options?: { preserveToolCallIds?: boolean }) {
-    return this.delegate.toProviderRequest(options);
-  }
-}
 
 class AzureResponseAdapter implements LLMResponseAdapter<AzureResponse> {
   readonly provider = "azure" as const;
@@ -173,9 +125,10 @@ class AzureResponseAdapter implements LLMResponseAdapter<AzureResponse> {
   }
 }
 
-class AzureStreamAdapter
-  implements LLMStreamAdapter<AzureStreamChunk, AzureResponse>
-{
+class AzureStreamAdapter implements LLMStreamAdapter<
+  AzureStreamChunk,
+  AzureResponse
+> {
   readonly provider = "azure" as const;
   private delegate: OpenAIStreamAdapter;
   private audio: {
@@ -235,7 +188,10 @@ class AzureStreamAdapter
       const { tool_calls: _toolCalls, ...safeDelta } = delta;
       result.sseData = `data: ${JSON.stringify({
         ...chunk,
-        choices: [{ ...chunk.choices[0], delta: safeDelta }],
+        // formatEndSSE sends the terminal finish after any held tool calls.
+        choices: [
+          { ...chunk.choices[0], delta: safeDelta, finish_reason: null },
+        ],
       })}\n\n`;
     }
     result.isResponsePreamble = false;
@@ -296,7 +252,7 @@ export const azureAdapterFactory: LLMProvider<
   createRequestAdapter(
     request: AzureRequest,
   ): LLMRequestAdapter<AzureRequest, AzureMessages> {
-    return new AzureRequestAdapter(request);
+    return new OpenAIRequestAdapter(request, "azure");
   },
 
   createResponseAdapter(
@@ -347,7 +303,10 @@ export const azureAdapterFactory: LLMProvider<
     if (!apiKey && isAzureOpenAiEntraIdEnabled()) {
       const client = new OpenAIProvider({
         maxRetries: PROXY_SDK_MAX_RETRIES,
-        apiKey: getAzureOpenAiBearerTokenProvider(baseUrl),
+        apiKey: getAzureOpenAiBearerTokenProvider(
+          baseUrl,
+          options.azureIdentity,
+        ),
         baseURL: baseUrl,
         defaultQuery: getAzureDefaultQuery(baseUrl),
         fetch: customFetch,
@@ -355,11 +314,13 @@ export const azureAdapterFactory: LLMProvider<
       });
       return {
         apiKey,
+        azureIdentity: options.azureIdentity,
         baseUrl: baseUrl,
         apiVersion,
         defaultHeaders: options.defaultHeaders,
         fetch: customFetch,
         openai: client,
+        backingModel: options.azureBackingModel,
       };
     }
 
@@ -393,6 +354,7 @@ export const azureAdapterFactory: LLMProvider<
       defaultHeaders,
       fetch: customFetch,
       openai: client,
+      backingModel: options.azureBackingModel,
     };
   },
 
@@ -403,13 +365,24 @@ export const azureAdapterFactory: LLMProvider<
     const azureClient = getAzureClientForRequest(client, request.model);
     const azureRequest = {
       ...withAzureMaxCompletionTokens(request, client as AzureClient),
-      ...defaultAzureReasoningEffort(request),
+      ...defaultAzureReasoningEffort(
+        request,
+        (client as AzureClient).backingModel,
+      ),
       stream: false,
     } as unknown as ChatCompletionCreateParamsNonStreaming;
 
-    return (await azureClient.chat.completions.create(
-      azureRequest,
-    )) as unknown as AzureResponse;
+    try {
+      return (await azureClient.chat.completions.create(
+        azureRequest,
+      )) as unknown as AzureResponse;
+    } catch (error) {
+      throw explainUnsupportedChatCompletions({
+        error,
+        deployment: request.model,
+        baseUrl: (client as AzureClient).baseUrl,
+      });
+    }
   },
 
   async executeStream(
@@ -419,14 +392,25 @@ export const azureAdapterFactory: LLMProvider<
     const azureClient = getAzureClientForRequest(client, request.model);
     const azureRequest = {
       ...withAzureMaxCompletionTokens(request, client as AzureClient),
-      ...defaultAzureReasoningEffort(request),
+      ...defaultAzureReasoningEffort(
+        request,
+        (client as AzureClient).backingModel,
+      ),
       stream: true,
       stream_options: { include_usage: true },
     } as unknown as ChatCompletionCreateParamsStreaming;
 
-    return streamChatCompletionChunks<AzureStreamChunk>(
-      azureClient.chat.completions.create(azureRequest),
-    );
+    try {
+      return await streamChatCompletionChunks<AzureStreamChunk>(
+        azureClient.chat.completions.create(azureRequest),
+      );
+    } catch (error) {
+      throw explainUnsupportedChatCompletions({
+        error,
+        deployment: request.model,
+        baseUrl: (client as AzureClient).baseUrl,
+      });
+    }
   },
 
   extractInternalCode(error: unknown): ArchestraInternalErrorCode | undefined {
@@ -467,11 +451,19 @@ export const azureEmbeddingsAdapterFactory = {
 export function getAzureClientForRequest(
   client: unknown,
   model: string,
+  options: {
+    /**
+     * Use the classic `/openai/deployments/<name>` URL even on a v1 base URL,
+     * for models the v1 surface does not serve.
+     */
+    classicDeployment?: boolean;
+  } = {},
 ): OpenAIProvider {
   const azureClient = client as AzureClient;
   const deploymentBaseUrl = buildAzureDeploymentBaseUrl({
     baseUrl: azureClient.baseUrl,
     deploymentName: model,
+    overrideDeployment: options.classicDeployment,
   });
 
   if (!deploymentBaseUrl || deploymentBaseUrl === azureClient.baseUrl) {
@@ -482,7 +474,10 @@ export function getAzureClientForRequest(
     maxRetries: PROXY_SDK_MAX_RETRIES,
     apiKey:
       azureClient.apiKey ??
-      getAzureOpenAiBearerTokenProvider(deploymentBaseUrl),
+      getAzureOpenAiBearerTokenProvider(
+        deploymentBaseUrl,
+        azureClient.azureIdentity,
+      ),
     baseURL: deploymentBaseUrl,
     defaultQuery: getAzureDefaultQuery(deploymentBaseUrl),
     fetch: azureClient.fetch,
@@ -490,31 +485,81 @@ export function getAzureClientForRequest(
   });
 }
 
-/**
- * Reasoning models on Foundry only split their thinking into
- * `reasoning_content` when the request asks for it; with no `reasoning_effort`
- * they narrate it inline in `content`, where nothing can tell thinking from
- * answer. Default the parameter for deployments known to accept it, and never
- * override a value the caller set — an explicit `"none"` must keep meaning
- * "no thinking".
- */
-function defaultAzureReasoningEffort(request: AzureRequest): {
-  reasoning_effort?: ReasoningEffort;
-} {
-  const existing = (request as { reasoning_effort?: unknown }).reasoning_effort;
-  if (existing !== undefined) {
-    return {};
-  }
-
-  const model = typeof request.model === "string" ? request.model : "";
-  if (!isAzureThinkingModelName(model)) {
-    return {};
-  }
-
-  return { reasoning_effort: DEFAULT_AZURE_REASONING_EFFORT };
+/** The verified backing model of the request's deployment, when known. */
+export function getAzureBackingModel(client: unknown): string | undefined {
+  return (client as AzureClient).backingModel;
 }
 
-const DEFAULT_AZURE_REASONING_EFFORT: ReasoningEffort = "medium";
+/**
+ * A client for a route on the resource itself, outside the OpenAI surface,
+ * such as `/mai/v1`. It authenticates as the connection does: its API key, or
+ * an Entra ID token for the Cognitive Services audience.
+ */
+export function getAzureResourceRouteClient(
+  client: unknown,
+  path: string,
+): OpenAIProvider {
+  const azureClient = client as AzureClient;
+  const baseUrl = azureClient.baseUrl || config.llm.azure.baseUrl;
+  if (!baseUrl) {
+    throw new ApiError(400, "The Azure AI Foundry connection has no base URL.");
+  }
+  return new OpenAIProvider({
+    maxRetries: PROXY_SDK_MAX_RETRIES,
+    apiKey:
+      azureClient.apiKey ??
+      getAzureCognitiveServicesBearerTokenProvider(azureClient.azureIdentity),
+    baseURL: `${new URL(baseUrl).origin}${path}`,
+    fetch: azureClient.fetch,
+    defaultHeaders: azureClient.defaultHeaders,
+  });
+}
+
+/**
+ * Some Foundry models only separate thinking into `reasoning_content` when
+ * effort is present. Only Chat Completions backing models with a known default
+ * opt in. Deployment aliases are arbitrary, and unknown models delegate to
+ * Azure rather than guessing a value they may reject. Do not give older V3/V4
+ * builds or new snapshots the legacy `medium` merely because they are DeepSeek;
+ * without a confirmed value, the provider controls the effort and output shape.
+ */
+const AZURE_CHAT_REASONING_DEFAULTS = new Map<string, ReasoningEffortLevel>([
+  ["deepseek-r1", "medium"],
+  ["mai-ds-r1", "medium"],
+  ["deepseek-v4.1-flash", "low"],
+  ["deepseek-v4.1-flash-1017", "low"],
+]);
+
+function defaultAzureReasoningEffort(
+  request: AzureRequest,
+  backingModel: string | undefined,
+): { reasoning_effort?: ReasoningEffortLevel } {
+  if (request.reasoning_effort !== undefined || !backingModel) return {};
+  const effort = AZURE_CHAT_REASONING_DEFAULTS.get(backingModel.toLowerCase());
+  return effort ? { reasoning_effort: effort } : {};
+}
+
+/**
+ * Without synced deployment metadata a Claude deployment reaches Foundry's
+ * Chat Completions endpoint, whose `404 api_not_supported` says nothing about
+ * the endpoint being the problem. Replace it with what to do instead.
+ */
+function explainUnsupportedChatCompletions(params: {
+  error: unknown;
+  deployment: string;
+  baseUrl: string | undefined;
+}): unknown {
+  if (get(params.error, "error.code") !== "api_not_supported") {
+    return params.error;
+  }
+  return new ApiError(
+    400,
+    azureClaudeChatCompletionsGuidance({
+      deployment: params.deployment,
+      baseUrl: params.baseUrl,
+    }),
+  );
+}
 
 /**
  * Azure's OpenAI reasoning deployments reject `max_tokens` ("Use

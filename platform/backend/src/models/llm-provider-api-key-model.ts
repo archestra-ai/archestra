@@ -153,6 +153,32 @@ class LlmProviderApiKeyModelLinkModel {
     return results.map((r) => r.model);
   }
 
+  /**
+   * The provider model ids a key serves that answer decisions: model sync
+   * marks them with the `decisions` output modality, and an Azure link's own
+   * deployment capabilities outrank the shared model row.
+   */
+  static async findDecisionModelIds(apiKeyId: string): Promise<string[]> {
+    const links = schema.llmProviderApiKeyModelsTable;
+    const rows = await db
+      .select({
+        modelId: schema.modelsTable.modelId,
+        outputModalities: schema.modelsTable.outputModalities,
+        azureCapabilities: links.azureCapabilities,
+      })
+      .from(links)
+      .innerJoin(schema.modelsTable, eq(links.modelId, schema.modelsTable.id))
+      .where(eq(links.apiKeyId, apiKeyId));
+    return rows
+      .filter((row) =>
+        (row.azureCapabilities
+          ? row.azureCapabilities.outputModalities
+          : row.outputModalities
+        )?.includes("decisions"),
+      )
+      .map((row) => row.modelId);
+  }
+
   /** Internal batched evidence lookup; callers must pass authorized key IDs. */
   static async findCapabilitiesForApiKeyModels(apiKeyIds: string[]) {
     if (apiKeyIds.length === 0) return [];
@@ -168,6 +194,7 @@ class LlmProviderApiKeyModelLinkModel {
           baseUrl: keys.baseUrl,
           inferenceBaseUrl: keys.inferenceBaseUrl,
           extraHeaders: keys.extraHeaders,
+          azureIdentity: keys.azureIdentity,
           secretId: keys.secretId,
         },
       })
@@ -600,6 +627,7 @@ class LlmProviderApiKeyModelLinkModel {
       model: Model;
       isBest: boolean;
       recommendedForAgents: boolean | null;
+      apiKeyIds: string[];
     }>
   > {
     if (apiKeyIds.length === 0) {
@@ -619,6 +647,9 @@ class LlmProviderApiKeyModelLinkModel {
           ),
         // bool_and skips NULLs: false if any key says false, true if every
         // key with evidence says true, null when no key has evidence.
+        apiKeyIds: sql<
+          string[]
+        >`array_agg(${schema.llmProviderApiKeyModelsTable.apiKeyId})`,
         recommendedForAgents: sql<
           boolean | null
         >`bool_and(${schema.llmProviderApiKeyModelsTable.recommendedForAgents})`.as(
@@ -641,6 +672,7 @@ class LlmProviderApiKeyModelLinkModel {
       model: ModelModel.withProviderPricing(r.model, r.pricing),
       isBest: r.isBest,
       recommendedForAgents: r.recommendedForAgents,
+      apiKeyIds: r.apiKeyIds,
     }));
   }
   /**

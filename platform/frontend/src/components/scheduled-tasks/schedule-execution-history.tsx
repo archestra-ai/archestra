@@ -1,13 +1,18 @@
 "use client";
 
-import { Bot, ChevronDown, ChevronRight, FileText } from "lucide-react";
-import Link from "next/link";
+import { Bot, ChevronDown, ChevronRight, Eye, FileText } from "lucide-react";
 import type { ReactNode, UIEventHandler } from "react";
 import { useEffect, useRef, useState } from "react";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import type {
   ScheduleTrigger,
@@ -16,6 +21,8 @@ import type {
 import { formatCronSchedule } from "@/lib/utils/format-cron";
 import { cn } from "@/lib/utils/tailwind";
 import {
+  isPausedSchedule,
+  PAUSED_SCHEDULE_LABEL,
   nextScheduleTime as nextTime,
   scheduleDateTime,
   scheduleTimezone,
@@ -84,6 +91,7 @@ export function ScheduleExecutionHistory({
   }
   const timezone = scheduleTimezone(schedule.timezone);
   const agentName = schedule.agent?.name ?? "Default agent";
+  const paused = isPausedSchedule(schedule);
   const cadence = formatCronSchedule(schedule.cronExpression);
   const dayFormat = new Intl.DateTimeFormat("en-US", {
     timeZone: schedule.timezone,
@@ -125,26 +133,28 @@ export function ScheduleExecutionHistory({
       <div className="shrink-0 space-y-2">
         <div className="flex min-w-0 items-center gap-2">
           <h2
-            className="min-w-0 flex-1 truncate text-sm font-semibold"
+            className="min-w-0 truncate text-sm font-semibold"
             title={schedule.name}
           >
             {schedule.name}
           </h2>
-          {actions}
           <Badge variant="outline" className="shrink-0">
-            {schedule.enabled ? "Active" : "Paused"}
+            {paused ? PAUSED_SCHEDULE_LABEL : "Active"}
           </Badge>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={showPrompt ? "Hide task prompt" : "Show task prompt"}
-            title="Task prompt"
-            aria-expanded={showPrompt}
-            aria-controls="schedule-task-prompt"
-            onClick={() => setShowPrompt(!showPrompt)}
-          >
-            <FileText className="size-3.5" />
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {actions}
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={showPrompt ? "Hide task prompt" : "Show task prompt"}
+              title="Task prompt"
+              aria-expanded={showPrompt}
+              aria-controls="schedule-task-prompt"
+              onClick={() => setShowPrompt(!showPrompt)}
+            >
+              <FileText className="size-3.5" />
+            </Button>
+          </div>
         </div>
         <div className="grid min-w-0 grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-center gap-3 text-xs text-muted-foreground">
           <Link
@@ -169,7 +179,11 @@ export function ScheduleExecutionHistory({
             <dt className="text-muted-foreground">Next</dt>
             <dd
               className="mt-0.5 truncate font-medium tabular-nums"
-              title={`${nextTime(schedule)} · ${schedule.timezone}`}
+              title={
+                paused
+                  ? nextTime(schedule)
+                  : `${nextTime(schedule)} · ${schedule.timezone}`
+              }
             >
               {nextTime(schedule)}
             </dd>
@@ -231,7 +245,7 @@ export function ScheduleExecutionHistory({
           ref={scrollRegion}
           aria-label={`Execution history, newest first, ${timezone}`}
           aria-busy={isLoading || loadingMore}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: The bounded scroll region supports keyboard scrolling.
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The bounded scroll region supports keyboard scrolling.
           tabIndex={0}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onScroll={(event) => {
@@ -278,7 +292,7 @@ export function ScheduleExecutionHistory({
               )}
             </div>
           ) : (
-            <ol className="relative before:absolute before:bottom-5 before:left-[5px] before:top-5 before:w-px before:bg-border">
+            <ol className="relative before:absolute before:bottom-5 before:left-[13px] before:top-5 before:w-px before:bg-border">
               {[...byYear.entries()].map(([year, yearRuns]) => (
                 <li key={year} className="relative">
                   {year !== currentYear && (
@@ -290,6 +304,7 @@ export function ScheduleExecutionHistory({
                   <ol>
                     {yearRuns.map((run) => {
                       const expanded = expandedId === run.id;
+                      const current = run.id === currentRunId;
                       const Chevron = expanded ? ChevronDown : ChevronRight;
                       const timestamp = new Date(
                         run.startedAt ?? run.createdAt,
@@ -304,32 +319,42 @@ export function ScheduleExecutionHistory({
                         <li key={run.id} className="relative">
                           <UnstyledButton
                             className={cn(
-                              "relative grid min-h-10 w-full grid-cols-[12px_48px_64px_minmax(0,1fr)_12px] items-center gap-x-1.5 rounded-md px-0 text-left text-xs outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring @2xl:grid-cols-[12px_52px_70px_104px_64px_76px_minmax(0,1fr)_12px]",
+                              "relative grid min-h-10 w-full grid-cols-[12px_48px_64px_minmax(0,1fr)_14px] items-center gap-x-1.5 rounded-md px-2 text-left text-xs outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @2xl:grid-cols-[12px_52px_70px_104px_64px_76px_minmax(0,1fr)_14px]",
                               expanded && "bg-muted/40",
-                              run.id === currentRunId &&
-                                "ring-1 ring-inset ring-primary/40",
+                              current && "ring-1 ring-inset ring-primary/40",
                             )}
-                            aria-current={
-                              run.id === currentRunId ? "true" : undefined
-                            }
+                            aria-current={current ? "true" : undefined}
                             aria-expanded={expanded}
                             aria-controls={`schedule-execution-${run.id}`}
-                            aria-label={`${date}, ${year}, ${time} ${rowTimezone}, ${outcome(run)}. ${expanded ? "Hide" : "Show"} run details`}
+                            aria-label={`${date}, ${year}, ${time} ${rowTimezone}, ${outcome(run)}.${current ? " You're viewing this run." : ""} ${expanded ? "Hide" : "Show"} run details`}
                             onClick={() =>
                               setExpandedId(expanded ? null : run.id)
                             }
                           >
-                            <span
-                              className="relative flex items-center justify-center bg-background py-1.5"
-                              aria-hidden="true"
-                            >
+                            {current ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span className="relative flex items-center justify-center bg-background py-1.5 text-primary">
+                                    <Eye className="size-3" aria-hidden />
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  You&apos;re viewing this run
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : (
                               <span
-                                className={cn(
-                                  "size-1.5 rounded-full bg-muted-foreground/50",
-                                  expanded && "bg-foreground",
-                                )}
-                              />
-                            </span>
+                                className="relative flex items-center justify-center bg-background py-1.5"
+                                aria-hidden="true"
+                              >
+                                <span
+                                  className={cn(
+                                    "size-1.5 rounded-full bg-muted-foreground/50",
+                                    expanded && "bg-foreground",
+                                  )}
+                                />
+                              </span>
+                            )}
                             <span className="whitespace-nowrap font-medium tabular-nums">
                               {date}
                             </span>
@@ -366,6 +391,7 @@ export function ScheduleExecutionHistory({
                               <RunDetail
                                 run={run}
                                 timezone={schedule.timezone}
+                                current={current}
                               />
                             </div>
                           )}

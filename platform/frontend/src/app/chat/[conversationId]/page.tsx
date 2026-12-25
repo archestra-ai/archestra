@@ -1,12 +1,9 @@
+import { useParams } from "@/lib/navigation";
 import { ChatPageContent } from "../page.client";
 import { ConversationParts } from "./conversation-parts";
 
-export default async function ConversationPage({
-  params,
-}: {
-  params: Promise<{ conversationId: string }>;
-}) {
-  const { conversationId } = await params;
+export default function ConversationPage() {
+  const { conversationId } = useParams<{ conversationId: string }>();
 
   return (
     <>

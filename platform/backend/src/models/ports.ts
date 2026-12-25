@@ -19,6 +19,7 @@ import type {
   CommonMcpToolDefinition,
   ConnectorRun,
   InternalMcpCatalog,
+  TaskHandlerContext,
 } from "@/types";
 
 /**
@@ -111,6 +112,111 @@ export interface EmbeddingFinalizationPort {
   ) => Promise<void>;
 }
 
+/**
+ * Whether a person holds an action on one object, by the organization's
+ * resource permission policies: the MCP registry's own edit rule, read by
+ * the policy repository's pull request check.
+ */
+export interface ScopedPermissionsPort {
+  allows: (params: {
+    organizationId: string;
+    userId: string;
+    resource: "mcpRegistry";
+    scope: string;
+    action: "read" | "update";
+  }) => Promise<boolean>;
+}
+
+/**
+ * Proposes the include of the servers' folder in the policy file when
+ * MCP Guardrails Self-Service needs it (services/openappa-server-rules), for
+ * the Git sync pull that finds it missing.
+ */
+export interface SelfServiceIncludePort {
+  proposeSelfServiceInclude: (
+    organizationId: string,
+  ) => Promise<{ number: number; url: string } | null>;
+}
+
+/**
+ * Gives the resources a departing member shared with others to an admin
+ * (services/owned-resource-handoff), for the member removal and user
+ * deletion paths. Never throws.
+ */
+export interface OwnedResourceHandoffPort {
+  handOffSharedResources: (params: {
+    userId: string;
+    organizationId: string;
+    recipientId?: string | null;
+  }) => Promise<unknown>;
+}
+
+/**
+ * Answers a Slack message whose turn a platform shutdown cut short
+ * (agents/chatops/chatops-message-replay), for its task-queue handler.
+ */
+export interface ChatOpsMessageReplayPort {
+  handleChatOpsMessageReplay: (
+    payload: Record<string, unknown>,
+  ) => Promise<void>;
+}
+
+/**
+ * The nocturne's review of one uploaded coding session
+ * (services/session-upload-nocturne), for its task-queue handler.
+ */
+
+/**
+ * Runs, or resumes, one nocturne run (services/nocturne-job), for its
+ * task-queue handler.
+ */
+export interface NocturneRunPort {
+  handleNocturneRun: (
+    payload: Record<string, unknown>,
+    context: TaskHandlerContext,
+  ) => Promise<void>;
+}
+
+/**
+ * Starts one accepted webhook trigger delivery's run, and drops old
+ * deliveries (agents/webhook-trigger-delivery), for their task-queue handlers.
+ */
+export interface WebhookTriggerDeliveryPort {
+  handleWebhookTriggerDelivery: (
+    payload: Record<string, unknown>,
+  ) => Promise<void>;
+  handleWebhookTriggerDeliveryCleanup: () => Promise<void>;
+}
+
+/**
+ * Loads log content the Enterprise log archive moved to a blob provider back
+ * into rows, in place (log-archive/hydrate.ee). Content gone for good (a
+ * deleted provider, a file a lifecycle rule removed) leaves the marker,
+ * flagged `unavailable`; a provider that can't be read right now is an
+ * ApiError, or a flagged marker where the caller asks for that.
+ */
+export interface ArchivedLogContentPort {
+  loadArchivedInteractionContent: (
+    rows: Array<{
+      id: string;
+      request: unknown;
+      processedRequest?: unknown;
+      response?: unknown;
+    }>,
+    /**
+     * "throw" for one log the reader opened; "flag" for a list or a delta
+     * chain, where a row whose object can't be read right now is marked
+     * `unavailable: "read_failed"` rather than failing the rest.
+     */
+    options: { readErrors: "throw" | "flag" },
+  ) => Promise<void>;
+  loadArchivedMcpToolCallContent: (row: {
+    id: string;
+    toolCall: unknown;
+    toolResult: unknown;
+  }) => Promise<void>;
+}
+
 /** Every port, by name. */
 export interface Ports {
   mcpServerRuntime: McpServerRuntimePort;
@@ -123,6 +229,13 @@ export interface Ports {
   mcpInstallationEvents: McpInstallationEventsPort;
   mountedSkillsReadability: MountedSkillsReadabilityPort;
   embeddingFinalization: EmbeddingFinalizationPort;
+  scopedPermissions: ScopedPermissionsPort;
+  selfServiceInclude: SelfServiceIncludePort;
+  ownedResourceHandoff: OwnedResourceHandoffPort;
+  chatOpsMessageReplay: ChatOpsMessageReplayPort;
+  nocturneRun: NocturneRunPort;
+  webhookTriggerDelivery: WebhookTriggerDeliveryPort;
+  archivedLogContent: ArchivedLogContentPort;
 }
 
 /** A binding for each port: loads the implementation when the port is first used. */
@@ -179,7 +292,14 @@ const PORT_NAMES = [
   "jwksSigningKey",
   "mcpInstallationEvents",
   "mountedSkillsReadability",
+  "scopedPermissions",
   "embeddingFinalization",
+  "selfServiceInclude",
+  "ownedResourceHandoff",
+  "chatOpsMessageReplay",
+  "nocturneRun",
+  "webhookTriggerDelivery",
+  "archivedLogContent",
 ] as const satisfies readonly (keyof Ports)[];
 
 /** Fails to compile when a port is missing from PORT_NAMES. */

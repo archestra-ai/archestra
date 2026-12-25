@@ -6,6 +6,7 @@ import { KubeConfig, type V1DaemonSet } from "@kubernetes/client-node";
 import { HttpResponse, http } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
 import config from "@/config";
+import { AgentModel } from "@/models";
 import { useMswServer } from "@/test/msw";
 import { agentImagePrefetcher } from "./image-prefetch.ee";
 import { agentSandboxApi } from "./sandbox-api";
@@ -23,7 +24,6 @@ vi.mock("@/k8s/shared", async (original) => ({
     return { kubeConfig, namespace: "prefetch-tests" };
   },
 }));
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 const API =
   "https://kubernetes.example.test/apis/apps/v1/namespaces/prefetch-tests/daemonsets";
@@ -38,6 +38,7 @@ beforeEach(() => {
   });
   config.agentRuntime.nodeSelector = { runtime: "true" };
   config.agentRuntime.imagePrefetchEnabled = true;
+  config.agentRuntime.imagePrefetchScope = "all";
   config.orchestrator.kubernetes.helmReleaseName = "test-release";
   config.orchestrator.kubernetes.runtimeOwnerRoleName = undefined;
   fleet = new Map();
@@ -159,7 +160,7 @@ test("refreshes floating catalog images when the stable platform version advance
   }
 });
 
-test("does no cluster work until the Agent Sandbox controller is installed", async () => {
+test("does no cluster work until Agent Runtime is available", async () => {
   vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(false);
   await agentImagePrefetcher.reconcile();
   expect(writes).toBe(0);
@@ -171,4 +172,31 @@ test("disabled, it pulls nothing and removes the DaemonSets an earlier run creat
   config.agentRuntime.imagePrefetchEnabled = false;
   await agentImagePrefetcher.reconcile();
   expect(fleet.size).toBe(0);
+});
+
+test("in-use scope pulls only the catalog images some Agent launches", async () => {
+  const { codex, opencode } = config.agentRuntime.catalogImages;
+  config.agentRuntime.imagePrefetchScope = "in-use";
+  vi.spyOn(AgentModel, "findRuntimeImages").mockResolvedValue([
+    // Any tag of a maintained image launches as this release's.
+    "registry.example.test/agent-codex:1.0.0-rc.1",
+    opencode,
+    // A custom image is not the catalog's to prefetch.
+    "registry.example.test/my-agent:latest",
+  ]);
+  await agentImagePrefetcher.reconcile();
+  expect(
+    [...fleet.values()]
+      .map((ds) => ds.spec?.template.spec?.initContainers?.[1].image)
+      .sort(),
+  ).toEqual([codex, opencode].sort());
+
+  // The last Agent on an image is deleted: its DaemonSet goes.
+  vi.spyOn(AgentModel, "findRuntimeImages").mockResolvedValue([opencode]);
+  await agentImagePrefetcher.reconcile();
+  expect(
+    [...fleet.values()].map(
+      (ds) => ds.spec?.template.spec?.initContainers?.[1].image,
+    ),
+  ).toEqual([opencode]);
 });

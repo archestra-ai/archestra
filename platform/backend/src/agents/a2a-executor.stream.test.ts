@@ -7,6 +7,8 @@
 // the A2A `messages` path — none of which the mocked-streamText suite in
 // a2a-executor.test.ts can prove.
 
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { ChatErrorCode } from "@archestra/shared";
 import type { LanguageModel, ModelMessage, UIMessageChunk } from "ai";
@@ -15,6 +17,7 @@ import { MockLanguageModelV3 } from "ai/test";
 import { http } from "msw";
 import { vi } from "vitest";
 import { z } from "zod";
+import { createSubagentToolStreamBridge } from "@/clients/subagent-tool-stream";
 import {
   REPEAT_CALL_TERMINATION_CEILING,
   REPEAT_CALL_TERMINATION_NOTICE,
@@ -31,6 +34,10 @@ import {
 import { useMswServer } from "@/test/msw";
 import { THINKING_ONLY_NOTICE } from "@/utils/strip-thinking-blocks";
 import { executeA2AMessage } from "./a2a-executor";
+import {
+  chatOpsRunRegistry,
+  wasRunSuperseded,
+} from "./chatops/chatops-run-registry";
 
 const {
   mockGetChatMcpTools,
@@ -263,6 +270,433 @@ describe("executeA2AMessage real stream boundary", () => {
     vi.clearAllMocks();
   });
 
+  for (const { name, input } of [
+    { name: "malformed JSON", input: '{"value":' },
+    { name: "schema-invalid arguments", input: '{"value":42}' },
+  ]) {
+    test(`recovers from ${name} when repair is unavailable`, async ({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeInternalAgent,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      await makeMember(user.id, org.id);
+      const agent = await makeInternalAgent({ organizationId: org.id });
+      const execute = vi.fn(async (_input: { value: string }) => "recorded");
+      let calls = 0;
+      primeAgent(
+        new MockLanguageModelV3({
+          doGenerate: async () => {
+            throw new Error("Synthetic repair unavailable");
+          },
+          doStream: async ({ prompt }) => {
+            calls++;
+            if (calls <= 2) {
+              if (calls === 2) {
+                expect(execute).not.toHaveBeenCalled();
+                expect(JSON.stringify(prompt)).toContain(
+                  "Invalid input for tool record_value",
+                );
+              }
+              return {
+                stream: simulateReadableStream<ModelStreamPart>({
+                  chunks: [
+                    { type: "stream-start", warnings: [] },
+                    {
+                      type: "tool-call",
+                      toolCallId:
+                        calls === 1 ? "invalid_call" : "corrected_call",
+                      toolName: "record_value",
+                      input: calls === 1 ? input : '{"value":"synthetic"}',
+                    },
+                    {
+                      type: "finish",
+                      finishReason: {
+                        unified: "tool-calls",
+                        raw: "tool_calls",
+                      },
+                      usage,
+                    },
+                  ],
+                }),
+              };
+            }
+            return {
+              stream: simulateReadableStream({
+                chunks: textChunks("Recorded after correction."),
+              }),
+            };
+          },
+        }),
+      );
+      mockGetChatMcpTools.mockResolvedValue({
+        record_value: tool({
+          inputSchema: z.object({ value: z.string() }),
+          execute,
+        }),
+      });
+      const chunks: UIMessageChunk[] = [];
+
+      const result = await executeA2AMessage({
+        agentId: agent.id,
+        message: "Record the synthetic value",
+        organizationId: org.id,
+        userId: user.id,
+        onUiMessageChunk: async (chunk) => {
+          chunks.push(chunk);
+        },
+      });
+
+      expect(calls).toBe(3);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(execute.mock.calls[0]?.[0]).toEqual({ value: "synthetic" });
+      expect(result.text).toBe("Recorded after correction.");
+      expect(result.finishReason).toBe("stop");
+      expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
+      expect(chunks).toContainEqual(
+        expect.objectContaining({
+          type: "tool-input-error",
+          toolCallId: "invalid_call",
+          errorText: expect.stringContaining(
+            "Invalid input for tool record_value",
+          ),
+        }),
+      );
+      expect(result.responseUiMessage.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            toolCallId: "invalid_call",
+            state: "output-error",
+          }),
+          expect.objectContaining({
+            toolCallId: "corrected_call",
+            state: "output-available",
+            output: "recorded",
+          }),
+          expect.objectContaining({
+            type: "text",
+            text: "Recorded after correction.",
+          }),
+        ]),
+      );
+    });
+  }
+
+  test("keeps a later upstream failure fatal even when its message matches invalid input", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const execute = vi.fn(async (_input: { value: string }) => "recorded");
+    const bridge = createSubagentToolStreamBridge();
+    let calls = 0;
+    let upstreamMessage = "";
+    primeAgent(
+      new MockLanguageModelV3({
+        doGenerate: async () => {
+          throw new Error("Synthetic repair unavailable");
+        },
+        doStream: async ({ prompt }) => {
+          calls++;
+          if (calls === 1) {
+            return {
+              stream: simulateReadableStream<ModelStreamPart>({
+                chunks: [
+                  { type: "stream-start", warnings: [] },
+                  {
+                    type: "tool-call",
+                    toolCallId: "invalid_call",
+                    toolName: "record_value",
+                    input: '{"value":',
+                  },
+                  {
+                    type: "finish",
+                    finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                    usage,
+                  },
+                ],
+              }),
+            };
+          }
+          const toolResult = prompt
+            .flatMap((message) =>
+              message.role === "tool" ? message.content : [],
+            )
+            .find((part) => part.type === "tool-result");
+          expect(toolResult?.output.type).toBe("error-text");
+          if (toolResult?.output.type !== "error-text") {
+            throw new Error("Missing tool error feedback");
+          }
+          upstreamMessage = toolResult.output.value;
+          return {
+            stream: simulateReadableStream<ModelStreamPart>({
+              chunks: [
+                { type: "stream-start", warnings: [] },
+                { type: "error", error: new Error(upstreamMessage) },
+                {
+                  type: "finish",
+                  finishReason: { unified: "error", raw: "error" },
+                  usage,
+                },
+              ],
+            }),
+          };
+        },
+      }),
+    );
+    mockGetChatMcpTools.mockResolvedValue({
+      record_value: tool({
+        inputSchema: z.object({ value: z.string() }),
+        execute,
+      }),
+    });
+    const chunks: UIMessageChunk[] = [];
+
+    await expect(
+      executeA2AMessage({
+        agentId: agent.id,
+        message: "Record the synthetic value",
+        organizationId: org.id,
+        userId: user.id,
+        subagentToolStream: bridge,
+        delegationToolCallId: "parent_call",
+        onUiMessageChunk: async (chunk) => {
+          chunks.push(chunk);
+        },
+      }),
+    ).rejects.toBeInstanceOf(ProviderError);
+
+    expect(calls).toBe(2);
+    expect(execute).not.toHaveBeenCalled();
+    expect(upstreamMessage).toContain("Invalid input for tool record_value");
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        type: "tool-input-error",
+        errorText: upstreamMessage,
+      }),
+    );
+    expect(bridge.collected()).toContainEqual(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          parentToolCallId: "parent_call",
+          toolCallId: "invalid_call",
+          state: "output-error",
+          errorText: upstreamMessage,
+        }),
+      }),
+    );
+  });
+
+  // A model that calls `search` once, then answers with whatever the tool
+  // result told it; `onSecondCall` sees the prompt of the follow-up step.
+  function modelCallingSearchThenAnswering(params: {
+    answer: string;
+    onSecondCall?: (prompt: unknown) => void;
+  }) {
+    let calls = 0;
+    const model = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => {
+        calls++;
+        if (calls === 1) {
+          return {
+            stream: simulateReadableStream<ModelStreamPart>({
+              chunks: [
+                { type: "stream-start", warnings: [] },
+                {
+                  type: "tool-call",
+                  toolCallId: "search_call",
+                  toolName: "search",
+                  input: '{"query":"synthetic"}',
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                  usage,
+                },
+              ],
+            }),
+          };
+        }
+        params.onSecondCall?.(prompt);
+        return {
+          stream: simulateReadableStream({ chunks: textChunks(params.answer) }),
+        };
+      },
+    });
+    return { model, calls: () => calls };
+  }
+
+  test("returns a tool's execution error to the model and keeps the run going", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    let secondPrompt = "";
+    const { model, calls } = modelCallingSearchThenAnswering({
+      answer: "Corrected and finished",
+      onSecondCall: (prompt) => {
+        secondPrompt = JSON.stringify(prompt);
+      },
+    });
+    primeAgent(model);
+    mockGetChatMcpTools.mockResolvedValue({
+      search: tool({
+        inputSchema: z.object({ query: z.string() }),
+        execute: async (_input: { query: string }): Promise<string> => {
+          throw new Error("upstream 503 from search");
+        },
+      }),
+    });
+    const chunks: UIMessageChunk[] = [];
+
+    const result = await executeA2AMessage({
+      agentId: agent.id,
+      message: "Search for the synthetic value",
+      organizationId: org.id,
+      userId: user.id,
+      onUiMessageChunk: async (chunk) => {
+        chunks.push(chunk);
+      },
+    });
+
+    expect(calls()).toBe(2);
+    expect(secondPrompt).toContain("upstream 503 from search");
+    expect(result.text).toBe("Corrected and finished");
+    expect(result.finishReason).toBe("stop");
+    expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        type: "tool-output-error",
+        toolCallId: "search_call",
+        errorText: "upstream 503 from search",
+      }),
+    );
+    expect(result.responseUiMessage.parts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          toolCallId: "search_call",
+          state: "output-error",
+          errorText: "upstream 503 from search",
+        }),
+      ]),
+    );
+  });
+
+  test("keeps a subagent's provider failure thrown by a tool fatal", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const { model, calls } = modelCallingSearchThenAnswering({
+      answer: "should not be reached",
+    });
+    primeAgent(model);
+    const subagentError = new SubagentProviderError({
+      providerError: new ProviderError(
+        {
+          code: ChatErrorCode.ServerError,
+          message: "Subagent model failed",
+          isRetryable: false,
+        },
+        { model: "gemini-2.5-pro" },
+      ),
+      subagentId: "subagent-1",
+      subagentName: "Researcher",
+    });
+    mockGetChatMcpTools.mockResolvedValue({
+      search: tool({
+        inputSchema: z.object({ query: z.string() }),
+        execute: async (_input: { query: string }): Promise<string> => {
+          throw subagentError;
+        },
+      }),
+    });
+
+    await expect(
+      executeA2AMessage({
+        agentId: agent.id,
+        message: "Delegate the search",
+        organizationId: org.id,
+        userId: user.id,
+      }),
+    ).rejects.toBeInstanceOf(SubagentProviderError);
+    expect(calls()).toBe(1);
+  });
+
+  test("stops repeated invalid arguments at the repeat ceiling without executing them", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const execute = vi.fn(async (_input: { value: string }) => "recorded");
+    let step = 0;
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        if (++step > REPEAT_CALL_TERMINATION_CEILING) {
+          throw new Error("Invalid-input repeat ceiling did not stop the run");
+        }
+        return {
+          stream: simulateReadableStream<ModelStreamPart>({
+            chunks: [
+              { type: "stream-start", warnings: [] },
+              {
+                type: "tool-call",
+                toolCallId: `invalid-${step}`,
+                toolName: "record_value",
+                input: '{"value":42}',
+              },
+              {
+                type: "finish",
+                finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                usage,
+              },
+            ],
+          }),
+        };
+      },
+    });
+    primeAgent(model);
+    mockGetChatMcpTools.mockResolvedValue({
+      record_value: tool({
+        inputSchema: z.object({ value: z.string() }),
+        execute,
+      }),
+    });
+
+    const result = await executeA2AMessage({
+      agentId: agent.id,
+      message: "Record the synthetic value",
+      organizationId: org.id,
+      userId: user.id,
+    });
+
+    expect(model.doStreamCalls).toHaveLength(REPEAT_CALL_TERMINATION_CEILING);
+    expect(execute).not.toHaveBeenCalled();
+    expect(result.text).toBe(REPEAT_CALL_TERMINATION_NOTICE);
+  });
+
   test("collects text, finishReason, and the response message from a real stream", async ({
     makeOrganization,
     makeUser,
@@ -392,6 +826,121 @@ describe("executeA2AMessage real stream boundary", () => {
       type: "start",
       messageId: result.responseUiMessage.id,
     });
+    expect(chunks.at(-1)).toMatchObject({ type: "finish" });
+  });
+
+  test("streams an image drawn while thinking and again as the answer to a live view once", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const draft = Buffer.from("draft").toString("base64");
+    const final = Buffer.from("final").toString("base64");
+    const thought = { google: { thought: true } };
+    // Gemini's image models stream drafts as thought images; the last draft is
+    // the final image, which then comes again as the answer.
+    primeAgent(
+      modelEmitting([
+        { type: "stream-start", warnings: [] },
+        {
+          type: "file",
+          mediaType: "image/png",
+          data: draft,
+          providerMetadata: thought,
+        },
+        {
+          type: "file",
+          mediaType: "image/png",
+          data: final,
+          providerMetadata: thought,
+        },
+        ...textChunks("Here it is.").slice(1, -1),
+        { type: "file", mediaType: "image/png", data: final },
+        { type: "file", mediaType: "image/png", data: final },
+        {
+          type: "finish",
+          finishReason: { unified: "stop", raw: "stop" },
+          usage,
+        },
+      ]),
+    );
+
+    const chunks: UIMessageChunk[] = [];
+    await executeA2AMessage({
+      agentId: agent.id,
+      message: "Draw a banana",
+      organizationId: org.id,
+      userId: user.id,
+      conversationId: "conv-1",
+      onUiMessageChunk: async (chunk) => {
+        chunks.push(chunk);
+      },
+    });
+
+    expect(chunks.filter((chunk) => chunk.type === "file")).toEqual([
+      {
+        type: "file",
+        mediaType: "image/png",
+        url: `data:image/png;base64,${final}`,
+      },
+    ]);
+  });
+
+  test("streams the last draft to a live view when the model stopped before its answer", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const thought = { google: { thought: true } };
+    const lastDraft = Buffer.from("last draft").toString("base64");
+    primeAgent(
+      modelEmitting([
+        { type: "stream-start", warnings: [] },
+        {
+          type: "file",
+          mediaType: "image/png",
+          data: Buffer.from("draft").toString("base64"),
+          providerMetadata: thought,
+        },
+        {
+          type: "file",
+          mediaType: "image/png",
+          data: lastDraft,
+          providerMetadata: thought,
+        },
+        {
+          type: "finish",
+          finishReason: { unified: "stop", raw: "stop" },
+          usage,
+        },
+      ]),
+    );
+
+    const chunks: UIMessageChunk[] = [];
+    await executeA2AMessage({
+      agentId: agent.id,
+      message: "Draw a banana",
+      organizationId: org.id,
+      userId: user.id,
+      conversationId: "conv-1",
+      onUiMessageChunk: async (chunk) => {
+        chunks.push(chunk);
+      },
+    });
+
+    expect(chunks.filter((chunk) => chunk.type === "file")).toMatchObject([
+      { type: "file", url: `data:image/png;base64,${lastDraft}` },
+    ]);
     expect(chunks.at(-1)).toMatchObject({ type: "finish" });
   });
 
@@ -550,6 +1099,8 @@ describe("executeA2AMessage real stream boundary", () => {
 
     expect(error).toBeInstanceOf(ProviderError);
     expect((error as ProviderError).message).toContain("Insufficient credits");
+    // A delegating parent names this model on its error card.
+    expect((error as ProviderError).model).toBe("gemini-2.5-pro");
   });
 
   test("preserves the subagent origin on a captured provider error", async ({
@@ -891,6 +1442,99 @@ describe("executeA2AMessage Anthropic tool-loop prompt caching", () => {
     }
   });
 });
+
+describe("executeA2AMessage superseded by a chat follow-up", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test("ends as a cancellation when the follow-up arrives while the answer streams", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    // A real server and fetch: the abort has to reach the response body, which
+    // rejects with the abort's reason.
+    const upstream = await startUnfinishedAnthropicAnswer("Looking into");
+    primePromptCacheAgent({
+      provider: "anthropic",
+      selectedModel: ANTHROPIC_MODEL,
+      anthropicNativeEndpoint: true,
+      model: createAnthropic({
+        apiKey: "test-key",
+        baseURL: upstream.baseUrl,
+      })(ANTHROPIC_MODEL),
+    });
+
+    const thread = {
+      provider: "slack",
+      channelId: "C1",
+      threadId: "1",
+    } as const;
+    const first = chatOpsRunRegistry.register(thread, {
+      supersede: { senderId: "U1", sequence: 1 },
+    });
+    let followUp: ReturnType<typeof chatOpsRunRegistry.register> | undefined;
+
+    try {
+      const run = executeA2AMessage({
+        agentId: agent.id,
+        message: "first message",
+        organizationId: org.id,
+        userId: user.id,
+        abortSignal: first.signal,
+        onTextDelta: () => {
+          followUp ??= chatOpsRunRegistry.register(thread, {
+            supersede: { senderId: "U1", sequence: 2 },
+          });
+        },
+      });
+
+      await expect(run).rejects.toMatchObject({
+        name: "ProviderError",
+        chatErrorResponse: { code: ChatErrorCode.Aborted },
+      });
+      expect(wasRunSuperseded(first.signal)).toBe(true);
+    } finally {
+      first.unregister();
+      followUp?.unregister();
+      await upstream.close();
+    }
+  });
+});
+
+/** An Anthropic server that streams the start of an answer and never ends it. */
+async function startUnfinishedAnthropicAnswer(text: string) {
+  const complete = await anthropicStreamResponse({
+    model: ANTHROPIC_MODEL,
+    block: { type: "text", text },
+  }).text();
+  const unfinished = complete.slice(
+    0,
+    complete.indexOf("event: content_block_stop"),
+  );
+  const upstream = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write(unfinished);
+  });
+  await new Promise<void>((resolve) =>
+    upstream.listen(0, "127.0.0.1", resolve),
+  );
+  const { port } = upstream.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    close: () =>
+      new Promise((resolve) => {
+        upstream.close(resolve);
+        upstream.closeAllConnections();
+      }),
+  };
+}
 
 const ANTHROPIC_BASE_URL = "https://anthropic.test/v1";
 const ANTHROPIC_MODEL = "claude-haiku-4-5";

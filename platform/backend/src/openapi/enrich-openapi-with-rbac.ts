@@ -337,9 +337,9 @@ const DYNAMIC_ROUTE_PERMISSION_NOTES = {
   [RouteId.GetLimit]:
     "Requires `llmLimit:read`, or a session-authenticated team admin for a limit on their own team.",
   [RouteId.GetTeamStatistics]:
-    "Requires `llmCost:read` for every team in the active organization. A session-authenticated team admin without it receives only the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
+    "Requires `usage:read` for every team in the active organization. A session-authenticated team admin without it receives only the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
   [RouteId.GetCostStatistics]:
-    "Requires `llmCost:read` for the whole organization. A session-authenticated team admin without it receives only requests charged to the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
+    "Requires `usage:read` for the whole organization. A session-authenticated team admin without it receives only requests charged to the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
   [RouteId.CreateLimit]:
     "Requires `llmLimit:create`, or a session-authenticated team admin creating a limit on their own team.",
   [RouteId.UpdateLimit]:
@@ -376,6 +376,10 @@ const DYNAMIC_ROUTE_PERMISSION_NOTES = {
     "Checked dynamically based on the target agent's type. `profile` and `agent` require `agent:delete`; `mcp_gateway` requires `mcpGateway:delete`. Additional scope checks may apply.",
   [RouteId.RestoreAgent]:
     "Checked dynamically based on the target agent's type. `profile` and `agent` require `agent:delete`; `mcp_gateway` requires `mcpGateway:delete`. Additional scope checks may apply.",
+  [RouteId.GetLogEvents]:
+    "Requires `log:read`, `guardrailsLog:read`, or `auditLog:read`. Each type is returned under its own permission: LLM Proxy, MCP Gateway and client connections under `log`, Guardrails under `guardrailsLog`, and audit events under `auditLog`. `read` returns the caller's own records, and `admin` returns everyone's.",
+  [RouteId.GetLogStats]:
+    "Requires `log:read`, `guardrailsLog:read`, or `auditLog:read`. Each type is returned under its own permission: LLM Proxy, MCP Gateway and client connections under `log`, Guardrails under `guardrailsLog`, and audit events under `auditLog`. `read` returns the caller's own records, and `admin` returns everyone's.",
   [RouteId.CreateRuntimeCredential]:
     "Checked dynamically based on the credential being created. A credential just for the caller (`allowPersonal: true`, `allowOrganization: false`, no `initialGrants`) needs no permission, and only its author can reach it. Organization credentials and credentials created with grants require `credential:create`.",
   // The three purge routes are gated by role, not by permission: the caller
@@ -416,6 +420,26 @@ const STATIC_ROUTE_PERMISSION_NOTES = {
     "`log:read` returns the caller's identity. `log:admin` includes every represented user in the active organization.",
   [RouteId.GetInteraction]:
     "`log:read` permits a row attributed to the caller. `log:admin` permits any row in the active organization.",
+  [RouteId.GetOpenappaGuardrailEvents]:
+    "`guardrailsLog:read` returns the consults and yells of the caller's sessions. `guardrailsLog:admin` includes every session in the active organization.",
+  [RouteId.GetOpenappaExternalConsultSources]:
+    "`guardrailsLog:read` returns the services consulted in the caller's sessions. `guardrailsLog:admin` includes every session in the active organization.",
+  [RouteId.GetOpenappaExternalConsults]:
+    "`guardrailsLog:read` returns the consults of the caller's sessions. `guardrailsLog:admin` includes every session in the active organization.",
+  [RouteId.GetOpenappaExternalConsult]:
+    "`guardrailsLog:read` permits a consult of the caller's sessions. `guardrailsLog:admin` permits any consult in the active organization.",
+  [RouteId.GetOpenappaLabelChanges]:
+    "`guardrailsLog:read` permits the caller's sessions. `guardrailsLog:admin` permits any session in the active organization.",
+  [RouteId.GetOpenAppaYells]:
+    "`guardrailsLog:read` returns the caller's yells. `guardrailsLog:admin` includes every yell in the active organization.",
+  [RouteId.GetOpenAppaYellsSummary]:
+    "`guardrailsLog:read` counts the caller's yells. `guardrailsLog:admin` counts every yell in the active organization.",
+  [RouteId.GetOpenAppaYell]:
+    "`guardrailsLog:read` permits a yell of the caller's sessions. `guardrailsLog:admin` permits any yell in the active organization.",
+  [RouteId.DownloadOpenAppaYell]:
+    "`guardrailsLog:read` permits a yell of the caller's sessions. `guardrailsLog:admin` permits any yell in the active organization.",
+  [RouteId.UpdateOpenAppaYell]:
+    "`guardrailsLog:read` resolves a yell of the caller's sessions. `guardrailsLog:admin` resolves any yell in the active organization.",
   [RouteId.GetMcpToolCalls]:
     "`log:read` returns rows attributed to the caller. `log:admin` includes every row in the active organization.",
   [RouteId.GetMcpToolCall]:
@@ -441,4 +465,15 @@ const PUBLIC_UNAUTHENTICATED_ROUTE_IDS = new Set<RouteId>([
   RouteId.GetPublicIdentityProviders,
   RouteId.GetAppearanceSettings,
   RouteId.GetConnectionHealth,
+  // `archestra connect`: the program sends a ticket or revoke token in the body, never a session.
+  RouteId.GetClientConnectionPlan,
+  RouteId.RefreshClientConnectionPlan,
+  RouteId.PrepareClientConnectionSetups,
+  RouteId.CheckClientConnectionSetups,
+  RouteId.ReissueClientConnectionTicket,
+  RouteId.ReportClientConnectionResult,
+  RouteId.RevokeClientConnectionSetup,
+  RouteId.GetArchestraCliConnectManifest,
+  RouteId.CheckArchestraCliKnownOrigins,
+  RouteId.GetArchestraCliContext,
 ]);

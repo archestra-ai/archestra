@@ -3,16 +3,16 @@ title: Knowledge Connectors
 sidebarTitle: Connectors
 description: Supported knowledge connectors, their setup, and how each one syncs source permissions
 order: 1
-lastUpdated: 2026-10-06
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 A knowledge connector copies one source, such as Confluence or Google Drive, and keeps the copy current. Agents and MCP clients then search it, and cite the document each answer came from.
 
 ![Connectors page with seven connectors, their sync schedules, and the status of each last sync](/docs/automated_screenshots/knowledge_connectors.webp)
 
-- Pick from 17 sources. Each has its own setup page.
+- Pick from 18 sources. Each has its own setup page.
 - Set how often it syncs. Answers are only as current as the last sync.
 - Search keeps access rules. With permission sync on, a private Confluence space stays private.
 
@@ -43,6 +43,7 @@ Each source page lists its credential, its fields, and its permission setup. The
 | <span id="servicenow"></span><span id="servicenow-auto-sync-permissions"></span>[ServiceNow](/docs/knowledge/connectors/servicenow) | Limited: ITSM participant audiences only, and advanced criteria are not supported |
 | <span id="sharepoint"></span><span id="sharepoint-auto-sync-permissions"></span>[SharePoint](/docs/knowledge/connectors/sharepoint) | Limited: site pages use library audiences, and site groups are not resolved |
 | <span id="web-crawler"></span>[Web Crawler](/docs/knowledge/connectors/web-crawler) | Not supported |
+| <span id="zendesk"></span>[Zendesk](/docs/knowledge/connectors/zendesk) | Not supported |
 
 ## Create a Connector
 
@@ -59,9 +60,11 @@ First, an admin must set an [embedding model](/docs/knowledge/settings#embedding
 
 Permission sync copies each source's own access rules. A person then finds only the documents they can open in that source. Each search uses the latest copy of the rules.
 
+:::enterprise permission sync:::
+
 Turn on **Sync permissions from the source** on the connector's **General** tab. You need:
 
-- The Knowledge Enterprise feature. See [Pricing Model](/docs/get-started/pricing-model).
+- The Knowledge Enterprise feature.
 - A source that supports it. See the [Sources](#sources) table.
 - [`knowledgeSource:create`](/docs/reference/permissions#knowledgeSource:create) to create the connector, or [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update) to change it.
 - The source's own setup. Each source page has an **Auto-Sync Permissions** section.

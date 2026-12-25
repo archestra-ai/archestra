@@ -1,10 +1,7 @@
 import { A2aRemoteAgentDetailPage } from "@/components/a2a-remote-agent-page";
+import { useParams } from "@/lib/navigation";
 
-export default async function A2aRemoteAgentDetailPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  return <A2aRemoteAgentDetailPage id={decodeURIComponent(id)} />;
+export default function A2aRemoteAgentDetailPageServer() {
+  const { id } = useParams<{ id: string }>();
+  return <A2aRemoteAgentDetailPage id={id} />;
 }

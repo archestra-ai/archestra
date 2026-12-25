@@ -4,11 +4,11 @@ declare global {
 }
 
 // Predicate for "this URL is a backend API call we expect MSW to mock."
-// Aligned with the Next.js rewrite patterns in next.config.ts:51-87 — anything
-// that would otherwise be proxied to the backend origin counts.
+// Aligned with the paths the backend answers besides pages
+// (`BACKEND_PATH_PREFIXES` in shared/route-table.ts).
 //
 // We also restrict by host to localhost/127.0.0.1 so third-party `/api/*` URLs
-// (Next.js telemetry → telemetry.nextjs.org, Sentry, PostHog, etc.) don't
+// (Sentry, PostHog, etc.) don't
 // register as gaps. WebSocket protocols are skipped — MSW doesn't intercept
 // WebSocket upgrades.
 //

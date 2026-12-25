@@ -30,17 +30,18 @@ Element.prototype.releasePointerCapture = vi.fn();
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/schedule-trigger.query", () => ({
   useScheduleTriggers: vi.fn(),
   useScheduleTrigger: vi.fn(),
   useScheduleTriggerRuns: vi.fn(),
+  useScheduleTriggerRun: vi.fn(() => ({ data: undefined })),
   useCreateScheduleTrigger: vi.fn(),
   useUpdateScheduleTrigger: vi.fn(),
   useDeleteScheduleTrigger: vi.fn(),
-  useEnableScheduleTrigger: vi.fn(),
   useDisableScheduleTrigger: vi.fn(),
+  useEnableScheduleTrigger: vi.fn(),
   useRunScheduleTriggerNow: vi.fn(),
 }));
 
@@ -56,7 +57,6 @@ vi.mock("@/components/scheduled-tasks/use-resolve-run-chat", () => ({
   useResolveRunChat: vi.fn(() => ({ resolve: vi.fn(), isResolving: false })),
 }));
 
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -64,6 +64,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type ScheduleTrigger,
   useCreateScheduleTrigger,
@@ -267,7 +268,9 @@ describe("ProjectSchedulesSection with project read+create", () => {
     expect(screen.getByText("Daily report")).toBeInTheDocument();
     expect(screen.getAllByText("Reporter")).toHaveLength(2);
     expect(screen.getByText("Active")).toBeInTheDocument();
+    // A paused schedule keeps showing the cadence it resumes on.
     expect(screen.getByText("Paused")).toBeInTheDocument();
+    expect(screen.getAllByText(/At 09:00/)).toHaveLength(2);
   });
 
   it("keeps another actor's schedule read-only for a project collaborator", async () => {
@@ -380,17 +383,27 @@ describe("ProjectSchedulesSection with project read+create", () => {
     );
   });
 
-  it("resumes a paused schedule and confirms deletion before removing it", async () => {
+  it("shows a paused schedule's cadence, resumes it from its card, runs it from the menu, and confirms deletion", async () => {
     const user = userEvent.setup();
     vi.mocked(useScheduleTriggers).mockReturnValue({
       data: { data: [{ ...SCHEDULE, enabled: false }] },
     } as unknown as ReturnType<typeof useScheduleTriggers>);
     render(<ProjectSchedulesSection projectId="project-1" />);
 
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+    expect(screen.getByText(/At 09:00.*UTC/)).toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: "Resume Weekly summary" }),
     );
     expect(useEnableScheduleTrigger().mutate).toHaveBeenCalledWith(SCHEDULE.id);
+    await user.click(
+      screen.getByRole("button", { name: "Actions for Weekly summary" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Run now" }));
+    expect(useRunScheduleTriggerNow().mutate).toHaveBeenCalledWith(
+      SCHEDULE.id,
+      expect.any(Object),
+    );
     await user.click(
       screen.getByRole("button", { name: "Actions for Weekly summary" }),
     );
@@ -401,6 +414,41 @@ describe("ProjectSchedulesSection with project read+create", () => {
     expect(useDeleteScheduleTrigger().mutate).toHaveBeenCalledWith(
       SCHEDULE.id,
       expect.any(Object),
+    );
+  });
+});
+
+describe("ProjectSchedulesSection paused schedule someone else set up", () => {
+  beforeEach(() => {
+    mockSchedulePermissions({ read: true, create: true, update: true });
+  });
+
+  it("keeps Run now in the actions menu with the reason it is unavailable", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useScheduleTriggers).mockReturnValue({
+      data: {
+        data: [
+          {
+            ...SCHEDULE,
+            enabled: false,
+            actorUserId: "another-user",
+            actor: { id: "another-user", name: "Dana", email: null },
+          },
+        ],
+      },
+    } as unknown as ReturnType<typeof useScheduleTriggers>);
+    render(<ProjectSchedulesSection projectId="project-1" />);
+
+    expect(
+      screen.queryByRole("button", { name: "Run Weekly summary now" }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Actions for Weekly summary" }),
+    );
+    const runNow = screen.getByRole("menuitem", { name: /run now/i });
+    expect(runNow).toHaveAttribute("data-disabled");
+    expect(runNow).toHaveTextContent(
+      "Set up by Dana. Only they or an admin can run it.",
     );
   });
 });
@@ -431,7 +479,9 @@ describe("ProjectSchedulesSection default agent", () => {
     const field = screen.getByText("Schedule", {
       selector: "label",
     }).parentElement;
-    return within(field as HTMLElement).getByRole("combobox");
+    return within(field as HTMLElement).getByRole("combobox", {
+      name: "Schedule",
+    });
   }
 
   it("preselects the project's default agent when creating a schedule", async () => {
@@ -448,18 +498,21 @@ describe("ProjectSchedulesSection default agent", () => {
     );
 
     await waitFor(() => expect(agentPicker()).toHaveTextContent("Test1 Agent"));
-    expect(schedulePicker()).toHaveTextContent("Manual");
-    expect(screen.queryByText("Timezone")).not.toBeInTheDocument();
+    expect(schedulePicker()).toHaveTextContent("Daily");
+    expect(
+      screen.queryByRole("switch", { name: "Active" }),
+    ).not.toBeInTheDocument();
     const nameInput = screen.getByRole("textbox", { name: "Name" });
     const promptInput = screen.getByRole("textbox", { name: "Task prompt" });
-    expect(nameInput).toBeRequired();
+    expect(nameInput).not.toBeRequired();
     expect(promptInput).toBeRequired();
-    await userEvent.type(nameInput, "On-demand report");
+    // Left unnamed, the server names it.
     await userEvent.type(promptInput, "Write a report");
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(useCreateScheduleTrigger().mutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({ enabled: false, projectId: "project-1" }),
-    );
+    const created = vi.mocked(useCreateScheduleTrigger().mutateAsync).mock
+      .calls[0][0];
+    expect(created).toMatchObject({ enabled: true, projectId: "project-1" });
+    expect(created).not.toHaveProperty("name");
     await userEvent.click(schedulePicker());
     await userEvent.click(screen.getByRole("option", { name: "Every hour" }));
     expect(screen.getByText("Timezone")).toBeVisible();
@@ -515,15 +568,11 @@ describe("ProjectSchedulesSection default agent", () => {
         cronExpression: SCHEDULE.cronExpression,
       }),
     });
-    const schedulePicker = screen.getByText("Schedule", {
-      selector: "label",
-    }).parentElement;
-    await userEvent.click(
-      within(schedulePicker as HTMLElement).getByRole("combobox", {
-        name: "Schedule",
-      }),
-    );
-    await userEvent.click(screen.getByRole("option", { name: "Manual" }));
+    // The Active switch pauses it; the cadence stays as it was.
+    await userEvent.click(screen.getByRole("switch", { name: "Active" }));
+    expect(
+      screen.getByText("Paused. Runs only when you start it."),
+    ).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(useUpdateScheduleTrigger().mutateAsync).toHaveBeenLastCalledWith({
       id: SCHEDULE.id,

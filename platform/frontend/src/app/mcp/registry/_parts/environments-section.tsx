@@ -2,8 +2,7 @@
 
 import { DocsPage, getDocsUrl } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Layers, Pencil, Plus, Trash2, X } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Layers, Pencil, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ProfileLabel,
@@ -37,6 +36,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
@@ -66,23 +66,29 @@ import {
   type EnvironmentWithAssignedCount,
   useBulkDeleteEnvironments,
   useCreateEnvironment,
-  useDeleteEnvironment,
   useEnvironments,
   useK8sCapabilities,
   useUpdateEnvironment,
 } from "@/lib/environment.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import {
   useDefaultEnvironment,
   useOrganization,
   useUpdateDefaultEnvironment,
 } from "@/lib/organization.query";
+import { DeleteEnvironmentDialog } from "./delete-environment-dialog";
 import {
   clearEnvironmentDialogParams,
   ENVIRONMENT_CREATE_PARAM,
   ENVIRONMENT_DEFAULT_VALUE,
   ENVIRONMENT_DEFAULTS_PARAM,
   ENVIRONMENT_EDIT_PARAM,
+  ENVIRONMENT_SECTION_PARAM,
   setEnvironmentEditParam,
 } from "./environment-edit-link";
 import {
@@ -90,12 +96,24 @@ import {
   resolveEditorDraftPolicy,
   resolveNetworkPolicyUpdate,
 } from "./environment-policy-draft";
+import { formatPolicySummary } from "./environment-policy-summary";
 import { EnvironmentResourceDefaultsDialog } from "./environment-resource-defaults-dialog";
 import { compileValidationRegex } from "./environment-validation-helpers";
 
 const ENVIRONMENTS_DOCS_URL = getDocsUrl(DocsPage.PlatformEnvironments);
+const BUILT_IN_POLICY_DOCS_URL = getDocsUrl(
+  DocsPage.PlatformEnvironments,
+  "built-in-default-policy",
+);
+const NETWORK_ENFORCEMENT_DOCS_URL = getDocsUrl(
+  DocsPage.PlatformDeploymentNetworking,
+  "enforce-workload-egress",
+);
 
 type NetworkPolicy = NonNullable<EnvironmentWithAssignedCount["networkPolicy"]>;
+
+const BUILT_IN_ENVIRONMENT_REASON =
+  "This environment runs the built-in SRE agent and cannot be deleted";
 type EgressMode = NetworkPolicy["egressMode"];
 type EgressModeFilter = EgressMode | "all";
 type DomainPreset = NetworkPolicy["domainPreset"];
@@ -112,9 +130,19 @@ type EnvironmentTableRow =
     }
   | (EnvironmentWithAssignedCount & { kind: "environment" });
 
-export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
+export function EnvironmentsSection({
+  canEdit,
+  canDelete,
+}: {
+  canEdit: boolean;
+  canDelete: boolean;
+}) {
   const { data: environmentList, isFetching: isLoading } = useEnvironments();
-  const environments = environmentList?.environments ?? [];
+  const iacManagedLabel = useIacManagedLabel();
+  const environments = useMemo(
+    () => environmentList?.environments ?? [],
+    [environmentList?.environments],
+  );
   const defaultAssignedCatalogCount =
     environmentList?.defaultAssignedCatalogCount ?? 0;
   const { data: capabilities } = useK8sCapabilities(canEdit);
@@ -133,6 +161,11 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
   const pathname = usePathname();
   const searchString = searchParams.toString();
   const editId = searchParams.get(ENVIRONMENT_EDIT_PARAM);
+  // A link to an environment's egress policy opens the editor on that section.
+  const initialSection: EnvironmentDialogSection =
+    searchParams.get(ENVIRONMENT_SECTION_PARAM) === "egress"
+      ? "egress"
+      : "general";
   // An `edit` param wins over `create`, so a hand-crafted `?edit=…&create=1`
   // opens a single editor rather than two stacked dialogs.
   const createOpen =
@@ -271,9 +304,12 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
     rows: filteredRows,
     getId: (row) => row.id,
     // The Default row is synthetic — it stands for "no environment" — and the
-    // delete route refuses one that still has catalog items assigned.
+    // delete route refuses a built-in environment and one that still has
+    // catalog items assigned.
     canSelect: (row) =>
-      row.kind === "environment" && row.assignedCatalogCount === 0,
+      row.kind === "environment" &&
+      !row.builtIn &&
+      row.assignedCatalogCount === 0,
     filterSignature: `environments:${normalizedSearch}:${egressModeFilter}:${labelsFilter}`,
     matchDescription: "can be deleted",
   });
@@ -288,11 +324,15 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
         // has catalog items assigned. Offering those would build a selection
         // guaranteed to come back as failures.
         canSelect: (row) =>
-          row.kind === "environment" && row.assignedCatalogCount === 0,
+          row.kind === "environment" &&
+          !row.builtIn &&
+          row.assignedCatalogCount === 0,
         disabledReason: (row) =>
           row.kind === "default"
             ? "The default environment cannot be deleted"
-            : "Remove assigned MCP servers before deleting",
+            : row.builtIn
+              ? BUILT_IN_ENVIRONMENT_REASON
+              : "Remove assigned MCP servers before deleting",
       }),
       {
         accessorKey: "name",
@@ -329,13 +369,19 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
         header: "Actions",
         cell: ({ row }) => {
           const item = row.original;
+          // The default row is a sentinel with no labels of its own.
+          const lockedReason =
+            item.kind === "environment"
+              ? iacManagedLockReason(item.labels, iacManagedLabel)
+              : undefined;
           return (
             <TableRowActions
               actions={[
                 {
                   icon: <Pencil className="h-4 w-4" />,
                   label: `Edit ${item.name}`,
-                  disabled: !canEdit,
+                  disabled: !canEdit || !!lockedReason,
+                  disabledTooltip: lockedReason,
                   // item.id is the `"default"` sentinel for the default row.
                   onClick: () => openEditor(item.id),
                 },
@@ -345,11 +391,12 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
                         icon: <Trash2 className="h-4 w-4" />,
                         label: `Delete ${item.name}`,
                         variant: "destructive" as const,
-                        disabled: !canEdit || item.assignedCatalogCount > 0,
+                        disabled: !canDelete || item.builtIn || !!lockedReason,
                         disabledTooltip:
-                          item.assignedCatalogCount > 0
-                            ? "Reassign or remove the catalog items in this environment before deleting it."
-                            : undefined,
+                          lockedReason ??
+                          (item.builtIn
+                            ? BUILT_IN_ENVIRONMENT_REASON
+                            : undefined),
                         onClick: () => setDeleteTarget(item),
                       },
                     ]
@@ -360,11 +407,15 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
         },
       },
     ],
-    [canEdit, openEditor],
+    [canEdit, canDelete, openEditor, iacManagedLabel],
   );
 
   return (
     <BulkActionsScope className="space-y-4">
+      {capabilities?.networkPolicy?.enforcementStatus ===
+      "verified-not-enforced" ? (
+        <NetworkRulesIgnoredBanner />
+      ) : null}
       <CollectionFilters>
         <FilterBar
           leading
@@ -422,6 +473,9 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
       </BulkActions>
 
       <DataTable
+        // The search and filters live in this component, not in the URL.
+
+        resetPageKey={`${search}|${egressModeFilter}`}
         columns={columns}
         data={filteredRows}
         getRowId={(row) => row.id}
@@ -475,6 +529,7 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
       <EnvironmentEditorDialog
         mode="edit"
         open={editTargetOpen}
+        initialSection={initialSection}
         onOpenChange={(open) => !open && closeEditor()}
         environment={editEnvironment}
         defaultEnvironment={defaultEnvironment}
@@ -484,16 +539,20 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
       <EnvironmentEditorDialog
         mode="default"
         open={editDefaultOpen}
+        initialSection={initialSection}
         onOpenChange={(open) => !open && closeEditor()}
         environment={null}
         defaultEnvironment={defaultEnvironment}
         capabilities={capabilities}
       />
 
-      <DeleteEnvironmentDialog
-        target={deleteTarget}
-        onClose={() => setDeleteTarget(null)}
-      />
+      {deleteTarget && (
+        <DeleteEnvironmentDialog
+          key={deleteTarget.id}
+          target={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+        />
+      )}
 
       <EnvironmentResourceDefaultsDialog
         open={resourceDefaultsOpen}
@@ -535,9 +594,21 @@ function NamespaceCell({ namespace }: { namespace: string | null }) {
   return <span className="text-muted-foreground">—</span>;
 }
 
-function NetworkPolicyCell({ policy }: { policy: NetworkPolicy | null }) {
+export function NetworkPolicyCell({
+  policy,
+}: {
+  policy: NetworkPolicy | null;
+}) {
   if (!policy) {
-    return <span className="text-muted-foreground">Built-in</span>;
+    return (
+      <ExternalDocsLink
+        href={BUILT_IN_POLICY_DOCS_URL}
+        className="text-muted-foreground underline decoration-dotted underline-offset-4"
+        showIcon={false}
+      >
+        Built-in
+      </ExternalDocsLink>
+    );
   }
 
   return (
@@ -557,6 +628,7 @@ const NAMESPACE_DEFAULT_VALUE = "__default_namespace__";
 function EnvironmentEditorDialog({
   mode,
   open,
+  initialSection = "general",
   onOpenChange,
   environment,
   defaultEnvironment,
@@ -567,6 +639,7 @@ function EnvironmentEditorDialog({
   // mode.
   mode: "create" | "edit" | "default";
   open: boolean;
+  initialSection?: EnvironmentDialogSection;
   onOpenChange: (open: boolean) => void;
   environment: EnvironmentWithAssignedCount | null;
   defaultEnvironment?: {
@@ -638,7 +711,7 @@ function EnvironmentEditorDialog({
   useEffect(() => {
     if (open) {
       setShowConfirm(false);
-      setActiveSection("general");
+      setActiveSection(initialSection);
       setRegistryDraft("");
       setRegistryError(null);
       setEgressDirty(false);
@@ -682,6 +755,7 @@ function EnvironmentEditorDialog({
   }, [
     open,
     mode,
+    initialSection,
     environment,
     defaultEnvironment,
     orgLoaded,
@@ -1084,6 +1158,7 @@ function EnvironmentEditorDialog({
           <ResourceAccessSection
             resource="environment"
             id={environment.id}
+            labels={environment.labels}
             registerSave={registerPermissionsSave}
           />
         )}
@@ -1131,61 +1206,34 @@ function formatEgressMode(mode: EgressMode) {
   return EGRESS_MODE_LABELS[mode];
 }
 
-function formatPolicySummary(policy: NetworkPolicy) {
-  if (policy.egressMode === "off") return "No outbound egress";
-  if (policy.egressMode === "unrestricted")
-    return policy.allowedCidrs.length > 0
-      ? `${policy.allowedCidrs.length} CIDR exception${policy.allowedCidrs.length === 1 ? "" : "s"}`
-      : "Private ranges blocked in-cluster";
-
-  const parts: string[] = [];
-  if (policy.domainPreset !== "none") {
-    parts.push(
-      policy.domainPreset === "common_dependencies"
-        ? "Common dependencies"
-        : "Package managers",
-    );
-  }
-  if (policy.allowedDomains.length > 0) {
-    parts.push(`${policy.allowedDomains.length} domain rules`);
-  }
-  if (policy.allowedCidrs.length > 0) {
-    parts.push(`${policy.allowedCidrs.length} CIDR rules`);
-  }
-  return parts.length > 0 ? parts.join(", ") : "No egress rules";
-}
-
-function DeleteEnvironmentDialog({
-  target,
-  onClose,
-}: {
-  target: EnvironmentWithAssignedCount | null;
-  onClose: () => void;
-}) {
-  const deleteMutation = useDeleteEnvironment();
-
-  if (!target) return null;
-
+// The sidebar warning links here. The probe that runs after each Helm install
+// and upgrade saw a pod under a deny-all policy still reach the cluster, so
+// every NetworkPolicy, including the built-in egress rules that apply with
+// nothing configured, is created and then ignored.
+function NetworkRulesIgnoredBanner() {
   return (
-    <DeleteConfirmDialog
-      open
-      onOpenChange={(open) => !open && onClose()}
-      title={`Delete ${target.name}?`}
-      description={
-        <div className="space-y-2 text-sm">
-          <p>
-            This removes the <span className="font-medium">{target.name}</span>{" "}
-            environment. This cannot be undone.
-          </p>
-        </div>
-      }
-      isPending={deleteMutation.isPending}
-      pendingLabel="Deleting…"
-      onConfirm={() =>
-        deleteMutation.mutate(target.id, {
-          onSuccess: () => onClose(),
-        })
-      }
-    />
+    <Alert variant="warning">
+      <TriangleAlert className="h-4 w-4" />
+      <AlertTitle>Environments network policy not enforced</AlertTitle>
+      <AlertDescription className="block leading-6">
+        Your Kubernetes cluster doesn't enforce NetworkPolicy, so MCP servers,
+        agents and code sandboxes can reach any address. The{" "}
+        <ExternalDocsLink
+          href={BUILT_IN_POLICY_DOCS_URL}
+          className="underline"
+          showIcon={false}
+        >
+          built-in default policy
+        </ExternalDocsLink>{" "}
+        doesn't apply either.{" "}
+        <ExternalDocsLink
+          href={NETWORK_ENFORCEMENT_DOCS_URL}
+          className="underline"
+          showIcon={false}
+        >
+          How to turn it on
+        </ExternalDocsLink>
+      </AlertDescription>
+    </Alert>
   );
 }

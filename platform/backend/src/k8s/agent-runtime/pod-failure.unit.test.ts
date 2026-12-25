@@ -37,13 +37,16 @@ describe("a Pod the workspace volume stopped", () => {
       AGENT_RUNTIME_WORKSPACE_UNWRITABLE_EXIT_CODE,
       "The workspace volume cannot be written, so the run stopped. It may be full, read-only or failing.",
     ],
-  ])("exit code %i without a termination message is still explained", (exitCode, explanation) => {
-    const description = describeAgentRuntimePodFailure(
-      failedPod({ exitCode, reason: "Error" }),
-      "archestra",
-    );
-    expect(description?.split("\n").at(-1)).toBe(explanation);
-  });
+  ])(
+    "exit code %i without a termination message is still explained",
+    (exitCode, explanation) => {
+      const description = describeAgentRuntimePodFailure(
+        failedPod({ exitCode, reason: "Error" }),
+        "archestra",
+      );
+      expect(description?.split("\n").at(-1)).toBe(explanation);
+    },
+  );
 
   test("a volume that refuses writes is a pod failure, not a full volume", () => {
     expect(

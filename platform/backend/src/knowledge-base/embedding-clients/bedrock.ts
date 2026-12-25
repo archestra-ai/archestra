@@ -157,6 +157,20 @@ export async function callBedrockEmbedding(params: {
   }
 }
 
+/**
+ * How many texts one wave of InvokeModel calls carries for `model`: Cohere
+ * Embed takes a batch of texts per call, every other model one text per call,
+ * `BEDROCK_EMBEDDING_MAX_PARALLEL` at a time. Null for no per-text fan-out.
+ */
+export function bedrockTextsPerWave(model: string): number | null {
+  const entry = findBedrockEmbeddingModel(model);
+  const batched = entry?.inputModalities.includes("image")
+    ? entry.cohereRequest !== undefined
+    : // The AI SDK's embedMany batches only Cohere Embed models.
+      model.includes("cohere.embed-");
+  return batched ? null : BEDROCK_EMBEDDING_MAX_PARALLEL;
+}
+
 // ===== Internal helpers =====
 
 /**

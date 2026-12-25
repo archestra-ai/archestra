@@ -222,4 +222,50 @@ describe("query persistence", () => {
     await inFlight;
     expect(restored.getQueryData(["shell"])).toEqual({ name: "Fresh" });
   });
+
+  describe("when the snapshot is written", () => {
+    /** Storage writes from here on; a spy keeps earlier tests' calls. */
+    function countWrites() {
+      return vi.spyOn(Storage.prototype, "setItem").mockClear();
+    }
+
+    it("is left alone by a query that did not opt in", async () => {
+      syncPersistedQueryCacheScope(client, "user-1:org-1");
+      await seed(client, ["shell"], { name: "Shell" }, true);
+      await flushWrites();
+      const writes = countWrites();
+
+      await seed(client, ["rows"], [1, 2, 3], false);
+      await flushWrites();
+
+      expect(writes).not.toHaveBeenCalled();
+    });
+
+    it("is left alone by a poll that brings back the same data", async () => {
+      syncPersistedQueryCacheScope(client, "user-1:org-1");
+      await seed(client, ["shell"], { name: "Shell" }, true);
+      await flushWrites();
+      const writes = countWrites();
+
+      await client.refetchQueries({ queryKey: ["shell"] });
+      await flushWrites();
+
+      expect(writes).not.toHaveBeenCalled();
+    });
+
+    it("is rewritten when a persisted query's data changes", async () => {
+      syncPersistedQueryCacheScope(client, "user-1:org-1");
+      await seed(client, ["shell"], { name: "Shell" }, true);
+      await flushWrites();
+      const writes = countWrites();
+
+      client.setQueryData(["shell"], { name: "Renamed" });
+      await flushWrites();
+
+      expect(writes).toHaveBeenCalledTimes(1);
+      const restored = makeClient();
+      restorePersistedQueryCache(restored);
+      expect(restored.getQueryData(["shell"])).toEqual({ name: "Renamed" });
+    });
+  });
 });

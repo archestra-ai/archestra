@@ -5,7 +5,7 @@
  * small Agent Runtime pod; one project at a time does.
  *
  * `scripts/type-check.ts` hands such a package here. Each project builds in a
- * process of its own (`tsc -b <project>`), references first, so the memory
+ * process of its own (`tsrs -b <project>`), references first, so the memory
  * of one is gone before the next starts and a compiler killed for memory
  * names its project. A source project writes its declarations, and the
  * projects above it read them instead of its sources. Its build state stays
@@ -124,7 +124,7 @@ export function buildProjects(
 }
 
 /**
- * The type check of a solution: every project with `tsc -b`, one at a time,
+ * The type check of a solution: every project with `tsrs -b`, one at a time,
  * sized like the single-program check. Returns the exit status.
  */
 export function typeCheckSolution(params: {
@@ -137,8 +137,6 @@ export function typeCheckSolution(params: {
   args: string[];
   /** The checkers a compiler gets (`typeScriptCheckers`), or null for the compiler's default. */
   checkers: number | null;
-  /** The single-program check's Go memory limit (`typeScriptMemorySettings`), or null for none. */
-  goMemoryLimitBytes: number | null;
   /** Whether each project takes a turn in the heavy-command lane, as the single-program check does. */
   lane: boolean;
 }): number {
@@ -148,7 +146,6 @@ export function typeCheckSolution(params: {
     packageName,
     args,
     checkers,
-    goMemoryLimitBytes,
     lane,
   } = params;
   const buildArgs = [...args];
@@ -157,22 +154,8 @@ export function typeCheckSolution(params: {
   }
   // Independent projects built at once would hold their memory side by side.
   if (!hasOption(args, "--builders")) buildArgs.push("--builders", "1");
-  // Where the single program gets a Go memory limit, each project's compiler
-  // gets one sized for a project: it collects garbage before it grows past
-  // what one project needs per checker, as the projects are sized to.
+  if (!hasOption(args, "--fast")) buildArgs.push("--fast");
   const checkersUsed = checkerCount(buildArgs);
-  const env =
-    goMemoryLimitBytes !== null && !process.env.GOMEMLIMIT
-      ? {
-          ...process.env,
-          GOMEMLIMIT: String(
-            Math.min(
-              goMemoryLimitBytes,
-              PROJECT_GO_MEMORY_LIMIT_BYTES_PER_CHECKER * checkersUsed,
-            ),
-          ),
-        }
-      : process.env;
   const name = (config: string) =>
     path.relative(solutionDir, config).split(path.sep).join("/");
 
@@ -202,9 +185,8 @@ export function typeCheckSolution(params: {
     const projectName = name(project.config);
     const declared = TYPE_CHECK_PROJECT_PEAK_BYTES[packageName];
     const result = runHeavy({
-      command: "tsc",
+      command: "tsrs",
       args: ["-b", project.config, ...buildArgs],
-      env,
       label: `type-check (${packageName}: ${projectName})`,
       peakBytes: declared?.[projectName],
       lane,
@@ -251,13 +233,6 @@ export function typeCheckSolution(params: {
 
 /** A shell's status for a process killed by SIGKILL, as the kernel's OOM killer does. */
 const KILLED_STATUS = 128 + constants.signals.SIGKILL;
-
-/**
- * Go's soft memory limit for one project's compiler, per checker, below
- * 16 GiB. The backend's projects check in about 1 to 1.5 GiB at one checker
- * under it.
- */
-const PROJECT_GO_MEMORY_LIMIT_BYTES_PER_CHECKER = 1280 * 1024 * 1024;
 
 interface TsConfigFile {
   files?: unknown;

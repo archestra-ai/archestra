@@ -170,24 +170,5 @@ export function OpenAppaZzzIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-// The glass was broken in this chat: outline in sunglasses, with a grin.
-export function OpenAppaShadesIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="-1 -1 26 24" fill="none" aria-hidden="true" {...props}>
-      <path d={MOOD_OUTLINE} stroke="currentColor" strokeWidth="1.6" />
-      <path
-        d="M4 6h17v1h-17zM5 7h5v3h-5zM14 7h5v3h-5zM10 7h4v1h-4zM9 11h6v1h-6zM8 10h1v1h-1zM15 10h1v1h-1z"
-        fill="currentColor"
-        shapeRendering="crispEdges"
-      />
-      <path
-        d="M6 7h1v1h-1zM15 7h1v1h-1z"
-        className="fill-background"
-        shapeRendering="crispEdges"
-      />
-    </svg>
-  );
-}
-
 const MOOD_OUTLINE =
   "M5 0H7V2H17V0H19V2H20V3H21V13H20V14H23V15H24V21H19V20H17V21H13V20H11V21H7V20H5V21H0V15H1V14H4V13H3V3H4V2H5Z";

@@ -1,7 +1,9 @@
 import { PROVIDERS_BILLING_NO_TOKEN_RATE } from "@archestra/shared";
+import { getBedrockRegion } from "@/clients/bedrock-credentials";
 import type { ModelsDevApiResponse } from "@/clients/models-dev-client";
 import logger from "@/logging";
 import { ModelModel } from "@/models";
+import { resolveBedrockAwsRegionalPrices } from "@/services/bedrock-aws-pricing";
 import { resolveDiscoveredModelRegistryEntry } from "@/services/cross-provider-pricing";
 import { lookupVendorPublishedPrices } from "@/services/vendor-published-pricing";
 import type { Model } from "@/types";
@@ -36,7 +38,15 @@ export async function enrichDiscoveredModel(params: {
   const published = resolved?.prices?.promptPricePerToken
     ? null
     : lookupVendorPublishedPrices(model.modelId);
-  if (!resolved && !published) {
+  // As in a model sync, the configured region's own rate outranks the registry.
+  const awsRegionalPrices =
+    model.provider === "bedrock"
+      ? resolveBedrockAwsRegionalPrices({
+          modelId: model.modelId,
+          region: getBedrockRegion(),
+        })
+      : null;
+  if (!resolved && !published && !awsRegionalPrices) {
     return false;
   }
 
@@ -52,20 +62,31 @@ export async function enrichDiscoveredModel(params: {
   await ModelModel.applyRegistryCapabilities(model.id, {
     promptPricePerToken: selfHosted
       ? null
-      : (prices?.promptPricePerToken ?? published?.promptPricePerToken ?? null),
+      : (awsRegionalPrices?.promptPricePerToken ??
+        prices?.promptPricePerToken ??
+        published?.promptPricePerToken ??
+        null),
     completionPricePerToken: selfHosted
       ? null
-      : (prices?.completionPricePerToken ??
+      : (awsRegionalPrices?.completionPricePerToken ??
+        prices?.completionPricePerToken ??
         published?.completionPricePerToken ??
         null),
     cacheReadPricePerToken: selfHosted
       ? null
-      : (prices?.cacheReadPricePerToken ??
+      : (awsRegionalPrices?.cacheReadPricePerToken ??
+        prices?.cacheReadPricePerToken ??
         published?.cacheReadPricePerToken ??
         null),
     cacheWritePricePerToken: selfHosted
       ? null
-      : (prices?.cacheWritePricePerToken ?? null),
+      : (awsRegionalPrices?.cacheWritePricePerToken ??
+        prices?.cacheWritePricePerToken ??
+        null),
+    syncedLongContextPricing:
+      selfHosted || awsRegionalPrices
+        ? null
+        : (prices?.syncedLongContextPricing ?? null),
     contextLength: selfHosted ? null : (metadata?.contextLength ?? null),
     outputLength: selfHosted ? null : (metadata?.outputLength ?? null),
     supportsToolCalling: metadata?.supportsToolCalling ?? null,

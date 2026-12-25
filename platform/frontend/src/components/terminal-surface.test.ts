@@ -208,80 +208,102 @@ describe("sidebar emphasis contrast", () => {
       mixPercent("--sidebar-emphasis"),
     );
 
-  it.each(
-    themes.filter(([name]) => name.endsWith("light")),
-  )("keeps %s chips and selected segment legible without heavy outlines", (name, tokens) => {
-    const emphasis = sidebarEmphasis(name, tokens);
-    const chip = mix(
-      emphasis,
-      parse(tokens["--sidebar"]),
-      mixPercent("--sidebar-chip"),
-    );
+  it.each(themes.filter(([name]) => name.endsWith("light")))(
+    "keeps %s chips and selected segment legible without heavy outlines",
+    (name, tokens) => {
+      const emphasis = sidebarEmphasis(name, tokens);
+      const chip = mix(
+        emphasis,
+        parse(tokens["--sidebar"]),
+        mixPercent("--sidebar-chip"),
+      );
 
-    // "New"/"Beta" chips: emphasis text on the soft tinted fill.
-    expect(contrast(emphasis, chip)).toBeGreaterThanOrEqual(4.5);
-    // Selected AI/Studio segment: foreground text on a background card.
-    expect(
-      contrast(parse(tokens["--foreground"]), parse(tokens["--background"])),
-    ).toBeGreaterThanOrEqual(4.5);
-  });
+      // "New"/"Beta" chips: emphasis text on the soft tinted fill.
+      expect(contrast(emphasis, chip)).toBeGreaterThanOrEqual(4.5);
+      // Selected AI/Studio segment: foreground text on a background card.
+      expect(
+        contrast(parse(tokens["--foreground"]), parse(tokens["--background"])),
+      ).toBeGreaterThanOrEqual(4.5);
+    },
+  );
 
-  it.each(
-    themes.filter(([name]) => name.endsWith("dark")),
-  )("keeps %s chips and selected segment legible", (name, tokens) => {
-    const emphasis = sidebarEmphasis(name, tokens);
+  it.each(themes.filter(([name]) => name.endsWith("dark")))(
+    "keeps %s chips and selected segment legible",
+    (name, tokens) => {
+      const emphasis = sidebarEmphasis(name, tokens);
 
-    // Outlined "New"/"Beta" chips: emphasis text and edge on the sidebar.
-    // The selected AI/Studio segment: sidebar text on an emphasis fill, set
-    // against the muted track the unselected segment shares.
-    expect(
-      contrast(emphasis, parse(tokens["--sidebar"])),
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(emphasis, parse(tokens["--muted"]))).toBeGreaterThanOrEqual(
-      4.5,
-    );
-  });
+      // Outlined "New"/"Beta" chips: emphasis text and edge on the sidebar.
+      // The selected AI/Studio segment: sidebar text on an emphasis fill, set
+      // against the muted track the unselected segment shares.
+      expect(
+        contrast(emphasis, parse(tokens["--sidebar"])),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrast(emphasis, parse(tokens["--muted"])),
+      ).toBeGreaterThanOrEqual(4.5);
+    },
+  );
 });
 
 describe("sidebar attention contrast", () => {
   const themes = themeTokens();
 
-  it.each(
-    themes,
-  )("keeps the %s attention count and dot legible", (name, tokens) => {
-    const sidebar = parse(tokens["--sidebar"]);
-    const ink = mix(
-      parse(tokens["--destructive"]),
-      parse(name.endsWith("dark") ? "white" : "black"),
-      mixPercent("--sidebar-attention-foreground"),
-    );
-    const fill = mix(
-      parse(tokens["--destructive"]),
-      sidebar,
-      mixPercent("--sidebar-attention"),
-    );
+  it.each(themes)(
+    "keeps the %s attention count and dot legible",
+    (name, tokens) => {
+      const sidebar = parse(tokens["--sidebar"]);
+      const ink = mix(
+        parse(tokens["--destructive"]),
+        parse(name.endsWith("dark") ? "white" : "black"),
+        mixPercent("--sidebar-attention-foreground"),
+      );
+      const fill = mix(
+        parse(tokens["--destructive"]),
+        sidebar,
+        mixPercent("--sidebar-attention"),
+      );
 
-    // The count is text on its tinted fill; the dot is a 3:1 state graphic.
-    expect(contrast(ink, fill)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(ink, sidebar)).toBeGreaterThanOrEqual(3);
-  });
+      // The count is text on its tinted fill; the dot is a 3:1 state graphic.
+      expect(contrast(ink, fill)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ink, sidebar)).toBeGreaterThanOrEqual(3);
+    },
+  );
 });
 
 describe("sidebar segmented toggle", () => {
-  it.each(
-    themeTokens(),
-  )("keeps the %s AI/Studio track visible against the sidebar", (_name, tokens) => {
-    const sidebar = parse(tokens["--sidebar"]);
-    const track = mix(
-      parse(tokens["--sidebar-foreground"]),
-      sidebar,
-      mixPercent("--sidebar-track"),
-    );
-    // The track reads as one control through its fill or its outline (a
-    // near-black sidebar flattens the fill's luminance step, but such
-    // themes ship a strong --sidebar-border).
-    const fillStep = contrast(track, sidebar);
-    const outline = contrast(parse(tokens["--sidebar-border"]), sidebar);
-    expect(fillStep >= 1.1 || outline >= 1.3).toBe(true);
-  });
+  it.each(themeTokens())(
+    "keeps the %s AI/Studio track visible against the sidebar",
+    (_name, tokens) => {
+      const sidebar = parse(tokens["--sidebar"]);
+      const track = mix(
+        parse(tokens["--sidebar-foreground"]),
+        sidebar,
+        mixPercent("--sidebar-track"),
+      );
+      // The track reads as one control through its fill or its outline (a
+      // near-black sidebar flattens the fill's luminance step, but such
+      // themes ship a strong --sidebar-border).
+      const fillStep = contrast(track, sidebar);
+      const outline = contrast(parse(tokens["--sidebar-border"]), sidebar);
+      expect(fillStep >= 1.1 || outline >= 1.3).toBe(true);
+    },
+  );
+});
+
+describe("sidebar New chat button", () => {
+  it.each(themeTokens().filter(([name]) => name.endsWith("dark")))(
+    "keeps the %s outline visible on the sidebar",
+    (_name, tokens) => {
+      const sidebar = parse(tokens["--sidebar"]);
+      const edge = mix(
+        parse(tokens["--sidebar-foreground"]),
+        sidebar,
+        mixPercent("--sidebar-raised-edge"),
+      );
+      // In dark mode the button has the sidebar's own fill, so its edge is all
+      // that sets it apart from the sidebar and from the filled row of the
+      // current page.
+      expect(contrast(edge, sidebar)).toBeGreaterThanOrEqual(1.3);
+    },
+  );
 });

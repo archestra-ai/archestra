@@ -1,4 +1,4 @@
-import type { Agent } from "undici";
+import type { Dispatcher } from "undici";
 import config from "@/config";
 import logger from "@/logging";
 import EnvironmentModel from "@/models/environment";
@@ -43,6 +43,31 @@ export function createMcpOAuthFetch(context?: McpOAuthContext): typeof fetch {
   return new GuardedMcpOAuthFetch(context).fetch;
 }
 
+/**
+ * Like {@link createMcpOAuthFetch}, but the environment policy is read once,
+ * now, instead of on each request. For a caller that sends requests while it
+ * holds a database transaction open: reading the policy then would need a
+ * second connection while the first one waits.
+ */
+export async function prepareMcpOAuthFetch(
+  context?: McpOAuthContext,
+): Promise<typeof fetch> {
+  if (!config.mcpOAuth.enforceOutboundValidation) return globalThis.fetch;
+  let policy: NetworkPolicy | null;
+  try {
+    policy = await resolvePolicy(context);
+  } catch (error) {
+    if (error instanceof McpOAuthOutboundError) {
+      logger.warn(
+        { reason: error.message },
+        "MCP OAuth outbound request refused",
+      );
+    }
+    throw error;
+  }
+  return new GuardedMcpOAuthFetch(context, { policy }).fetch;
+}
+
 // === Internal helpers ===
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -53,7 +78,11 @@ class GuardedMcpOAuthFetch {
   // Sticky across a discovery chain, including SDK-internal fallback attempts.
   private refusal: McpOAuthOutboundError | undefined;
 
-  constructor(private readonly context?: McpOAuthContext) {}
+  constructor(
+    private readonly context?: McpOAuthContext,
+    /** A policy read ahead of the requests; without it each request reads one. */
+    private readonly prepared?: { policy: NetworkPolicy | null },
+  ) {}
 
   fetch: typeof fetch = async (input, init) => {
     if (this.refusal) throw this.refusal;
@@ -64,25 +93,31 @@ class GuardedMcpOAuthFetch {
     const signal = callerSignal
       ? AbortSignal.any([callerSignal, controller.signal])
       : controller.signal;
-    let dispatcher: Agent | undefined;
+    let dispatcher: Dispatcher | undefined;
     let destinationUrl: string | undefined;
+    // Operator-approved private hosts; every redirect hop is checked against it too.
+    const privateAllowlist = config.mcpOAuth.allowedPrivateDestinations;
     try {
       // Request normalizes URL/method/headers without accepting dispatcher or
       // redirect overrides. Only the validated URL is passed to fetch below.
       destinationUrl = input instanceof Request ? input.url : String(input);
-      const initialUrl = validateOutboundUrl(destinationUrl);
+      const initialUrl = validateOutboundUrl(destinationUrl, {
+        privateAllowlist,
+      });
       if (!initialUrl.ok) throw new McpOAuthOutboundError(initialUrl.reason);
       const request = new Request(input, init);
       signal.throwIfAborted();
       if (request.headers.has("host"))
         throw new McpOAuthOutboundError("host header overrides are disabled");
-      const policy = await abortable(resolvePolicy(this.context), signal);
+      const policy = this.prepared
+        ? this.prepared.policy
+        : await abortable(resolvePolicy(this.context), signal);
       let url = request.url;
       for (let redirects = 0; ; redirects++) {
         signal.throwIfAborted();
         // Recheck the normalized initial URL and each subsequent redirect.
         destinationUrl = url;
-        const validation = validateOutboundUrl(url);
+        const validation = validateOutboundUrl(url, { privateAllowlist });
         if (!validation.ok) throw new McpOAuthOutboundError(validation.reason);
         if (
           !isHostAllowedByNetworkPolicy({
@@ -98,6 +133,7 @@ class GuardedMcpOAuthFetch {
         // won. No socket may be opened after cancellation.
         const pinning = createPinnedOutboundDispatcher({
           hostname: validation.url.hostname,
+          privateAllowlist,
         });
         void pinning
           .then((result) => {

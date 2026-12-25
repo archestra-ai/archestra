@@ -14,14 +14,11 @@
  * - https://dev.to/benjamindaniel/how-to-test-your-nodejs-postgres-app-using-drizzle-pglite-4fb3
  */
 
-// Dependency-free; restores the globals an earlier file in this worker left
-// replaced before any other module captures them.
-import { pristineFetch } from "./worker-globals";
+import fs from "node:fs";
 // Filters Better Auth noise once per worker; see why it must not be per file.
 import "./quiet-console";
 // Binds the ports of the layers below before any other module loads.
 import "@/server/composition";
-import fs from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite/vector";
 import { drizzle } from "drizzle-orm/pglite";
@@ -31,12 +28,22 @@ import { assertPortsBound } from "@/models/ports";
 import { clearRegisteredProcessLocalCaches } from "@/process-local-cache-registry";
 import { onDatabaseAccess } from "./database-access";
 import { getMigrationsSql, SNAPSHOT_PATH_ENV } from "./migrations-helper.js";
+// Dependency-free; restores the globals an earlier file in this worker left
+// replaced before any other module captures them.
+import { pristineFetch } from "./worker-globals";
 
 // The composition module, imported first, bound the ports of the layers
 // below; stop here if one is unbound.
 assertPortsBound();
 
 // Disable Sentry for tests - set BEFORE any config modules are loaded
+// The port the backend reaches itself on. Fixed, so a test that stubs the
+// platform's own endpoints names one address on every machine.
+process.env.ARCHESTRA_PORT = "9000";
+// The tests send the session cookie under its default name. A development
+// run on a port other than the default one names its cookies after the port,
+// so say the prefix here.
+process.env.ARCHESTRA_AUTH_COOKIE_PREFIX = "archestra";
 process.env.ARCHESTRA_SENTRY_BACKEND_DSN = "";
 process.env.ARCHESTRA_SENTRY_ENVIRONMENT = "test";
 // Silence backend pino output during unit tests while preserving logger calls for spies/assertions.
@@ -47,9 +54,9 @@ process.env.ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING = "true";
 // PGlite-backed tests do not provide a session-stable pg.Client connection for
 // LISTEN/NOTIFY, so use the polling compatibility notifier by default in tests.
 process.env.ARCHESTRA_CHAT_ACTIVE_RUN_POLLING_COMPATIBILITY_ENABLED = "true";
-// Pin "My Files" byte storage to the inline (db) provider for hermetic tests,
-// independent of the dev .env. The filesystem-specific suites opt in by
-// overriding config.fileStorage at runtime against a temp root.
+// Keep the deprecated ARCHESTRA_FILE_STORAGE_* selection of a dev .env out of
+// tests: files go to the database unless a suite gives its organization a
+// blob provider (test/file-storage.ts).
 process.env.ARCHESTRA_FILE_STORAGE_PROVIDER = "db";
 process.env.ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT = "";
 // Vertex AI mode must not leak in from a developer's .env (config.ts loads it
@@ -60,10 +67,10 @@ process.env.ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT = "";
 process.env.ARCHESTRA_GEMINI_VERTEX_AI_ENABLED = "false";
 process.env.ARCHESTRA_GEMINI_VERTEX_AI_PROJECT = "";
 process.env.ARCHESTRA_GEMINI_VERTEX_AI_LOCATION = "";
-// Keep unrelated beta features off even when a developer's .env enables them.
-// OpenAPPA is always available; enforcement tests opt in through the deployment
-// Guardrails setting. A test of another beta feature stubs its own gate.
-process.env.ARCHESTRA_BETA = "false";
+// Keep the opt-in M-Files connector off even when a developer's .env enables
+// it; its tests set the gate themselves. OpenAPPA is always available;
+// enforcement tests opt in through the deployment Guardrails setting.
+process.env.ARCHESTRA_KNOWLEDGE_BASE_MFILES_CONNECTOR_ENABLED = "false";
 process.env.ARCHESTRA_LLM_PROXY_PLUGINS = "";
 
 // Set auth secret for tests
@@ -78,6 +85,7 @@ let pgliteClient: PGlite | null = null;
 // Tests that never issue SQL leave the database unchanged, so the next test
 // can skip truncating hundreds of tables.
 let databaseTouched = false;
+let databaseResetsSinceCheckpoint = 0;
 // The filename opts a suite into rollback; ordinary database suites retain
 // table resets, including tests of commit and schema-change behavior.
 let completedRollbackTests = 0;
@@ -121,6 +129,16 @@ type TestDatabase = ReturnType<typeof drizzle>;
 let testDb: TestDatabase | null = null;
 // Snapshot this file loads on its first database access (see beforeAll).
 let pendingSnapshotPath: string | null = null;
+/**
+ * A test file whose source contains this marker gets a database of its own:
+ * loaded fresh from the snapshot, closed when the file ends, and never taken
+ * from or handed to another file in the worker. For files that drop and
+ * re-create schema objects: after one such file, a PGlite instance that a CI
+ * worker had already carried across many files crashed on its next query
+ * ("null function or function signature mismatch").
+ */
+const OWN_DATABASE_MARKER = "@test-database own";
+let ownDatabase = false;
 // Installed as the app database for the whole file; forwarding through it
 // defers loading PGlite until code actually reaches the database.
 const lazyTestDb = new Proxy({} as TestDatabase, {
@@ -149,7 +167,7 @@ const lazyTestDb = new Proxy({} as TestDatabase, {
  * Fallback: if no snapshot is available (e.g. a tooling path that skips
  * globalSetup), replay the migrations eagerly so the suite still works.
  */
-// biome-ignore lint/correctness/noEmptyPattern: Vitest requires a destructured context before the suite argument.
+// oxlint-disable-next-line no-empty-pattern -- Vitest requires a destructured context before the suite argument.
 beforeAll(async ({}, suite) => {
   completedRollbackTests = 0;
   databaseTouched = false;
@@ -167,7 +185,9 @@ beforeAll(async ({}, suite) => {
     databaseTouched = true;
   } else {
     const filepath = "filepath" in suite ? suite.filepath : suite.file.filepath;
-    if (fs.readFileSync(filepath, "utf-8").includes("useFakeTimers")) {
+    const source = fs.readFileSync(filepath, "utf-8");
+    ownDatabase = source.includes(OWN_DATABASE_MARKER);
+    if (source.includes("useFakeTimers")) {
       await getTestDatabase().$client.waitReady;
     }
   }
@@ -218,11 +238,24 @@ beforeEach(async ({ task }) => {
   // controller would answer differently from CI. Default to "not installed";
   // a test that needs it either overrides this spy or restores it to exercise
   // real detection. Imported here, after the test file's mocks are applied.
-  const { agentSandboxApi } = await import(
-    "../k8s/agent-runtime/sandbox-api.js"
-  );
+  const { agentSandboxApi } =
+    await import("../k8s/agent-runtime/sandbox-api.js");
   agentSandboxApi.reset();
   vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(false);
+
+  // The LLM proxy fetches the models.dev catalog the first time it sees a
+  // model, with a 30-second timeout, the same as a test's. A slow models.dev
+  // then fails whichever test in the worker first proxies a new model. Serve
+  // an empty catalog instead; a test that stubs models.dev with MSW clears the
+  // cache first. A file that mocks the client module may not export it.
+  const modelsDev = await import("../clients/models-dev-client.js").catch(
+    () => null,
+  );
+  try {
+    modelsDev?.modelsDevClient?.seedFetchCache?.({});
+  } catch {
+    // vi.mock factory without modelsDevClient
+  }
 
   if (
     pgliteClient &&
@@ -383,10 +416,13 @@ afterAll(async () => {
   if (pgliteClient) {
     const client = pgliteClient;
     pgliteClient = null;
-    if (!(await keepDatabaseForNextFile(client))) await client.close();
+    if (ownDatabase || !(await keepDatabaseForNextFile(client))) {
+      await client.close();
+    }
   }
   testDb = null;
   pendingSnapshotPath = null;
+  ownDatabase = false;
   databaseTouched = false;
 });
 
@@ -402,7 +438,8 @@ function getTestDatabase(): TestDatabase {
     throw new Error("Database not initialized. Did beforeAll run?");
   }
   const kept = takeKeptDatabase(pendingSnapshotPath);
-  if (kept) return installDatabase(kept);
+  if (kept && !ownDatabase) return installDatabase(kept);
+  if (kept) void kept.close().catch(() => {});
   const snapshot = new Blob([fs.readFileSync(pendingSnapshotPath)]);
   const client = new PGlite({ loadDataDir: snapshot, extensions: { vector } });
   if (process.env.ARCHESTRA_TEST_SHARED_WORKERS === "true") {
@@ -472,7 +509,11 @@ function takeKeptDatabase(snapshotPath: string): PGlite | null {
  * whether a file changed either.
  */
 async function databaseState(client: PGlite): Promise<string> {
-  const session = await client.query<{ state: string }>(`
+  // One statement, so nothing can run between reading the session and the
+  // schema. The state taken when a snapshot loads is queued ahead of the
+  // file's first query; with two statements that query ran in between, and
+  // a file that began by changing the schema was kept for the next file.
+  const result = await client.query<{ state: string; fingerprint: string }>(`
     SELECT concat_ws('|',
       (SELECT string_agg(name || '=' || setting, ';' ORDER BY name)
         FROM pg_settings WHERE source = 'session'),
@@ -483,10 +524,8 @@ async function databaseState(client: PGlite): Promise<string> {
       (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'),
       (SELECT count(*) FROM pg_prepared_statements),
       (SELECT count(*) FROM pg_cursors)
-    ) AS state
-  `);
-  const result = await client.query<{ fingerprint: string }>(`
-    SELECT md5(concat_ws('|',
+    ) AS state,
+    md5(concat_ws('|',
       (SELECT string_agg(concat_ws(',', c.relname, c.relkind, a.attname,
           a.atttypid, a.atttypmod, a.attnotnull, a.attnum,
           pg_get_expr(d.adbin, d.adrelid)), ';'
@@ -512,7 +551,8 @@ async function databaseState(client: PGlite): Promise<string> {
         FROM pg_extension)
     )) AS fingerprint
   `);
-  return `${result.rows[0]?.fingerprint ?? ""}:${session.rows[0]?.state ?? ""}`;
+  const row = result.rows[0];
+  return `${row?.fingerprint ?? ""}:${row?.state ?? ""}`;
 }
 
 /**
@@ -567,6 +607,13 @@ async function resetDatabase(client: PGlite): Promise<void> {
         .map(({ sequence }) => `ALTER SEQUENCE ${sequence} RESTART;`)
         .join("\n"),
     );
+  }
+  // Repeated truncations leave relation files for PostgreSQL to reclaim at a
+  // checkpoint. In large suites, deferring that work until PGlite closes can
+  // exceed the teardown timeout. Reclaim them in small batches between tests.
+  if (withRows.rows.length > 0 && ++databaseResetsSinceCheckpoint >= 25) {
+    await client.exec("CHECKPOINT");
+    databaseResetsSinceCheckpoint = 0;
   }
 }
 

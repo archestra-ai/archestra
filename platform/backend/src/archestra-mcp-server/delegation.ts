@@ -1,6 +1,9 @@
 import {
   AGENT_TOOL_PREFIX,
+  isLoadBalancedRuntimeRouterTool,
+  LOAD_BALANCED_RUNTIME_ROUTER_META_KEY,
   type ModelSelection,
+  normalizeSubagentLoadBalancingConfig,
   SELF_FORK_TOOL_NAME,
   SubagentModelTierSchema,
   slugify,
@@ -24,9 +27,15 @@ import {
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import {
   loadChildReturns,
+  loadDeferredReturn,
+  returnSubagentValue,
   startRuntimeChild,
   withCapturedGuardrailsActivation,
 } from "@/openappa/service";
+import {
+  advertiseSpawnReturnProperties,
+  NO_RETURN_SUBAGENT_COMPLETED,
+} from "@/openappa/spawn-return-contract";
 import {
   mintSubagentBinding,
   type SubagentBinding,
@@ -43,6 +52,10 @@ import {
   promptWithContract,
   SPAWN_TARGET_MISMATCH,
 } from "@/services/agent-runtime/runtime-crossing";
+import {
+  callerUsesImplicitLoadBalancedRunStarter,
+  resolveRouterRuntimePoolCandidateIds,
+} from "@/services/agent-subagent-exclusions";
 import { isGuardrailsV2Active } from "@/services/guardrails-deployment";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { type Agent, ApiError } from "@/types";
@@ -98,6 +111,104 @@ function selfForkInputSchema(tiers: ForkTier[]): Tool["inputSchema"] {
 
 // === Exports ===
 
+type DelegationToolContext = {
+  agentId: string;
+  organizationId: string;
+  userId?: string;
+  /** Skip user access check (for A2A/ChatOps flows where caller has elevated permissions) */
+  skipAccessCheck?: boolean;
+  lookups?: RequestLookups;
+  /** The model and key the caller runs on, which its fork starts from. */
+  parentLlm?: ModelSelection;
+  /** The caller's own delegation chain; a fork's ends in its agent twice. */
+  delegationChain?: string;
+  oauthExecution?: A2AOAuthExecution;
+  /** Whether the caller is a machine OAuth application barred from Agent Runtime. */
+  disallowOAuthApp?: boolean;
+};
+
+/**
+ * Whether an agent keeps its subagents behind search_tools/run_tool instead of
+ * listing each as an `agent__…` tool. "All agents" always does: that set is
+ * every agent the caller can access, which has no bound. "Manual" does when
+ * "Progressive subagent loading" is on.
+ */
+export function loadsSubagentsProgressively(
+  agent: Pick<Agent, "accessAllSubagents" | "progressiveSubagentLoading">,
+): boolean {
+  return agent.accessAllSubagents || agent.progressiveSubagentLoading;
+}
+
+/**
+ * The delegation tools an agent lists in its own tool list. With progressive
+ * subagent loading that is only its fork: every other target stays reachable
+ * through search_tools/run_tool, which resolve {@link getAgentTools}, and is
+ * not read here at all. Otherwise it is the full set.
+ */
+export async function getListedAgentTools(
+  context: DelegationToolContext & {
+    /** The calling agent, when the caller already holds it. */
+    caller?: Pick<
+      Agent,
+      "agentType" | "accessAllSubagents" | "progressiveSubagentLoading"
+    >;
+  },
+): Promise<Tool[]> {
+  const caller =
+    context.caller ??
+    (context.lookups
+      ? await context.lookups.gatewayAgent(context.agentId)
+      : await AgentModel.findGatewayAgentById(context.agentId));
+  if (!caller || !loadsSubagentsProgressively(caller)) {
+    return getAgentTools(context);
+  }
+  // Only an internal agent has a fork, so a gateway lists nothing and every
+  // tools/list it answers stays free of delegation reads.
+  if (caller.agentType !== "agent") {
+    return [];
+  }
+  return finishDelegationTools(context, [], await isGuardrailsV2Active());
+}
+
+/**
+ * Tool names of the load-balanced router subagents an agent can delegate to
+ * but does not list, for the system prompt: its routing instruction has to
+ * name them before the model has searched for anything. Empty when the agent
+ * lists its subagents, since the prompt reads those from the tool list.
+ *
+ * "All agents" reads only the routers. A router that shares its tool name with
+ * another agent sorting before it is still named here, although that name
+ * dispatches to the other agent; telling them apart would take the full read
+ * this exists to avoid.
+ */
+export async function getUnlistedLoadBalancedRouterToolNames(context: {
+  agentId: string;
+  organizationId: string;
+  userId?: string;
+}): Promise<string[]> {
+  const { agentId, organizationId, userId } = context;
+  // Only a real user can launch a runtime pool, so only they see routers.
+  if (!userId || userId === "system") return [];
+  const caller = await AgentModel.findGatewayAgentById(agentId);
+  if (!caller || !loadsSubagentsProgressively(caller)) return [];
+
+  const tools = caller.accessAllSubagents
+    ? await buildAutoDelegationTools({
+        agentId,
+        organizationId,
+        userId,
+        environmentId: caller.environmentId,
+        attestable: false,
+        hideRuntimeWorkerTools: false,
+        runtimeCapableActor: true,
+        only: "load_balanced_routers",
+      })
+    : await getAgentTools({ agentId, organizationId, userId });
+  return tools
+    .filter((tool) => isLoadBalancedRuntimeRouterTool(tool))
+    .map((tool) => tool.name);
+}
+
 /**
  * Get agent delegation tools for an agent. Each eligible target agent becomes a
  * separate tool (e.g. `agent__research_bot`). Two modes, mirroring the Auto/
@@ -112,28 +223,20 @@ function selfForkInputSchema(tiers: ForkTier[]): Tool["inputSchema"] {
  *
  * Note: Agent delegation tools are separate from Archestra tools.
  */
-export async function getAgentTools(context: {
-  agentId: string;
-  organizationId: string;
-  userId?: string;
-  /** Skip user access check (for A2A/ChatOps flows where caller has elevated permissions) */
-  skipAccessCheck?: boolean;
-  lookups?: RequestLookups;
-  /** The model and key the caller runs on, which its fork starts from. */
-  parentLlm?: ModelSelection;
-  /** The caller's own delegation chain; a fork's ends in its agent twice. */
-  delegationChain?: string;
-  oauthExecution?: A2AOAuthExecution;
-}): Promise<Tool[]> {
+export async function getAgentTools(
+  context: DelegationToolContext,
+): Promise<Tool[]> {
   const { agentId, organizationId, userId, skipAccessCheck, lookups } = context;
 
   // Delegation never crosses environment boundaries (null is the Default
   // environment), mirroring tool isolation: in both modes only same-environment
   // targets are advertised.
-  const environmentId = lookups
-    ? await lookups.agentEnvironmentId(agentId)
+  const callerGatewayAgent = lookups
+    ? await lookups.gatewayAgent(agentId)
+    : await AgentModel.findGatewayAgentById(agentId);
+  const environmentId = callerGatewayAgent
+    ? callerGatewayAgent.environmentId
     : await AgentModel.findEnvironmentId(agentId);
-
   // External A2A targets are always explicit, including when local subagents
   // use Auto mode. Assigning an external credential is an egress decision and
   // must never be widened by a dynamic local-agent setting.
@@ -141,6 +244,27 @@ export async function getAgentTools(context: {
   // per-environment network-policy runtime. Fail closed for environment-bound
   // agents until connections can be bound to and dialed through that runtime.
   const realUserId = userId && userId !== "system" ? userId : undefined;
+  const runtimeCapableActor = hasRuntimeCapableDelegationActor({
+    realUserId,
+    oauthExecution: context.oauthExecution,
+    disallowOAuthApp: context.disallowOAuthApp,
+  });
+  // Hide individual `agent__<runtime_worker>` schemas only when the canonical
+  // `start_agent_run` pooled starter is actually exposed and RBAC-permitted for
+  // this caller (load balancing enabled, acting user has `agent:read`,
+  // `start_agent_run` not excluded in Auto-tools mode, and >=1 candidate
+  // runtime subagent). If `start_agent_run` is excluded or RBAC-denied, keep
+  // `agent__<runtime_worker>` tools visible so the caller retains a way to
+  // launch runtime work.
+  const hideRuntimeWorkerTools =
+    callerGatewayAgent != null &&
+    runtimeCapableActor &&
+    (await callerUsesImplicitLoadBalancedRunStarter({
+      agent: callerGatewayAgent,
+      actorUserId: realUserId,
+      lookups,
+      disallowOAuthApp: context.disallowOAuthApp,
+    }));
   const attestable = await isGuardrailsV2Active();
   const outboundTargets = environmentId
     ? []
@@ -165,8 +289,8 @@ export async function getAgentTools(context: {
   // fail-closed gate mirrors the Auto-tool `dynamicAccessContext` gate.
   if (
     realUserId &&
-    (lookups
-      ? await lookups.agentAccessAllSubagents(agentId)
+    (callerGatewayAgent
+      ? callerGatewayAgent.accessAllSubagents
       : await AgentModel.getAccessAllSubagents(agentId))
   ) {
     const localTools = await buildAutoDelegationTools({
@@ -175,6 +299,8 @@ export async function getAgentTools(context: {
       userId: realUserId,
       environmentId,
       attestable,
+      hideRuntimeWorkerTools,
+      runtimeCapableActor,
     });
     return finishDelegationTools(
       context,
@@ -191,6 +317,7 @@ export async function getAgentTools(context: {
 
   // Filter by user access if user ID is provided (skip for A2A/ChatOps flows)
   let accessibleTools = allToolsWithDetails;
+  let resolvedIsAgentAdmin: boolean | undefined;
   if (userId && !skipAccessCheck) {
     // Check if user has agent admin permission directly (don't trust caller)
     const isAgentAdmin = await ResourcePermissions.allows({
@@ -201,6 +328,7 @@ export async function getAgentTools(context: {
       action: "update",
       lookups,
     });
+    resolvedIsAgentAdmin = isAgentAdmin;
 
     const userAccessibleAgentIds =
       await AgentTeamModel.getUserAccessibleAgentIds(
@@ -228,13 +356,39 @@ export async function getAgentTools(context: {
     "Fetched agent delegation tools from database",
   );
 
+  const visibleTools = hideRuntimeWorkerTools
+    ? accessibleTools.filter((t) => !t.targetAgent.hasRuntime)
+    : accessibleTools;
+  const routerMetadata =
+    runtimeCapableActor && realUserId
+      ? await resolveLoadBalancedRouterPools({
+          callerAgentId: agentId,
+          organizationId,
+          actorUserId: realUserId,
+          actorIsAgentAdmin:
+            realUserId === userId ? resolvedIsAgentAdmin : undefined,
+          skipAccessCheck,
+          targets: visibleTools.map((t) => ({
+            id: t.targetAgent.id,
+            name: t.targetAgent.name,
+            toolName: t.tool.name,
+            hasRuntime: t.targetAgent.hasRuntime,
+            hasSubagentLoadBalancing: t.targetAgent.hasSubagentLoadBalancing,
+          })),
+        })
+      : EMPTY_ROUTER_POOL_METADATA;
+
   // Convert DB tools to MCP Tool format
-  const localTools = accessibleTools.map((t) =>
+  const localTools = visibleTools.map((t) =>
     buildDelegationToolDescriptor({
       name: t.tool.name,
       targetAgent: t.targetAgent,
       inputSchema: t.tool.parameters as Tool["inputSchema"],
       attestable,
+      routerPoolNames: routerMetadata.poolNamesByRouterId.get(t.targetAgent.id),
+      managingRouters: routerMetadata.managingRoutersByWorkerId.get(
+        t.targetAgent.id,
+      ),
     }),
   );
   return finishDelegationTools(
@@ -249,6 +403,10 @@ export async function handleDelegation(
   args: Record<string, unknown> | undefined,
   context: ArchestraContext,
 ): Promise<CallToolResult> {
+  if (context.suppressContentLogging) {
+    return errorResult("Agent delegation is not available in encrypted chats.");
+  }
+
   const { agentId, organizationId, tokenAuth } = context;
 
   const message = args?.message as string;
@@ -355,20 +513,58 @@ export async function handleDelegation(
 
   // Agent Runtime is a capability of the target Agent, not a separate
   // invocation syntax. The ordinary agent__* delegation tool therefore turns
-  // into a detached durable task whenever that target has a runtime. A
-  // direct conversation with the same Agent never enters this path and stays
-  // in the foreground loop.
+  // into a detached durable task whenever that target has a runtime or is a
+  // foreground load-balanced router over runtime subagents (binding the
+  // winning runtime child directly to the caller's session). A direct
+  // conversation with the same Agent never enters this path and stays in the
+  // foreground loop.
   // A fork is a copy of the running caller, so it always runs in this process.
+  const disallowOAuthApp = Boolean(
+    tokenAuth?.oauthClientId && !tokenAuth.isUserToken,
+  );
+  const runtimeCapableActor = hasRuntimeCapableDelegationActor({
+    realUserId,
+    oauthExecution: tokenAuth?.oauthExecution,
+    disallowOAuthApp,
+  });
   const targetAgent = await AgentModel.findById(target.id);
-  if (!selfFork && targetAgent && resolveAgentRuntime(targetAgent)) {
+  const targetHasRuntime = Boolean(
+    targetAgent && resolveAgentRuntime(targetAgent),
+  );
+  const targetRouterCandidateIds =
+    !selfFork &&
+    runtimeCapableActor &&
+    targetAgent &&
+    !targetHasRuntime &&
+    normalizeSubagentLoadBalancingConfig(targetAgent.subagentLoadBalancing)
+      ?.enabled === true
+      ? await resolveRouterRuntimePoolCandidateIds({
+          routerAgent: targetAgent,
+          actorUserId: realUserId,
+          callerAgentId: agentId,
+        })
+      : [];
+  const targetIsLoadBalancedRouter = targetRouterCandidateIds.length > 0;
+  if (
+    !selfFork &&
+    targetAgent &&
+    (targetHasRuntime || targetIsLoadBalancedRouter)
+  ) {
+    // A deferred return is decided by the caller right after the subagent
+    // stops, which a background run outlives.
+    if (context.openappaRuntimeCall?.defersReturn) {
+      return errorResult(DEFERRED_RETURN_TARGET_MISMATCH);
+    }
     const callerAgent = await AgentModel.findById(agentId);
     const loadBalancingEnabled =
-      callerAgent?.subagentLoadBalancing?.enabled === true;
+      normalizeSubagentLoadBalancingConfig(callerAgent?.subagentLoadBalancing)
+        ?.enabled === true;
     logger.info(
       {
         agentId,
         targetAgentId: target.id,
         targetAgentName: target.name,
+        targetIsLoadBalancedRouter,
         loadBalancingEnabled,
         organizationId,
         userId: userId || "system",
@@ -376,7 +572,9 @@ export async function handleDelegation(
       "Starting background task from agent delegation",
     );
     return startDelegatedTask({
-      ...(loadBalancingEnabled ? {} : { agentId: target.id }),
+      ...(loadBalancingEnabled && !targetIsLoadBalancedRouter
+        ? {}
+        : { agentId: target.id }),
       message,
       context: context.agent
         ? context
@@ -443,15 +641,24 @@ export async function handleDelegation(
       chatOpsPinnedAgentId: context.chatOpsPinnedAgentId,
       scheduleTriggerRunId: context.scheduleTriggerRunId,
       runId: context.runId,
+      usageRunId: context.usageRunId,
       abortSignal: context.abortSignal,
       // Surface the child's tool calls on the caller's conversation, attributed
       // to this delegation call. The shared bridge is threaded into the child
       // run so deeper descendants surface too.
       subagentToolStream: context.subagentToolStream,
       delegationToolCallId: context.currentToolCallId,
+      // Images the child draws reach the root run, which delivers them.
+      generatedImages: context.generatedImages,
     };
     const task =
-      promptWithContract(message, spawn.binding?.contract) ?? message;
+      promptWithContract(
+        message,
+        spawn.binding?.contract ??
+          (context.openappaRuntimeCall?.defersReturn
+            ? DEFERRED_SUBAGENT_BRIEF
+            : undefined),
+      ) ?? message;
     if (!spawn.binding) {
       return delegationResult(
         message,
@@ -462,8 +669,14 @@ export async function handleDelegation(
     // crossed at its end; what it said otherwise stays with the child. A held
     // answer goes back to the same child, with everything it already read,
     // to be revised against the reason it was held.
+    const takesNoReturn =
+      context.openappaRuntimeCall?.noReturn === true ||
+      spawn.binding.contract?.includes(
+        "Your parent takes no return from you",
+      ) === true;
     let history: ModelMessage[] = [];
     let turn = task;
+    // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop runs at most SUBAGENT_RETURN_REVISIONS + 1 times
     for (let attempt = 0; attempt <= SUBAGENT_RETURN_REVISIONS; attempt++) {
       const result = await executeA2AMessage({
         ...run,
@@ -471,7 +684,24 @@ export async function handleDelegation(
         ...(history.length > 0 ? { messages: history } : {}),
       });
       const admitted = await admittedSubagentReturn(spawn.binding.child);
+      if (takesNoReturn) {
+        if (
+          admitted === undefined &&
+          !(await settleNoReturnSubagent(spawn.binding.child))
+        ) {
+          return errorResult(WITHHELD_SUBAGENT_RETURN);
+        }
+        return successResult(NO_RETURN_SUBAGENT_COMPLETED);
+      }
       if (admitted !== undefined) return successResult(admitted);
+      // The answer stays with the runtime until the caller decides; the
+      // caller's next request reads the runtime's notice in place of this.
+      if (
+        context.openappaRuntimeCall?.defersReturn &&
+        (await subagentReturnDeferred(context.openappaRuntimeCall))
+      ) {
+        return successResult(DEFERRED_SUBAGENT_RETURN);
+      }
       history = [
         ...history,
         { role: "user", content: turn },
@@ -531,7 +761,18 @@ function reviseHeldReturn(reason: string): string {
 }
 
 const WITHHELD_SUBAGENT_RETURN =
-  "The subagent ended without a final answer that may cross to this session, so its output was withheld. Delegate again with a task it can answer within the declared return.";
+  "The subagent finished without an answer this conversation can use, so nothing was passed on. Delegate again with a narrower task whose answer fits the return you asked for.";
+
+// Shown to the person in the conversation; the caller's model reads the
+// runtime's notice in its place.
+const DEFERRED_SUBAGENT_RETURN =
+  "The subagent finished. The agent is reviewing its answer before using it.";
+
+const DEFERRED_SUBAGENT_BRIEF =
+  "Guardrails notices you clear while working are not part of your answer: leave them out. Mention a notice only when what it blocked stayed blocked.";
+
+const DEFERRED_RETURN_TARGET_MISMATCH =
+  "This subagent now runs in the background, so its answer can't be reviewed in this conversation. The task was not sent. Delegate again.";
 
 type ResolvedTarget = { id: string; name: string } | { error: CallToolResult };
 
@@ -587,6 +828,18 @@ async function bindSubagent(params: {
   }
 }
 
+async function subagentReturnDeferred(
+  spawn: NonNullable<ArchestraContext["openappaRuntimeCall"]>,
+): Promise<boolean> {
+  const notice = await withCapturedGuardrailsActivation("active", () =>
+    loadDeferredReturn({
+      session: spawn.session,
+      spawnCallId: spawn.toolCallId,
+    }),
+  );
+  return notice !== null;
+}
+
 async function admittedSubagentReturn(
   child: SubagentBinding,
 ): Promise<string | undefined> {
@@ -601,6 +854,19 @@ async function admittedSubagentReturn(
   return latest?.value;
 }
 
+async function settleNoReturnSubagent(
+  child: SubagentBinding,
+): Promise<boolean> {
+  const outcome = await withCapturedGuardrailsActivation("active", () =>
+    returnSubagentValue({
+      session: child.session,
+      operationId: `${subagentReturnPrefix(child.spawnCallId)}no-return`,
+      value: "",
+    }),
+  );
+  return outcome.kind === "admitted";
+}
+
 /**
  * Build the Auto-mode delegation surface: every accessible internal agent minus
  * per-agent exclusions, deduped by slug (first wins, matching dispatch's
@@ -612,8 +878,20 @@ async function buildAutoDelegationTools(params: {
   userId: string;
   environmentId: string | null;
   attestable: boolean;
+  hideRuntimeWorkerTools: boolean;
+  runtimeCapableActor: boolean;
+  /** Read and build only this kind of target. */
+  only?: "load_balanced_routers";
 }): Promise<Tool[]> {
-  const { agentId, organizationId, userId, environmentId, attestable } = params;
+  const {
+    agentId,
+    organizationId,
+    userId,
+    environmentId,
+    attestable,
+    hideRuntimeWorkerTools,
+    runtimeCapableActor,
+  } = params;
 
   const isAgentAdmin = await ResourcePermissions.allows({
     userId: userId,
@@ -630,13 +908,17 @@ async function buildAutoDelegationTools(params: {
       organizationId,
       excludeAgentId: agentId,
       environmentId,
+      only: params.only,
     }),
     AgentExcludedSubagentModel.findTargetAgentIdsByAgent(agentId),
   ]);
 
   const excluded = new Set(excludedIds);
   const seenNames = new Set<string>();
-  const tools: Tool[] = [];
+  const dedupedTargets: Array<{
+    name: string;
+    targetAgent: (typeof targets)[number];
+  }> = [];
 
   for (const targetAgent of sortDelegationTargets(targets)) {
     if (excluded.has(targetAgent.id)) {
@@ -650,15 +932,41 @@ async function buildAutoDelegationTools(params: {
       continue;
     }
     seenNames.add(name);
-    tools.push(
-      buildDelegationToolDescriptor({
-        name,
-        targetAgent,
-        inputSchema: DELEGATION_INPUT_JSON_SCHEMA,
-        attestable,
-      }),
-    );
+    if (hideRuntimeWorkerTools && targetAgent.hasRuntime) {
+      continue;
+    }
+    dedupedTargets.push({ name, targetAgent });
   }
+
+  const routerMetadata = runtimeCapableActor
+    ? await resolveLoadBalancedRouterPools({
+        callerAgentId: agentId,
+        organizationId,
+        actorUserId: userId,
+        actorIsAgentAdmin: isAgentAdmin,
+        callerExcludedIds: excluded,
+        targets: dedupedTargets.map(({ name, targetAgent }) => ({
+          id: targetAgent.id,
+          name: targetAgent.name,
+          toolName: name,
+          hasRuntime: targetAgent.hasRuntime,
+          hasSubagentLoadBalancing: targetAgent.hasSubagentLoadBalancing,
+        })),
+      })
+    : EMPTY_ROUTER_POOL_METADATA;
+
+  const tools = dedupedTargets.map(({ name, targetAgent }) =>
+    buildDelegationToolDescriptor({
+      name,
+      targetAgent,
+      inputSchema: DELEGATION_INPUT_JSON_SCHEMA,
+      attestable,
+      routerPoolNames: routerMetadata.poolNamesByRouterId.get(targetAgent.id),
+      managingRouters: routerMetadata.managingRoutersByWorkerId.get(
+        targetAgent.id,
+      ),
+    }),
+  );
 
   logger.debug(
     {
@@ -799,6 +1107,255 @@ function noDelegationConfiguredError(targetAgentSlug: string): CallToolResult {
   );
 }
 
+type RouterPoolReference = {
+  routerName: string;
+  routerToolName: string;
+};
+
+type RouterPoolMetadata = {
+  poolNamesByRouterId: ReadonlyMap<string, string[]>;
+  managingRoutersByWorkerId: ReadonlyMap<string, RouterPoolReference[]>;
+};
+
+const EMPTY_ROUTER_POOL_METADATA: RouterPoolMetadata = {
+  poolNamesByRouterId: new Map(),
+  managingRoutersByWorkerId: new Map(),
+};
+
+/**
+ * Agent Runtime launches require a real user or service-account actor and are
+ * disallowed for OAuth applications. Callers without a runtime-capable actor
+ * (`"system"` sentinel turns, org/team gateway tokens without `userId`, and
+ * OAuth application tokens) cannot launch runtime pools via `startDelegatedTask`,
+ * so load-balanced router targets (`hasRuntime === false`) must stay on
+ * synchronous in-process delegation (`executeA2AMessage`) and must not be
+ * advertised as background runtime routers.
+ */
+function hasRuntimeCapableDelegationActor(params: {
+  realUserId?: string;
+  oauthExecution?: A2AOAuthExecution;
+  disallowOAuthApp?: boolean;
+}): boolean {
+  return (
+    Boolean(params.realUserId) &&
+    !params.oauthExecution &&
+    !params.disallowOAuthApp
+  );
+}
+
+async function resolveLoadBalancedRouterPools(params: {
+  callerAgentId: string;
+  organizationId: string;
+  actorUserId: string;
+  actorIsAgentAdmin?: boolean;
+  skipAccessCheck?: boolean;
+  callerExcludedIds?: ReadonlySet<string>;
+  targets: ReadonlyArray<{
+    id: string;
+    name: string;
+    toolName: string;
+    hasRuntime: boolean;
+    hasSubagentLoadBalancing: boolean;
+  }>;
+}): Promise<RouterPoolMetadata> {
+  const routerTargets = params.targets.filter(
+    (target) => !target.hasRuntime && target.hasSubagentLoadBalancing,
+  );
+  if (routerTargets.length === 0) {
+    return EMPTY_ROUTER_POOL_METADATA;
+  }
+
+  const [callerExcludedIds, routerConfigs] = await Promise.all([
+    params.callerExcludedIds
+      ? Promise.resolve(null)
+      : AgentExcludedSubagentModel.findTargetAgentIdsByAgent(
+          params.callerAgentId,
+        ),
+    AgentModel.findRouterPoolConfigsByOrganizationIdAndIds({
+      organizationId: params.organizationId,
+      agentIds: routerTargets.map((router) => router.id),
+    }),
+  ]);
+  const callerExcludedSet =
+    params.callerExcludedIds ?? new Set(callerExcludedIds ?? []);
+  const routerConfigById = new Map(
+    routerConfigs
+      .filter(
+        (cfg) =>
+          normalizeSubagentLoadBalancingConfig(cfg.subagentLoadBalancing)
+            ?.enabled === true,
+      )
+      .map((cfg) => [cfg.id, cfg] as const),
+  );
+  if (routerConfigById.size === 0) {
+    return EMPTY_ROUTER_POOL_METADATA;
+  }
+
+  const nameByAgentId = new Map(
+    params.targets.map((target) => [target.id, target.name] as const),
+  );
+  const autoRouterIds: string[] = [];
+  const manualRouterIds: string[] = [];
+
+  for (const router of routerTargets) {
+    const cfg = routerConfigById.get(router.id);
+    if (!cfg) continue;
+    if (cfg.accessAllSubagents) {
+      autoRouterIds.push(router.id);
+    } else {
+      manualRouterIds.push(router.id);
+    }
+  }
+
+  const needsActorAccessLookup =
+    autoRouterIds.length > 0 ||
+    (!params.skipAccessCheck && manualRouterIds.length > 0);
+  const isAgentAdmin = needsActorAccessLookup
+    ? (params.actorIsAgentAdmin ??
+      (await ResourcePermissions.allows({
+        userId: params.actorUserId,
+        organizationId: params.organizationId,
+        resource: "agent",
+        scope: "*",
+        action: "update",
+      })))
+    : false;
+  const filterManualByActorAccess = !params.skipAccessCheck && !isAgentAdmin;
+
+  const accessibleEnvironmentKeys = new Map<string, string | null>();
+  for (const router of routerTargets) {
+    const cfg = routerConfigById.get(router.id);
+    if (!cfg) continue;
+    if (cfg.accessAllSubagents || filterManualByActorAccess) {
+      const envKey = cfg.environmentId ?? "__default__";
+      if (!accessibleEnvironmentKeys.has(envKey)) {
+        accessibleEnvironmentKeys.set(envKey, cfg.environmentId);
+      }
+    }
+  }
+
+  const [
+    assignedByManualRouter,
+    autoExcludedByRouter,
+    accessibleTargetsByEnvKey,
+  ] = await Promise.all([
+    manualRouterIds.length > 0
+      ? AgentModel.findAssignedRuntimeSubagentIdsByAgents(manualRouterIds)
+      : Promise.resolve(new Map<string, string[]>()),
+    autoRouterIds.length > 0
+      ? AgentExcludedSubagentModel.findTargetAgentIdsByAgents(autoRouterIds)
+      : Promise.resolve(new Map<string, Set<string>>()),
+    accessibleEnvironmentKeys.size > 0
+      ? (async () => {
+          const entries = await Promise.all(
+            [...accessibleEnvironmentKeys.entries()].map(
+              async ([envKey, environmentId]) => {
+                const targets =
+                  await AgentModel.findAccessibleDelegationTargets({
+                    userId: params.actorUserId,
+                    isAdmin: isAgentAdmin,
+                    organizationId: params.organizationId,
+                    includeDetails: false,
+                    environmentId,
+                    // A pool holds runtime agents only.
+                    only: "runtime",
+                  });
+                for (const target of targets) {
+                  nameByAgentId.set(target.id, target.name);
+                }
+                const sortedRuntimeIds = targets
+                  .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+                  .map((target) => target.id);
+                return [
+                  envKey,
+                  {
+                    sortedIds: sortedRuntimeIds,
+                    idSet: new Set(sortedRuntimeIds),
+                  },
+                ] as const;
+              },
+            ),
+          );
+          return new Map(entries);
+        })()
+      : Promise.resolve(
+          new Map<string, { sortedIds: string[]; idSet: Set<string> }>(),
+        ),
+  ]);
+
+  const candidateIdsByRouter = routerTargets.map((router) => {
+    const cfg = routerConfigById.get(router.id);
+    if (!cfg) {
+      return { router, candidateIds: [] as string[] };
+    }
+    const envKey = cfg.environmentId ?? "__default__";
+    if (cfg.accessAllSubagents) {
+      const envRuntimeIds =
+        accessibleTargetsByEnvKey.get(envKey)?.sortedIds ?? [];
+      const routerExcluded = autoExcludedByRouter.get(router.id);
+      const candidateIds = envRuntimeIds.filter(
+        (id) =>
+          id !== router.id &&
+          !routerExcluded?.has(id) &&
+          !callerExcludedSet.has(id),
+      );
+      return { router, candidateIds };
+    }
+    const assigned = assignedByManualRouter.get(router.id) ?? [];
+    const accessibleSet = filterManualByActorAccess
+      ? (accessibleTargetsByEnvKey.get(envKey)?.idSet ?? new Set<string>())
+      : null;
+    return {
+      router,
+      candidateIds: assigned.filter(
+        (id) =>
+          (!accessibleSet || accessibleSet.has(id)) &&
+          !callerExcludedSet.has(id),
+      ),
+    };
+  });
+
+  const missingIds = [
+    ...new Set(
+      candidateIdsByRouter.flatMap(({ candidateIds }) =>
+        candidateIds.filter((id) => !nameByAgentId.has(id)),
+      ),
+    ),
+  ];
+  if (missingIds.length > 0) {
+    const basicRows = await AgentModel.findBasicByOrganizationIdAndIds({
+      organizationId: params.organizationId,
+      agentIds: missingIds,
+    });
+    for (const row of basicRows) {
+      nameByAgentId.set(row.id, row.name);
+    }
+  }
+
+  const poolNamesByRouterId = new Map<string, string[]>();
+  const managingRoutersByWorkerId = new Map<string, RouterPoolReference[]>();
+
+  for (const { router, candidateIds } of candidateIdsByRouter) {
+    if (candidateIds.length === 0) continue;
+    const poolNames = candidateIds
+      .map((id) => nameByAgentId.get(id))
+      .filter((name): name is string => Boolean(name));
+    if (poolNames.length === 0) continue;
+    poolNamesByRouterId.set(router.id, poolNames);
+    const ref: RouterPoolReference = {
+      routerName: router.name,
+      routerToolName: router.toolName,
+    };
+    for (const workerId of candidateIds) {
+      const existing = managingRoutersByWorkerId.get(workerId) ?? [];
+      existing.push(ref);
+      managingRoutersByWorkerId.set(workerId, existing);
+    }
+  }
+
+  return { poolNamesByRouterId, managingRoutersByWorkerId };
+}
+
 function buildDelegationToolDescriptor(params: {
   name: string;
   targetAgent: {
@@ -807,28 +1364,67 @@ function buildDelegationToolDescriptor(params: {
     description?: string | null;
     builtInAgentConfig?: Agent["builtInAgentConfig"];
     hasRuntime?: boolean;
+    hasSubagentLoadBalancing?: boolean;
   };
   inputSchema: Tool["inputSchema"];
   externalA2a?: boolean;
   toolId?: string;
   /** Guardrails v2 runs the target as a child that can attest its return. */
   attestable?: boolean;
+  /** Names of pooled runtime subagents when `targetAgent` is a load-balanced router. */
+  routerPoolNames?: readonly string[];
+  /** Accessible load-balanced routers whose pool includes this runtime worker. */
+  managingRouters?: readonly RouterPoolReference[];
 }): Tool {
-  const { name, targetAgent, inputSchema, externalA2a, toolId } = params;
+  const {
+    name,
+    targetAgent,
+    inputSchema,
+    externalA2a,
+    toolId,
+    routerPoolNames,
+    managingRouters,
+  } = params;
   const attestable =
     params.attestable === true &&
     !externalA2a &&
     !targetAgent.builtInAgentConfig;
+  const isLoadBalancedRuntimeRouter =
+    !externalA2a &&
+    !targetAgent.hasRuntime &&
+    Boolean(routerPoolNames && routerPoolNames.length > 0);
+  const runsInRuntime =
+    !externalA2a && (targetAgent.hasRuntime || isLoadBalancedRuntimeRouter);
+  const managingRouterHint =
+    !externalA2a &&
+    targetAgent.hasRuntime &&
+    managingRouters &&
+    managingRouters.length > 0
+      ? `Part of the load-balanced runtime pool of ${managingRouters.map((r) => `${r.routerName} (${r.routerToolName})`).join(", ")}. Prefer delegating to ${managingRouters[0].routerToolName} for automatic runtime selection and failover unless the user explicitly requested ${targetAgent.name}.`
+      : null;
+  const routerPoolNotice =
+    isLoadBalancedRuntimeRouter && routerPoolNames
+      ? `Automatic subagent load balancing and failover are enabled on this agent across its runtime pool (${routerPoolNames.join(", ")}), overriding any manual runtime selection: delegate directly to this agent without asking the user which runtime to use unless the user explicitly requested a specific runtime.`
+      : null;
+  const rawTargetDescription = targetAgent.description
+    ? targetAgent.description.substring(0, 400)
+    : null;
+  const formattedTargetDescription =
+    rawTargetDescription && (routerPoolNotice || managingRouterHint)
+      ? /[.!?]\s*$/.test(rawTargetDescription)
+        ? rawTargetDescription.trimEnd()
+        : `${rawTargetDescription.trimEnd()}.`
+      : rawTargetDescription;
   const description = [
     `Delegate task to ${externalA2a ? "external A2A " : ""}agent: ${targetAgent.name}.`,
-    ...(targetAgent.hasRuntime && !externalA2a
+    ...(runsInRuntime
       ? [
           "Runs in the background in Agent Runtime and returns a run link, not the answer.",
         ]
       : []),
-    ...(targetAgent.description
-      ? [targetAgent.description.substring(0, 400)]
-      : []),
+    ...(formattedTargetDescription ? [formattedTargetDescription] : []),
+    ...(routerPoolNotice ? [routerPoolNotice] : []),
+    ...(managingRouterHint ? [managingRouterHint] : []),
   ].join(" ");
 
   return {
@@ -842,6 +1438,9 @@ function buildDelegationToolDescriptor(params: {
     _meta: {
       targetAgentId: targetAgent.id,
       ...(externalA2a ? { targetType: "external_a2a" } : {}),
+      ...(isLoadBalancedRuntimeRouter
+        ? { [LOAD_BALANCED_RUNTIME_ROUTER_META_KEY]: true }
+        : {}),
       ...(toolId ? { toolId } : {}),
     },
   };
@@ -862,19 +1461,10 @@ function advertiseRuntimeProof(
   };
 }
 
-const RETURN_SCHEMA_DESCRIPTION =
-  "Optional. When you need structured facts back rather than prose, the JSON Schema the subagent's final answer must match. A match returns at your own trust, even when the subagent read untrusted data. Root: an object whose `properties` are all listed in `required`. Every leaf must be bounded: boolean; integer with `minimum` and `maximum`; number with `minimum`, `maximum` and `multipleOf` 10^-k; string with `enum`, `const` or `format`; array with `items` and `maxItems`. No free strings, optional fields, `additionalProperties` or combinators. Declare it before the subagent reads anything; omit it for a prose answer.";
-
 function advertiseReturnSchema(
   schema: Tool["inputSchema"],
 ): Tool["inputSchema"] {
-  return {
-    ...schema,
-    properties: {
-      ...schema.properties,
-      return_schema: { type: "object", description: RETURN_SCHEMA_DESCRIPTION },
-    },
-  };
+  return advertiseSpawnReturnProperties(schema);
 }
 
 /** The calling agent's own fork, offered first so a same-named agent never shadows it. */

@@ -6,11 +6,10 @@ import {
 import { z } from "zod";
 import { schema } from "@/database/schema";
 import { LabelWithDetailsSchema } from "./label";
-import { TeamMemberRoleSchema } from "./team-role";
 
 export const SelectTeamMemberSchema = createSelectSchema(
   schema.teamMembersTable,
-);
+).omit({ deprecatedRole: true, deprecatedRoleSyncedFromSso: true });
 export const SelectTeamMemberListItemSchema = SelectTeamMemberSchema.extend({
   name: z.string().nullable(),
   email: z.string(),
@@ -19,10 +18,6 @@ export const SelectTeamMemberListItemSchema = SelectTeamMemberSchema.extend({
 export const SelectTeamSchema = createSelectSchema(schema.teamsTable).extend({
   members: z.array(SelectTeamMemberSchema).optional(),
   labels: z.array(LabelWithDetailsSchema).optional(),
-  // The requesting user's role in this team. Populated only when the listing is
-  // restricted to the caller's own teams; absent when a team manager lists teams
-  // they may not belong to.
-  myRole: TeamMemberRoleSchema.optional(),
   descendantTeams: z
     .array(z.object({ id: z.string(), name: z.string() }))
     .optional(),
@@ -69,21 +64,15 @@ export const UpdateTeamBodySchema = z.object({
 
 export const AddTeamMemberBodySchema = z.object({
   userId: z.string(),
-  role: TeamMemberRoleSchema.default("member"),
-});
-
-export const UpdateTeamMemberBodySchema = z.object({
-  role: TeamMemberRoleSchema,
 });
 
 // Team External Group schemas for SSO team sync
 export const SelectTeamExternalGroupSchema = createSelectSchema(
   schema.teamExternalGroupsTable,
-  { role: TeamMemberRoleSchema },
-);
+).omit({ deprecatedRole: true });
 export const InsertTeamExternalGroupSchema = createInsertSchema(
   schema.teamExternalGroupsTable,
-);
+).omit({ deprecatedRole: true });
 
 export const AddTeamExternalGroupBodySchema = z.object({
   groupIdentifier: z.string().min(1, "Group identifier is required"),
@@ -94,9 +83,6 @@ export const AddTeamExternalGroupBodySchema = z.object({
     .describe(
       "Match the group only for sign-ins through this identity provider. Omit to match it from any provider.",
     ),
-  role: TeamMemberRoleSchema.default("member").describe(
-    "The team role members of this group receive.",
-  ),
 });
 
 export type Team = z.infer<typeof SelectTeamSchema>;
@@ -108,7 +94,6 @@ export type TeamMemberListItem = z.infer<typeof SelectTeamMemberListItemSchema>;
 export type CreateTeamBody = z.infer<typeof CreateTeamBodySchema>;
 export type UpdateTeamBody = z.infer<typeof UpdateTeamBodySchema>;
 export type AddTeamMemberBody = z.infer<typeof AddTeamMemberBodySchema>;
-export type UpdateTeamMemberBody = z.infer<typeof UpdateTeamMemberBodySchema>;
 export type TeamExternalGroup = z.infer<typeof SelectTeamExternalGroupSchema>;
 export type InsertTeamExternalGroup = z.infer<
   typeof InsertTeamExternalGroupSchema

@@ -35,8 +35,8 @@ import {
 import { getExemplarLabels, sanitizeLabelKey } from "./utils";
 
 type UsageExtractor =
-  | // biome-ignore lint/suspicious/noExplicitAny: usage comes from parsed JSON (cloned.json())
-  ((usage: any) => {
+  | // oxlint-disable-next-line typescript/no-explicit-any -- usage comes from parsed JSON (cloned.json())
+    ((usage: any) => {
       input?: number;
       output?: number;
       cacheRead?: number;
@@ -838,8 +838,10 @@ export function getObservableFetch(
         );
       }
       const replayed = new Response(text, response);
+      let jsonParsed = false;
       try {
         const data = JSON.parse(text);
+        jsonParsed = true;
         // Extract model from response if not in request
         if (!model && data.model) {
           model = data.model;
@@ -875,7 +877,24 @@ export function getObservableFetch(
           );
         }
       } catch (_parseError) {
-        logger.error("Error parsing LLM response JSON for tokens");
+        if (jsonParsed) {
+          logger.error("Error extracting LLM response token usage");
+        } else {
+          logger.error(
+            {
+              provider,
+              statusCode: response.status,
+              responseBodyBytes: Buffer.byteLength(text),
+              responseBodyState:
+                text.length === 0
+                  ? "empty"
+                  : text.trim().length === 0
+                    ? "whitespace"
+                    : "invalid_json",
+            },
+            "Error parsing LLM response JSON for tokens",
+          );
+        }
       }
       return replayed;
     }

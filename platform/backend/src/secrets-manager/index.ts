@@ -75,7 +75,7 @@ export async function createSecretManager(
       { address: vaultConfig.address, authMethod: vaultConfig.authMethod },
       "createSecretManager: using VaultSecretManager",
     );
-    // biome-ignore lint/style/noRestrictedImports: dynamic import
+    // oxlint-disable-next-line no-restricted-imports -- dynamic import
     const VaultSecretManager = (await import("./vault.ee")).default;
     return new VaultSecretManager(vaultConfig);
   }

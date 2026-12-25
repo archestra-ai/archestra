@@ -3,14 +3,14 @@
 
 import { type PredefinedRoleName, roleDescriptions } from "@archestra/shared";
 import { Copy, Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
 } from "@/app/settings/layout";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import { KebabItem } from "@/components/kebab-item";
+import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RoleTypeIcon } from "@/components/role-type-icon";
@@ -18,6 +18,7 @@ import {
   SettingsSection,
   SettingsSectionGroup,
 } from "@/components/settings-section";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -34,6 +35,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
+import { useRouter } from "@/lib/navigation";
 import { useDeleteRole, useRole } from "@/lib/role.query";
 import { PermissionList } from "./permission-list.ee";
 import { downloadRoleAsJson } from "./role-export";
@@ -55,6 +58,7 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
   const { data: canCreate } = useHasPermissions({ ac: ["create"] });
   const { data: canDelete } = useHasPermissions({ ac: ["delete"] });
   const href = `/settings/roles/${roleId}`;
+  const lockedReason = useIacManagedLockReason(role?.labels);
 
   useEffect(() => {
     setPageHeader({
@@ -73,6 +77,9 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
       backLink: (
         <PageBackLink href="/settings/roles">Back to roles</PageBackLink>
       ),
+      breadcrumb: role
+        ? [{ label: <span className="capitalize">{role.name}</span> }]
+        : undefined,
     });
     return () => setPageHeader(null);
   }, [setPageHeader, role]);
@@ -103,6 +110,8 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
           <PermissionButton
             permissions={{ ac: ["update"] }}
             size="sm"
+            disabled={!!lockedReason}
+            tooltip={lockedReason}
             onClick={() => router.push(`${href}/edit`)}
           >
             <Pencil className="size-4" />
@@ -132,13 +141,13 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
             {!role.predefined && canDelete && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
+                <KebabItem
                   variant="destructive"
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  <Trash2 className="size-4" />
-                  Delete role
-                </DropdownMenuItem>
+                  icon={<Trash2 className="size-4" />}
+                  label="Delete role"
+                  reason={lockedReason}
+                  onSelect={() => setDeleteOpen(true)}
+                />
               </>
             )}
           </DropdownMenuContent>
@@ -146,7 +155,7 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
       </div>,
     );
     return () => setActionButton(null);
-  }, [setActionButton, role, router, href, canCreate, canDelete]);
+  }, [setActionButton, role, router, href, canCreate, canDelete, lockedReason]);
 
   if (isLoadingError) {
     return (
@@ -175,6 +184,17 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
         >
           <RoleUsage role={role} />
         </SettingsSection>
+        {role.labels.length > 0 && (
+          <SettingsSection title="Labels">
+            <span className="flex flex-wrap gap-1">
+              {role.labels.map((label) => (
+                <Badge key={label.key} variant="outline">
+                  {label.key}: {label.value}
+                </Badge>
+              ))}
+            </span>
+          </SettingsSection>
+        )}
         <SettingsSection
           title="Permissions"
           description={ROLE_PERMISSIONS_INTRO}

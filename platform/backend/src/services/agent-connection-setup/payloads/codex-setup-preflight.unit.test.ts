@@ -268,39 +268,44 @@ test.each([
     maskedUrl: "https://example.com/skills/m/archestra_skl_***/repo.git",
     secret: "archestra_skl_fixture_secret",
   },
-])("installer output hides the credential that Codex echoes from $cloneUrl", async ({
-  cloneUrl,
-  maskedUrl,
-  secret,
-}) => {
-  for (const failMarketplace of [false, true]) {
-    const f = await fixture();
-    try {
-      await writeFile(
-        f.script,
-        renderSetupScript({
-          ...ctx,
-          skills: { cloneUrl, marketplaceName: "test-skills", pluginNames: [] },
-        }),
-      );
-      const result = await exec("bash", [f.script], {
-        env: failMarketplace ? { ...f.env, FAIL_MARKETPLACE: "1" } : f.env,
-      }).catch((error) => error);
-      const output = `${result.stdout}${result.stderr}`;
-      expect(output).toContain(
-        failMarketplace ? `git clone ${maskedUrl} failed` : `from ${maskedUrl}`,
-      );
-      expect(output).not.toContain(secret);
-      expect(output).not.toContain("HTTP 502");
-      // Codex itself still receives the credential-bearing URL.
-      expect(await readFile(path.join(f.home, "calls"), "utf8")).toContain(
-        `plugin marketplace add ${cloneUrl}\n`,
-      );
-    } finally {
-      await rm(f.home, { recursive: true, force: true });
+])(
+  "installer output hides the credential that Codex echoes from $cloneUrl",
+  async ({ cloneUrl, maskedUrl, secret }) => {
+    for (const failMarketplace of [false, true]) {
+      const f = await fixture();
+      try {
+        await writeFile(
+          f.script,
+          renderSetupScript({
+            ...ctx,
+            skills: {
+              cloneUrl,
+              marketplaceName: "test-skills",
+              pluginNames: [],
+            },
+          }),
+        );
+        const result = await exec("bash", [f.script], {
+          env: failMarketplace ? { ...f.env, FAIL_MARKETPLACE: "1" } : f.env,
+        }).catch((error) => error);
+        const output = `${result.stdout}${result.stderr}`;
+        expect(output).toContain(
+          failMarketplace
+            ? `git clone ${maskedUrl} failed`
+            : `from ${maskedUrl}`,
+        );
+        expect(output).not.toContain(secret);
+        expect(output).not.toContain("HTTP 502");
+        // Codex itself still receives the credential-bearing URL.
+        expect(await readFile(path.join(f.home, "calls"), "utf8")).toContain(
+          `plugin marketplace add ${cloneUrl}\n`,
+        );
+      } finally {
+        await rm(f.home, { recursive: true, force: true });
+      }
     }
-  }
-});
+  },
+);
 
 test("preflight shows the Codex error for a config Codex cannot load", async () => {
   const f = await fixture();
@@ -324,37 +329,38 @@ test("preflight shows the Codex error for a config Codex cannot load", async () 
 test.each([
   { name: "with the LLM proxy", proxy: ctx.proxy },
   { name: "gateway-only", proxy: null },
-])("preflight stops $name setup when Codex cannot load a config value that model discovery leaves out", async ({
-  proxy,
-}) => {
-  const f = await fixture();
-  try {
-    const config = `model_catalog_json = "${path.join(f.codexHome, "missing.json")}"\n${original}`;
-    await writeFile(f.config, config);
-    await writeFile(f.script, renderSetupScript({ ...ctx, proxy }));
-    const result = await exec("bash", [f.script], { env: f.env }).catch(
-      (error) => error,
-    );
-    expect(result.code).toBe(SETUP_STOPPED_EXIT_CODE);
-    expect(result.stderr).toContain(
-      `Codex setup preflight failed: Codex could not load ${f.config}. Codex reported:\n  Error: failed to load configuration`,
-    );
-    expect(result.stderr).toContain("No such file or directory (os error 2)");
-    expect(result.stderr).toContain("No client configuration was changed.");
-    expect(result.stderr).not.toContain("Setup is incomplete");
-    expect(result.stderr).not.toContain("WSL");
-    expect(await readFile(f.config, "utf8")).toBe(config);
-    expect(await readFile(path.join(f.home, ".zshrc"), "utf8")).toBe(
-      "# existing shell profile\n",
-    );
-    expect(await readdir(f.codexHome)).toEqual(["config.toml"]);
-    expect(await readFile(path.join(f.home, "calls"), "utf8")).not.toMatch(
-      /mcp (add|remove)|plugin/,
-    );
-  } finally {
-    await rm(f.home, { recursive: true, force: true });
-  }
-});
+])(
+  "preflight stops $name setup when Codex cannot load a config value that model discovery leaves out",
+  async ({ proxy }) => {
+    const f = await fixture();
+    try {
+      const config = `model_catalog_json = "${path.join(f.codexHome, "missing.json")}"\n${original}`;
+      await writeFile(f.config, config);
+      await writeFile(f.script, renderSetupScript({ ...ctx, proxy }));
+      const result = await exec("bash", [f.script], { env: f.env }).catch(
+        (error) => error,
+      );
+      expect(result.code).toBe(SETUP_STOPPED_EXIT_CODE);
+      expect(result.stderr).toContain(
+        `Codex setup preflight failed: Codex could not load ${f.config}. Codex reported:\n  Error: failed to load configuration`,
+      );
+      expect(result.stderr).toContain("No such file or directory (os error 2)");
+      expect(result.stderr).toContain("No client configuration was changed.");
+      expect(result.stderr).not.toContain("Setup is incomplete");
+      expect(result.stderr).not.toContain("WSL");
+      expect(await readFile(f.config, "utf8")).toBe(config);
+      expect(await readFile(path.join(f.home, ".zshrc"), "utf8")).toBe(
+        "# existing shell profile\n",
+      );
+      expect(await readdir(f.codexHome)).toEqual(["config.toml"]);
+      expect(await readFile(path.join(f.home, "calls"), "utf8")).not.toMatch(
+        /mcp (add|remove)|plugin/,
+      );
+    } finally {
+      await rm(f.home, { recursive: true, force: true });
+    }
+  },
+);
 
 const WSL_MODE = "[desktop]\nrunCodexInWindowsSubsystemForLinux = true\n";
 
@@ -536,39 +542,39 @@ test.each<{
     signedIn: true,
     message: "Codex could not download its model list.",
   },
-])("preflight names the cause of a stale model list: $name", async ({
-  env,
-  signedIn,
-  downloads,
-  message,
-}) => {
-  const f = await fixture();
-  try {
-    const auth = path.join(f.codexHome, "auth.json");
-    if (signedIn) await writeFile(auth, '{"auth_mode":"chatgpt"}');
-    const result = await exec("bash", [f.script], {
-      env: { ...f.env, ...env },
-    }).catch((error) => error);
-    expect(result.code).toBe(SETUP_STOPPED_EXIT_CODE);
-    expect(result.stderr).toContain(`Codex setup preflight failed: ${message}`);
-    expect(result.stderr.match(/start a new installer run/g)).toHaveLength(1);
-    expect(result.stderr).not.toContain("Setup is incomplete");
-    expect(await readFile(f.config, "utf8")).toBe(original);
-    expect((await readdir(f.codexHome)).sort()).toEqual(
-      signedIn ? ["auth.json", "config.toml"] : ["config.toml"],
-    );
-    const calls = await readFile(path.join(f.home, "calls"), "utf8");
-    // With plugins on, app-server leaves a git sync running that keeps the
-    // temporary Codex home in use on Windows, so its removal fails.
-    expect(calls).toContain("-c features.plugins=false app-server");
-    expect(calls).not.toMatch(/mcp (add|remove)|plugin /);
-    if (downloads) {
-      expect(calls.match(/^debug models/gm)).toHaveLength(downloads);
+])(
+  "preflight names the cause of a stale model list: $name",
+  async ({ env, signedIn, downloads, message }) => {
+    const f = await fixture();
+    try {
+      const auth = path.join(f.codexHome, "auth.json");
+      if (signedIn) await writeFile(auth, '{"auth_mode":"chatgpt"}');
+      const result = await exec("bash", [f.script], {
+        env: { ...f.env, ...env },
+      }).catch((error) => error);
+      expect(result.code).toBe(SETUP_STOPPED_EXIT_CODE);
+      expect(result.stderr).toContain(
+        `Codex setup preflight failed: ${message}`,
+      );
+      expect(result.stderr.match(/start a new installer run/g)).toHaveLength(1);
+      expect(result.stderr).not.toContain("Setup is incomplete");
+      expect(await readFile(f.config, "utf8")).toBe(original);
+      expect((await readdir(f.codexHome)).sort()).toEqual(
+        signedIn ? ["auth.json", "config.toml"] : ["config.toml"],
+      );
+      const calls = await readFile(path.join(f.home, "calls"), "utf8");
+      // With plugins on, app-server leaves a git sync running that keeps the
+      // temporary Codex home in use on Windows, so its removal fails.
+      expect(calls).toContain("-c features.plugins=false app-server");
+      expect(calls).not.toMatch(/mcp (add|remove)|plugin /);
+      if (downloads) {
+        expect(calls.match(/^debug models/gm)).toHaveLength(downloads);
+      }
+    } finally {
+      await rm(f.home, { recursive: true, force: true });
     }
-  } finally {
-    await rm(f.home, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test("a sign-in that Codex renews during preflight lets setup continue", async () => {
   const f = await fixture();
@@ -659,53 +665,53 @@ test("a preflight that fails without naming a cause keeps the installer's generi
   }
 });
 
-test.each([
-  false,
-  true,
-])("ChatGPT installs the connection plugin in the routing setup (plugin fails: %s)", async (failPlugin) => {
-  const f = await fixture();
-  try {
-    await writeFile(
-      f.script,
-      renderSetupScript({
-        ...ctx,
-        clientId: "chatgpt",
-        skills: {
-          cloneUrl: ctx.skills?.cloneUrl ?? "",
-          marketplaceName: ctx.skills?.marketplaceName ?? "",
-          pluginNames: ["test-skills"],
-          connectionPlugin: true,
-        },
-      }),
-    );
-    const result = await exec("bash", [f.script], {
-      env: { ...f.env, ...(failPlugin ? { FAIL_PLUGIN: "1" } : {}) },
-    }).catch((error) => error);
-    const calls = await readFile(path.join(f.home, "calls"), "utf8");
-    expect(calls).not.toContain("mcp add test_gateway");
-    if (!failPlugin) expect(calls).toContain("mcp get test_gateway --json");
-    expect(calls).toContain(`plugin marketplace add ${ctx.skills?.cloneUrl}`);
-    expect(calls).toContain("plugin add test-skills@test-skills\n");
-    const config = await readFile(f.config, "utf8");
-    expect(config).toContain('model_provider = "test_proxy"');
-    expect(config).not.toContain("[mcp_servers.test_gateway]");
-    if (!failPlugin)
-      expect(config).toContain(
-        '[plugins."test-skills@test-skills".mcp_servers."test_gateway"',
+test.each([false, true])(
+  "ChatGPT installs the connection plugin in the routing setup (plugin fails: %s)",
+  async (failPlugin) => {
+    const f = await fixture();
+    try {
+      await writeFile(
+        f.script,
+        renderSetupScript({
+          ...ctx,
+          clientId: "chatgpt",
+          skills: {
+            cloneUrl: ctx.skills?.cloneUrl ?? "",
+            marketplaceName: ctx.skills?.marketplaceName ?? "",
+            pluginNames: ["test-skills"],
+            connectionPlugin: true,
+          },
+        }),
       );
-    expect(config).toContain('sandbox_mode = "workspace-write"');
-    if (failPlugin) {
-      expect(result.code).toBe(1);
-      expect(result.stderr).toContain("Plugin installation failed");
-      expect(result.stderr).toContain("Setup is incomplete");
-      expect(result.stdout).not.toContain("ChatGPT is connected");
-    } else {
-      expect(result.code).toBeUndefined();
-      expect(result.stdout).toContain("ChatGPT is connected");
-      expect(result.stdout).toContain("Restart ChatGPT");
-      expect(result.stdout).not.toContain("run /plugins");
+      const result = await exec("bash", [f.script], {
+        env: { ...f.env, ...(failPlugin ? { FAIL_PLUGIN: "1" } : {}) },
+      }).catch((error) => error);
+      const calls = await readFile(path.join(f.home, "calls"), "utf8");
+      expect(calls).not.toContain("mcp add test_gateway");
+      if (!failPlugin) expect(calls).toContain("mcp get test_gateway --json");
+      expect(calls).toContain(`plugin marketplace add ${ctx.skills?.cloneUrl}`);
+      expect(calls).toContain("plugin add test-skills@test-skills\n");
+      const config = await readFile(f.config, "utf8");
+      expect(config).toContain('model_provider = "test_proxy"');
+      expect(config).not.toContain("[mcp_servers.test_gateway]");
+      if (!failPlugin)
+        expect(config).toContain(
+          '[plugins."test-skills@test-skills".mcp_servers."test_gateway"',
+        );
+      expect(config).toContain('sandbox_mode = "workspace-write"');
+      if (failPlugin) {
+        expect(result.code).toBe(1);
+        expect(result.stderr).toContain("Plugin installation failed");
+        expect(result.stderr).toContain("Setup is incomplete");
+        expect(result.stdout).not.toContain("ChatGPT is connected");
+      } else {
+        expect(result.code).toBeUndefined();
+        expect(result.stdout).toContain("ChatGPT is connected");
+        expect(result.stdout).toContain("Restart ChatGPT");
+        expect(result.stdout).not.toContain("run /plugins");
+      }
+    } finally {
+      await rm(f.home, { recursive: true, force: true });
     }
-  } finally {
-    await rm(f.home, { recursive: true, force: true });
-  }
-});
+  },
+);

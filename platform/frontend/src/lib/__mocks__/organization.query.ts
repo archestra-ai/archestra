@@ -21,7 +21,10 @@ export const useAcceptInvitation = vi.fn();
 export const useInvitationsList = vi.fn();
 export const useCancelInvitation = vi.fn();
 export const useCreateInvitation = vi.fn();
-export const useOrganization = vi.fn();
+// Defaults to "not loaded yet": many components read one setting from it
+// (the IaC-managed label) without the test caring about the organization.
+export const useOrganization = vi.fn(() => ({ data: undefined }));
+export const useOrganizationWithImages = vi.fn();
 export const useOrganizationDefaultModelSummary = vi.fn();
 export const useOrganizationOnboardingStatus = vi.fn();
 export const useUpdateAppearanceSettings = vi.fn();
@@ -47,3 +50,12 @@ export const useTestOcrConnection = vi.fn();
 export const useKeywordRankingStatus = vi.fn();
 export const useMemberSignupStatus = vi.fn();
 export const useDeletePendingSignupMember = vi.fn();
+
+export const useMcpRuntimeTiers = vi.fn(() => ({
+  data: { tiers: [] },
+  isPending: false,
+}));
+export const useSaveMcpRuntimeTiers = vi.fn(() => ({
+  mutateAsync: vi.fn(),
+  isPending: false,
+}));

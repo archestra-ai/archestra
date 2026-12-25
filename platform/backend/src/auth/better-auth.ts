@@ -11,24 +11,39 @@ import {
   getEmailDomain,
   OAUTH_PAGES,
   OAUTH_SCOPES,
+  OWNER_ROLE_NAME,
 } from "@archestra/shared";
 import {
   allAvailableActions,
   editorPermissions,
   memberPermissions,
   platformAdminPermissions,
+  withDerivedPermissions,
 } from "@archestra/shared/access-control";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { fixedRoles } from "@archestra/shared/fixed-roles";
+// SPDX-SnippetEnd
 import { apiKey } from "@better-auth/api-key";
-import type { HookEndpointContext } from "@better-auth/core";
-import { getCurrentAdapter } from "@better-auth/core/context";
+import type {
+  GenericEndpointContext,
+  HookEndpointContext,
+} from "@better-auth/core";
+import {
+  getCurrentAdapter,
+  tryGetCurrentAuthEndpointContext,
+} from "@better-auth/core/context";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { sso } from "@better-auth/sso";
 import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createAuthMiddleware } from "better-auth/api";
+import { setCookieCache } from "better-auth/cookies";
 import { admin, jwt, organization, twoFactor } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import type { Jwk } from "better-auth/plugins/jwt";
+import type { User } from "better-auth/types";
 import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { withInheritedRoleAuthorization } from "@/auth/role-composition";
@@ -46,7 +61,9 @@ import AuditLogModel from "@/models/audit-log";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
+import { nocturneEvidence } from "@/models/nocturne-evidence";
 import OrganizationRoleModel from "@/models/organization-role";
+import { port } from "@/models/ports";
 import SessionModel from "@/models/session";
 import SkillModel from "@/models/skill";
 import UserModel from "@/models/user";
@@ -54,6 +71,7 @@ import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { purgePersonalAppsForUser } from "@/services/apps/app-mcp-backing";
 import { cleanupAfterMembershipRemoval } from "@/services/member-removal";
+import { purgeOrganizationBlobProviderFiles } from "@/services/organization-stored-files";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError } from "@/types";
 import type { AuditEventName } from "@/types/audit-log";
@@ -64,14 +82,18 @@ import { devAutoLoginPlugin } from "./dev-auto-login";
 // SSO config is always loaded. The middleware in src/middleware.ts and the
 // runtime checks below gate access via enterpriseTier so the small-team free
 // tier can enable SSO without the license env var.
-// biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
 import { ssoConfig, syncSsoRole, syncSsoTeams } from "./idp.ee";
 import { linkedIdentityProviderPlugin } from "./linked-idp";
 import { hashOauthClientSecret } from "./oauth-client-secret";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoEmailReconciliation } from "./sso-email-reconciliation.ee";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
+import { withSsoSoftDeletedBlock } from "./sso-soft-deleted.ee";
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoSubjectBinding } from "./sso-subject-binding.ee";
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
+import { withSsoTierAdmission } from "./sso-tier-admission.ee";
 
 // SPDX-SnippetEnd
 
@@ -142,6 +164,20 @@ const adminRole = ac.newRole(allAvailableActions);
 const platformAdminRole = ac.newRole(platformAdminPermissions);
 const editorRole = ac.newRole(editorPermissions);
 const memberRole = ac.newRole(memberPermissions);
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// Fixed roles live in code, not in `organization_role`, so Better Auth only
+// knows them from this map: without it, its own endpoints (invitations,
+// member role changes) would reject a fixed role as unknown and authorize a
+// holder as if they lacked it.
+const fixedAcRoles = Object.fromEntries(
+  fixedRoles.map((fixed) => [
+    fixed.role,
+    ac.newRole(withDerivedPermissions(fixed.permission)),
+  ]),
+);
+// SPDX-SnippetEnd
 
 export const auth = betterAuth({
   appName: APP_NAME,
@@ -197,6 +233,51 @@ export const auth = betterAuth({
       organizationHooks: {
         afterAddMember: recomposeOrganizationOf,
         afterAcceptInvitation: recomposeOrganizationOf,
+        afterCancelInvitation: async ({ invitation, cancelledBy }) => {
+          const deleted = await InvitationModel.deleteCanceled(invitation);
+          if (!deleted) return;
+
+          const request = tryGetCurrentAuthEndpointContext()?.request;
+          try {
+            await AuditLogModel.create({
+              organizationId: deleted.organizationId,
+              actorId: cancelledBy.id,
+              actorType: "user",
+              actorName: cancelledBy.name,
+              actorEmail: cancelledBy.email,
+              action: "invitation.deleted",
+              outcome: "success",
+              resourceType: "invitation",
+              resourceId: deleted.id,
+              before: {
+                email: deleted.email,
+                role: deleted.role,
+                status: deleted.status,
+              },
+              after: null,
+              httpMethod: "POST",
+              httpPath: "/organization/cancel-invitation",
+              httpRoute: null,
+              httpStatus: null,
+              requestId: null,
+              sourceIp: resolveAuthClientIp(request),
+              userAgent: request?.headers.get("user-agent") ?? null,
+              occurredAt: new Date(),
+            });
+          } catch (err) {
+            logger.error(
+              { err },
+              "[auth:audit] failed to write cancel-invitation audit row",
+            );
+            reportAuditWriteFailure({
+              source: "auth",
+              resourceType: "invitation",
+            });
+          }
+        },
+        beforeDeleteOrganization: async ({ organization }) => {
+          await purgeOrganizationBlobProviderFiles(organization.id);
+        },
         // Once the row is gone, concurrent template saves cannot recreate its settings.
         afterDeleteOrganization: async ({ organization }) => {
           await AgentRuntimeTemplateModel.deleteForOrganization(
@@ -219,6 +300,7 @@ export const auth = betterAuth({
         platform_admin: platformAdminRole,
         editor: editorRole,
         member: memberRole,
+        ...fixedAcRoles,
       },
       schema: {
         organizationRole: {
@@ -243,6 +325,7 @@ export const auth = betterAuth({
             platform_admin: platformAdminRole,
             editor: editorRole,
             member: memberRole,
+            ...fixedAcRoles,
           },
         },
       },
@@ -326,6 +409,11 @@ export const auth = betterAuth({
   user: {
     deleteUser: {
       enabled: true,
+      // Before better-auth deletes anything: a failure leaves the account
+      // whole. The user hook below takes the evidence again with the row.
+      beforeDelete: async (user) => {
+        await nocturneEvidence.retractUser(user.id);
+      },
     },
   },
 
@@ -352,6 +440,9 @@ export const auth = betterAuth({
       oauthAccessToken: schema.oauthAccessTokensTable,
       oauthRefreshToken: schema.oauthRefreshTokensTable,
       oauthConsent: schema.oauthConsentsTable,
+      oauthResource: schema.oauthResourcesTable,
+      oauthClientResource: schema.oauthClientResourcesTable,
+      oauthClientAssertion: schema.oauthClientAssertionsTable,
     },
   }),
 
@@ -422,6 +513,13 @@ export const auth = betterAuth({
 
   advanced: {
     cookiePrefix,
+    // The session's IP comes from the header the auth routes inject from
+    // Fastify's `request.ip` (see `resolveAuthClientIp`). Better Auth's default,
+    // `x-forwarded-for`, is dropped whenever it lists more than one hop, so
+    // behind a load balancer every session was stored with an empty IP.
+    ipAddress: {
+      ipAddressHeaders: ["x-archestra-client-ip", "x-forwarded-for"],
+    },
     defaultCookieAttributes: {
       ...(cookieDomain ? { domain: cookieDomain } : {}),
       // "lax" is required for OAuth/SSO flows because the callback is a cross-site top-level navigation
@@ -450,6 +548,23 @@ export const auth = betterAuth({
       },
       delete: {
         before: async (user: { id: string }) => {
+          // Shared resources go to an admin before anything below deletes the
+          // personal ones and `author_id` nulls on the rest.
+          try {
+            const handoff = await port("ownedResourceHandoff");
+            for (const organizationId of await MemberModel.findOrganizationIdsByUserId(
+              user.id,
+            ))
+              await handoff.handOffSharedResources({
+                userId: user.id,
+                organizationId,
+              });
+          } catch (error) {
+            logger.error(
+              { err: error, userId: user.id },
+              "[databaseHooks:user] Failed to hand off shared resources",
+            );
+          }
           // The agents.author_id FK uses ON DELETE SET NULL so non-personal agents
           // keep their authorship history. Personal MCP gateways must NOT survive
           // the user — the deletion guard in routes/agent.ts blocks DELETE while
@@ -509,10 +624,30 @@ export const auth = betterAuth({
               "[databaseHooks:user] Failed to purge personal MCP credentials",
             );
           }
+          // Mirrors UserModel.delete: grants are JSON in the permission
+          // policies, so no foreign key takes them with the user.
+          try {
+            await UserModel.removeGrants({ userId: user.id });
+          } catch (error) {
+            logger.error(
+              { err: error, userId: user.id },
+              "[databaseHooks:user] Failed to remove permission grants",
+            );
+          }
           organizationsOfDeletedUser.set(
             user.id,
             await MemberModel.findOrganizationIdsByUserId(user.id),
           );
+          // Their nocturne evidence leaves every proposal and label in the
+          // transaction that deletes the row, as `UserModel.delete` does;
+          // better-auth's own delete then finds no row. Not swallowed: a
+          // failure stops the deletion.
+          try {
+            await UserModel.deleteRowWithNocturneEvidence(user.id);
+          } catch (error) {
+            organizationsOfDeletedUser.delete(user.id);
+            throw error;
+          }
         },
         // The deleted member leaves the member rosters of their organizations.
         after: async (user: { id: string }) => {
@@ -527,6 +662,13 @@ export const auth = betterAuth({
     session: {
       create: {
         before: async (session) => {
+          // A user the identity provider deactivated (SCIM) cannot sign in by
+          // any method: password, SSO or impersonation.
+          if (await UserModel.getSoftDeleted(session.userId)) {
+            throw new APIError("FORBIDDEN", {
+              message: ACCOUNT_DEACTIVATED_MESSAGE,
+            });
+          }
           // If activeOrganizationId is not set, find the user's first organization
           if (!session.activeOrganizationId) {
             const membership = await MemberModel.getFirstMembershipForUser(
@@ -550,6 +692,19 @@ export const auth = betterAuth({
             }
           }
           return { data: session };
+        },
+      },
+    },
+    account: {
+      update: {
+        // Better Auth leaves out of the update any value the token response
+        // lacks. A new refresh token without an expiry (Keycloak names the
+        // field `refresh_expires_in`, which Better Auth does not read) would
+        // keep the expiry of the token it replaces and never be used.
+        before: async (data) => {
+          if (data.refreshToken && !data.refreshTokenExpiresAt) {
+            return { data: { ...data, refreshTokenExpiresAt: null } };
+          }
         },
       },
     },
@@ -638,11 +793,28 @@ export const auth = betterAuth({
         },
       });
       const emailReconciliation = withSsoEmailReconciliation(ctx);
-      const internalAdapter =
+      const subjectBinding =
         withSsoSubjectBinding(
           ctx,
           emailReconciliation ?? ctx.context.internalAdapter,
         ) ?? emailReconciliation;
+      const tierAdmission =
+        withSsoTierAdmission(
+          ctx,
+          (subjectBinding ??
+            ctx.context.internalAdapter) as typeof ctx.context.internalAdapter,
+          getSsoCallbackProviderId({
+            path: ctx.path,
+            requestUrl: ctx.request?.url,
+          }),
+        ) ?? subjectBinding;
+      // Outermost, so a deactivated user is refused before any other check.
+      const internalAdapter =
+        withSsoSoftDeletedBlock(
+          ctx,
+          (tierAdmission ??
+            ctx.context.internalAdapter) as typeof ctx.context.internalAdapter,
+        ) ?? tierAdmission;
       if (adapter || internalAdapter)
         return {
           context: {
@@ -1021,8 +1193,13 @@ async function assertCallerCanUseAdminEndpoints(
  * `invitation:create`) alone would be enough to grant admin, read what a
  * deliberately-restricted role withholds, and switch back.
  *
- * An unauthenticated caller and an unresolvable role are both left for
- * better-auth to reject so error shapes stay consistent.
+ * better-auth also accepts its own default creator role, `owner`, which
+ * means Admin while no custom role has taken the name, so granting it takes
+ * what granting Admin takes. A role that resolves to nothing is refused
+ * here: better-auth validates names against its own list, not ours.
+ *
+ * An unauthenticated caller is left for better-auth to reject so error
+ * shapes stay consistent.
  */
 async function assertCallerCanGrantMemberRole(
   ctx: HookEndpointContext,
@@ -1064,11 +1241,20 @@ async function assertCallerCanGrantMemberRole(
     });
   }
 
-  const targetRole = await OrganizationRoleModel.getByIdentifier(
-    roleName,
-    userRecord.organizationId,
-  );
-  if (!targetRole) return;
+  const targetRole =
+    (await OrganizationRoleModel.getByIdentifier(
+      roleName,
+      userRecord.organizationId,
+    )) ??
+    (roleName === OWNER_ROLE_NAME
+      ? await OrganizationRoleModel.getByIdentifier(
+          ADMIN_ROLE_NAME,
+          userRecord.organizationId,
+        )
+      : null);
+  if (!targetRole) {
+    throw new APIError("BAD_REQUEST", { message: "Role not found" });
+  }
 
   try {
     // SPDX-SnippetBegin
@@ -1197,10 +1383,60 @@ function shouldTrustAllOriginsForIdentityProviderRegistration(
   }
 }
 
+const ACCOUNT_DEACTIVATED_MESSAGE =
+  "Your account was deactivated in your identity provider. Contact your administrator.";
+
+/**
+ * Refuse a request to better-auth's own endpoints from a user the identity
+ * provider deactivated (SCIM, `user.soft_deleted`).
+ *
+ * The session hook already refuses a new session, and the API middleware
+ * refuses every other route. These endpoints need their own check because an
+ * API key acts here without a stored session, and the cookie of a deleted
+ * session stays valid until its cache expires.
+ */
+async function refuseSoftDeletedCaller(ctx: HookEndpointContext) {
+  const { path } = ctx;
+  const request = ctx.request as Request | undefined;
+  // A request from outside only: an in-process `auth.api` call, such as the
+  // session lookup below, carries no request.
+  if (!request || !path) return;
+  // These start or end a session. The session hook covers the ones that start
+  // one, and a stale cookie must not stop the next person from signing in.
+  if (
+    path.startsWith("/sign-in") ||
+    path.startsWith("/sign-up") ||
+    path.startsWith("/callback/") ||
+    isSsoCallbackPath(path) ||
+    isAuthSignOutPath(path)
+  )
+    return;
+  if (!request.headers.get("cookie") && !request.headers.get("authorization"))
+    return;
+
+  let userId: string | undefined;
+  try {
+    userId = (await auth.api.getSession({ headers: request.headers }))?.user.id;
+  } catch {
+    // Not a session or an API key, such as an OAuth client's own credentials.
+    return;
+  }
+  if (!userId || !(await UserModel.getSoftDeleted(userId))) return;
+  logger.info(
+    { userId, path },
+    "[auth:beforeHook] Request refused: the identity provider deactivated this user",
+  );
+  throw new APIError("FORBIDDEN", {
+    code: "ACCOUNT_DEACTIVATED",
+    message: ACCOUNT_DEACTIVATED_MESSAGE,
+  });
+}
+
 /**
  * Validates requests before they are processed by better-auth.
  *
  * Handles:
+ * - Refusing users the identity provider deactivated
  * - Blocking invitations when disabled via environment variable
  * - Email validation for invitation requests
  * - Invitation-only sign-up enforcement
@@ -1213,6 +1449,8 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
   if (!path) {
     return ctx;
   }
+
+  await refuseSoftDeletedCaller(ctx);
 
   logger.trace({ path, method }, "[auth:beforeHook] Processing auth request");
   // SPDX-SnippetBegin
@@ -1230,10 +1468,9 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
       requestUrl: beforeRequest?.url,
     });
     if (providerId) {
-      const { default: IdentityProviderModel } = await import(
-        // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-        "@/models/identity-provider.ee"
-      );
+      const { default: IdentityProviderModel } =
+        // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+        await import("@/models/identity-provider.ee");
       const provider = await IdentityProviderModel.findByProviderId(providerId);
       if (provider && !provider.organizationId) {
         throw new APIError("FORBIDDEN", {
@@ -1475,6 +1712,23 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
     }
   }
 
+  if (path === "/organization/list-invitations") {
+    const session = await getInvitationSession(ctx);
+    if (!session) throw new APIError("UNAUTHORIZED");
+    const organizationId =
+      ctx.query?.organizationId || session.session.activeOrganizationId;
+    if (!organizationId || typeof organizationId !== "string") {
+      throw new APIError("BAD_REQUEST", {
+        message: "Organization ID is required",
+      });
+    }
+    if (!(await canManageInvitations(session.user.id, organizationId))) {
+      throw new APIError("FORBIDDEN", {
+        message: "You do not have permission to list invitations",
+      });
+    }
+  }
+
   // Block invitation creation when invitations are disabled
   if (path === "/organization/invite-member" && method === "POST") {
     logger.debug(
@@ -1647,10 +1901,26 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
     // better-auth can proceed with normal sign-up (creates fresh user + account).
     if (status?.startsWith(AUTO_PROVISIONED_INVITATION_STATUS)) {
       const [existingUser] = await db
-        .select({ id: schema.usersTable.id })
+        .select({
+          id: schema.usersTable.id,
+          softDeleted: schema.usersTable.softDeleted,
+        })
         .from(schema.usersTable)
         .where(eq(schema.usersTable.email, invitation.email))
         .limit(1);
+
+      // Replacing the placeholder would bring back a user the identity
+      // provider deactivated (SCIM), as a new user with no `soft_deleted`.
+      if (existingUser?.softDeleted) {
+        logger.info(
+          { userId: existingUser.id },
+          "[auth:beforeHook] Sign-up refused: the identity provider deactivated this user",
+        );
+        throw new APIError("FORBIDDEN", {
+          code: "ACCOUNT_DEACTIVATED",
+          message: ACCOUNT_DEACTIVATED_MESSAGE,
+        });
+      }
 
       if (existingUser) {
         // Find another user for inviterId FK (the original will be cascade-deleted)
@@ -1718,7 +1988,7 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
  * Handles post-processing after better-auth operations.
  *
  * Handles:
- * - Deleting canceled invitations
+ * - Filtering invitations in organization details
  * - Invalidating sessions when users are deleted
  * - Accepting invitations after sign-up
  * - Auto-accepting pending invitations on sign-in
@@ -1745,74 +2015,23 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
       }),
     );
 
-  // Delete invitation from DB when canceled (instead of marking as canceled)
-  if (path === "/organization/cancel-invitation" && method === "POST") {
-    const invitationId = body.invitationId as string | undefined;
-
-    if (invitationId) {
-      logger.debug(
-        { invitationId },
-        "[auth:afterHook] Deleting canceled invitation",
-      );
-      // Capture invitation data before deleting so we can audit it
-      let canceledInvitation:
-        | Awaited<ReturnType<typeof InvitationModel.getById>>
-        | undefined;
-      try {
-        canceledInvitation = await InvitationModel.getById(invitationId);
-      } catch (err) {
-        logger.debug(
-          { err },
-          "[auth:audit] cancel-invitation: failed to fetch invitation for audit",
-        );
-      }
-      try {
-        await InvitationModel.delete(invitationId);
-        logger.info(`✅ Invitation ${invitationId} deleted from database`);
-      } catch (error) {
-        logger.error({ err: error }, "❌ Failed to delete invitation:");
-      }
-      if (canceledInvitation && request) {
-        try {
-          const headers = new Headers(request.headers as HeadersInit);
-          const resolved = await auth.api.getSession({ headers });
-          if (resolved?.user && resolved?.session) {
-            await AuditLogModel.create({
-              organizationId: canceledInvitation.organizationId,
-              actorId: resolved.user.id,
-              actorType: "user",
-              actorName: resolved.user.name ?? null,
-              actorEmail: resolved.user.email,
-              action: "invitation.deleted",
-              outcome: "success",
-              resourceType: "invitation",
-              resourceId: canceledInvitation.id,
-              before: {
-                email: canceledInvitation.email,
-                role: canceledInvitation.role ?? null,
-                status: canceledInvitation.status,
-              },
-              after: null,
-              httpMethod: "POST",
-              httpPath: path,
-              httpRoute: null,
-              httpStatus: null,
-              requestId: null,
-              sourceIp: resolveAuthClientIp(request),
-              userAgent: request.headers.get("user-agent") ?? null,
-              occurredAt: new Date(),
-            });
-          }
-        } catch (err) {
-          logger.error(
-            { err },
-            "[auth:audit] failed to write cancel-invitation audit row",
-          );
-          reportAuditWriteFailure({
-            source: "auth",
-            resourceType: "invitation",
-          });
-        }
+  // The full organization response also embeds the invitation list. Keep the
+  // member roster available independently of invitation management.
+  if (path === "/organization/get-full-organization") {
+    const organization = context.returned;
+    if (
+      organization &&
+      typeof organization === "object" &&
+      "id" in organization &&
+      typeof organization.id === "string" &&
+      "invitations" in organization
+    ) {
+      const session = await getInvitationSession(ctx);
+      if (
+        !session ||
+        !(await canManageInvitations(session.user.id, organization.id))
+      ) {
+        return { ...organization, invitations: [] };
       }
     }
   }
@@ -2065,9 +2284,12 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
     // otherwise a failed removal would still write a member.deleted audit row
     // and purge a member's personal resources.
     if (stash && !(await membershipStillExists(stash))) {
+      // The admin who removed the member receives their shared resources.
+      let actorUserId: string | null = null;
       try {
         const headers = new Headers(request.headers as HeadersInit);
         const resolved = await auth.api.getSession({ headers });
+        actorUserId = resolved?.user?.id ?? null;
         if (resolved?.user && resolved?.session) {
           await AuditLogModel.create({
             organizationId: stash.organizationId,
@@ -2114,7 +2336,10 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
           "[auth] failed to sync system role after member removal",
         );
       }
-      await cleanupAfterMembershipRemoval(stash);
+      await cleanupAfterMembershipRemoval({
+        ...stash,
+        recipientId: actorUserId,
+      });
       await openappaBatteriesService.recompileOrganizations([
         stash.organizationId,
       ]);
@@ -2311,6 +2536,7 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
         // Accept first so the membership row exists when writeAuthAuditLog
         // falls back to MemberModel.getFirstMembershipForUser for the org.
         await InvitationModel.accept(session, user, invitationId);
+        await refreshSessionCookieCache(ctx, newSession);
       } else {
         logger.debug(
           { userId: user.id },
@@ -2392,15 +2618,16 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
             `🔗 Auto-accepting pending invitation ${pendingInvitation.id} for user ${user.email}`,
           );
           await InvitationModel.accept(session, user, pendingInvitation.id);
+          await refreshSessionCookieCache(ctx, newSession);
           await openappaBatteriesService.recompileOrganizations([
             pendingInvitation.organizationId,
           ]);
-          return;
+        } else {
+          logger.debug(
+            { email: user.email },
+            "[auth:afterHook] No pending invitation found for user",
+          );
         }
-        logger.debug(
-          { email: user.email },
-          "[auth:afterHook] No pending invitation found for user",
-        );
       } catch (error) {
         logger.error({ err: error }, "❌ Failed to auto-accept invitation:");
       }
@@ -2422,6 +2649,7 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
             await SessionModel.patch(sessionId, {
               activeOrganizationId: userMembership.organizationId,
             });
+            await refreshSessionCookieCache(ctx, newSession);
 
             logger.info(
               `✅ Active organization set for user ${newSession.user.email}`,
@@ -2488,6 +2716,39 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
   }
 }
 
+/**
+ * Re-issue the session cookie cache from the stored session.
+ *
+ * Better Auth writes the cache when it creates the session, before the
+ * after-hook accepts an invitation or picks the first membership and stores
+ * the active organization. Without this the browser holds a session without
+ * an organization until the cache expires, and every organization-scoped
+ * screen reads as empty for that window. When two-factor sign-in is still
+ * pending, the two-factor plugin's after-hook runs later and expires this
+ * cookie again, so this never hands out a session that 2FA withholds.
+ */
+async function refreshSessionCookieCache(
+  ctx: HookEndpointContext,
+  newSession: { session: { id: string }; user: User },
+): Promise<void> {
+  try {
+    const [session] = await SessionModel.getById(newSession.session.id);
+    if (!session) return;
+    // The hook receives the endpoint's own context; HookEndpointContext only
+    // marks `method` optional (the two-factor plugin sets cookies on it too).
+    await setCookieCache(
+      ctx as GenericEndpointContext,
+      { session, user: newSession.user },
+      false,
+    );
+  } catch (err) {
+    logger.error(
+      { err, sessionId: newSession.session.id },
+      "[auth:afterHook] Failed to refresh the session cookie cache",
+    );
+  }
+}
+
 function isSsoCallbackPath(path: string): boolean {
   return ["/sso/callback/", "/sso/saml2/callback/", "/sso/saml2/sp/acs/"].some(
     (prefix) => path.startsWith(prefix),
@@ -2551,10 +2812,9 @@ async function assertSsoEmailDomainAllowed(params: {
   userId: string;
   sessionId: string;
 }) {
-  const { default: IdentityProviderModel } = await import(
-    // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-    "@/models/identity-provider.ee"
-  );
+  const { default: IdentityProviderModel } =
+    // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+    await import("@/models/identity-provider.ee");
   const provider = await IdentityProviderModel.findByProviderId(
     params.providerId,
   );
@@ -2562,8 +2822,7 @@ async function assertSsoEmailDomainAllowed(params: {
   if (!provider) return;
   if (
     provider.organizationId &&
-    (!enterpriseTier.isCoreActive() ||
-      !provider.domain ||
+    (!provider.domain ||
       emailMatchesAllowedIdentityProviderDomains(
         params.userEmail,
         provider.domain,
@@ -2712,6 +2971,20 @@ async function writeAuthAuditLog(params: {
     reportAuditWriteFailure({ source: "auth", resourceType: "auth" });
     throw err;
   }
+}
+
+function getInvitationSession(ctx: HookEndpointContext) {
+  return auth.api.getSession({
+    headers: ctx.headers ?? new Headers(ctx.request?.headers),
+  });
+}
+
+async function canManageInvitations(userId: string, organizationId: string) {
+  const permissions = await UserModel.getUserPermissions(
+    userId,
+    organizationId,
+  );
+  return permissions.invitation?.includes("create") ?? false;
 }
 
 /**

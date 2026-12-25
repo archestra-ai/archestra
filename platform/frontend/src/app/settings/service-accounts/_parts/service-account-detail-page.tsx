@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  CircleAlert,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -9,7 +8,6 @@ import {
   PowerOff,
   Trash2,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   useSetSettingsAction,
@@ -18,10 +16,19 @@ import {
 import { AgentIcon } from "@/components/agent-icon";
 import { CreatedByCell } from "@/components/created-by-cell";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { FederatedCredentialsTab } from "@/components/federated-credentials-section";
+import { KebabItem } from "@/components/kebab-item";
 import { OverviewSummary } from "@/components/overview-summary";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { ResourceAccessSection } from "@/components/resource-access-section";
+import {
+  AccountHealthBadge,
+  DelegationStatusBadge,
+} from "@/components/service-account-status-badge";
 import {
   SettingsSection,
   SettingsSectionGroup,
@@ -32,14 +39,15 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { getAccountHealth } from "@/lib/service-account-status";
 import {
   type ServiceAccountDetail,
   useDeleteServiceAccount,
@@ -49,10 +57,6 @@ import {
 import { useTeam } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { formatRoleName } from "@/lib/utils/role";
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-import { FederatedCredentialsSection } from "./federated-credentials-section";
 // SPDX-SnippetEnd
 import { ServiceAccountApiKeys } from "./service-account-api-keys";
 
@@ -88,6 +92,9 @@ export function ServiceAccountDetailPage({
     isLoadingError,
     refetch,
   } = useServiceAccount(serviceAccountId);
+  // An account managed as code, its keys and its federated credentials
+  // change only through that code.
+  const lockedReason = useIacManagedLockReason(account?.labels);
   const updateMutation = useUpdateServiceAccount();
   const deleteMutation = useDeleteServiceAccount();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -120,6 +127,7 @@ export function ServiceAccountDetailPage({
           Back to service accounts
         </PageBackLink>
       ),
+      breadcrumb: account ? [{ label: account.name }] : undefined,
       tabs: DETAIL_TABS.map((tab) => ({
         label: tab.label,
         href: detailTabHref(pathname, tab.id),
@@ -145,6 +153,8 @@ export function ServiceAccountDetailPage({
           permissions={{ serviceAccount: ["update"] }}
           permissionScope={account.id}
           size="sm"
+          disabled={!!lockedReason}
+          tooltip={lockedReason}
           onClick={() => setCreateKeyOpen(true)}
         >
           <Plus className="size-4" />
@@ -156,6 +166,8 @@ export function ServiceAccountDetailPage({
             permissions={{ serviceAccount: ["update"] }}
             permissionScope={account.id}
             size="sm"
+            disabled={!!lockedReason}
+            tooltip={lockedReason}
             onClick={() => setAddCredentialOpen(true)}
           >
             <Plus className="size-4" />
@@ -167,6 +179,8 @@ export function ServiceAccountDetailPage({
           permissions={{ serviceAccount: ["update"] }}
           permissionScope={account.id}
           size="sm"
+          disabled={!!lockedReason}
+          tooltip={lockedReason}
           onClick={() => router.push(`${href}/edit`)}
         >
           <Pencil className="size-4" />
@@ -187,38 +201,44 @@ export function ServiceAccountDetailPage({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {editInMenu && (
-                <DropdownMenuItem onClick={() => router.push(`${href}/edit`)}>
-                  <Pencil className="size-4" />
-                  Edit service account
-                </DropdownMenuItem>
+                <KebabItem
+                  icon={<Pencil className="size-4" />}
+                  label="Edit service account"
+                  reason={lockedReason}
+                  onSelect={() => router.push(`${href}/edit`)}
+                />
               )}
               {canUpdate && (
-                <DropdownMenuItem
-                  onClick={() =>
+                <KebabItem
+                  icon={
+                    account.disabled ? (
+                      <Power className="size-4" />
+                    ) : (
+                      <PowerOff className="size-4" />
+                    )
+                  }
+                  label={
+                    account.disabled
+                      ? "Enable service account"
+                      : "Disable service account"
+                  }
+                  reason={lockedReason}
+                  onSelect={() =>
                     toggleDisabled({
                       id: account.id,
                       body: { disabled: !account.disabled },
                     })
                   }
-                >
-                  {account.disabled ? (
-                    <Power className="size-4" />
-                  ) : (
-                    <PowerOff className="size-4" />
-                  )}
-                  {account.disabled
-                    ? "Enable service account"
-                    : "Disable service account"}
-                </DropdownMenuItem>
+                />
               )}
               {canDelete && (
-                <DropdownMenuItem
+                <KebabItem
                   variant="destructive"
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  <Trash2 className="size-4" />
-                  Delete service account
-                </DropdownMenuItem>
+                  icon={<Trash2 className="size-4" />}
+                  label="Delete service account"
+                  reason={lockedReason}
+                  onSelect={() => setDeleteOpen(true)}
+                />
               )}
             </DropdownMenuContent>
           </DropdownMenu>
@@ -235,6 +255,7 @@ export function ServiceAccountDetailPage({
     toggleDisabled,
     activeTab,
     federationAvailable,
+    lockedReason,
   ]);
 
   if (!isCheckingPermissions && !canRead) {
@@ -272,7 +293,7 @@ export function ServiceAccountDetailPage({
       {activeTab === "api-keys" && (
         <ServiceAccountApiKeys
           serviceAccount={account}
-          canUpdate={!!canUpdate}
+          canUpdate={!!canUpdate && !lockedReason}
           createOpen={createKeyOpen}
           onCreateOpenChange={setCreateKeyOpen}
         />
@@ -282,8 +303,8 @@ export function ServiceAccountDetailPage({
           SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
       {activeTab === "federated-credentials" && (
         <FederatedCredentialsTab
-          serviceAccountId={account.id}
-          canUpdate={!!canUpdate}
+          owner={{ kind: "serviceAccount", id: account.id }}
+          canUpdate={!!canUpdate && !lockedReason}
           createOpen={addCredentialOpen}
           onCreateOpenChange={setAddCredentialOpen}
         />
@@ -322,44 +343,6 @@ const DETAIL_TABS: { id: DetailTab; label: string }[] = [
   { id: "federated-credentials", label: "Federated Credentials" },
 ];
 
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-/** Federated credentials need an enterprise license; without one, say so. */
-function FederatedCredentialsTab({
-  serviceAccountId,
-  canUpdate,
-  createOpen,
-  onCreateOpenChange,
-}: {
-  serviceAccountId: string;
-  canUpdate: boolean;
-  createOpen: boolean;
-  onCreateOpenChange: (open: boolean) => void;
-}) {
-  const federationAvailable = useEnterpriseFeature("core");
-  if (!federationAvailable) {
-    return (
-      <InlineNotice variant="info">
-        <CircleAlert />
-        <InlineNoticeText>
-          Federated credentials need an enterprise license. They let a CI job
-          sign in with its own OIDC token instead of an API key.
-        </InlineNoticeText>
-      </InlineNotice>
-    );
-  }
-  return (
-    <FederatedCredentialsSection
-      serviceAccountId={serviceAccountId}
-      canUpdate={canUpdate}
-      createOpen={createOpen}
-      onCreateOpenChange={onCreateOpenChange}
-    />
-  );
-}
-// SPDX-SnippetEnd
-
 function Overview({ account }: { account: ServiceAccountDetail }) {
   const roles = account.role
     .split(",")
@@ -368,10 +351,16 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
 
   return (
     <SettingsSectionGroup>
-      {/* Only what the account has: an empty team, no labels or "never used"
-          say nothing a reader needs, so those facts fall out. */}
+      {/* What the account is for leads; then only what the account has: an
+          empty team, no labels or "never used" say nothing a reader needs, so
+          those facts fall out. */}
       <OverviewSummary
+        description={account.description}
         facts={[
+          {
+            label: "Status",
+            value: <AccountHealthBadge health={getAccountHealth(account)} />,
+          },
           {
             label: roles.length === 1 ? "Role" : "Roles",
             value: (
@@ -399,6 +388,12 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
                     ))}
                   </span>
                 ),
+              }
+            : null,
+          account.onBehalfOf
+            ? {
+                label: "Acts on behalf of",
+                value: <OnBehalfOfValue onBehalfOf={account.onBehalfOf} />,
               }
             : null,
           account.lastUsedAt
@@ -441,6 +436,7 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
         <ResourceAccessSection
           resource="serviceAccount"
           id={account.id}
+          labels={account.labels}
           standalone
         />
       </SettingsSection>
@@ -448,3 +444,21 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
     </SettingsSectionGroup>
   );
 }
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/** The person, and whether they approved it: only they can, on their Account page. */
+function OnBehalfOfValue({
+  onBehalfOf,
+}: {
+  onBehalfOf: NonNullable<ServiceAccountDetail["onBehalfOf"]>;
+}) {
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <span>{onBehalfOf.userName ?? onBehalfOf.userId}</span>
+      <DelegationStatusBadge status={onBehalfOf.status} />
+    </span>
+  );
+}
+// SPDX-SnippetEnd

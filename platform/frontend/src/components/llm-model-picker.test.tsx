@@ -4,13 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useOrganization } from "@/lib/organization.query";
 import { LlmModelPicker } from "./llm-model-picker";
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({ alt, src }: { alt: string; src: string }) => (
     <img alt={alt} src={src} />
   ),
 }));
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({
     href,
     children,

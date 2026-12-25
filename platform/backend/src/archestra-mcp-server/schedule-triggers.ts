@@ -33,7 +33,11 @@ import {
   updateScheduleTrigger,
 } from "@/services/schedule-trigger-management";
 import { readRunTranscript } from "@/services/scheduled-run-conversation";
-import type { ScheduleTrigger, ScheduleTriggerRun } from "@/types";
+import {
+  LabelWithDetailsSchema,
+  type ScheduleTrigger,
+  type ScheduleTriggerRun,
+} from "@/types";
 import {
   ApiError,
   ScheduleRunBlockerSchema,
@@ -44,10 +48,11 @@ import {
   UpdateScheduleTriggerBodySchema,
 } from "@/types/schedule-trigger-input";
 import {
-  catchError,
+  apiErrorOr,
   defineArchestraTool,
   defineArchestraTools,
   errorResult,
+  requireUserContext,
   structuredSuccessResult,
 } from "./helpers";
 import type { ArchestraContext } from "./types";
@@ -102,6 +107,9 @@ const ScheduleTriggerSummarySchema = z.object({
   actor_user_id: z.string().describe("The user the scheduled run executes as."),
   actor_name: z.string().nullable().describe("Display name of that user."),
   created_at: z.string().describe("ISO 8601 creation timestamp."),
+  labels: z
+    .array(LabelWithDetailsSchema)
+    .describe("Key/value labels on the schedule."),
 });
 
 const ListScheduleTriggersOutputSchema = z.object({
@@ -252,6 +260,10 @@ const ScheduleFieldsSchema = z.object({
     .boolean()
     .optional()
     .describe("Whether the schedule is enabled. Defaults to true on creation."),
+  labels: z
+    .array(LabelWithDetailsSchema)
+    .optional()
+    .describe("Key/value labels. Given, they replace the schedule's labels."),
 });
 
 const registry = defineArchestraTools([
@@ -259,8 +271,9 @@ const registry = defineArchestraTools([
     shortName: TOOL_CREATE_SCHEDULE_TRIGGER_SHORT_NAME,
     title: "Create Scheduled Task",
     description:
-      "Schedule an agent from chat, Slack, or Teams. Omit project_id to create a private project named after the task, with message_template as its instructions; agent_id defaults to the current agent. Retry with the same name and task arguments to reuse the schedule. For an existing project, pass its id from list_projects; agent_id defaults to that project's agent, then the organization default. Runs as you. Requires project:create.",
+      "Schedule an agent from chat, Slack, or Teams. Omit project_id to create a private project named after the task, with message_template as its instructions; name is then required and agent_id defaults to the current agent. Retry with the same name and task arguments to reuse the schedule. For an existing project, pass its id from list_projects; agent_id defaults to that project's agent, then the organization default, and name may be left out. Runs as you, or as service_account_id. Requires project:create.",
     schema: ScheduleFieldsSchema.extend({
+      name: z.string().optional().describe("Name of the scheduled task."),
       project_id: ScheduleFieldsSchema.shape.project_id
         .optional()
         .describe(
@@ -269,6 +282,13 @@ const registry = defineArchestraTools([
       agent_id: ScheduleFieldsSchema.shape.agent_id.describe(
         "Agent to run. For a new project, defaults to the current agent; for an existing project, its agent then the organization default.",
       ),
+      service_account_id: z
+        .string()
+        .uuid()
+        .optional()
+        .describe(
+          "Run as this service account instead of you. Takes what issuing the account a credential takes. Cannot be changed later.",
+        ),
     }).strict(),
     outputSchema: GetScheduleTriggerOutputSchema.extend({
       created: z
@@ -280,28 +300,36 @@ const registry = defineArchestraTools([
     async handler({ args, context }) {
       const identity = requireUserContext(context);
       if ("error" in identity) return identity.error;
+      const name = args.name?.trim();
+      if (!args.project_id && !name) {
+        return errorResult("name is required when project_id is omitted.");
+      }
       try {
-        const { trigger, created } = args.project_id
-          ? {
-              trigger: await createScheduleTrigger({
+        const { trigger, created } =
+          !args.project_id && name
+            ? await createScheduleTriggerWithProject({
                 ...identity,
-                body: CreateScheduleTriggerBodySchema.parse(
-                  toScheduleBody(args),
-                ),
-              }),
-              created: true,
-            }
-          : await createScheduleTriggerWithProject({
-              ...identity,
-              body: {
-                name: args.name,
-                agentId: args.agent_id ?? context.agent.id,
-                cronExpression: args.cron_expression,
-                timezone: args.timezone,
-                messageTemplate: args.message_template,
-                enabled: args.enabled ?? true,
-              },
-            });
+                body: {
+                  name,
+                  agentId: args.agent_id ?? context.agent.id,
+                  cronExpression: args.cron_expression,
+                  timezone: args.timezone,
+                  messageTemplate: args.message_template,
+                  enabled: args.enabled ?? true,
+                  serviceAccountId: args.service_account_id,
+                  labels: args.labels,
+                },
+              })
+            : {
+                trigger: await createScheduleTrigger({
+                  ...identity,
+                  body: CreateScheduleTriggerBodySchema.parse({
+                    ...toScheduleBody(args),
+                    serviceAccountId: args.service_account_id,
+                  }),
+                }),
+                created: true,
+              };
         return structuredSuccessResult({
           ...toTriggerSummary(trigger),
           message_template: trigger.messageTemplate,
@@ -777,36 +805,6 @@ export const tools = registry.tools;
 
 // === Internal helpers ===
 
-/**
- * Every schedule read is scoped to the acting user (the trigger's actor, a
- * project member, or a scheduled-task admin), so there is no meaningful
- * organization-only answer for an application credential.
- */
-function requireUserContext(
-  context: ArchestraContext,
-):
-  | { userId: string; organizationId: string }
-  | { error: ReturnType<typeof errorResult> } {
-  if (!context.userId || !context.organizationId) {
-    return {
-      error: errorResult(
-        "This tool requires an authenticated user context. Call it with a user token.",
-      ),
-    };
-  }
-  return { userId: context.userId, organizationId: context.organizationId };
-}
-
-/** Surfaces the actionable 403/404 verbatim; anything else stays generic. */
-function apiErrorOr(error: unknown, action: string) {
-  if (error instanceof z.ZodError)
-    return errorResult(error.issues.map((issue) => issue.message).join("; "));
-  if (error instanceof ApiError) {
-    return errorResult(error.message);
-  }
-  return catchError(error, action);
-}
-
 async function setEnabled(params: {
   args: { schedule_trigger_id: string };
   context: ArchestraContext;
@@ -852,6 +850,7 @@ function toTriggerSummary(trigger: ScheduleTrigger) {
     actor_user_id: trigger.actorUserId,
     actor_name: trigger.actor?.name ?? null,
     created_at: trigger.createdAt.toISOString(),
+    labels: trigger.labels ?? [],
   };
 }
 
@@ -996,8 +995,9 @@ function condensePart(
   }
   // Reasoning and step markers carry nothing an investigation needs.
   if (type === "reasoning" || type === "step-start") return null;
-  // Other data parts (hook runs, MCP tasks) keep their payload; files and
-  // sources stay visible by type.
+  // Other data parts (MCP tasks, and hook runs readRunTranscript left for a
+  // debug-mode agent admin) keep their payload; files and sources stay
+  // visible by type.
   if (type.startsWith("data-") && part.data !== undefined)
     return {
       type,
@@ -1055,6 +1055,7 @@ function toScheduleBody(
       timezone: args.timezone,
       messageTemplate: args.message_template,
       enabled: args.enabled,
+      labels: args.labels,
     }).filter(([, value]) => value !== undefined),
   );
 }

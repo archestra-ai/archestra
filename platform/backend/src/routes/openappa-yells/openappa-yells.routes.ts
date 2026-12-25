@@ -4,12 +4,12 @@ import {
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import OpenAppaYellModel from "@/models/openappa-yell";
 import {
   downloadOpenAppaYell,
   getOpenAppaYell,
   listOpenAppaYells,
   resolveOpenAppaYell,
+  summarizeOpenAppaYells,
 } from "@/services/openappa-yells";
 import { constructResponseSchema } from "@/types";
 import {
@@ -34,6 +34,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       reply.send(
         await listOpenAppaYells({
           ...request.query,
+          filterUserId: request.query.userId,
           organizationId: request.organizationId,
           userId: request.user.id,
         }),
@@ -45,15 +46,14 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetOpenAppaYellsSummary,
         tags: ["OpenAPPA"],
-        response: constructResponseSchema(
-          z.object({ unresolved: z.number(), superyells: z.number() }),
-        ),
+        response: constructResponseSchema(z.object({ unresolved: z.number() })),
       },
     },
     async (request, reply) =>
       reply.send(
-        await OpenAppaYellModel.summary({
+        await summarizeOpenAppaYells({
           organizationId: request.organizationId,
+          userId: request.user.id,
         }),
       ),
   );

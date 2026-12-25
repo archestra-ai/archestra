@@ -1,10 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import { McpCatalogItemPage } from "./page.client";
 
-export default async function McpCatalogItemPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  return <McpCatalogItemPage id={decodeURIComponent(id)} />;
+export default function McpCatalogItemPageServer() {
+  const { id } = useParams<{ id: string }>();
+  return <McpCatalogItemPage id={id} />;
 }

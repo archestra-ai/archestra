@@ -53,8 +53,8 @@ const actionVerbs: Record<Action, string> = {
   query: "Query",
   impersonate: "Impersonate",
   "full-view": "Full view of",
+  "read-metadata": "View metadata of",
   admin: "All",
-  "configure-runtime": "Configure runtime for",
 };
 
 /** Every grantable permission, grouped as the roles pages show them. */

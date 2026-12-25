@@ -16,6 +16,58 @@ import { chatOpsRunRegistry } from "./chatops-run-registry";
 
 setupTestCacheManager();
 
+test("Stop cancels a directly addressed runtime even when the channel is bound to another agent", async ({
+  makeOrganization,
+  makeUser,
+  makeAgent,
+}) => {
+  const organization = await makeOrganization();
+  const user = await makeUser();
+  const router = await makeAgent({ organizationId: organization.id });
+  const worker = await makeAgent({ organizationId: organization.id });
+  const context = await A2AContextModel.create({
+    actorKind: "user",
+    actorId: user.id,
+  });
+  const binding = await ChatOpsChannelBindingModel.create({
+    organizationId: organization.id,
+    agentId: router.id,
+    provider: "slack",
+    channelId: "direct-runtime-channel",
+  });
+  const task = await A2ATaskModel.create({
+    contextId: context.id,
+    agentId: worker.id,
+    state: "TASK_STATE_WORKING",
+  });
+  const target = {
+    type: "chatops" as const,
+    bindingId: binding.id,
+    threadId: "direct-runtime-thread",
+    originatingTaskId: task.id,
+  };
+  await AgentRunModel.create({
+    organizationId: organization.id,
+    agentId: worker.id,
+    actorKind: "user",
+    actorId: user.id,
+    actorUserId: user.id,
+    taskId: task.id,
+    workloadName: `direct-${task.id}`,
+    backend: "kubernetes",
+    runtimeScope: "test",
+    completionTarget: target,
+  });
+  await stopChannelThreadReply({
+    provider: "slack",
+    channelId: binding.channelId,
+    threadId: target.threadId,
+  });
+  expect((await A2ATaskModel.findById(task.id))?.state).toBe(
+    "TASK_STATE_CANCELED",
+  );
+});
+
 test("Stop cancels durable turns without a local registration and isolates sibling bots, threads and providers", async ({
   makeOrganization,
   makeUser,

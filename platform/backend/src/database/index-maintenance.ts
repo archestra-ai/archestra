@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import pg from "pg";
 import config from "@/config";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; no-ops when the feature is off
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; no-ops when the feature is off
 import { isContentEncryptionEnabled } from "@/content-encryption/index.ee";
 import db, { getDatabaseConnectionString } from "@/database";
 import { buildPgConnectionConfig } from "@/database/rds-iam";
@@ -140,13 +140,28 @@ export async function createMcpServerIndexes(
  * Built the same way as {@link createAgentToolsIndexes}: concurrently, so
  * proxy writes to interactions are never blocked.
  *
- * Also the partial index behind "the LLM calls sent with these passthrough
- * keys": `interactions (passthrough_virtual_key_id) WHERE
- * passthrough_virtual_key_id IS NOT NULL`. The Connect page attributes a call
- * sent with a passthrough key to the key's author, and finds the calls of the
- * keys a user authored through it; without it, every Connect page load scans
- * the window's interactions. It also serves the ON DELETE SET NULL lookup when
- * a virtual key is deleted. Partial, as most calls carry no passthrough key.
+ * Also the partial index behind "the LLM calls sent with this passthrough
+ * key": `interactions (passthrough_virtual_key_id) WHERE
+ * passthrough_virtual_key_id IS NOT NULL`. It serves the ON DELETE SET NULL
+ * lookup when a virtual key is deleted, which without it scans the table.
+ * Partial, as most calls carry no passthrough key.
+ *
+ * And those calls in time order, without runs: `interactions
+ * (passthrough_virtual_key_id, created_at) INCLUDE (...) WHERE
+ * passthrough_virtual_key_id IS NOT NULL AND run_id IS NULL`. The Connect page
+ * attributes a call sent with a passthrough key to the key's author, and reads
+ * the last 30 days of the keys a user authored through it, index-only, instead
+ * of every call those keys ever made. It cannot take over from the index
+ * above: that lookup needs the runs' calls too, and carrying run_id instead of
+ * filtering on it would put two ids of the caller's choice in one index row,
+ * which fails the write when they are long together (2704 bytes at most).
+ *
+ * And the partial index of a person's own calls in time order: `interactions
+ * (user_id, created_at) INCLUDE (...) WHERE run_id IS NULL`. The Connect
+ * page's "Last active" (`ConnectedClientModel.getLastSeenForUser`) reads a
+ * person's last 30 days of LLM calls through it, index-only, instead of every
+ * call they ever made through `interactions_user_id_idx`. Agent Runtime runs
+ * are left out, as that read leaves them out.
  *
  * And the partial index of calls whose media cost is unavailable:
  * `interactions (created_at, id) WHERE response->'__mediaUsage'->>
@@ -165,6 +180,30 @@ export async function createInteractionsIndexes(
   return ensureMaintainedIndexes({
     indexes: INTERACTIONS_INDEXES,
     lockKey: INTERACTIONS_INDEX_LOCK,
+    tableSettings: { table: "interactions", settings: APPEND_HEAVY_AUTOVACUUM },
+    options,
+  });
+}
+
+/**
+ * Build the partial index of a person's own gateway calls in time order:
+ * `mcp_tool_calls (user_id, created_at) INCLUDE (...) WHERE run_id IS NULL`,
+ * the gateway half of the Connect page's "Last active", as
+ * {@link createInteractionsIndexes} builds the LLM half. Every gateway tool
+ * call writes a row, so it is built the same way: concurrently, on a
+ * dedicated connection, under its own advisory lock, checked rather than
+ * trusted, and retried on the next boot after a failure.
+ */
+export async function createMcpToolCallsIndexes(
+  options: IndexMaintenanceOptions = {},
+): Promise<Record<string, MaintainedIndexResult>> {
+  return ensureMaintainedIndexes({
+    indexes: MCP_TOOL_CALLS_INDEXES,
+    lockKey: MCP_TOOL_CALLS_INDEX_LOCK,
+    tableSettings: {
+      table: "mcp_tool_calls",
+      settings: APPEND_HEAVY_AUTOVACUUM,
+    },
     options,
   });
 }
@@ -351,14 +390,73 @@ const INTERACTIONS_INDEXES: readonly MaintainedIndex[] = [
   },
   {
     table: "interactions",
+    name: "interactions_passthrough_key_activity_idx",
+    columns: ["passthrough_virtual_key_id", "created_at"],
+    include: ["external_agent_id", "profile_id", "source"],
+    predicate:
+      "((passthrough_virtual_key_id IS NOT NULL) AND (run_id IS NULL))",
+  },
+  {
+    table: "interactions",
     name: "interactions_media_cost_unavailable_idx",
     columns: ["created_at", "id"],
     predicate:
       "(((response -> '__mediaUsage'::text) ->> 'costAvailable'::text) = 'false'::text)",
   },
   MODEL_HISTORY_INDEX,
+  {
+    table: "interactions",
+    name: "interactions_user_activity_idx",
+    columns: ["user_id", "created_at"],
+    include: [
+      "external_agent_id",
+      "profile_id",
+      "source",
+      "passthrough_virtual_key_id",
+    ],
+    predicate: "(run_id IS NULL)",
+  },
 ];
 const INTERACTIONS_INDEX_LOCK = "index-maintenance:interactions";
+const MCP_TOOL_CALLS_INDEXES: readonly MaintainedIndex[] = [
+  {
+    table: "mcp_tool_calls",
+    name: "mcp_tool_calls_user_activity_idx",
+    columns: ["user_id", "created_at"],
+    include: ["oauth_client_id", "agent_id", "source", "auth_method"],
+    predicate: "(run_id IS NULL)",
+  },
+];
+const MCP_TOOL_CALLS_INDEX_LOCK = "index-maintenance:mcp_tool_calls";
+
+interface MaintainedTableSettings {
+  table: string;
+  /** Storage parameters, as `ALTER TABLE ... SET` takes them. */
+  settings: Readonly<Record<string, string>>;
+}
+
+/**
+ * Autovacuum for a table that is mostly appended to, such as interactions and
+ * mcp_tool_calls. The "Last active" reads above are index-only only for heap
+ * pages the visibility map marks all-visible, and only a vacuum marks them.
+ * PostgreSQL's default starts an insert-driven vacuum after inserts of 20% of
+ * the table, which on a large table is weeks apart, so the map stays nearly
+ * empty and every read fetches each matching row from the heap: on a staging
+ * table of 1.2M rows the read for one busy user touched 140k heap pages, and
+ * on a cold cache it reached the 30 s statement timeout. Vacuuming after
+ * inserts of 1% of the table (and at least 5,000 rows) keeps the map current.
+ * Each such vacuum scans only the pages not yet all-visible.
+ */
+const APPEND_HEAVY_AUTOVACUUM = {
+  autovacuum_vacuum_insert_scale_factor: "0.01",
+  autovacuum_vacuum_insert_threshold: "5000",
+} as const;
+
+// ALTER TABLE ... SET (storage parameters) takes SHARE UPDATE EXCLUSIVE: it
+// never blocks the table's reads or writes, but it waits behind a VACUUM or an
+// index build of the same table, so its wait stays short. The next boot
+// retries.
+const TABLE_SETTINGS_LOCK_TIMEOUT = "10s";
 // The concurrent build and drop wait for every older transaction to finish,
 // and lock_timeout bounds those waits too. A short bound fails the build
 // behind any long transaction and leaves an invalid index that every write
@@ -376,9 +474,11 @@ const MAINTENANCE_STATEMENT_TIMEOUT = "30min";
 async function ensureMaintainedIndexes(params: {
   indexes: readonly MaintainedIndex[];
   lockKey: string;
+  /** Storage parameters the table should carry, set before the builds. */
+  tableSettings?: MaintainedTableSettings;
   options: IndexMaintenanceOptions;
 }): Promise<Record<string, MaintainedIndexResult>> {
-  const { indexes, lockKey, options } = params;
+  const { indexes, lockKey, tableSettings, options } = params;
   const concurrently = options.concurrently ?? true;
   const indexNames = indexes.map((index) => index.name);
   const results: Record<string, MaintainedIndexResult> = {};
@@ -403,6 +503,10 @@ async function ensureMaintainedIndexes(params: {
       return results;
     }
     try {
+      // Before the builds, which can take minutes on a large table.
+      if (tableSettings) {
+        await ensureTableSettings({ client, ...tableSettings });
+      }
       for (const index of indexes) {
         results[index.name] = await ensureMaintainedIndex({
           client,
@@ -442,6 +546,7 @@ async function openMaintenanceConnection(): Promise<pg.Client> {
       },
       {
         iamAuthEnabled: config.database.iamAuthEnabled,
+        entraAuthEnabled: config.database.entraAuthEnabled,
         awsRegion: config.database.awsRegion || undefined,
       },
     ),
@@ -467,6 +572,51 @@ async function openMaintenanceConnection(): Promise<pg.Client> {
     throw error;
   }
   return client;
+}
+
+/**
+ * Sets the table's storage parameters when they differ from `settings`, and
+ * logs the outcome. Never throws.
+ */
+async function ensureTableSettings(params: {
+  client: IndexMaintenanceClient;
+  table: string;
+  settings: Readonly<Record<string, string>>;
+}): Promise<void> {
+  const { client, table, settings } = params;
+  try {
+    const current = await client.query(
+      "SELECT reloptions FROM pg_class WHERE oid = to_regclass($1)",
+      [table],
+    );
+    const options = new Set<string>(
+      (current.rows[0]?.reloptions as string[] | null | undefined) ?? [],
+    );
+    const wanted = Object.entries(settings).map(
+      ([name, value]) => `${name}=${value}`,
+    );
+    if (wanted.every((option) => options.has(option))) return;
+    await client.query("BEGIN");
+    try {
+      await client.query(
+        `SET LOCAL lock_timeout = '${TABLE_SETTINGS_LOCK_TIMEOUT}'`,
+      );
+      await client.query(`ALTER TABLE "${table}" SET (${wanted.join(", ")})`);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    }
+    logger.info({ table, settings }, "Set table storage parameters");
+  } catch (error) {
+    logger.warn(
+      {
+        error: error instanceof Error ? error.message : String(error),
+        table,
+      },
+      "Failed to set table storage parameters; will retry on next boot",
+    );
+  }
 }
 
 /** Checks, repairs or builds one index and logs the outcome. Never throws. */
@@ -536,7 +686,7 @@ async function buildMaintainedIndex(params: {
     );
   }
 
-  logger.info({ table: index.table, indexName: index.name }, "Building index");
+  logger.debug({ table: index.table, indexName: index.name }, "Building index");
   await client.query(
     `CREATE INDEX ${concurrently ? "CONCURRENTLY " : ""}"${index.name}" ` +
       `ON "${index.table}" (${quoteColumns(index.columns)})` +

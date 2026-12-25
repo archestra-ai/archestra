@@ -96,6 +96,41 @@ export default class ResourcePermissionPolicyModel {
       .limit(100);
   }
 
+  /** One policy, row-locked until the caller's transaction ends. */
+  static async findForUpdate(params: PolicyKey & { tx: Transaction }) {
+    const [policy] = await params.tx
+      .select()
+      .from(schema.resourcePermissionPoliciesTable)
+      .where(policyCondition(params))
+      .for("update");
+    return policy ?? null;
+  }
+
+  /** Set one policy's grants inside a caller's transaction, creating it if absent. */
+  static async upsertGrants(
+    params: PolicyKey & { tx: Transaction; grants: ResourcePermissionGrant[] },
+  ): Promise<void> {
+    const table = schema.resourcePermissionPoliciesTable;
+    const grants = asPresets(params.grants, params.resource);
+    await params.tx
+      .insert(table)
+      .values({
+        organizationId: params.organizationId,
+        resource: params.resource,
+        scope: params.scope,
+        grants,
+        legacySharingMigrated: true,
+      })
+      .onConflictDoUpdate({
+        target: [table.organizationId, table.resource, table.scope],
+        set: {
+          grants,
+          revision: sql`${table.revision} + 1`,
+          updatedAt: sql`now()`,
+        },
+      });
+  }
+
   static async updatePresetUpgradePolicy(params: {
     tx: Transaction;
     policy: { organizationId: string; resource: ScopedResource; scope: string };
@@ -681,7 +716,9 @@ export default class ResourcePermissionPolicyModel {
       SELECT CASE
         WHEN bool_or(audience_entry->'subject'->>'type' IN ('organization', 'role')) THEN 'organization'
         WHEN bool_or(audience_entry->'subject'->>'type' = 'team') THEN 'team'
-        WHEN bool_or(audience_entry->'subject'->>'type' IN ('serviceAccount', 'oauthClient')
+        WHEN bool_or(audience_entry->'subject'->>'type' = 'oauthClient'
+          OR (audience_entry->'subject'->>'type' = 'serviceAccount'
+            AND ('service-account:' || (audience_entry->'subject'->>'id')) IS DISTINCT FROM ${params.ownerColumn}::text)
           OR (audience_entry->'subject'->>'type' = 'user'
             AND audience_entry->'subject'->>'id' IS DISTINCT FROM ${params.ownerColumn}::text)) THEN 'user'
       END
@@ -817,6 +854,8 @@ export default class ResourcePermissionPolicyModel {
     userId: string;
     /** The caller's subjects, e.g. from `resolvePrincipal(s)`. */
     subjects: PermissionSubject[];
+    /** Intrinsically organization-visible rows, still subject to read authorization. */
+    intrinsicOrgAudience?: SQL;
     relations?: ResourceAccessRelation[];
     sharedWith?: PermissionSubject[];
     ownerIds?: string[];
@@ -1302,6 +1341,118 @@ export default class ResourcePermissionPolicyModel {
       .returning({ scope: table.scope });
     return !!updated;
   }
+
+  /**
+   * Give a subject actions on one object, unioned with what it already holds
+   * there; every other grant stays as it is. False when the subject held
+   * them already. A concurrent edit of the same policy is read again and the
+   * grant applied on top of it, a few times over; one that still wins every
+   * round is an error, so a grant is never dropped in silence.
+   */
+  static async addSubjectGrant(
+    params: PolicyKey & {
+      subject: PermissionSubject;
+      actions: ResourcePermissionAction[];
+    },
+  ): Promise<boolean> {
+    const table = schema.resourcePermissionPoliciesTable;
+    const sameSubject = (grant: ResourcePermissionGrant) =>
+      grant.subject.type === params.subject.type &&
+      grant.subject.id === params.subject.id;
+    for (let attempt = 0; attempt < ADD_GRANT_ATTEMPTS; attempt++) {
+      const [policy] = await db
+        .select()
+        .from(table)
+        .where(policyCondition(params));
+      if (!policy) {
+        const [created] = await db
+          .insert(table)
+          .values({
+            organizationId: params.organizationId,
+            resource: params.resource,
+            scope: params.scope,
+            grants: asPresets(
+              [{ subject: params.subject, actions: params.actions }],
+              params.resource,
+            ),
+            legacySharingMigrated: true,
+          })
+          .onConflictDoNothing()
+          .returning({ scope: table.scope });
+        if (created) return true;
+        // Someone created the policy meanwhile: add to theirs.
+        continue;
+      }
+      const held = policy.grants.find(sameSubject)?.actions ?? [];
+      if (params.actions.every((action) => held.includes(action))) return false;
+      const actions = widenToPreset(
+        [...new Set([...held, ...params.actions])],
+        params.resource,
+      ).sort();
+      const [updated] = await db
+        .update(table)
+        .set({
+          grants: [
+            ...policy.grants.filter((grant) => !sameSubject(grant)),
+            { subject: params.subject, actions },
+          ],
+          revision: policy.revision + 1,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(policyCondition(params), eq(table.revision, policy.revision)),
+        )
+        .returning({ scope: table.scope });
+      if (updated) return true;
+    }
+    throw new Error(
+      `The ${params.resource} policy changed ${ADD_GRANT_ATTEMPTS} times while a grant was added to it`,
+    );
+  }
+
+  /**
+   * Take every grant naming this person out of the policies that hold one:
+   * in one organization when `organizationId` is given (they left it), in
+   * all of them otherwise (they were deleted). Grants are JSON, so no foreign
+   * key removes them with the user. Returns the policies that changed.
+   */
+  static async removeUserGrants(params: {
+    userId: string;
+    organizationId?: string;
+    tx?: Transaction;
+  }) {
+    const table = schema.resourcePermissionPoliciesTable;
+    const userGrant = JSON.stringify([
+      { subject: { type: "user", id: params.userId } },
+    ]);
+    return (params.tx ?? db)
+      .update(table)
+      .set({
+        grants: sql`coalesce((
+          select jsonb_agg(grant_entry order by position)
+          from jsonb_array_elements(${table.grants})
+            with ordinality as entries(grant_entry, position)
+          where grant_entry->'subject'->>'type' <> 'user'
+            or grant_entry->'subject'->>'id' <> ${params.userId}
+        ), '[]'::jsonb)`,
+        revision: sql`${table.revision} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          params.organizationId
+            ? eq(table.organizationId, params.organizationId)
+            : undefined,
+          sql`${table.grants} @> ${userGrant}::jsonb`,
+        ),
+      )
+      .returning({
+        organizationId: table.organizationId,
+        resource: table.resource,
+        scope: table.scope,
+      });
+  }
+
   private static readonly byApplicableScopes = new PreparedQuery((database) => {
     const table = schema.resourcePermissionPoliciesTable;
     return database
@@ -1362,6 +1513,9 @@ function audienceOf(
     .map((grant) => grant.subject.id);
   return { audience: grantsAudience(readers), teamIds };
 }
+
+/** Rounds a grant is applied on top of a concurrent edit before giving up. */
+const ADD_GRANT_ATTEMPTS = 4;
 
 type PolicyKey = {
   organizationId: string;
@@ -1428,6 +1582,7 @@ function relationCondition(params: {
   ownerColumn: SQLWrapper;
   userId: string;
   subjects: PermissionSubject[];
+  intrinsicOrgAudience?: SQL;
   relations?: ResourceAccessRelation[];
 }): SQL<boolean> | undefined {
   const selected = new Set(params.relations ?? RESOURCE_ACCESS_RELATIONS);
@@ -1439,10 +1594,13 @@ function relationCondition(params: {
 
   const mine = sql<boolean>`coalesce(${params.ownerColumn}::text = ${params.userId}, false)`;
   const shared = sharedWithCallerCondition(params);
-  const org = ResourcePermissionPolicyModel.audienceIs({
+  const grantedOrg = ResourcePermissionPolicyModel.audienceIs({
     ...params,
     audience: "org",
   });
+  const org = params.intrinsicOrgAudience
+    ? sql<boolean>`(${grantedOrg} OR ${params.intrinsicOrgAudience})`
+    : grantedOrg;
   const byRelation: Record<ResourceAccessRelation, SQL<boolean>> = {
     mine,
     shared,

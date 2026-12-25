@@ -25,7 +25,7 @@ import {
   agentQueryKey,
   chatAgentsQueryKey,
 } from "@/lib/agent-query-keys";
-import { awaitBootstrapSeed } from "@/lib/auth/auth.query";
+import { authQueryKeys, awaitBootstrapSeed } from "@/lib/auth/auth.query";
 import { toBulkOutcome } from "@/lib/bulk-action";
 import { getSavedAgent } from "@/lib/chat/use-chat-preferences";
 import { incomingEmailKeys } from "@/lib/chatops/incoming-email.query";
@@ -94,6 +94,7 @@ export function useCloneAgent() {
       if (!data) return;
       queryClient.invalidateQueries({ queryKey: ["agents"] });
       queryClient.invalidateQueries({ queryKey: memberDefaultAgentQueryKey });
+      invalidateCapabilitiesForNewAgent(queryClient);
       if (data.id) {
         queryClient.setQueryData(["agents", data.id], data);
       }
@@ -276,9 +277,9 @@ export function usePinAgent() {
  */
 export function usePinnedAgentIds(params?: { enabled?: boolean }) {
   const { data: pinned } = useQuery({
-    queryKey: ["agents", "pinned-ids"],
+    queryKey: ["agents", "pinned-identities"],
     queryFn: async () => {
-      // Only the ids are kept, so it skips the agents' tool assignments.
+      // Keep display icons too: the chat roster omits large embedded logos.
       const { data, error } = await getAgents({
         query: {
           pinned: true,
@@ -289,16 +290,30 @@ export function usePinnedAgentIds(params?: { enabled?: boolean }) {
         },
       });
       throwOnApiError(error, { toastOnError: false });
-      return (data?.data ?? []).map((agent) => agent.id);
+      return (data?.data ?? []).map(({ id, icon }) => ({ id, icon }));
     },
     enabled: params?.enabled,
-    // A short id list; kept across reloads so pins show without a wait.
+    // Kept across reloads so pins show without a wait.
     meta: PERSISTED_QUERY_META,
   });
   const { data: personalDefaultAgentId } = useDefaultAgentId();
   const { data: personalChatAgentId } = usePersonalChatAgentId();
   const { data: organization } = useOrganization();
   const organizationDefaultAgentId = organization?.defaultAgentId;
+  const automaticIds = [
+    personalDefaultAgentId,
+    personalChatAgentId,
+    organizationDefaultAgentId,
+  ].filter((id): id is string => !!id);
+  const { data: automaticPins } = useProfilesPaginated({
+    ids: automaticIds,
+    agentTypes: ["agent"],
+    limit: 100,
+    offset: 0,
+    includeTools: false,
+    includeTotal: false,
+    enabled: params?.enabled !== false && automaticIds.length > 0,
+  });
   const data = useMemo(
     () =>
       pinned && [
@@ -307,7 +322,7 @@ export function usePinnedAgentIds(params?: { enabled?: boolean }) {
             personalDefaultAgentId,
             personalChatAgentId,
             organizationDefaultAgentId,
-            ...pinned,
+            ...pinned.map((agent) => agent.id),
           ].filter((id): id is string => !!id),
         ),
       ],
@@ -318,7 +333,17 @@ export function usePinnedAgentIds(params?: { enabled?: boolean }) {
       organizationDefaultAgentId,
     ],
   );
-  return { data };
+  const icons = useMemo(
+    () =>
+      new Map(
+        [...(pinned ?? []), ...(automaticPins?.data ?? [])].map((agent) => [
+          agent.id,
+          agent.icon,
+        ]),
+      ),
+    [pinned, automaticPins],
+  );
+  return { data, icons };
 }
 
 /**
@@ -430,8 +455,8 @@ export function useProfile(
      * resolve on the first render and the rest fetch immediately, rather than
      * one round trip later.
      *
-     * Safe because findCachedAgent excludes compact and tool-free rosters; the
-     * remaining list endpoints serialise whole agents with the same
+     * Safe because findCachedAgent reads only the paginated list and the
+     * catalog fetched with tools, which serialise whole agents with the same
      * `SelectAgentSchema` this route returns. `initialDataUpdatedAt` carries
      * the list's age across, so a stale row still revalidates on its normal
      * schedule instead of being trusted indefinitely.
@@ -457,6 +482,7 @@ export function useCreateProfile() {
       if (!data) return;
       queryClient.invalidateQueries({ queryKey: ["agents"] });
       queryClient.invalidateQueries({ queryKey: memberDefaultAgentQueryKey });
+      invalidateCapabilitiesForNewAgent(queryClient);
       // Invalidate profile tokens for the new profile
       if (data?.id) {
         queryClient.invalidateQueries({
@@ -1020,6 +1046,7 @@ export function useImportAgent() {
       if (!data) return;
       queryClient.invalidateQueries({ queryKey: ["agents"] });
       queryClient.invalidateQueries({ queryKey: memberDefaultAgentQueryKey });
+      invalidateCapabilitiesForNewAgent(queryClient);
 
       const warningCount = data.warnings.length;
       if (warningCount > 0) {
@@ -1050,25 +1077,18 @@ function findCachedAgent(
   for (const query of queryClient
     .getQueryCache()
     .findAll({ queryKey: ["agents"] })) {
-    // Chat and selector rosters deliberately carry partial Agent data. It is
-    // enough to paint and initialize chat, but must never seed an editing form
-    // as though it came from the full detail endpoint. Gateway tool rows hold
-    // tools, not agents.
-    if (
-      ["chat-roster", "options", "gateway-tool-rows"].includes(
-        String(query.queryKey[1]),
-      )
-    )
-      continue;
+    // Only the two lists that serialise whole agents may seed a detail: the
+    // paginated list (`["agents", filters]`) and the catalog
+    // (`["agents", "catalog", filters]`). Every other `["agents", ...]` cache
+    // holds partial rows on purpose (chat rosters, selector options, pinned
+    // agents' `{ id, icon }`, gateway tool rows, catalog pages fetched
+    // without tools), and any of them would seed an editing form with an
+    // agent that has no tools or no configuration.
+    const params = wholeAgentListParams(query.queryKey);
+    if (!params) continue;
     // A list fetched without tools would seed a detail with no tools, which
-    // reads as "this agent has none" until the seed goes stale. The filters
-    // sit at a different key position per list (`["agents", filters]` for the
-    // paginated list, `["agents", "catalog", filters]` for the catalog).
-    const params = query.queryKey.find(
-      (part): part is { includeTools?: boolean; view?: string } =>
-        typeof part === "object" && part !== null,
-    );
-    if (params?.includeTools === false || params?.view === "chat") continue;
+    // reads as "this agent has none" until the seed goes stale.
+    if (params.includeTools === false || params.view === "chat") continue;
     const cached: unknown = query.state.data;
     const rows = Array.isArray(cached)
       ? cached
@@ -1079,10 +1099,32 @@ function findCachedAgent(
       (row): row is CachedAgent =>
         typeof row === "object" &&
         row !== null &&
-        (row as { id?: unknown }).id === id,
+        (row as { id?: unknown }).id === id &&
+        // The persisted snapshot can outlive a deploy, so a restored list
+        // may hold rows an older release shaped differently. A row without
+        // a tools array is not a whole agent, whatever its key says.
+        Array.isArray((row as { tools?: unknown }).tools),
     );
     if (agent) return { agent, updatedAt: query.state.dataUpdatedAt };
   }
+  return undefined;
+}
+
+type WholeAgentListParams = { includeTools?: boolean; view?: string };
+
+/** The filters of a list that holds whole agents, or undefined for any other key. */
+function wholeAgentListParams(
+  queryKey: readonly unknown[],
+): WholeAgentListParams | undefined {
+  const isParams = (part: unknown): part is WholeAgentListParams =>
+    typeof part === "object" && part !== null && !Array.isArray(part);
+  if (queryKey.length === 2 && isParams(queryKey[1])) return queryKey[1];
+  if (
+    queryKey.length === 3 &&
+    queryKey[1] === "catalog" &&
+    isParams(queryKey[2])
+  )
+    return queryKey[2];
   return undefined;
 }
 
@@ -1152,4 +1194,16 @@ function agentCredentialReadinessQuery(requestedIds: string[]) {
       return rows;
     },
   };
+}
+
+/**
+ * A new agent is written with its author's grants on it (read, update,
+ * delete, ...), which the cached capability list predates. Edit buttons and
+ * row actions read that list, so without a refetch a creator whose update
+ * comes from the grant could not edit what they had just made.
+ */
+function invalidateCapabilitiesForNewAgent(queryClient: QueryClient) {
+  queryClient.invalidateQueries({
+    queryKey: authQueryKeys.scopedCapabilities(),
+  });
 }

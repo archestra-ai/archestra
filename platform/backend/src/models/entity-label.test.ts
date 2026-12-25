@@ -1,4 +1,4 @@
-import { getTableName, is } from "drizzle-orm";
+import { eq, getTableName, is } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import { describe, expect } from "vitest";
 import { schema } from "@/database";
@@ -8,7 +8,8 @@ import {
   LABEL_JUNCTIONS,
   pruneLabelKeysAndValues,
 } from "./entity-label";
-import { SkillLabelModel } from "./entity-labels";
+import { modelLabelsFor, SkillLabelModel } from "./entity-labels";
+import ModelModel from "./model";
 
 describe("LABEL_JUNCTIONS", () => {
   /**
@@ -23,6 +24,8 @@ describe("LABEL_JUNCTIONS", () => {
       .filter((value) => is(value, PgTable))
       .map((table) => getTableName(table as PgTable))
       .filter((name) => name.endsWith("_labels"))
+      // Ratings of nocturne items, not key/value labels of an entity.
+      .filter((name) => name !== "dreamer_labels")
       .sort();
 
     const registered = LABEL_JUNCTIONS.map((junction) =>
@@ -284,11 +287,13 @@ describe("createEntityLabelModel config", () => {
       owner: {
         table: schema.skillsTable,
         idColumn: schema.skillsTable.id,
-        organizationScope: () => undefined,
+        organizationScope: (organizationId) =>
+          eq(schema.skillsTable.organizationId, organizationId),
       },
     });
 
     expect(Object.keys(model).sort()).toEqual([
+      "findOwnersWithLabel",
       "getAllKeys",
       "getAllValues",
       "getIdsMatchingLabels",
@@ -320,3 +325,47 @@ async function createSkill(
     .returning();
   return skill;
 }
+
+describe("model labels", () => {
+  test("each organization keeps its own labels on a shared model", async ({
+    makeOrganization,
+  }) => {
+    const [first, second] = [
+      await makeOrganization(),
+      await makeOrganization(),
+    ];
+    const model = await ModelModel.ensureModelExists("shared-model", "openai");
+    if (!model) throw new Error("Expected a newly discovered model");
+    const lock = { key: "managed-by", value: "terraform" };
+
+    await modelLabelsFor(first.id).syncLabels(model.id, [lock]);
+    await modelLabelsFor(second.id).syncLabels(model.id, [
+      { key: "tier", value: "cheap" },
+    ]);
+
+    // Writing one organization's labels leaves the other's alone, and the
+    // lock label never shows up, or locks, outside the organization that set it.
+    expect(await modelLabelsFor(first.id).getLabelsFor(model.id)).toEqual([
+      expect.objectContaining(lock),
+    ]);
+    expect(await modelLabelsFor(second.id).getLabelsFor(model.id)).toEqual([
+      expect.objectContaining({ key: "tier", value: "cheap" }),
+    ]);
+    const lookup = { ownerIds: [model.id], ...lock };
+    expect(
+      await modelLabelsFor(second.id).findOwnersWithLabel({
+        organizationId: second.id,
+        ...lookup,
+      }),
+    ).toEqual([]);
+    expect(
+      await modelLabelsFor(first.id).findOwnersWithLabel({
+        organizationId: first.id,
+        ...lookup,
+      }),
+    ).toEqual([model.id]);
+    expect(await modelLabelsFor(second.id).getAllKeys(second.id)).toEqual([
+      "tier",
+    ]);
+  });
+});

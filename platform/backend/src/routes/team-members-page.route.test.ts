@@ -60,9 +60,10 @@ describe("single team and team member pages", () => {
     ]);
     expect(first.json().data[0]).toMatchObject({
       teamId: team.id,
-      role: "member",
+      userId: users[1].id,
       email: "ada@example.com",
     });
+    expect(first.json().data[0]).not.toHaveProperty("role");
 
     const search = await ctx.app.inject({
       method: "GET",
@@ -85,40 +86,6 @@ describe("single team and team member pages", () => {
       users[0].id,
     ]);
     expect(loadAllMembers).not.toHaveBeenCalled();
-  });
-
-  test("filters members by team role, so a one-row page counts the admins", async ({
-    makeMember,
-    makeUser,
-    makeTeam,
-    makeTeamMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-    const team = await makeTeam(ctx.organizationId, ctx.user.id);
-    for (const [name, role] of [
-      ["Ada Admin", "admin"],
-      ["Bea Admin", "admin"],
-      ["Carl Member", "member"],
-    ] as const) {
-      const user = await makeUser({ name });
-      await makeTeamMember(team.id, user.id, { role });
-    }
-
-    const admins = await ctx.app.inject({
-      method: "GET",
-      url: `/api/teams/${team.id}/members/page?role=admin&limit=1`,
-    });
-    expect(admins.statusCode, admins.body).toBe(200);
-    expect(admins.json().pagination.total).toBe(2);
-    expect(admins.json().data).toEqual([
-      expect.objectContaining({ name: "Ada Admin", role: "admin" }),
-    ]);
-
-    const invalid = await ctx.app.inject({
-      method: "GET",
-      url: `/api/teams/${team.id}/members/page?role=owner`,
-    });
-    expect(invalid.statusCode).toBe(400);
   });
 
   test("rejects an empty user id list and an overlong search", async ({
@@ -185,7 +152,7 @@ describe("single team and team member pages", () => {
       name: "Platform",
     });
     const notJoined = await makeTeam(ctx.organizationId, other.id);
-    await makeTeamMember(team.id, ctx.user.id, { role: "admin" });
+    await makeTeamMember(team.id, ctx.user.id, { manages: true });
     await makeTeamMember(team.id, other.id);
     await TeamLabelModel.syncTeamLabels(team.id, [
       { key: "area", value: "engineering" },
@@ -197,7 +164,6 @@ describe("single team and team member pages", () => {
     });
     expect(full.statusCode, full.body).toBe(200);
     expect(full.json().members).toHaveLength(2);
-    expect(full.json().myRole).toBe("admin");
 
     const loadAllMembers = vi.spyOn(TeamModel, "getTeamMembers");
     const compact = await ctx.app.inject({
@@ -209,18 +175,16 @@ describe("single team and team member pages", () => {
     expect(compact.json()).toMatchObject({
       id: team.id,
       name: "Platform",
-      myRole: "admin",
       labels: [expect.objectContaining({ key: "area", value: "engineering" })],
     });
     expect(loadAllMembers).not.toHaveBeenCalled();
 
-    // An organization team manager who is not in the team has no team role.
+    // An organization team manager reads a team they are not in.
     const managerOnly = await ctx.app.inject({
       method: "GET",
       url: `/api/teams/${notJoined.id}?includeMembers=false`,
     });
     expect(managerOnly.statusCode, managerOnly.body).toBe(200);
-    expect(managerOnly.json()).not.toHaveProperty("myRole");
   });
 
   test("keeps the full member list route unchanged", async ({

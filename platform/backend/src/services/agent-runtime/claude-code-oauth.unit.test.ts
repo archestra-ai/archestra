@@ -3,7 +3,6 @@ import { expect, test } from "vitest";
 import { useMswServer } from "@/test/msw";
 import { claudeCodeOAuth } from "./claude-code-oauth";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 
 test.for([
@@ -68,8 +67,9 @@ test("loads models using subscription authentication and preserves the runtime d
   expect(await claudeCodeOAuth.models(RESPONSE.access_token)).toEqual([
     {
       value: "opus",
-      displayName: "Opus",
-      description: "Default for new Claude Code runs",
+      displayName: "Claude Opus Latest",
+      description:
+        "The newest Opus model, the default for new Claude Code runs",
     },
     {
       value: "default",

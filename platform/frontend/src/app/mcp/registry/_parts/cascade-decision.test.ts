@@ -29,33 +29,34 @@ import {
 } from "./cascade-decision";
 
 describe("cascade scenarios — frontend full-outcome sweep", () => {
-  test.each(
-    CASCADE_SCENARIOS,
-  )("$id full cascade decision ($expected): $userAction", (scenario) => {
-    const prev = CATALOG_SHAPES[scenario.shape] as unknown as CascadeSnapshot;
-    const next = scenario.edit(
-      CATALOG_SHAPES[scenario.shape],
-    ) as unknown as CascadeSnapshot;
+  test.each(CASCADE_SCENARIOS)(
+    "$id full cascade decision ($expected): $userAction",
+    (scenario) => {
+      const prev = CATALOG_SHAPES[scenario.shape] as unknown as CascadeSnapshot;
+      const next = scenario.edit(
+        CATALOG_SHAPES[scenario.shape],
+      ) as unknown as CascadeSnapshot;
 
-    // The form passes `affectedServerCount > 0` for any non-empty
-    // install set; the exact count doesn't influence the decision
-    // (it only feeds the bar's copy). All scenarios assume at least
-    // one install — there's no point cascading otherwise.
-    const outcome = computeCascadeOutcome(prev, next, {
-      affectedServerCount: 1,
-    });
+      // The form passes `affectedServerCount > 0` for any non-empty
+      // install set; the exact count doesn't influence the decision
+      // (it only feeds the bar's copy). All scenarios assume at least
+      // one install — there's no point cascading otherwise.
+      const outcome = computeCascadeOutcome(prev, next, {
+        affectedServerCount: 1,
+      });
 
-    // `frontendBar` is a permanent, by-design divergence from the
-    // backend path; `knownFrontendOverride` is a temporary bug marker.
-    const frontendExpected =
-      scenario.frontendBar ??
-      scenario.knownFrontendOverride?.actual ??
-      scenario.expected;
-    expect(outcome.mode).toBe(frontendExpected);
-    // None of the matrix scenarios rename — the rename decisions have
-    // their own describe below.
-    expect(outcome.renamed).toBe(false);
-  });
+      // `frontendBar` is a permanent, by-design divergence from the
+      // backend path; `knownFrontendOverride` is a temporary bug marker.
+      const frontendExpected =
+        scenario.frontendBar ??
+        scenario.knownFrontendOverride?.actual ??
+        scenario.expected;
+      expect(outcome.mode).toBe(frontendExpected);
+      // None of the matrix scenarios rename — the rename decisions have
+      // their own describe below.
+      expect(outcome.renamed).toBe(false);
+    },
+  );
 });
 
 describe("computeCascadeOutcome — rename decisions", () => {
@@ -169,6 +170,71 @@ describe("computeCascadeOutcome — remote auto path saves without a bar", () =>
         remote({
           name: "linear-v2",
           serverUrl: "https://api.example.com/mcp/v2",
+        }),
+        { affectedServerCount: 2 },
+      ),
+    ).toEqual({ mode: "rename", renamed: true });
+  });
+});
+
+describe("computeCascadeOutcome — desktop MCP servers have no pod to restart", () => {
+  // What the API returns for a desktop MCP item, and what the form submits
+  // for one: its name and description, with no connection fields at all.
+  const stored = (over: Partial<CascadeSnapshot> = {}): CascadeSnapshot => ({
+    name: "matlab",
+    description: "Runs on the user's own computer",
+    serverType: "desktop_mcp",
+    multitenant: false,
+    serverUrl: null,
+    oauthConfig: null,
+    enterpriseManagedConfig: null,
+    localConfig: null,
+    userConfig: null,
+    ...over,
+  });
+  const submitted = (over: Partial<CascadeSnapshot> = {}): CascadeSnapshot => ({
+    name: "matlab",
+    description: "Runs on the user's own computer",
+    serverType: "desktop_mcp",
+    icon: null,
+    labels: [],
+    ...over,
+  });
+
+  test("description-only edit → 'skip'", () => {
+    expect(
+      computeCascadeOutcome(
+        stored(),
+        submitted({ description: "MATLAB on your computer" }),
+        { affectedServerCount: 2 },
+      ),
+    ).toEqual({ mode: "skip", renamed: false });
+  });
+
+  test("rename → 'rename' (tools re-slug; nothing restarts)", () => {
+    expect(
+      computeCascadeOutcome(stored(), submitted({ name: "matlab-2026" }), {
+        affectedServerCount: 2,
+      }),
+    ).toEqual({ mode: "rename", renamed: true });
+  });
+
+  test("a breaking diff never asks to 'Save and restart'", () => {
+    // Nothing the reduced form submits can produce one; if a connection
+    // field ever leaks in, the bar must still not promise a restart.
+    expect(
+      computeCascadeOutcome(
+        stored(),
+        submitted({ serverUrl: "https://stray.example.com/mcp" }),
+        { affectedServerCount: 2 },
+      ),
+    ).toEqual({ mode: "skip", renamed: false });
+    expect(
+      computeCascadeOutcome(
+        stored(),
+        submitted({
+          name: "matlab-2026",
+          serverUrl: "https://stray.example.com/mcp",
         }),
         { affectedServerCount: 2 },
       ),
@@ -789,4 +855,41 @@ describe("API-shape prev vs transform-shape next — shape-mismatch regression",
       }).mode,
     ).toBe("auto");
   });
+});
+
+describe("MCP resource rollout", () => {
+  test.each([false, true])(
+    "resource changes require reinstall (multitenant=%s)",
+    (multitenant) => {
+      const prev: CascadeSnapshot = {
+        name: "Resource server",
+        serverType: "local",
+        multitenant,
+        localConfig: { dockerImage: "example/server:1" },
+      };
+      const next = {
+        ...prev,
+        localConfig: {
+          ...prev.localConfig,
+          runtimeTier: "Small",
+        },
+      };
+      expect(
+        computeCascadeOutcome(prev, next, { affectedServerCount: 1 }).mode,
+      ).toBe(multitenant ? "auto" : "manual");
+      expect(
+        computeCascadeOutcome(next, prev, { affectedServerCount: 1 }).mode,
+      ).toBe(multitenant ? "auto" : "manual");
+      expect(
+        computeCascadeOutcome(
+          prev,
+          {
+            ...prev,
+            localConfig: { ...prev.localConfig, runtimeTier: undefined },
+          },
+          { affectedServerCount: 1 },
+        ).mode,
+      ).toBe("skip");
+    },
+  );
 });

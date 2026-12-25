@@ -1,13 +1,16 @@
 "use client";
 
-import { type archestraApiTypes, E2eTestId } from "@archestra/shared";
+import {
+  type archestraApiTypes,
+  E2eTestId,
+  hasIacManagedLabel,
+} from "@archestra/shared";
 import type {
   ColumnDef,
   RowSelectionState,
   SortingState,
 } from "@tanstack/react-table";
 import { ChevronDown, ChevronUp, Plus, Trash2, Waypoints } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
@@ -34,11 +37,11 @@ import {
   FilterBar,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { PageLayout } from "@/components/page-layout";
 import { PERMANENT_DELETE_LABEL } from "@/components/permanent-delete";
 import { QueryLoadError } from "@/components/query-load-error";
 import { ResourceAccessFilter } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   ActiveFilterBadges,
   ResourceDeletedStatusFilter,
@@ -82,6 +85,8 @@ import { BulkRangeSelectionScope } from "@/lib/bulk-range-selection-context";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useIacManagedLabel } from "@/lib/hooks/use-iac-managed-lock";
+import { useRouter } from "@/lib/navigation";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { ExposedSetCell, ExposedSetNames } from "./gateway-exposed-set-cell";
@@ -364,6 +369,7 @@ function McpGateways() {
   // another page drop out of both the count and the request.
   const [escalatedFor, setEscalatedFor] = useState<string | null>(null);
   const allMatchingSelected = escalatedFor === filterSignature;
+  const iacManagedLabel = useIacManagedLabel();
   const { effectiveRowSelection, onRowSelectionChange, rangeSelection } =
     useControlledRowSelection({
       rowSelection,
@@ -372,6 +378,8 @@ function McpGateways() {
       getRowId: (row) => row.id,
       allMatchingSelected,
       clearEscalation: () => setEscalatedFor(null),
+      // Delete is the only bulk action; a gateway managed as code refuses it.
+      canSelect: (row) => !hasIacManagedLabel(row.labels, iacManagedLabel),
     });
   const { data: allMatching, isFetching: isFetchingAllMatching } =
     useAllMatchingProfiles(
@@ -616,9 +624,9 @@ function McpGateways() {
 
   const hasActiveFilters = Boolean(
     nameFilter ||
-      scopeFilter.hasActiveScopeFilters ||
-      labelsFromUrl ||
-      isDeletedView,
+    scopeFilter.hasActiveScopeFilters ||
+    labelsFromUrl ||
+    isDeletedView,
   );
   const clearFilters = () =>
     updateQueryParams({

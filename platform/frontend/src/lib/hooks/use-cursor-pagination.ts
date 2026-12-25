@@ -1,9 +1,9 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 import type { CursorPaginationState } from "@/components/ui/data-table-pagination";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
 interface UseCursorPaginationOptions {
   defaultPageSize?: number;

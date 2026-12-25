@@ -1,6 +1,7 @@
 import { describe, expect, test } from "@/test";
 import AgentModel from "./agent";
 import ScheduleTriggerModel from "./schedule-trigger";
+import ScheduleTriggerRunModel from "./schedule-trigger-run";
 
 describe("ScheduleTriggerModel.findDueTriggers", () => {
   test("returns trigger when lastExecutedAt is in the past", async ({
@@ -66,6 +67,53 @@ describe("ScheduleTriggerModel.findDueTriggers", () => {
     expect(due.map((t) => t.id)).not.toContain(trigger.id);
   });
 
+  test("resuming a paused trigger does not fire a catch-up run for the paused time", async ({
+    makeScheduleTrigger,
+  }) => {
+    const longAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    const paused = await makeScheduleTrigger({
+      cronExpression: "0 * * * *",
+      enabled: false,
+    });
+    await ScheduleTriggerModel.markExecuted(paused.id, longAgo);
+    const active = await makeScheduleTrigger({
+      cronExpression: "0 * * * *",
+      enabled: true,
+    });
+    await ScheduleTriggerModel.markExecuted(active.id, longAgo);
+
+    const resumed = await ScheduleTriggerModel.update(paused.id, {
+      enabled: true,
+    });
+    // An edit that re-sends enabled on an active trigger keeps its anchor.
+    const edited = await ScheduleTriggerModel.update(active.id, {
+      enabled: true,
+    });
+
+    expect(resumed?.lastExecutedAt?.getTime()).toBeGreaterThan(
+      longAgo.getTime(),
+    );
+    expect(edited?.lastExecutedAt?.getTime()).toBe(longAgo.getTime());
+    const due = (await ScheduleTriggerModel.findDueTriggers(new Date())).map(
+      (t) => t.id,
+    );
+    expect(due).not.toContain(paused.id);
+    expect(due).toContain(active.id);
+
+    // At its next slot the resumed trigger is due again, and the scheduler can
+    // still claim the tick against the anchor that resuming wrote.
+    const nextSlot = new Date(Date.now() + 61 * 60 * 1000);
+    const later = await ScheduleTriggerModel.findDueTriggers(nextSlot);
+    const resumedDue = later.find((t) => t.id === paused.id);
+    expect(resumedDue).toBeDefined();
+    if (!resumedDue) return;
+    const run = await ScheduleTriggerRunModel.recordDueRun({
+      trigger: resumedDue,
+      now: nextSlot,
+    });
+    expect(run?.runKind).toBe("due");
+  });
+
   test("does not return triggers whose agent was soft-deleted", async ({
     makeScheduleTrigger,
   }) => {
@@ -128,11 +176,37 @@ describe("ScheduleTriggerModel.findDueTriggers", () => {
       cronExpression: "INVALID",
       timezone: "UTC",
       enabled: true,
-      actorUserId: user.id,
+      actingUserId: user.id,
     });
 
     // Should not throw
     const due = await ScheduleTriggerModel.findDueTriggers(new Date());
     expect(due.every((t) => t.cronExpression !== "INVALID")).toBe(true);
+  });
+});
+
+describe("ScheduleTriggerModel agent summary", () => {
+  test("says whether the agent runs in an Agent Runtime", async ({
+    makeScheduleTrigger,
+  }) => {
+    const trigger = await makeScheduleTrigger();
+    expect(
+      (await ScheduleTriggerModel.findById(trigger.id))?.agent?.usesRuntime,
+    ).toBe(false);
+
+    const { default: db, schema } = await import("@/database");
+    const { eq } = await import("drizzle-orm");
+    await db
+      .update(schema.agentsTable)
+      .set({
+        runtime: {
+          image: "example.com/coding-agent:latest",
+        } as typeof schema.agentsTable.$inferInsert.runtime,
+      })
+      .where(eq(schema.agentsTable.id, trigger.agentId));
+
+    expect(
+      (await ScheduleTriggerModel.findById(trigger.id))?.agent?.usesRuntime,
+    ).toBe(true);
   });
 });

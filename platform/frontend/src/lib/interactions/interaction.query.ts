@@ -23,12 +23,15 @@ const {
   getLlmProxyLog,
   getLlmProxyLogSummaries,
   getLlmProxyLogs,
+  getLlmProxyLogSessionChatErrors,
   getLlmProxyLogSessionLineage,
   getLlmProxyLogSessionHandoffs,
   getLlmProxyLogAutoRouting,
   getMcpToolCalls,
   getLlmProxyLogSessions,
-  getLlmProxyLogExternalAgentIds,
+  getOpenappaExternalConsults,
+  getOpenappaLabelChanges,
+  getOpenAppaYells,
   getLlmProxyLogUserIds,
 } = archestraApiSdk;
 
@@ -45,101 +48,6 @@ export const isSessionId = (value: string): boolean => {
     : value;
   return isUuid(uuid) || openCodeSessionIdRegex.test(value);
 };
-
-export function useInteractions({
-  profileId,
-  externalAgentId,
-  userId,
-  sessionId,
-  startDate,
-  endDate,
-  limit = DEFAULT_TABLE_LIMIT,
-  offset = 0,
-  sortBy,
-  sortDirection = "desc",
-  initialData,
-  enabled = true,
-  refetchInterval,
-}: {
-  profileId?: string;
-  externalAgentId?: string;
-  userId?: string;
-  sessionId?: string;
-  startDate?: string;
-  endDate?: string;
-  limit?: number;
-  offset?: number;
-  sortBy?: NonNullable<
-    archestraApiTypes.GetLlmProxyLogsData["query"]
-  >["sortBy"];
-  sortDirection?: NonNullable<
-    archestraApiTypes.GetLlmProxyLogsData["query"]
-  >["sortDirection"];
-  initialData?: archestraApiTypes.GetLlmProxyLogsResponses["200"];
-  enabled?: boolean;
-  refetchInterval?: number | false;
-} = {}) {
-  return useQuery({
-    queryKey: [
-      "interactions",
-      profileId,
-      externalAgentId,
-      userId,
-      sessionId,
-      startDate,
-      endDate,
-      limit,
-      offset,
-      sortBy,
-      sortDirection,
-    ],
-    queryFn: async () => {
-      const response = await getLlmProxyLogs({
-        query: {
-          ...(profileId ? { profileId } : {}),
-          ...(externalAgentId ? { externalAgentId } : {}),
-          ...(userId ? { userId } : {}),
-          ...(sessionId ? { sessionId } : {}),
-          ...(startDate ? { startDate } : {}),
-          ...(endDate ? { endDate } : {}),
-          limit,
-          offset,
-          ...(sortBy ? { sortBy } : {}),
-          sortDirection,
-        },
-      });
-      const emptyResponse = {
-        data: [],
-        pagination: {
-          currentPage: 1,
-          limit,
-          total: 0,
-          totalPages: 0,
-          hasNext: false,
-          hasPrev: false,
-        },
-      };
-      throwOnApiError(response.error);
-      return response.data ?? emptyResponse;
-    },
-    enabled,
-    // Only use initialData for the first page (offset 0) with default sorting and default limit
-    initialData:
-      offset === 0 &&
-      limit === DEFAULT_TABLE_LIMIT &&
-      sortBy === "createdAt" &&
-      sortDirection === "desc" &&
-      !profileId &&
-      !externalAgentId &&
-      !userId &&
-      !sessionId &&
-      !startDate &&
-      !endDate
-        ? initialData
-        : undefined,
-    ...(refetchInterval ? { refetchInterval } : {}),
-  });
-}
 
 /**
  * The requests of a session that asked for some tool calls, found by reading
@@ -336,17 +244,6 @@ export function useInteraction({
   });
 }
 
-export function useUniqueExternalAgentIds() {
-  return useQuery({
-    queryKey: ["interactions", "externalAgentIds"],
-    queryFn: async () => {
-      const response = await getLlmProxyLogExternalAgentIds();
-      throwOnApiError(response.error);
-      return response.data ?? [];
-    },
-  });
-}
-
 /**
  * Users for the logs user filter: the most active users, or the users whose
  * name matches `search`. The server caps the list, so search finds the rest.
@@ -415,6 +312,30 @@ export function useSessionLineage({
       if (response.response?.status === 409) return none;
       throwOnApiError(response.error, { toastOnError: false });
       return response.data ?? none;
+    },
+    enabled,
+  });
+}
+
+/**
+ * The errors Archestra Chat showed for a session's conversation (the error
+ * card in the chat), oldest first. Empty for sessions that are not chats.
+ */
+export function useSessionChatErrors({
+  sessionId,
+  enabled = true,
+}: {
+  sessionId: string;
+  enabled?: boolean;
+}) {
+  return useQuery({
+    queryKey: ["interactions", "sessions", sessionId, "chat-errors"],
+    queryFn: async () => {
+      const response = await getLlmProxyLogSessionChatErrors({
+        path: { sessionId },
+      });
+      throwOnApiError(response.error, { toastOnError: false });
+      return response.data?.chatErrors ?? [];
     },
     enabled,
   });
@@ -497,7 +418,7 @@ export function useHandedOffRecords({
           toolCalls: toolCalls.data?.data ?? [],
           truncated: Boolean(
             requests.data?.pagination.hasNext ||
-              toolCalls.data?.pagination.hasNext,
+            toolCalls.data?.pagination.hasNext,
           ),
         };
       },
@@ -538,6 +459,7 @@ export function useInteractionSessions({
   source,
   client,
   sessionId,
+  sessionOrRunId,
   startDate,
   endDate,
   limit = DEFAULT_TABLE_LIMIT,
@@ -551,6 +473,8 @@ export function useInteractionSessions({
   source?: InteractionSource;
   client?: ClientFilter;
   sessionId?: string;
+  /** A session ID, or a run ID that resolves to the session holding it. */
+  sessionOrRunId?: string;
   startDate?: string;
   endDate?: string;
   limit?: number;
@@ -568,6 +492,7 @@ export function useInteractionSessions({
       source,
       client,
       sessionId,
+      sessionOrRunId,
       startDate,
       endDate,
       limit,
@@ -584,6 +509,7 @@ export function useInteractionSessions({
           ...(source ? { source } : {}),
           ...(client ? { client } : {}),
           ...(sessionId ? { sessionId } : {}),
+          ...(sessionOrRunId ? { sessionOrRunId } : {}),
           ...(startDate ? { startDate } : {}),
           ...(endDate ? { endDate } : {}),
           limit,
@@ -610,6 +536,7 @@ export function useInteractionSessions({
       !source &&
       !client &&
       !sessionId &&
+      !sessionOrRunId &&
       !startDate &&
       !endDate
         ? initialData
@@ -619,10 +546,15 @@ export function useInteractionSessions({
 }
 
 /**
- * Fetch every interaction in a session (paging through the API) and download
- * them as a single JSON file. A mutation rather than a query: it is an
- * on-demand action that wants a pending state for its button and a fresh
- * fetch per click, not a cached result.
+ * Fetch everything recorded for a session and download it as a single JSON
+ * file: every interaction, the chat's error cards, the MCP tool calls, and
+ * what Guardrails recorded (checks, label changes, yells). A mutation rather
+ * than a query: it is an on-demand action that wants a pending state for its
+ * button and a fresh fetch per click, not a cached result.
+ *
+ * The interactions and chat errors are the export; a failure there fails it.
+ * The other sections have their own permissions, so one the viewer may not
+ * read is left out and named under `notIncluded` instead.
  */
 export function useExportSessionInteractions() {
   return useMutation({
@@ -650,7 +582,50 @@ export function useExportSessionInteractions() {
         }
         offset += EXPORT_PAGE_SIZE;
       }
-      downloadSessionInteractionsFile(sessionId, interactions);
+      // The chat's error cards are stored per conversation, not on a request
+      // row, so a request that died in Archestra's own code would otherwise
+      // leave the export ending on a healthy-looking row.
+      const chatErrorsResponse = await getLlmProxyLogSessionChatErrors({
+        path: { sessionId },
+      });
+      if (chatErrorsResponse.error) {
+        handleApiError(chatErrorsResponse.error);
+        throw toApiError(chatErrorsResponse.error);
+      }
+      const [mcpToolCalls, consults, labelChanges, yells] = await Promise.all([
+        readOptionalSection("mcpToolCalls", (cursor) =>
+          getMcpToolCalls({
+            query: { sessionId, limit: EXPORT_PAGE_SIZE, cursor },
+          }),
+        ),
+        readOptionalSection("guardrails.consults", (cursor) =>
+          getOpenappaExternalConsults({
+            query: { llmSessionId: sessionId, limit: EXPORT_PAGE_SIZE, cursor },
+          }),
+        ),
+        readOptionalSection("guardrails.labelChanges", () =>
+          getOpenappaLabelChanges({ query: { llmSessionId: sessionId } }),
+        ),
+        readOptionalSection("guardrails.yells", (cursor) =>
+          getOpenAppaYells({
+            query: {
+              status: "all",
+              llmSessionId: sessionId,
+              limit: EXPORT_PAGE_SIZE,
+              cursor,
+            },
+          }),
+        ),
+      ]);
+      downloadSessionInteractionsFile({
+        sessionId,
+        interactions,
+        chatErrors: chatErrorsResponse.data?.chatErrors ?? [],
+        mcpToolCalls,
+        consults,
+        labelChanges,
+        yells,
+      });
       return interactions.length;
     },
     onSuccess: (count) => {
@@ -666,15 +641,108 @@ export function useExportSessionInteractions() {
 // The API caps page size at 100, so the export pages at that cap.
 const EXPORT_PAGE_SIZE = 100;
 
-function downloadSessionInteractionsFile(
-  sessionId: string,
-  interactions: archestraApiTypes.GetLlmProxyLogsResponses["200"]["data"],
-) {
+/** The most pages read for one optional section: 5,000 rows. */
+const EXPORT_SECTION_MAX_PAGES = 50;
+
+/** One optional part of the export: its rows, or why it holds none. */
+type ExportSection<Row> = {
+  name: string;
+  rows: Row[] | null;
+  /** Why the section is missing or cut short; null when it is whole. */
+  reason: string | null;
+};
+
+/**
+ * Reads every page of a section that has its own permission. A refusal or a
+ * failure never fails the export: the section is left out with the reason.
+ */
+async function readOptionalSection<Row>(
+  name: string,
+  fetchPage: (cursor: string | undefined) => Promise<{
+    data?: {
+      data: Row[];
+      pagination?: { nextCursor: string | null };
+    };
+    error?: unknown;
+  }>,
+): Promise<ExportSection<Row>> {
+  const rows: Row[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < EXPORT_SECTION_MAX_PAGES; page++) {
+    let response: Awaited<ReturnType<typeof fetchPage>>;
+    try {
+      response = await fetchPage(cursor);
+    } catch (error) {
+      return { name, rows: null, reason: sectionFailure(error) };
+    }
+    if (response.error) {
+      return { name, rows: null, reason: sectionFailure(response.error) };
+    }
+    rows.push(...(response.data?.data ?? []));
+    const next = response.data?.pagination?.nextCursor;
+    if (!next) return { name, rows, reason: null };
+    cursor = next;
+  }
+  return {
+    name,
+    rows,
+    reason: `Cut short after the first ${rows.length} rows`,
+  };
+}
+
+function sectionFailure(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return toApiError(error as Parameters<typeof toApiError>[0]).message;
+}
+
+function downloadSessionInteractionsFile({
+  sessionId,
+  interactions,
+  chatErrors,
+  mcpToolCalls,
+  consults,
+  labelChanges,
+  yells,
+}: {
+  sessionId: string;
+  interactions: archestraApiTypes.GetLlmProxyLogsResponses["200"]["data"];
+  chatErrors: archestraApiTypes.GetLlmProxyLogSessionChatErrorsResponses["200"]["chatErrors"];
+  mcpToolCalls: ExportSection<
+    archestraApiTypes.GetMcpToolCallsResponses["200"]["data"][number]
+  >;
+  consults: ExportSection<
+    archestraApiTypes.GetOpenappaExternalConsultsResponses["200"]["data"][number]
+  >;
+  labelChanges: ExportSection<
+    archestraApiTypes.GetOpenappaLabelChangesResponses["200"]["data"][number]
+  >;
+  yells: ExportSection<
+    archestraApiTypes.GetOpenAppaYellsResponses["200"]["data"][number]
+  >;
+}) {
   const payload = {
     sessionId,
     exportedAt: new Date().toISOString(),
     interactionCount: interactions.length,
+    failedInteractionCount: interactions.filter((row) => row.failed === true)
+      .length,
     interactions,
+    chatErrorCount: chatErrors.length,
+    chatErrors,
+    mcpToolCalls: mcpToolCalls.rows,
+    guardrails: {
+      consults: consults.rows,
+      labelChanges: labelChanges.rows,
+      yells: yells.rows,
+    },
+    // A section the viewer may not read, or that failed or was cut short. A
+    // reader must not take a missing section for "nothing happened".
+    notIncluded: [mcpToolCalls, consults, labelChanges, yells].flatMap(
+      (section) =>
+        section.reason === null
+          ? []
+          : [{ section: section.name, reason: section.reason }],
+    ),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: "application/json",

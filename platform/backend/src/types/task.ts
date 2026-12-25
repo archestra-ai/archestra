@@ -6,7 +6,20 @@ import {
 import { z } from "zod";
 import { schema } from "@/database/schema";
 
-export type TaskHandlerContext = { taskId: string };
+export type TaskHandlerContext = {
+  taskId: string;
+  /**
+   * The worker's claim of the task, for a handler that fences its own
+   * writes with it; absent when a handler runs outside the queue.
+   */
+  claim?: TaskClaim;
+  /**
+   * Aborts when the worker gives up waiting for in-flight tasks during
+   * shutdown. A handler that can stop cleanly should do so and throw
+   * TaskInterruptedByShutdownError so the task is re-queued.
+   */
+  shutdownSignal?: AbortSignal;
+};
 export type TaskHandler = (
   payload: Record<string, unknown>,
   context: TaskHandlerContext,
@@ -29,7 +42,10 @@ export const TaskTypeSchema = z.enum([
   "check_due_schedule_triggers",
   "schedule_trigger_run_execute",
   "audit_log_cleanup",
+  "nocturne_trajectory_cleanup",
+  "audit_log_export",
   "headless_sandbox_cleanup",
+  "task_history_cleanup",
   "content_retention_cleanup",
   "content_encryption_backfill",
   "check_due_openappa_github_syncs",
@@ -42,6 +58,9 @@ export const TaskTypeSchema = z.enum([
   "skill_publication_backfill",
   "interaction_session_preview_backfill",
   "llm_usage_rollup",
+  "cost_export",
+  "cost_export_run",
+  "log_archive",
   "mcp_tool_description_backfill",
   "tool_search_text_reconcile",
   "interaction_user_activity_rebuild",
@@ -58,6 +77,10 @@ export const TaskTypeSchema = z.enum([
   "model_cost_backfill",
   "jira_chatops_event",
   "jira_chatops_poll",
+  "chatops_message_replay",
+  "nocturne_run_v2",
+  "webhook_trigger_delivery_execute",
+  "webhook_trigger_delivery_cleanup",
 ]);
 export type TaskType = z.infer<typeof TaskTypeSchema>;
 
@@ -98,7 +121,10 @@ export const TASK_LANES = {
     "check_due_schedule_triggers",
     "schedule_trigger_run_execute",
     "audit_log_cleanup",
+    "nocturne_trajectory_cleanup",
+    "audit_log_export",
     "headless_sandbox_cleanup",
+    "task_history_cleanup",
     "content_retention_cleanup",
     "content_encryption_backfill",
     "check_due_openappa_github_syncs",
@@ -111,6 +137,9 @@ export const TASK_LANES = {
     "skill_publication_backfill",
     "interaction_session_preview_backfill",
     "llm_usage_rollup",
+    "cost_export",
+    "cost_export_run",
+    "log_archive",
     "mcp_tool_description_backfill",
     "tool_search_text_reconcile",
     "interaction_user_activity_rebuild",
@@ -127,6 +156,10 @@ export const TASK_LANES = {
     "model_cost_backfill",
     "jira_chatops_event",
     "jira_chatops_poll",
+    "chatops_message_replay",
+    "nocturne_run_v2",
+    "webhook_trigger_delivery_execute",
+    "webhook_trigger_delivery_cleanup",
   ],
 } as const satisfies Record<string, TaskType[]>;
 
@@ -152,4 +185,15 @@ export const UpdateTaskSchema = createUpdateSchema(schema.tasksTable, {
 
 export type Task = z.infer<typeof SelectTaskSchema>;
 export type InsertTask = z.infer<typeof InsertTaskSchema>;
+
+/**
+ * A worker's lease on a task row. The generation is the claim's `started_at`
+ * as the DB's own text (microseconds, no client time zone), so it round-trips
+ * exactly; a reclaim stamps a new one, which fences out the previous worker.
+ */
+export type TaskClaim = {
+  readonly id: string;
+  readonly generation: string & { readonly __brand: "TaskClaimGeneration" };
+};
+export type ClaimedTask = Task & { readonly claim: TaskClaim };
 export type UpdateTask = z.infer<typeof UpdateTaskSchema>;

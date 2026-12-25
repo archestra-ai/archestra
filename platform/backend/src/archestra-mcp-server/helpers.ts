@@ -6,16 +6,12 @@ import {
 } from "@archestra/shared";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { ZodError, type ZodType, z } from "zod";
+import { clearChatMcpClient } from "@/clients/chat-mcp-client";
 import config from "@/config";
 import logger from "@/logging";
-import {
-  AgentModel,
-  AgentToolModel,
-  InternalMcpCatalogModel,
-  McpServerModel,
-  ToolModel,
-} from "@/models";
-import { assignToolToAgent } from "@/services/agent-tool-assignment";
+import { createAgentDelegation } from "@/services/agent-delegation";
+import { bulkAssignTools } from "@/services/agent-tool-bulk-assignment";
+import { ApiError } from "@/types";
 import { isUniqueConstraintError } from "@/utils/db";
 import { levenshtein } from "@/utils/levenshtein";
 import type { ArchestraContext } from "./types";
@@ -94,88 +90,88 @@ type ArchestraToolDefinitionInput<
   TSchema extends ZodType = ZodType,
 > = Omit<ArchestraToolDefinition<ShortName, TSchema>, "invoke">;
 
-export async function assignToolAssignments(
-  agentId: string,
-  assignments: ToolAssignmentInput[],
-): Promise<ToolAssignmentResult[]> {
-  const results: ToolAssignmentResult[] = [];
-  const preFetchedData = await buildAgentToolAssignmentPrefetch({
-    agentId,
-    assignments,
-  });
-
-  for (const assignment of assignments) {
-    try {
-      const result = await assignToolToAgent({
+/**
+ * Assign tools to an agent through the bulk-assign route's path, and report
+ * each tool's outcome.
+ */
+export async function assignToolAssignments(params: {
+  agentId: string;
+  assignments: ToolAssignmentInput[];
+  userId: string;
+  organizationId: string;
+}): Promise<ToolAssignmentResult[]> {
+  const { agentId, assignments, userId, organizationId } = params;
+  let result: Awaited<ReturnType<typeof bulkAssignTools>>;
+  try {
+    result = await bulkAssignTools({
+      assignments: assignments.map((assignment) => ({
         agentId,
         toolId: assignment.toolId,
         resolveAtCallTime: assignment.resolveAtCallTime,
         mcpServerId: assignment.mcpServerId,
-        preFetchedData,
-      });
-
-      if (result === null || result === "updated") {
-        results.push({ toolId: assignment.toolId, status: "success" });
-        continue;
-      }
-
-      if (result === "duplicate") {
-        results.push({ toolId: assignment.toolId, status: "duplicate" });
-        continue;
-      }
-
-      results.push({
-        toolId: assignment.toolId,
-        status: "error",
-        error: result.error.message,
-      });
-    } catch (error) {
-      logger.error(
-        { err: error, toolId: assignment.toolId },
-        "Error assigning tool to agent",
-      );
-      results.push({
-        toolId: assignment.toolId,
-        status: "error",
-        error: error instanceof Error ? error.message : "Unknown error",
-      });
-    }
+      })),
+      userId,
+      organizationId,
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    return assignments.map((assignment) => ({
+      toolId: assignment.toolId,
+      status: "error",
+      error: error.message,
+    }));
   }
-
-  return results;
+  clearChatMcpClient(agentId);
+  return [
+    ...result.succeeded.map(({ toolId }) => ({ toolId, status: "success" })),
+    ...result.duplicates.map(({ toolId }) => ({ toolId, status: "duplicate" })),
+    ...result.failed.map(({ toolId, error }) => ({
+      toolId,
+      status: "error",
+      error,
+    })),
+  ];
 }
 
-export async function assignSubAgentDelegations(
-  agentId: string,
-  subAgentIds: string[],
-): Promise<SubAgentResult[]> {
+/**
+ * Add sub-agent delegations through the delegation route's service, which
+ * checks both agents' organization, the caller's access and the target type.
+ */
+export async function assignSubAgentDelegations(params: {
+  agentId: string;
+  subAgentIds: string[];
+  userId: string;
+  organizationId: string;
+}): Promise<SubAgentResult[]> {
+  const { agentId, subAgentIds, userId, organizationId } = params;
   const results: SubAgentResult[] = [];
   for (const subAgentId of subAgentIds) {
+    if (subAgentId === agentId) {
+      results.push({ id: subAgentId, status: "self_delegation_blocked" });
+      continue;
+    }
     try {
-      const targetAgent = await AgentModel.findById(subAgentId);
-      if (!targetAgent) {
-        results.push({ id: subAgentId, status: "not_found" });
-        continue;
-      }
-      if (targetAgent.agentType !== "agent") {
-        results.push({ id: subAgentId, status: "invalid_target" });
-        continue;
-      }
-      if (subAgentId === agentId) {
-        results.push({ id: subAgentId, status: "self_delegation_blocked" });
-        continue;
-      }
-      await AgentToolModel.assignDelegation({
-        agentId: agentId,
+      await createAgentDelegation({
+        agentId,
         targetAgentId: subAgentId,
+        userId,
+        organizationId,
       });
       results.push({ id: subAgentId, status: "success" });
     } catch (error) {
-      logger.error(
-        { err: error, subAgentId },
-        "Error assigning sub-agent delegation",
-      );
-      results.push({ id: subAgentId, status: "error" });
+      if (!(error instanceof ApiError)) {
+        logger.error(
+          { err: error, subAgentId },
+          "Error assigning sub-agent delegation",
+        );
+        results.push({ id: subAgentId, status: "error" });
+      } else if (error.statusCode === 404) {
+        results.push({ id: subAgentId, status: "not_found" });
+      } else if (error.statusCode === 400) {
+        results.push({ id: subAgentId, status: "invalid_target" });
+      } else {
+        results.push({ id: subAgentId, status: "forbidden" });
+      }
     }
   }
   return results;
@@ -379,17 +375,17 @@ export function defineArchestraTools<
       >;
     },
     toolArgsSchemas: toolArgsSchemas as {
-      [Definition in Definitions[number] as FullName<
-        Definition["shortName"]
-      >]: Definition["schema"];
+      [
+        Definition in Definitions[number] as FullName<Definition["shortName"]>
+      ]: Definition["schema"];
     },
     toolOutputSchemas: toolOutputSchemas as Partial<
       Record<FullName<ShortName>, ZodType>
     >,
     toolEntries: toolEntries as {
-      [Definition in Definitions[number] as FullName<
-        Definition["shortName"]
-      >]: {
+      [
+        Definition in Definitions[number] as FullName<Definition["shortName"]>
+      ]: {
         schema: Definition["schema"];
         outputSchema: Definition["outputSchema"];
         invoke: ArchestraRuntimeToolEntry["invoke"];
@@ -428,6 +424,46 @@ export function agentCredentialSetupUrl(
     : url;
 }
 
+/**
+ * What a person reads in a chat thread when a run cannot use their
+ * credentials: what to set up, what to connect again, and one link that opens
+ * the Agent's setup dialog on exactly those keys. Markdown, so chat providers
+ * render the link.
+ */
+export function credentialsNeededMessage(params: {
+  agentId: string;
+  missing: Array<{ key: string; label: string; reconnect?: boolean }>;
+  /** The run is already going: say it picks up the new value on its own. */
+  duringRun?: boolean;
+}): string {
+  const labels = (entries: typeof params.missing) =>
+    entries.map((entry) => entry.label).join(", ");
+  const reconnect = params.missing.filter((entry) => entry.reconnect);
+  const add = params.missing.filter((entry) => !entry.reconnect);
+  const lines: string[] = [];
+  if (add.length > 0)
+    lines.push(
+      `This agent runs in its own runtime, which needs credentials you have not set up yet: ${labels(add)}.`,
+    );
+  if (reconnect.length > 0)
+    lines.push(
+      params.duringRun
+        ? `Your ${labels(reconnect)} connection stopped working during this run, so connect it again.`
+        : `Your ${labels(reconnect)} connection no longer works (for example, the GitHub App changed), so connect it again.`,
+    );
+  const url = agentCredentialSetupUrl(
+    params.agentId,
+    params.missing.map((entry) => entry.key),
+  );
+  const action = add.length === 0 ? "Reconnect" : "Set up credentials";
+  lines.push(
+    params.duringRun
+      ? `[${action}](${url}). The run uses the new connection as soon as it is saved.`
+      : `[${action}](${url}), then send your message again.`,
+  );
+  return lines.join("\n\n");
+}
+
 export function catchError(error: unknown, action: string): CallToolResult {
   logger.error({ err: error }, `Error ${action}`);
   // Zod validation errors are safe to surface — they describe user input issues.
@@ -447,52 +483,6 @@ export function catchError(error: unknown, action: string): CallToolResult {
 }
 
 // === Internal helpers ===
-
-async function buildAgentToolAssignmentPrefetch(params: {
-  agentId: string;
-  assignments: ToolAssignmentInput[];
-}) {
-  const { agentId, assignments } = params;
-  const uniqueToolIds = [
-    ...new Set(assignments.map((assignment) => assignment.toolId)),
-  ];
-  const tools = await ToolModel.getByIds(uniqueToolIds);
-  const toolsMap = new Map(tools.map((tool) => [tool.id, tool]));
-
-  const uniqueCatalogIds = [
-    ...new Set(
-      tools
-        .map((tool) => tool.catalogId)
-        .filter((catalogId): catalogId is string => catalogId != null),
-    ),
-  ];
-  const catalogItemsMap =
-    uniqueCatalogIds.length > 0
-      ? await InternalMcpCatalogModel.getByIds(uniqueCatalogIds)
-      : new Map();
-
-  const uniqueMcpServerIds = [
-    ...new Set(
-      assignments
-        .map((assignment) => assignment.mcpServerId)
-        .filter((id): id is string => id != null),
-    ),
-  ];
-  const mcpServersBasicMap = new Map();
-  if (uniqueMcpServerIds.length > 0) {
-    const servers = await McpServerModel.findByIdsBasic(uniqueMcpServerIds);
-    for (const server of servers) {
-      mcpServersBasicMap.set(server.id, server);
-    }
-  }
-
-  return {
-    existingAgentIds: new Set([agentId]),
-    toolsMap,
-    catalogItemsMap,
-    mcpServersBasicMap,
-  };
-}
 
 export function formatZodError(error: ZodError): string {
   return error.issues.map(formatZodIssue).join("; ");
@@ -713,4 +703,32 @@ function formatIssuePath(path: PropertyKey[] | undefined): string {
       return index === 0 ? key : `.${key}`;
     })
     .join("");
+}
+
+/**
+ * The caller of a tool scoped to the acting user: such reads have no
+ * meaningful organization-only answer for an application credential.
+ */
+export function requireUserContext(
+  context: ArchestraContext,
+):
+  | { userId: string; organizationId: string }
+  | { error: ReturnType<typeof errorResult> } {
+  if (!context.userId || !context.organizationId) {
+    return {
+      error: errorResult(
+        "This tool requires an authenticated user context. Call it with a user token.",
+      ),
+    };
+  }
+  return { userId: context.userId, organizationId: context.organizationId };
+}
+
+/** Surfaces the actionable 403/404 verbatim; anything else stays generic. */
+export function apiErrorOr(error: unknown, action: string): CallToolResult {
+  if (error instanceof ZodError) {
+    return errorResult(error.issues.map((issue) => issue.message).join("; "));
+  }
+  if (error instanceof ApiError) return errorResult(error.message);
+  return catchError(error, action);
 }

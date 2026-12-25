@@ -1,7 +1,6 @@
 "use client";
 
 import { TriangleAlert } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -15,6 +14,7 @@ import {
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { useListReturnHref } from "@/lib/hooks/use-list-return-url";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type PolicyTestCollection,
   type PolicyTestPreview,
@@ -157,18 +157,18 @@ function ValidationFileEditor({ path }: { path: string }) {
   const busy = suite.busy || previewMutation.isPending;
   const runnable = Boolean(
     file &&
-      /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*\.appa$/.test(file.path) &&
-      !file.path.split("/").some((part) => part === "." || part === "..") &&
-      suite.canWrite &&
-      !busy &&
-      !sourceChanged &&
-      !suite.collection.error &&
-      !suite.loadError,
+    /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*\.appa$/.test(file.path) &&
+    !file.path.split("/").some((part) => part === "." || part === "..") &&
+    suite.canWrite &&
+    !busy &&
+    !sourceChanged &&
+    !suite.collection.error &&
+    !suite.loadError,
   );
   const validPath = Boolean(
     file &&
-      /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*\.appa$/.test(file.path) &&
-      !file.path.split("/").some((part) => part === "." || part === ".."),
+    /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*\.appa$/.test(file.path) &&
+    !file.path.split("/").some((part) => part === "." || part === ".."),
   );
   const validPaths =
     validPath &&
@@ -179,10 +179,10 @@ function ValidationFileEditor({ path }: { path: string }) {
     file ? [file] : [],
     Boolean(
       file &&
-        validPath &&
-        !sourceChanged &&
-        !suite.collection.error &&
-        !suite.loadError,
+      validPath &&
+      !sourceChanged &&
+      !suite.collection.error &&
+      !suite.loadError,
     ),
   );
   const summary = inspection.summaries?.[0];

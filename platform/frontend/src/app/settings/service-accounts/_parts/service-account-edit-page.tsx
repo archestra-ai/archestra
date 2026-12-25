@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import {
@@ -23,6 +22,7 @@ import {
 } from "@/components/unsaved-changes-guard";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import {
   useServiceAccount,
   useUpdateServiceAccount,
@@ -31,6 +31,7 @@ import {
   DEFAULT_SERVICE_ACCOUNT_FORM_VALUES,
   ServiceAccountFormSections,
   type ServiceAccountFormValues,
+  toOnBehalfOf,
 } from "./service-account-form";
 
 /**
@@ -64,16 +65,32 @@ export function ServiceAccountEditPage({
     values: account
       ? {
           name: account.name,
+          description: account.description ?? "",
           icon: account.icon ?? null,
           role: account.role,
           teamId: account.teamId,
           labels: account.labels,
+          onBehalfOfUserId: account.onBehalfOf?.userId ?? "",
+          onBehalfOfAgentIds: account.onBehalfOf?.agentIds ?? [],
         }
       : undefined,
     // A background refetch must not wipe edits in progress.
     resetOptions: { keepDirtyValues: true },
   });
   const isDirty = form.formState.isDirty;
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // Sent only when changed, so saving other fields keeps an approval.
+  const onBehalfOfDirty =
+    form.getFieldState("onBehalfOfUserId", form.formState).isDirty ||
+    form.getFieldState("onBehalfOfAgentIds", form.formState).isDirty;
+  const onBehalfOfIncomplete =
+    toOnBehalfOf(
+      form.watch("onBehalfOfUserId"),
+      form.watch("onBehalfOfAgentIds"),
+    ) === undefined;
+  // SPDX-SnippetEnd
 
   useEffect(() => {
     setPageHeader({
@@ -87,6 +104,9 @@ export function ServiceAccountEditPage({
       backLink: (
         <PageBackLink href={detailHref}>Back to service account</PageBackLink>
       ),
+      breadcrumb: account
+        ? [{ label: account.name, href: detailHref }, { label: "Edit" }]
+        : undefined,
     });
     return () => setPageHeader(null);
   }, [setPageHeader, account, detailHref]);
@@ -126,6 +146,7 @@ export function ServiceAccountEditPage({
         id: account.id,
         body: {
           name: values.name.trim(),
+          description: values.description.trim() || null,
           icon: values.icon,
           role: values.role,
           // Only when changed: linking is checked against team admin rights,
@@ -134,6 +155,20 @@ export function ServiceAccountEditPage({
             ? { teamId: values.teamId }
             : {}),
           labels,
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          // Only when changed, so saving other fields keeps an approval.
+          ...(onBehalfOfDirty
+            ? {
+                onBehalfOf:
+                  toOnBehalfOf(
+                    values.onBehalfOfUserId,
+                    values.onBehalfOfAgentIds,
+                  ) ?? null,
+              }
+            : {}),
+          // SPDX-SnippetEnd
         },
       })
       // A refused role is explained beside the roles; anything else toasts.
@@ -197,6 +232,7 @@ export function ServiceAccountEditPage({
               disabled={
                 !isDirty ||
                 !form.watch("name").trim() ||
+                onBehalfOfIncomplete ||
                 updateMutation.isPending
               }
             >

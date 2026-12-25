@@ -7,15 +7,10 @@ import {
 import type { FastifyRequest } from "fastify";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
-import {
-  AgentTeamModel,
-  LlmProviderApiKeyModel,
-  MemberModel,
-  UserTokenModel,
-} from "@/models";
-import { ResourcePermissions } from "@/services/resource-permissions";
+import { LlmProviderApiKeyModel, MemberModel, UserTokenModel } from "@/models";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { assertSubscriptionCredentialForProvider } from "@/services/subscription-credential-guard";
-import { ApiError, type GatewayAgent } from "@/types";
+import { ApiError, type AzureIdentity, type GatewayAgent } from "@/types";
 import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
 import {
   type ProviderKeySelection,
@@ -23,6 +18,7 @@ import {
 } from "@/utils/provider-key-mappings";
 import {
   assertConsistentUserCredentials,
+  assertMayUseAgent,
   attemptJwksAuth,
   isJwtLike,
   resolveAgent,
@@ -54,6 +50,8 @@ export type ProxyResourceCredential = {
     credentialBinding: string;
   };
   apiKey?: string;
+  /** The identity the account's Azure AI Foundry connection signs in as. */
+  azureIdentity?: AzureIdentity | null;
   defaultHeaders?: Record<string, string>;
   abortSignal?: AbortSignal;
 };
@@ -142,6 +140,7 @@ export async function resolveProxyResourceCredential(params: {
           expectedProvider: provider,
           expectedOrganizationId: agent.organizationId,
           providerKeySelection: selection,
+          agent,
         });
         principal = resolved.serviceAccountId
           ? { kind: "service_account", id: resolved.serviceAccountId }
@@ -214,14 +213,11 @@ export async function resolveProxyResourceCredential(params: {
       principal.kind === "user" ? principal.id : passthrough?.userId;
     if (principal.kind === "user")
       await assertResourceUserAccess(principal.id, agent);
-    if (
-      principal.kind === "service_account" &&
-      !(agent.agentType === "llm_proxy" && agent.isDefault)
-    )
-      await assertResourceAgentAccess(
-        serviceAccountUserId(principal.id),
+    if (principal.kind === "service_account")
+      await assertMayUseAgent({
         agent,
-      );
+        userId: serviceAccountUserId(principal.id),
+      });
     assertConsistentUserCredentials([
       principal.kind === "user" ? principal.id : undefined,
       passthrough?.userId,
@@ -308,6 +304,7 @@ export async function resolveProxyResourceCredential(params: {
       limitContext,
       providerAccount: { providerApiKeyId, baseUrl, credentialBinding },
       apiKey,
+      azureIdentity: row.azureIdentity,
       defaultHeaders: row.extraHeaders ?? undefined,
       abortSignal: params.signal,
     };
@@ -330,29 +327,12 @@ async function assertResourceUserAccess(
       403,
       "Resource user is no longer a member of this organization.",
     );
-  await assertResourceAgentAccess(userId, agent);
-}
-
-async function assertResourceAgentAccess(
-  userId: string,
-  agent: GatewayAgent,
-): Promise<void> {
-  const isAgentAdmin = await ResourcePermissions.allows({
-    userId,
-    organizationId: agent.organizationId,
-    resource: "agent",
-    scope: "*",
-    action: "update",
-  });
-  if (
-    !(await AgentTeamModel.userHasAgentAccess({
-      userId,
-      agentId: agent.id,
-      isAgentAdmin,
-      action: "use",
-    }))
-  )
-    throw new ApiError(403, "Resource user cannot access this proxy.");
+  if (await softDeletedUsers.isSoftDeleted(userId))
+    throw new ApiError(
+      403,
+      "Your account was deactivated in your identity provider",
+    );
+  await assertMayUseAgent({ agent, userId });
 }
 
 function singleHeader(

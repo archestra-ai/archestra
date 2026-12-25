@@ -524,7 +524,7 @@ describe("Connection setup primary providers", () => {
       makeSecret,
       makeLlmProviderApiKey,
     }) => {
-      const { org, user, models, catalog } = await seed({
+      const { org, models, catalog } = await seed({
         makeOrganization,
         makeUser,
         makeMember,

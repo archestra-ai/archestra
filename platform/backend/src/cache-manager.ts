@@ -3,7 +3,7 @@ import KeyvPostgres from "@keyv/postgres";
 import { type SQL, sql } from "drizzle-orm";
 import Keyv, { type KeyvStoreAdapter } from "keyv";
 import config from "@/config";
-import db from "@/database";
+import db, { type Transaction } from "@/database";
 import { buildPgConnectionConfig } from "@/database/rds-iam";
 import logger from "@/logging";
 import CacheEntryModel from "@/models/cache-entry";
@@ -18,12 +18,23 @@ export { LRUCacheManager } from "@/in-memory-lru-cache";
  */
 export const CacheKey = {
   OpenAppaHitlSummary: "openappa-hitl-summary",
+  /** Policy repository pull request results checked, and repositories that refused a check. */
+  OpenAppaPolicyCheck: "openappa-policy-check",
   ClientConnection: "client-connection",
+  /** "Last active" of a person's agents on the Connect page, with tombstones for none. */
+  ConnectedClientLastSeen: "connected-client-last-seen",
   ClientConnectionRateLimit: "client-connection-rate-limit",
+  /** Public `archestra` program routes (connect manifest, known origins) per IP */
+  ArchestraCliRateLimit: "archestra-cli-rate-limit",
+  DesktopDeviceSignIn: "desktop-device-sign-in",
+  DesktopDeviceSignInRateLimit: "desktop-device-sign-in-rate-limit",
+  DesktopMcpInstallAttempt: "desktop-mcp-install-attempt",
   /** models.dev sync tracking */
   ModelsDevSync: "models-dev-sync",
   /** Recent scheduled model sync attempt for an LLM provider API key */
   LlmModelSyncAttempt: "llm-model-sync-attempt",
+  /** Recent model sync of a provider key, run because it lacked a picked model */
+  LlmModelSyncOnMiss: "llm-model-sync-on-miss",
   /** MCP tools for chat feature */
   ChatMcpTools: "chat-mcp-tools",
   /** Last verified provider tool-token count, bounded to one slot per gateway. */
@@ -40,6 +51,8 @@ export const CacheKey = {
   McpGatewayRateLimit: "mcp-gateway-rate-limit",
   /** GitHub Actions OIDC token ids already exchanged, until they expire. */
   GitHubActionsTokenJti: "github-actions-token-jti",
+  /** Workload Authorization Grant ids already exchanged, until they expire. */
+  WorkloadAuthorizationGrantJti: "workload-authorization-grant-jti",
   /** GitHub Actions token exchange requests, before verifying the OIDC token. */
   GitHubActionsTokenRateLimit: "github-actions-token-rate-limit",
   /** Workload identity token exchange requests, before verifying the OIDC token. */
@@ -66,21 +79,45 @@ export const CacheKey = {
   ChatMcpElicitationPending: "chat-mcp-elicitation-pending",
   /** Native OpenAPPA questions issued by this proxy and not answered yet */
   OpenAppaNativeQuestion: "openappa-native-question",
+  /** Original ask_user call behind an issued native review question, retained for history replay */
+  OpenAppaNativeQuestionSource: "openappa-native-question-source",
   /** Original choices behind an ordinary native question, retained for replay. */
   NativeUserQuestion: "native-user-question",
   /** Single-card choices and provenance, isolated from older grouped-only decoders. */
   NativeUserQuestionPresentation: "native-question-presentation",
+  /** The LLM session and user behind an MCP tool call the proxy handed a client, for the gateway that runs it */
+  LlmToolCallSession: "llm-tool-call-session",
   /** The proxy session behind a yell call it allowed, for the gateway that runs it (consume-once) */
   OpenAppaYellSession: "openappa-yell-session",
-  /** Sessions the proxy admitted as unattended, for the gateway's Break the glass review waiver */
-  OpenAppaUnattendedSession: "openappa-unattended-session",
   OpenAppaYellResult: "openappa-yell-result",
+  /** The chat a Cursor subagent's subagents belong to, for the hook steps Cursor sends for them */
+  CursorSubagentRoot: "cursor-subagent-root",
+  /** Offers Guardrails made for calls of Cursor's own tools, whose results a hook cannot withhold */
+  CursorOwnToolOffer: "cursor-own-tool-offer",
+  /** Cursor chats whose model saw a result that Guardrails had to withhold */
+  CursorUnvouchedChat: "cursor-unvouched-chat",
+  /** Calls a Cursor subagent has open, which the end of the main agent's loop must not close */
+  CursorSubagentOpenCall: "cursor-subagent-open-call",
+  /** Cursor chats in which a subagent called a tool lately */
+  CursorSubagentActive: "cursor-subagent-active",
+  /** Guardrails marks a Cursor chat's model was told to show and has not shown yet */
+  CursorOwedMarks: "cursor-owed-marks",
+  /** Cursor chats whose model was already told to show the session mark */
+  CursorSessionMarkAsked: "cursor-session-mark-asked",
+  /** Cursor subagents that were already told to show their marks */
+  CursorSubagentMarkAsked: "cursor-subagent-mark-asked",
+  /** The Cursor chat and call that a web tool's CLI process reports for */
+  CursorWebCall: "cursor-web-call",
+  /** The Cursor chat that owns a disconnect reference, and that chat's exemption */
+  CursorDisconnectChat: "cursor-disconnect-chat",
   /** OpenAPPA reviews waiting for a native client question */
   OpenAppaHitlReview: "openappa-hitl-review",
   /** One-use rulings returned by a native client question */
   OpenAppaHitlRuling: "openappa-hitl-ruling",
   /** review_required results the proxy already asked the client to put to the user, once each */
   OpenAppaHitlQuestionAsked: "openappa-hitl-question-asked",
+  /** Pending reviews of an Agent Runtime run, answered on its run page */
+  OpenAppaRuntimeHitlReview: "openappa-runtime-hitl-review",
   /** Per-call server-issued review status, for history only; never a ruling. */
   OpenAppaHitlReviewHistory: "openappa-hitl-review-history",
   /** Canonical result text replayed on later requests. Keep the deployed preview's
@@ -96,12 +133,18 @@ export const CacheKey = {
   OpenAppaUnansweredAnnotationNotice: "openappa-unanswered-annotation-notice",
   /** Host clarification appended to a runtime-confirmed denied call's result. */
   OpenAppaDeniedCallClarification: "openappa-denied-call-clarification",
+  /** How many results followed a ruling when its remedy continuation was last delivered. */
+  OpenAppaRemedyContinuationDelivered: "openappa-remedy-continuation-delivered",
   /** Sessions whose client already waited once for the gateway remedy tools to load */
   OpenAppaRemedyToolsAwaited: "openappa-remedy-tools-awaited",
+  /** Sessions whose client already searched once for deferred gateway remedy tools */
+  OpenAppaRemedyToolsSearched: "openappa-remedy-tools-searched",
   /** OpenAI credentials that cannot generate reasoning summaries (unverified org) */
   OpenaiReasoningSummaryUnsupported: "openai-reasoning-summary-unsupported",
   /** Channel discovery TTL per workspace */
   ChannelDiscovery: "channel-discovery",
+  /** Admission and failure cooldown, not cleared by manual freshness refresh. */
+  ChannelDiscoveryLease: "channel-scan-lease",
   /** Slack user ID → email mapping */
   SlackUserEmail: "slack-user-email",
   /** Virtual API key brute-force rate limiting per IP */
@@ -112,8 +155,6 @@ export const CacheKey = {
   ConnectionSetupConversation: "connection-setup-conversation",
   /** Archestra VAF Add On package and script rate limiting per IP */
   MfilesVafAddOnPackageRateLimit: "mfiles-vaf-add-on-package-rate-limit",
-  /** Resolved release pin (package URL + ref) for the Archestra VAF Add On installer */
-  MfilesVafAddOnReleasePin: "mfiles-vaf-add-on-release-pin",
   ConnectionHealthRateLimit: "connection-health-rate-limit",
   /** GitHub Copilot device-flow sign-in rate limiting per user */
   GithubCopilotDeviceAuthRateLimit: "github-copilot-device-auth-rate-limit",
@@ -132,7 +173,7 @@ export const CacheKey = {
   /** Organization-scoped settings cache */
   OrganizationSettings: "organization-settings",
   /** Most active users in an organization's LLM logs, for the logs user filter */
-  InteractionUserOptions: "interaction-user-options-v2",
+  InteractionUserOptions: "interaction-user-options-v3",
   /** Per-user group-token resolution for auto-sync-permissions KB connectors */
   KbGroupTokens: "kb-group-tokens",
   /** Cross-pass upstream identity lookups (account id → email/profile) for KB permission sync */
@@ -160,6 +201,8 @@ export const CacheKey = {
   TeamsThreadMuteMarker: "teams-thread-mute-marker",
   /** Latest mute token per Slack channel thread (cross-pod in-flight reply suppression) */
   SlackThreadMuteMarker: "slack-thread-mute-marker",
+  /** Highest message sequence seen per chat thread and sender (cross-pod follow-up supersede) */
+  ChatOpsFollowUpMarker: "chatops-follow-up-marker",
   /** MS Teams channel threads muted while the channel answers all messages */
   JiraThreadMuted: "jira-thread-muted",
   TeamsThreadMuted: "teams-thread-muted",
@@ -167,6 +210,7 @@ export const CacheKey = {
   SlackThreadMuted: "slack-thread-muted",
   /** Per-channel "answer all messages" flag, briefly cached to spare the gate a DB read per message */
   ChatOpsChannelAnswerAll: "chatops-channel-answer-all",
+  SlackDeletedMessage: "slack-deleted-message",
   ChatOpsReplyAnchor: "chatops-reply-anchor",
   ChatOpsRuntimeAcknowledgement: "chatops-runtime-acknowledgement",
   /** MS Teams thread-format team id → aadGroupId, so the gate resolves it without a Bot Framework call per message */
@@ -187,6 +231,8 @@ export const CacheKey = {
   EncryptedChatSession: "encrypted-chat-session-v2",
   /** Arguments behind a Slack approval's "View arguments" button (a button value is capped at 2,000 chars) */
   SlackApprovalArguments: "chatops-slack-approval-arguments",
+  /** An ask_user question shown as buttons in a Slack thread, for its clicks to read */
+  ChatOpsQuestion: "chatops-question",
   /**
    * Protected runtime files pinned for a parent session while their runtime
    * was mid-call, one entry per runtime session. Any replica serving the
@@ -210,6 +256,15 @@ export const CacheKey = {
    * Distributed per-caller subagent load-balancer rotation state shared across backend pods.
    */
   SubagentLoadBalancer: "subagent-load-balancer-v1",
+  /**
+   * MCP File Uploads extension: an upload the gateway asked a caller for, the
+   * upstream state its retry resumes, and each relayed file target.
+   */
+  McpFileUploadSession: "mcp-file-upload-session-v1",
+  McpFileUploadRelay: "mcp-file-upload-relay-v1",
+  McpFileUploadRelayDone: "mcp-file-upload-relay-done-v1",
+  /** The credential keys a run's thread has already been sent a setup link for. */
+  RunCredentialNotice: "run-credential-notice-v1",
 } as const;
 
 export type CacheKeyPrefix = (typeof CacheKey)[keyof typeof CacheKey];
@@ -226,7 +281,7 @@ export type AllowedCacheKey =
   | `${CacheKeyPrefix}`
   | `${CacheKeyPrefix}-${string}`;
 
-type TransactionalCache = Pick<
+export type TransactionalCache = Pick<
   CacheManager,
   "get" | "set" | "delete" | "getAndDelete" | "getAndDeleteMany"
 >;
@@ -502,7 +557,7 @@ class CacheManager {
   /** All participants must use the same scope and this transaction's cache methods. */
   async withLock<T>(
     scope: AllowedCacheKey,
-    callback: (cache: TransactionalCache) => Promise<T>,
+    callback: (cache: TransactionalCache, tx: Transaction) => Promise<T>,
   ): Promise<T> {
     const keyv = this.keyv;
     if (!keyv) throw new Error("CacheManager: Not started");
@@ -510,7 +565,7 @@ class CacheManager {
     if (keyv.opts.store instanceof KeyvPostgres) {
       await keyv.opts.store.query("SELECT 1");
     }
-    return CacheEntryModel.withLock(scope, async (entries) => {
+    return CacheEntryModel.withLock(scope, async (entries, tx) => {
       const decode = async <V>(
         raw: string | undefined,
       ): Promise<V | undefined> => {
@@ -530,27 +585,30 @@ class CacheManager {
         }
         return values;
       };
-      return callback({
-        get: async <V>(key: AllowedCacheKey) =>
-          decode<V>(await entries.get(`keyv:${key}`)),
-        set: async <V>(key: AllowedCacheKey, value: V, ttl?: number) => {
-          const lifetime = ttl ?? this.defaultTtl;
-          const payload = await keyv.serializeData({
-            value,
-            expires: lifetime === 0 ? undefined : Date.now() + lifetime,
-          });
-          await entries.set(
-            `keyv:${key}`,
-            typeof payload === "string" ? payload : JSON.stringify(payload),
-          );
-          return value;
+      return callback(
+        {
+          get: async <V>(key: AllowedCacheKey) =>
+            decode<V>(await entries.get(`keyv:${key}`)),
+          set: async <V>(key: AllowedCacheKey, value: V, ttl?: number) => {
+            const lifetime = ttl ?? this.defaultTtl;
+            const payload = await keyv.serializeData({
+              value,
+              expires: lifetime === 0 ? undefined : Date.now() + lifetime,
+            });
+            await entries.set(
+              `keyv:${key}`,
+              typeof payload === "string" ? payload : JSON.stringify(payload),
+            );
+            return value;
+          },
+          delete: async (key: AllowedCacheKey) =>
+            (await entries.take([`keyv:${key}`])).length > 0,
+          getAndDelete: async <V>(key: AllowedCacheKey) =>
+            (await take<V>([key]))[0]?.value,
+          getAndDeleteMany: take,
         },
-        delete: async (key: AllowedCacheKey) =>
-          (await entries.take([`keyv:${key}`])).length > 0,
-        getAndDelete: async <V>(key: AllowedCacheKey) =>
-          (await take<V>([key]))[0]?.value,
-        getAndDeleteMany: take,
-      });
+        tx,
+      );
     });
   }
 
@@ -728,12 +786,16 @@ function createPostgresStore(): KeyvStoreAdapter {
     { max: 10 },
     {
       iamAuthEnabled: config.database.iamAuthEnabled,
+      entraAuthEnabled: config.database.entraAuthEnabled,
       awsRegion: config.database.awsRegion || undefined,
     },
   );
   return new KeyvPostgres({
     ...pgPoolOptions,
-    uri: config.database.iamAuthEnabled ? undefined : config.database.url,
+    uri:
+      config.database.iamAuthEnabled || config.database.entraAuthEnabled
+        ? undefined
+        : config.database.url,
     table: "keyv_cache",
     max: 10,
     /**

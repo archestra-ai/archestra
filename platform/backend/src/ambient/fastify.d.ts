@@ -1,12 +1,22 @@
-import type { User } from "@/types/user";
-import type { AuditableRouteConfig } from "@/types/audit-route-config";
 import type { AuditEventName } from "@/types/audit-log";
+import type { AuditableRouteConfig } from "@/types/audit-route-config";
 import type {
   SelectServiceAccount,
   SelectServiceAccountToken,
 } from "@/types/service-account";
+import type { User } from "@/types/user";
 
 declare module "fastify" {
+  interface FastifyContextConfig {
+    /**
+     * A route that serves the frontend to anyone: a page's HTML document or
+     * a built static file. Set only by `server/spa`; the auth hook lets these
+     * routes through without a session, because the document itself holds
+     * nothing private unless the visitor's own session seeds it.
+     */
+    publicFrontendRoute?: true;
+  }
+
   interface FastifyRequest {
     user: User;
     organizationId: string;

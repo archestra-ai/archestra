@@ -1,10 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import { McpRegistryServerDetailPage } from "./page.client";
 
-export default async function McpRegistryServerDetailPageServer({
-  params,
-}: {
-  params: Promise<{ name: string }>;
-}) {
-  const { name } = await params;
-  return <McpRegistryServerDetailPage name={decodeURIComponent(name)} />;
+export default function McpRegistryServerDetailPageServer() {
+  const { name } = useParams<{ name: string }>();
+  return <McpRegistryServerDetailPage name={name} />;
 }

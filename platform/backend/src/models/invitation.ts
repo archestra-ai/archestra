@@ -117,6 +117,8 @@ class InvitationModel {
       if (!existingMember) {
         await MemberModel.create(user.id, organizationId, role);
       }
+      // SSO provisioning may have created the member already, with its own role.
+      const memberRole = existingMember?.role ?? role;
 
       // Create personal token for the new member
       try {
@@ -167,10 +169,10 @@ class InvitationModel {
       });
 
       logger.info(
-        `✅ Invitation accepted: user ${user.email} added to organization ${organizationId} as ${role}`,
+        `✅ Invitation accepted: user ${user.email} added to organization ${organizationId} as ${memberRole}`,
       );
       logger.debug(
-        { invitationId, organizationId, role },
+        { invitationId, organizationId, role: memberRole },
         "InvitationModel.accept: completed successfully",
       );
     } catch (error) {
@@ -197,19 +199,24 @@ class InvitationModel {
     return result;
   }
 
-  /**
-   * Delete an invitation by its ID
-   */
-  static async delete(invitationId: string) {
-    logger.debug(
-      { invitationId },
-      "InvitationModel.delete: deleting invitation",
-    );
-    const result = await db
+  static async deleteCanceled({
+    id,
+    organizationId,
+  }: {
+    id: string;
+    organizationId: string;
+  }) {
+    const [deleted] = await db
       .delete(schema.invitationsTable)
-      .where(eq(schema.invitationsTable.id, invitationId));
-    logger.debug({ invitationId }, "InvitationModel.delete: completed");
-    return result;
+      .where(
+        and(
+          eq(schema.invitationsTable.id, id),
+          eq(schema.invitationsTable.organizationId, organizationId),
+          eq(schema.invitationsTable.status, "canceled"),
+        ),
+      )
+      .returning();
+    return deleted;
   }
 
   static async deleteAutoProvisionedByEmailInOrganization(params: {

@@ -1,8 +1,17 @@
 import {
+  anthropicSupportsThinkingEffort,
+  bedrockOpenAiReasoningEfforts,
   CACHE_PRICE_MULTIPLIERS,
+  geminiAcceptedReasoningEfforts,
+  modelSupportsThinkingEffort,
+  openAiAcceptsCommonReasoningEfforts,
   PROVIDERS_BILLING_NO_TOKEN_RATE,
+  type ReasoningEffortLevel,
+  requiresOpenAiResponsesApi,
   type SupportedProvider,
+  type SupportedProviderEndpoint,
   stripClaudeContextVariantSuffix,
+  THINKING_EFFORTS,
 } from "@archestra/shared";
 import type { AzureModelEvidence } from "@archestra/shared/azure-models";
 import {
@@ -15,11 +24,13 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { isAzureOpenAiFirstPartyModelName } from "@/clients/azure-url";
 import { sanitizeOutputLimit } from "@/clients/models-dev-client";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import { PreparedQuery } from "@/database/prepared-query";
 import logger from "@/logging";
-import { resolveBedrockAwsPrices } from "@/services/bedrock-aws-pricing";
+import { listBedrockAwsPrices } from "@/services/bedrock-aws-pricing";
 import { mediaPricingFor } from "@/services/media-pricing";
 import { resolveVendorPublishedPriceSchedule } from "@/services/vendor-published-pricing";
 import type {
@@ -294,15 +305,14 @@ class ModelModel {
           canonicalNames.has(ollamaAvailabilityName(model.modelId) ?? ""),
       );
     } else {
-      const models = await ModelModel.findByProviderModelIds(
-        [
+      // Runs at least twice per proxied request: a prepared query for the
+      // hidden match only, not every alias's full catalog row.
+      [hidden] = await ModelModel.hiddenByProviderAndModelIds.get().execute({
+        provider: params.provider,
+        modelIds: [
           ...new Set([modelId, ...providerAliases, ...(params.aliases ?? [])]),
-        ].map((id) => ({
-          provider: params.provider,
-          modelId: id,
-        })),
-      );
-      hidden = [...models.values()].find((model) => model.ignored);
+        ],
+      });
     }
     if (hidden) {
       throw new ApiError(
@@ -592,6 +602,7 @@ class ModelModel {
             completionPricePerToken: data.completionPricePerToken,
             cacheReadPricePerToken: data.cacheReadPricePerToken,
             cacheWritePricePerToken: data.cacheWritePricePerToken,
+            syncedLongContextPricing: data.syncedLongContextPricing,
             embeddingDimensions: sql`COALESCE(${schema.modelsTable.embeddingDimensions}, excluded.embedding_dimensions)`,
             // Display-only provider metadata (not user-editable): prefer the fresh
             // synced value so changed Ollama defaults show up, keeping the last
@@ -684,10 +695,13 @@ class ModelModel {
               // a depth the server now rejects. The last known value survives a
               // sync that says nothing.
               supportsReasoningEffort: sql`COALESCE(excluded.supports_reasoning_effort, ${schema.modelsTable.supportsReasoningEffort})`,
-              promptPricePerToken: sql`excluded.prompt_price_per_token`,
-              completionPricePerToken: sql`excluded.completion_price_per_token`,
-              cacheReadPricePerToken: sql`excluded.cache_read_price_per_token`,
-              cacheWritePricePerToken: sql`excluded.cache_write_price_per_token`,
+              // Provider-published per-model facts nothing user-editable
+              // writes. Fresh values win so a model that gains a surface or a
+              // reasoning level shows it; a sync that says nothing keeps the
+              // last known value.
+              supportedEndpoints: sql`COALESCE(excluded.supported_endpoints, ${schema.modelsTable.supportedEndpoints})`,
+              supportedReasoningEfforts: sql`COALESCE(excluded.supported_reasoning_efforts, ${schema.modelsTable.supportedReasoningEfforts})`,
+              ...keepLastSyncedPrices(),
               embeddingDimensions: sql`COALESCE(${schema.modelsTable.embeddingDimensions}, excluded.embedding_dimensions)`,
               // Display-only provider metadata (not user-editable): prefer the
               // fresh synced value so changed Ollama defaults show up, keeping
@@ -724,7 +738,7 @@ class ModelModel {
       return batchResults;
     });
 
-    logger.info(
+    logger.debug(
       { totalUpserted: results.length },
       "Completed batched model upsert",
     );
@@ -780,10 +794,11 @@ class ModelModel {
               outputModalities: sql`excluded.output_modalities`,
               supportsToolCalling: sql`excluded.supports_tool_calling`,
               supportsReasoningEffort: sql`excluded.supports_reasoning_effort`,
-              promptPricePerToken: sql`excluded.prompt_price_per_token`,
-              completionPricePerToken: sql`excluded.completion_price_per_token`,
-              cacheReadPricePerToken: sql`excluded.cache_read_price_per_token`,
-              cacheWritePricePerToken: sql`excluded.cache_write_price_per_token`,
+              supportedEndpoints: sql`excluded.supported_endpoints`,
+              supportedReasoningEfforts: sql`excluded.supported_reasoning_efforts`,
+              // A full refresh resets what the administrator set, not what a
+              // provider once published: see keepLastSyncedPrices.
+              ...keepLastSyncedPrices(),
               embeddingDimensions: sql`excluded.embedding_dimensions`,
               defaultParameters: sql`excluded.default_parameters`,
               customPricePerMillionInput: sql`NULL`,
@@ -817,7 +832,7 @@ class ModelModel {
       return batchResults;
     });
 
-    logger.info(
+    logger.debug(
       { totalUpserted: results.length },
       "Completed batched full model upsert",
     );
@@ -872,6 +887,54 @@ class ModelModel {
             and(
               eq(schema.modelsTable.provider, sql`fresh.provider`),
               eq(schema.modelsTable.modelId, sql`fresh.model_id`),
+            ),
+          );
+      }
+    });
+  }
+
+  /**
+   * Replace the stored context window of models whose provider reports its
+   * current window (see `authoritativeContextLength` on fetched capabilities).
+   * The ordinary sync only fills an empty window, which pins one an earlier
+   * sync stored. `customContextLength`, the administrator's override, is left
+   * alone.
+   */
+  static async applyAuthoritativeContextLengths(
+    rows: {
+      provider: SupportedProvider;
+      modelId: string;
+      contextLength: number;
+    }[],
+  ): Promise<void> {
+    if (rows.length === 0) return;
+
+    const BATCH_SIZE = 50;
+    await withDbTransaction(async (tx) => {
+      for (let i = 0; i < rows.length; i += BATCH_SIZE) {
+        const values = sql.join(
+          rows
+            .slice(i, i + BATCH_SIZE)
+            .map(
+              (row) =>
+                sql`(${row.provider}::text, ${row.modelId}::text, ${row.contextLength}::integer)`,
+            ),
+          sql`, `,
+        );
+        await tx
+          .update(schema.modelsTable)
+          .set({
+            contextLength: sql`fresh.context_length`,
+            updatedAt: sql`NOW()`,
+          })
+          .from(
+            sql`(VALUES ${values}) AS fresh(provider, model_id, context_length)`,
+          )
+          .where(
+            and(
+              eq(schema.modelsTable.provider, sql`fresh.provider`),
+              eq(schema.modelsTable.modelId, sql`fresh.model_id`),
+              sql`${schema.modelsTable.contextLength} IS DISTINCT FROM fresh.context_length`,
             ),
           );
       }
@@ -1004,6 +1067,7 @@ class ModelModel {
       });
       // SPDX-SnippetEnd
       await tx.delete(schema.modelsTable).where(eq(schema.modelsTable.id, id));
+      await ModelModel.clearAgentConnectionModels([id], tx);
       return { status: "deleted" } as const;
     });
   }
@@ -1024,14 +1088,17 @@ class ModelModel {
       return false;
     }
 
-    await db
-      .delete(schema.modelsTable)
-      .where(
-        and(
-          eq(schema.modelsTable.provider, provider),
-          eq(schema.modelsTable.modelId, modelId),
-        ),
-      );
+    await withDbTransaction(async (tx) => {
+      await tx
+        .delete(schema.modelsTable)
+        .where(
+          and(
+            eq(schema.modelsTable.provider, provider),
+            eq(schema.modelsTable.modelId, modelId),
+          ),
+        );
+      await ModelModel.clearAgentConnectionModels([existing.id], tx);
+    });
 
     return true;
   }
@@ -1049,22 +1116,29 @@ class ModelModel {
    * can define custom token pricing for metrics.
    */
   static async deleteOrphanedModels(): Promise<number> {
-    const orphaned = await db
-      .delete(schema.modelsTable)
-      .where(
-        and(
-          eq(schema.modelsTable.discoveredViaLlmProxy, false),
-          notInArray(
-            schema.modelsTable.id,
-            db
-              .selectDistinct({
-                modelId: schema.llmProviderApiKeyModelsTable.modelId,
-              })
-              .from(schema.llmProviderApiKeyModelsTable),
+    const orphaned = await withDbTransaction(async (tx) => {
+      const deleted = await tx
+        .delete(schema.modelsTable)
+        .where(
+          and(
+            eq(schema.modelsTable.discoveredViaLlmProxy, false),
+            notInArray(
+              schema.modelsTable.id,
+              tx
+                .selectDistinct({
+                  modelId: schema.llmProviderApiKeyModelsTable.modelId,
+                })
+                .from(schema.llmProviderApiKeyModelsTable),
+            ),
           ),
-        ),
-      )
-      .returning({ id: schema.modelsTable.id });
+        )
+        .returning({ id: schema.modelsTable.id });
+      await ModelModel.clearAgentConnectionModels(
+        deleted.map(({ id }) => id),
+        tx,
+      );
+      return deleted;
+    });
 
     return orphaned.length;
   }
@@ -1185,6 +1259,7 @@ class ModelModel {
       completionPricePerToken: string | null;
       cacheReadPricePerToken: string | null;
       cacheWritePricePerToken: string | null;
+      syncedLongContextPricing: Model["syncedLongContextPricing"];
       contextLength: number | null;
       outputLength: number | null;
       supportsToolCalling: boolean | null;
@@ -1221,7 +1296,9 @@ class ModelModel {
   static getLongContextThreshold(model: ProviderPricedModel): number | null {
     if (model.longContextThreshold !== null) return model.longContextThreshold;
     if (model.providerPricing) return null;
-    const schedule = resolveVendorPublishedPriceSchedule(model);
+    const schedule =
+      resolveVendorPublishedPriceSchedule(model) ??
+      model.syncedLongContextPricing;
     if (!schedule) return null;
     const short = ModelModel.getEffectivePricing(
       model,
@@ -1284,14 +1361,31 @@ class ModelModel {
             modelId: model?.modelId ?? modelId ?? "",
           })
         : null;
-    const published = schedule
-      ? isLongContextPrompt(
-          model?.longContextThreshold == null ? schedule.threshold : null,
-          promptTokens,
-        )
-        ? schedule.long
-        : schedule.short
-      : undefined;
+    const synced =
+      !schedule &&
+      !model?.providerPricing &&
+      model?.longContextThreshold == null
+        ? model?.syncedLongContextPricing
+        : null;
+    const useSynced =
+      synced && isLongContextPrompt(synced.threshold, promptTokens);
+    const perToken = (price: string | null) =>
+      price === null ? null : String(Number(price) / 1_000_000);
+    const published = useSynced
+      ? {
+          promptPricePerToken: perToken(synced.pricePerMillionInput),
+          completionPricePerToken: perToken(synced.pricePerMillionOutput),
+          cacheReadPricePerToken: perToken(synced.pricePerMillionCacheRead),
+          cacheWritePricePerToken: perToken(synced.pricePerMillionCacheWrite),
+        }
+      : schedule && !synced
+        ? isLongContextPrompt(
+            model?.longContextThreshold == null ? schedule.threshold : null,
+            promptTokens,
+          )
+          ? schedule.long
+          : schedule.short
+        : undefined;
     const base = ModelModel.getEffectiveBasePricing(
       model,
       modelId,
@@ -1314,7 +1408,11 @@ class ModelModel {
             Number(instance.completionPricePerToken) * 1_000_000,
           )
       : base.pricePerMillionOutput;
-    const source = useInstance ? "provider" : base.source;
+    const source = useInstance
+      ? "provider"
+      : useSynced && base.source === "provider"
+        ? "models_dev"
+        : base.source;
     const cache = ModelModel.getEffectiveCachePricing(
       model,
       pricePerMillionInput,
@@ -1322,9 +1420,28 @@ class ModelModel {
       published,
     );
 
+    // A missing published cache direction is unknown, not an inferred discount.
+    if (useSynced) {
+      if (
+        synced.pricePerMillionCacheRead === null &&
+        model?.customPricePerMillionCacheRead == null
+      )
+        cache.pricePerMillionCacheRead = null;
+      if (
+        synced.pricePerMillionCacheWrite === null &&
+        model?.customPricePerMillionCacheWrite == null
+      )
+        cache.pricePerMillionCacheWrite = null;
+      if (
+        cache.pricePerMillionCacheRead === null &&
+        cache.pricePerMillionCacheWrite === null
+      )
+        cache.cacheSource = null;
+    }
+
     const cacheSource =
       cache.cacheSource === "models_dev" &&
-      (model?.providerPricing || published)
+      (model?.providerPricing || (published && !useSynced))
         ? "provider"
         : cache.cacheSource;
     if (
@@ -1396,34 +1513,31 @@ class ModelModel {
 
     // Tier 2: registry-synced price (convert per-token to per-million). The
     // stored columns do not record which registry supplied them, so the source
-    // is re-derived by re-running the AWS snapshot lookup. AWS only fills what
-    // models.dev omits, so matching the stored value is what identifies it as
-    // the source; a mismatch means the registry won. When both agree the
-    // attribution is ambiguous and either label describes the same number.
+    // is re-derived by re-running the AWS snapshot lookup. AWS prices the
+    // calling region and otherwise fills what models.dev omits, so matching the
+    // stored value is what identifies it as the source; a mismatch means the
+    // registry won. When both agree the attribution is ambiguous and either
+    // label describes the same number.
     if (
       model?.promptPricePerToken != null &&
       model?.completionPricePerToken != null
     ) {
-      const awsPrices = resolveBedrockAwsPrices({
-        provider: model.provider,
-        modelId: model.modelId,
-      });
+      const { promptPricePerToken, completionPricePerToken } = model;
       // Compared as numbers: both sides are decimal strings, but the stored one
       // has been through Postgres numeric and carries its scale's trailing
       // zeros, so "0.0000033" and "0.00000330" are the same price.
-      const samePrice = (a: string | null, b: string) =>
-        a != null && Number.parseFloat(a) === Number.parseFloat(b);
-      const syncedSource: PriceSource =
-        samePrice(
-          awsPrices?.promptPricePerToken ?? null,
-          model.promptPricePerToken,
-        ) &&
-        samePrice(
-          awsPrices?.completionPricePerToken ?? null,
-          model.completionPricePerToken,
-        )
-          ? "aws"
-          : "models_dev";
+      const samePrice = (a: string, b: string) =>
+        Number.parseFloat(a) === Number.parseFloat(b);
+      const syncedSource: PriceSource = listBedrockAwsPrices({
+        provider: model.provider,
+        modelId: model.modelId,
+      }).some(
+        (aws) =>
+          samePrice(aws.promptPricePerToken, promptPricePerToken) &&
+          samePrice(aws.completionPricePerToken, completionPricePerToken),
+      )
+        ? "aws"
+        : "models_dev";
       return {
         pricePerMillionInput: formatPerMillionPrice(
           Number.parseFloat(model.promptPricePerToken) * 1_000_000,
@@ -1675,11 +1789,13 @@ class ModelModel {
     if (!model) {
       return {
         contextLength: null,
+        outputLength: null,
         inputModalities: null,
         outputModalities: null,
         supportsToolCalling: null,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         recommendedForAgents: null,
         pricePerMillionInput: null,
         pricePerMillionOutput: null,
@@ -1693,9 +1809,11 @@ class ModelModel {
     }
 
     const pricing = ModelModel.getEffectivePricing(model);
+    const supportedReasoningEfforts = resolveSupportedReasoningEfforts(model);
 
     return {
       contextLength: ModelModel.resolveEffectiveContextLength(model),
+      outputLength: ModelModel.resolveEffectiveOutputLength(model),
       inputModalities: model.azureCapabilities
         ? (model.azureCapabilities.inputModalities ?? null)
         : model.inputModalities,
@@ -1713,8 +1831,16 @@ class ModelModel {
           : model.azureCapabilities
             ? (model.azureCapabilities.supportsToolCalling ?? null)
             : model.supportsToolCalling,
-      supportsReasoningEffort: model.supportsReasoningEffort,
-      supportedEndpoints: model.supportedEndpoints,
+      // Whether the model reasons. Levels a client can send settle it; an
+      // empty list does not, since a translation may send no reasoning
+      // setting to a model that reasons anyway (Claude over the Unified Model
+      // API). For the providers whose row decides the composer's control the
+      // levels come from that row, so the flag stays what the row says.
+      supportsReasoningEffort: supportedReasoningEfforts?.length
+        ? true
+        : model.supportsReasoningEffort,
+      supportedEndpoints: resolveSupportedEndpoints(model),
+      supportedReasoningEfforts,
       recommendedForAgents,
       pricePerMillionInput: pricing.pricePerMillionInput,
       pricePerMillionOutput: pricing.pricePerMillionOutput,
@@ -1725,6 +1851,37 @@ class ModelModel {
       cachePriceSource: pricing.cacheSource,
       mediaPricing: mediaPricingFor(model.provider, model.modelId),
     };
+  }
+
+  /**
+   * The levels a model's default reasoning effort
+   * (`configuredParameters.reasoning_effort`) may be set to, and that the LLM
+   * proxy will send. Empty when the model takes none.
+   *
+   * The model catalogue's own list decides for most providers. Two answer
+   * differently:
+   * - `anthropic`: the catalogue answers `[]` because the Unified Model API's
+   *   translation sends no reasoning setting, but the Messages API takes
+   *   `output_config.effort` on the models the chat composer offers depths for.
+   * - `ollama-native`: Ollama's `think` is on/off, so any level is accepted and
+   *   `none` turns it off; the Models page offers only On and Off.
+   *
+   * Azure deployments answer `[]` here: their levels come from the backing
+   * model on a key's deployment link, which a model row does not carry.
+   */
+  static defaultReasoningEffortLevels(
+    model: ProviderPricedModel,
+  ): ReasoningEffortLevel[] {
+    switch (model.provider) {
+      case "ollama-native":
+        return ["none", ...THINKING_EFFORTS];
+      case "anthropic":
+        return anthropicSupportsThinkingEffort(model.modelId)
+          ? [...THINKING_EFFORTS]
+          : [];
+      default:
+        return ModelModel.toCapabilities(model).supportedReasoningEfforts ?? [];
+    }
   }
 
   static supportsTextChat(
@@ -1847,6 +2004,22 @@ class ModelModel {
     return { llmModelRowCount: await ModelModel.countAll() };
   }
 
+  private static readonly hiddenByProviderAndModelIds = new PreparedQuery(
+    (database) =>
+      database
+        .select({ modelId: schema.modelsTable.modelId })
+        .from(schema.modelsTable)
+        .where(
+          and(
+            eq(schema.modelsTable.provider, sql.placeholder("provider")),
+            sql`${schema.modelsTable.modelId} = ANY(${sql.placeholder("modelIds")}::text[])`,
+            eq(schema.modelsTable.ignored, true),
+          ),
+        )
+        .limit(1)
+        .prepare("archestra_model_hidden_by_provider_and_ids"),
+  );
+
   private static readonly byProviderAndModel = new PreparedQuery((database) =>
     database
       .select()
@@ -1877,12 +2050,190 @@ class ModelModel {
         )
         .prepare("archestra_proxy_model_identity"),
   );
+
+  /**
+   * Clears deleted models from the model an agent sets for each connection
+   * it leaves to each person, as the database clears an agent's own model:
+   * whoever picks that connection then picks its model. The agent keeps its
+   * other entries, and drops the map once none is left.
+   */
+  private static async clearAgentConnectionModels(
+    modelIds: string[],
+    tx: Transaction,
+  ): Promise<void> {
+    if (modelIds.length === 0) return;
+    const runtime = schema.agentsTable.runtime;
+    const deleted = sql.join(
+      modelIds.map((id) => sql`${id}`),
+      sql`, `,
+    );
+    const kept = sql`(SELECT jsonb_object_agg(entry.key, entry.value) FROM jsonb_each(${runtime}->'connectionModels') AS entry WHERE entry.value #>> '{}' NOT IN (${deleted}))`;
+    await tx
+      .update(schema.agentsTable)
+      .set({
+        runtime: sql`CASE WHEN ${kept} IS NULL THEN ${runtime} - 'connectionModels' ELSE jsonb_set(${runtime}, '{connectionModels}', ${kept}) END`,
+      })
+      .where(
+        sql`jsonb_typeof(${runtime}->'connectionModels') = 'object' AND EXISTS (SELECT 1 FROM jsonb_each_text(${runtime}->'connectionModels') AS entry WHERE entry.value IN (${deleted}))`,
+      );
+  }
 }
 
 export default ModelModel;
 
 // A JSON-encoded `null` would be stored as the jsonb value `null` rather than
 // SQL NULL, which is what every other write leaves for an unknown modality.
+/**
+ * The provider surfaces a model is served over. A provider-published list
+ * (GitHub Copilot) is used as is. Azure answers from the resource's deployment
+ * evidence. OpenAI's own models answer from the same id rules the chat client
+ * and the Unified Model API route by; a vendor-prefixed id on the `openai`
+ * provider is another vendor's OpenAI-compatible catalog, whose surfaces no
+ * rule here knows.
+ */
+function resolveSupportedEndpoints(
+  model: ProviderPricedModel,
+): SupportedProviderEndpoint[] | null {
+  if (model.supportedEndpoints?.length) return model.supportedEndpoints;
+  if (model.provider === "azure") {
+    const operations = model.azureCapabilities?.operations ?? [];
+    const endpoints: SupportedProviderEndpoint[] = [];
+    if (operations.includes("chat")) endpoints.push("/chat/completions");
+    if (operations.includes("responses")) endpoints.push("/responses");
+    return endpoints.length > 0 ? endpoints : null;
+  }
+  if (model.provider !== "openai" || model.modelId.includes("/")) return null;
+  if (
+    model.embeddingDimensions !== null ||
+    (model.outputModalities && !model.outputModalities.includes("text"))
+  ) {
+    return null;
+  }
+  if (requiresOpenAiResponsesApi(model.modelId)) return ["/responses"];
+  // Audio chat and search models answer Chat Completions only: the Responses
+  // API has no audio output and replaces search models with a search tool.
+  if (
+    model.inputModalities?.includes("audio") ||
+    model.outputModalities?.includes("audio") ||
+    /-search-(?:preview|api)(?:-|$)/i.test(model.modelId)
+  ) {
+    return ["/chat/completions"];
+  }
+  return ["/chat/completions", "/responses"];
+}
+
+/**
+ * `reasoning_effort` levels of Foundry-hosted open models, keyed by backing
+ * model name, for models whose levels were checked against Foundry itself.
+ * Each family takes its own subset, so nothing here is inferred from a name
+ * prefix: DeepSeek-V4.1-Flash answers `medium` with `400 invalid_property_value`
+ * ("Allowed values are: none, low, high, max"), and older DeepSeek builds have
+ * not been checked.
+ */
+const AZURE_FOUNDRY_REASONING_EFFORTS = new Map<
+  string,
+  readonly ReasoningEffortLevel[]
+>([["deepseek-v4.1-flash", ["none", "low", "high", "max"]]]);
+
+/**
+ * The `reasoning_effort` values a client can send for this model through
+ * Archestra's OpenAI-compatible API. A provider-published list wins. Without
+ * one:
+ *
+ * - OpenAI models, and Azure deployments of them by their backing model, get
+ *   the `low`/`medium`/`high` range Archestra's OpenAI rule vouches for. The
+ *   provider may accept more, but none of these is a level it would reject.
+ *   Azure deployments of the open models in `AZURE_FOUNDRY_REASONING_EFFORTS`
+ *   get the levels Foundry accepts for them.
+ * - Gemini and Bedrock answer from the rule their Unified Model API
+ *   translation enforces, so the list is exactly what that translation accepts.
+ * - Anthropic and Cohere answer `[]`: their translation sends no reasoning
+ *   setting, whatever the model can do natively.
+ * - The self-hosted providers and OpenRouter follow the row, as the composer
+ *   does (see `modelSupportsThinkingEffort`).
+ *
+ * Any other model whose row says it does not reason answers `[]`; anything
+ * else is unknown (null).
+ */
+function resolveSupportedReasoningEfforts(
+  model: ProviderPricedModel,
+): ReasoningEffortLevel[] | null {
+  if (model.supportedReasoningEfforts) return model.supportedReasoningEfforts;
+  const commonRange = (accepts: boolean) =>
+    accepts ? [...THINKING_EFFORTS] : null;
+  let levels: ReasoningEffortLevel[] | null;
+  switch (model.provider) {
+    case "openai":
+      levels = commonRange(openAiAcceptsCommonReasoningEfforts(model.modelId));
+      break;
+    case "azure": {
+      const underlying = model.azureCapabilities?.underlyingModelName;
+      const foundryLevels = underlying
+        ? AZURE_FOUNDRY_REASONING_EFFORTS.get(underlying.toLowerCase())
+        : undefined;
+      if (foundryLevels) return [...foundryLevels];
+      levels = commonRange(
+        !!underlying &&
+          isAzureOpenAiFirstPartyModelName(underlying) &&
+          openAiAcceptsCommonReasoningEfforts(underlying),
+      );
+      break;
+    }
+    case "gemini":
+      return geminiAcceptedReasoningEfforts(model.modelId);
+    case "bedrock":
+      return bedrockOpenAiReasoningEfforts(model.modelId);
+    case "anthropic":
+    case "cohere":
+      return [];
+    default:
+      levels = commonRange(modelSupportsThinkingEffort(model));
+  }
+  return levels ?? (model.supportsReasoningEffort === false ? [] : null);
+}
+
 function jsonbOrNull(value: unknown[] | null | undefined): string | null {
   return value == null ? null : JSON.stringify(value);
+}
+
+/**
+ * The synced-price columns of a catalog upsert: a sync that has no input or
+ * output price for a model keeps the prices the row already has.
+ *
+ * A registry lookup can miss on one sync and hit on the next (a provider
+ * catalog renames an id, models.dev drops an entry, an upstream is briefly
+ * unreachable). Writing that miss as null would put the model back on the
+ * default estimate and overcharge every request until the next sync found the
+ * price again. A sync that does have prices replaces all of them, so the
+ * input, output, cache and long-context prices always come from one source.
+ */
+function keepLastSyncedPrices() {
+  const t = schema.modelsTable;
+  // Only a row with no price at all is a sync gap; any price it carries is
+  // the provider's current pricing and replaces the stored set.
+  const unpriced = sql`excluded.prompt_price_per_token IS NULL AND excluded.completion_price_per_token IS NULL AND excluded.cache_read_price_per_token IS NULL AND excluded.cache_write_price_per_token IS NULL AND excluded.synced_long_context_pricing IS NULL`;
+  const synced = (column: AnyPgColumn, excluded: string) =>
+    sql`CASE WHEN ${unpriced} THEN ${column} ELSE ${sql.raw(`excluded.${excluded}`)} END`;
+  return {
+    promptPricePerToken: synced(
+      t.promptPricePerToken,
+      "prompt_price_per_token",
+    ),
+    completionPricePerToken: synced(
+      t.completionPricePerToken,
+      "completion_price_per_token",
+    ),
+    cacheReadPricePerToken: synced(
+      t.cacheReadPricePerToken,
+      "cache_read_price_per_token",
+    ),
+    cacheWritePricePerToken: synced(
+      t.cacheWritePricePerToken,
+      "cache_write_price_per_token",
+    ),
+    syncedLongContextPricing: synced(
+      t.syncedLongContextPricing,
+      "synced_long_context_pricing",
+    ),
+  };
 }

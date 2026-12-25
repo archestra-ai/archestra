@@ -2,12 +2,24 @@ import { archestraApiSdk } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   fireEvent,
-  render,
+  render as renderComponent,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Like the app shell, provide the query cache used by navigation icons.
+function render(ui: Parameters<typeof renderComponent>[0]) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return renderComponent(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
 
 // Mock ResizeObserver which is used by Radix UI components
 global.ResizeObserver = vi.fn().mockImplementation(() => ({
@@ -55,7 +67,7 @@ vi.mock("@/lib/agent-options.query", () => ({
   },
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@uidotdev/usehooks", () => ({
   useDebounce: (value: string) => value,
@@ -70,7 +82,11 @@ vi.mock("@/lib/auth/use-is-authenticated", () => ({
 }));
 
 vi.mock("@/lib/auth/auth.query");
+vi.mock("@/lib/organization.query");
 vi.mock("@/lib/limits-access");
+vi.mock("@/lib/openappa-github-sync.query", () => ({
+  useServerRulesAccess: () => ({ scoped: false, files: [] }),
+}));
 // Read only when a grant on one credential might open Settings.
 vi.mock("@/lib/runtime-credentials.query", () => ({
   useRuntimeCredentials: () => ({ data: [], isPending: false }),
@@ -104,8 +120,7 @@ vi.mock("@/lib/agent-runtime.query", async (importOriginal) => {
   return {
     useMyAgentRuns: (...args: Parameters<typeof actual.useMyAgentRuns>) =>
       useRealRunsQuery
-        ? // biome-ignore lint/correctness/useHookAtTopLevel: Test implementation is selected before mounting.
-          actual.useMyAgentRuns(...args)
+        ? actual.useMyAgentRuns(...args)
         : mockUseMyAgentRuns(...args),
   };
 });
@@ -231,12 +246,13 @@ import {
   predefinedPermissionsMap,
   requiredPagePermissionsMap,
 } from "@archestra/shared/access-control";
-import { usePathname, useRouter } from "next/navigation";
 // Import component after mocks
 import { act } from "react";
 import { useHasPermissions, usePermissionMap } from "@/lib/auth/auth.query";
 import { hasPagePermissions } from "@/lib/auth/auth.utils";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter } from "@/lib/navigation";
+import { useOrganization } from "@/lib/organization.query";
 import { ConversationSearchPalette } from "./conversation-search-palette";
 
 describe("ConversationSearchPalette", () => {
@@ -247,6 +263,9 @@ describe("ConversationSearchPalette", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useOrganization).mockReturnValue({
+      data: { connectionPageHidden: false },
+    } as ReturnType<typeof useOrganization>);
     vi.mocked(useRouter).mockReturnValue({
       push: mockRouterPush,
     } as unknown as ReturnType<typeof useRouter>);
@@ -459,7 +478,9 @@ describe("ConversationSearchPalette", () => {
       endedAt: "2020-01-01T00:00:00Z",
     });
     vi.mocked(archestraApiSdk.getMyAgentRuns).mockImplementation(
-      async ({ query } = {}) =>
+      async ({
+        query,
+      }: Parameters<typeof archestraApiSdk.getMyAgentRuns>[0] = {}) =>
         ({
           data: {
             data: query?.pinned
@@ -784,7 +805,7 @@ describe("ConversationSearchPalette", () => {
       search("service accounts");
 
       expect(screen.getByText("Settings")).toBeInTheDocument();
-      fireEvent.click(screen.getByText("Service Accounts"));
+      fireEvent.click(screen.getByText("Service accounts"));
       expect(mockRouterPush).toHaveBeenCalledWith("/settings/service-accounts");
     });
 
@@ -810,43 +831,61 @@ describe("ConversationSearchPalette", () => {
     it.each([
       { role: "member", offered: false },
       { role: "admin", offered: true },
-    ] as const)("offers teams only to a reader who can see the Settings area: $role", ({
-      role,
-      offered,
-    }) => {
-      // The member baseline can read teams but has no Settings area, so the
-      // Teams page would send them away.
-      vi.mocked(usePermissionMap).mockImplementation((map) =>
-        Object.fromEntries(
-          Object.entries(map).map(([key, required]) => [
-            key,
-            hasPagePermissions({
-              userPermissions: predefinedPermissionsMap[role],
-              required,
-              capabilities: [],
-            }),
-          ]),
-        ),
-      );
-      mockUseTeams.mockImplementation(({ enabled }: { enabled: boolean }) => ({
-        data: enabled ? [{ id: "team-1", name: "Platform team" }] : [],
-      }));
-      render(<ConversationSearchPalette {...defaultProps} />);
+    ] as const)(
+      "offers teams only to a reader who can see the Settings area: $role",
+      ({ role, offered }) => {
+        // The member baseline can read teams but has no Settings area, so the
+        // Teams page would send them away.
+        vi.mocked(usePermissionMap).mockImplementation((map) =>
+          Object.fromEntries(
+            Object.entries(map).map(([key, required]) => [
+              key,
+              hasPagePermissions({
+                userPermissions: predefinedPermissionsMap[role],
+                required,
+                capabilities: [],
+              }),
+            ]),
+          ),
+        );
+        mockUseTeams.mockImplementation(
+          ({ enabled }: { enabled: boolean }) => ({
+            data: enabled ? [{ id: "team-1", name: "Platform team" }] : [],
+          }),
+        );
+        render(<ConversationSearchPalette {...defaultProps} />);
 
-      search("team");
+        search("team");
 
-      if (offered) {
-        expect(screen.getByText("Platform team")).toBeInTheDocument();
-        expect(
-          screen.getByTestId("cmd-item-settings-/settings/teams"),
-        ).toBeInTheDocument();
-      } else {
-        expect(screen.queryByText("Platform team")).not.toBeInTheDocument();
-        expect(
-          screen.queryByTestId("cmd-item-settings-/settings/teams"),
-        ).not.toBeInTheDocument();
-      }
+        if (offered) {
+          expect(screen.getByText("Platform team")).toBeInTheDocument();
+          expect(
+            screen.getByTestId("cmd-item-settings-/settings/teams"),
+          ).toBeInTheDocument();
+        } else {
+          expect(screen.queryByText("Platform team")).not.toBeInTheDocument();
+          expect(
+            screen.queryByTestId("cmd-item-settings-/settings/teams"),
+          ).not.toBeInTheDocument();
+        }
+      },
+    );
+  });
+
+  it("removes the Connect destination when the saved setting hides it", () => {
+    mockUseConversations.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isFetching: false,
     });
+    const view = render(<ConversationSearchPalette {...defaultProps} />);
+    expect(screen.getByText("Connect")).toBeInTheDocument();
+    vi.mocked(useOrganization).mockReturnValue({
+      data: { connectionPageHidden: true },
+    } as ReturnType<typeof useOrganization>);
+    view.rerender(<ConversationSearchPalette {...defaultProps} />);
+    expect(screen.queryByText("Connect")).not.toBeInTheDocument();
+    expect(screen.getByText("MCP Registry")).toBeInTheDocument();
   });
 
   it("routes Connect to the connection page", () => {
@@ -880,38 +919,32 @@ describe("ConversationSearchPalette", () => {
     { enabled: true, permitted: true },
     { enabled: false, permitted: true },
     { enabled: true, permitted: false },
-  ])("offers OpenAPPA Guardrails only when enabled and permitted: %j", ({
-    enabled,
-    permitted,
-  }) => {
-    vi.mocked(useFeature).mockImplementation(
-      (feature) => feature === "openappaEnabled" && enabled,
-    );
-    vi.mocked(usePermissionMap).mockReturnValue({ "/openappa": permitted });
-    mockUseConversations.mockReturnValue({
-      data: [],
-      isLoading: false,
-      isFetching: false,
-    });
-    render(<ConversationSearchPalette {...defaultProps} />);
-    fireEvent.change(screen.getByTestId("command-input"), {
-      target: { value: "openappa" },
-    });
-    if (enabled && permitted) {
-      fireEvent.click(screen.getByText("Guardrails"));
-      expect(mockRouterPush).toHaveBeenCalledWith("/openappa");
-    } else {
-      expect(screen.queryByText("Guardrails")).not.toBeInTheDocument();
-    }
-  });
+  ])(
+    "offers OpenAPPA Guardrails only when enabled and permitted: %j",
+    ({ enabled, permitted }) => {
+      vi.mocked(useFeature).mockImplementation(
+        (feature) => feature === "openappaEnabled" && enabled,
+      );
+      vi.mocked(usePermissionMap).mockReturnValue({ "/openappa": permitted });
+      mockUseConversations.mockReturnValue({
+        data: [],
+        isLoading: false,
+        isFetching: false,
+      });
+      render(<ConversationSearchPalette {...defaultProps} />);
+      fireEvent.change(screen.getByTestId("command-input"), {
+        target: { value: "openappa" },
+      });
+      if (enabled && permitted) {
+        fireEvent.click(screen.getByText("Guardrails"));
+        expect(mockRouterPush).toHaveBeenCalledWith("/openappa");
+      } else {
+        expect(screen.queryByText("Guardrails")).not.toBeInTheDocument();
+      }
+    },
+  );
 
-  it.each([
-    true,
-    false,
-  ])("offers Auto Routing only while the alpha is enabled: %s", (enabled) => {
-    vi.mocked(useFeature).mockImplementation(
-      (feature) => feature === "autoRoutingEnabled" && enabled,
-    );
+  it("offers Auto Routing", () => {
     mockUseConversations.mockReturnValue({
       data: [],
       isLoading: false,
@@ -921,12 +954,8 @@ describe("ConversationSearchPalette", () => {
     fireEvent.change(screen.getByTestId("command-input"), {
       target: { value: "auto routing" },
     });
-    if (enabled) {
-      fireEvent.click(screen.getByText("Auto Routing"));
-      expect(mockRouterPush).toHaveBeenCalledWith("/llm/auto-routing");
-    } else {
-      expect(screen.queryByText("Auto Routing")).not.toBeInTheDocument();
-    }
+    fireEvent.click(screen.getByText("Auto routing"));
+    expect(mockRouterPush).toHaveBeenCalledWith("/llm/auto-routing");
   });
 
   it("searches pages by their visible labels and navigates to a match", () => {
@@ -965,6 +994,29 @@ describe("ConversationSearchPalette", () => {
     expect(screen.queryByText("Agents")).not.toBeInTheDocument();
   });
 
+  it("opens Models from search for a Models-only reader", () => {
+    mockUseConversations.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isFetching: false,
+    });
+    vi.mocked(usePermissionMap).mockReturnValue(
+      Object.fromEntries(
+        Object.keys(requiredPagePermissionsMap).map((url) => [
+          url,
+          url !== "/llm/model-providers",
+        ]),
+      ),
+    );
+    render(<ConversationSearchPalette {...defaultProps} />);
+
+    fireEvent.change(screen.getByTestId("command-input"), {
+      target: { value: "models" },
+    });
+    fireEvent.click(screen.getByText("Model providers"));
+    expect(mockRouterPush).toHaveBeenCalledWith("/llm/models");
+  });
+
   it("leaves out a page the reader may not open", () => {
     mockUseConversations.mockReturnValue({
       data: [],
@@ -987,26 +1039,7 @@ describe("ConversationSearchPalette", () => {
     expect(screen.queryByText("MCP Registry")).not.toBeInTheDocument();
   });
 
-  it.each([
-    { role: "member", offered: false },
-    { role: "editor", offered: true },
-  ] as const)("offers Settings only to a reader who can see the Settings area: $role", ({
-    role,
-    offered,
-  }) => {
-    // Both of the hook's permission maps resolved from the role itself.
-    vi.mocked(usePermissionMap).mockImplementation((map) =>
-      Object.fromEntries(
-        Object.entries(map).map(([key, required]) => [
-          key,
-          hasPagePermissions({
-            userPermissions: predefinedPermissionsMap[role],
-            required,
-            capabilities: [],
-          }),
-        ]),
-      ),
-    );
+  it("offers Nocturne on every deployment", () => {
     mockUseConversations.mockReturnValue({
       data: [],
       isLoading: false,
@@ -1014,15 +1047,48 @@ describe("ConversationSearchPalette", () => {
     });
     render(<ConversationSearchPalette {...defaultProps} />);
     fireEvent.change(screen.getByTestId("command-input"), {
-      target: { value: "settings" },
+      target: { value: "nocturne" },
     });
 
-    if (offered) {
-      expect(screen.getByText("Settings")).toBeInTheDocument();
-    } else {
-      expect(screen.queryByText("Settings")).not.toBeInTheDocument();
-    }
+    expect(screen.getByText("Nocturne")).toBeInTheDocument();
   });
+
+  it.each([
+    { role: "member", offered: false },
+    { role: "editor", offered: true },
+  ] as const)(
+    "offers Settings only to a reader who can see the Settings area: $role",
+    ({ role, offered }) => {
+      // Both of the hook's permission maps resolved from the role itself.
+      vi.mocked(usePermissionMap).mockImplementation((map) =>
+        Object.fromEntries(
+          Object.entries(map).map(([key, required]) => [
+            key,
+            hasPagePermissions({
+              userPermissions: predefinedPermissionsMap[role],
+              required,
+              capabilities: [],
+            }),
+          ]),
+        ),
+      );
+      mockUseConversations.mockReturnValue({
+        data: [],
+        isLoading: false,
+        isFetching: false,
+      });
+      render(<ConversationSearchPalette {...defaultProps} />);
+      fireEvent.change(screen.getByTestId("command-input"), {
+        target: { value: "settings" },
+      });
+
+      if (offered) {
+        expect(screen.getByText("Settings")).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText("Settings")).not.toBeInTheDocument();
+      }
+    },
+  );
 
   it("shows page matches alongside matching chats", () => {
     render(<ConversationSearchPalette {...defaultProps} />);

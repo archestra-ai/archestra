@@ -6,6 +6,7 @@ import {
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
 import { type Mock, vi } from "vitest";
+import McpServerModel from "@/models/mcp-server";
 import { afterEach, describe, expect, test } from "@/test";
 import { ApiError } from "@/types";
 import { createServerScopedServer } from "./mcp-server-gateway.utils";
@@ -32,9 +33,9 @@ async function buildApp(
   app.decorateRequest("user");
   app.decorateRequest("organizationId");
   app.addHook("preHandler", (request, _reply, done) => {
-    // biome-ignore lint/suspicious/noExplicitAny: test hook sets auth context
+    // oxlint-disable-next-line typescript/no-explicit-any -- test hook sets auth context
     (request as any).user = { id: userId, email: "t@t.com", name: "T" };
-    // biome-ignore lint/suspicious/noExplicitAny: test hook sets auth context
+    // oxlint-disable-next-line typescript/no-explicit-any -- test hook sets auth context
     (request as any).organizationId = organizationId;
     done();
   });
@@ -79,6 +80,7 @@ describe("mcpServerProxyRoutes POST /api/mcp/server/:mcpServerId", () => {
     const caller = await makeUser();
     await makeMember(caller.id, org.id, { role: "member" });
     const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
       serverType: "remote",
       serverUrl: "https://example.com/mcp",
       access: "personal",
@@ -105,12 +107,14 @@ describe("mcpServerProxyRoutes POST /api/mcp/server/:mcpServerId", () => {
     makeUser,
     makeOrganization,
     makeMember,
+    makeInternalMcpCatalog,
     makeMcpServer,
   }) => {
     const org = await makeOrganization();
     const user = await makeUser();
     await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
-    const server = await makeMcpServer({ scope: "org" });
+    const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+    const server = await makeMcpServer({ catalogId: catalog.id, scope: "org" });
     app = await buildApp(user.id, org.id);
 
     const res = await app.inject({
@@ -135,6 +139,7 @@ describe("mcpServerProxyRoutes POST /api/mcp/server/:mcpServerId", () => {
     const user = await makeUser();
     await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
     const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
       serverType: "remote",
       serverUrl: "https://example.com/mcp",
     });
@@ -167,6 +172,7 @@ describe("mcpServerProxyRoutes POST /api/mcp/server/:mcpServerId", () => {
     const user = await makeUser();
     await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
     const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
       serverType: "remote",
       serverUrl: "https://example.com/mcp",
     });
@@ -236,9 +242,49 @@ describe("mcpServerProxyRoutes gate pass-through", () => {
     expect(res.statusCode).toBe(500);
     expect(mockCreateServerScopedServer).toHaveBeenCalledWith({
       mcpServerId: server.id,
+      installId: server.id,
       catalogId: catalog.id,
       caller: { kind: "caller", userId: user.id, organizationId: org.id },
     });
+  });
+
+  test("an installation admin cannot call tools through another user's personal connection", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeTool,
+  }) => {
+    const org = await makeOrganization();
+    const admin = await makeUser();
+    const owner = await makeUser();
+    await makeMember(admin.id, org.id, { role: ADMIN_ROLE_NAME });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      access: { users: [admin.id], preset: "manage" },
+    });
+    const server = await makeMcpServer({
+      catalogId: catalog.id,
+      ownerId: owner.id,
+      scope: "personal",
+    });
+    await makeTool({ catalogId: catalog.id, name: "appcallable" });
+    app = await buildApp(admin.id, org.id);
+    mockCreateServerScopedServer.mockImplementation(() => {
+      throw new Error("transport unavailable in test");
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/mcp/server/${server.id}`,
+      headers: JSON_HEADERS,
+      payload: rpc("tools/call", { name: "appcallable", arguments: {} }),
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.message).toContain("use this connection");
+    expect(mockCreateServerScopedServer).not.toHaveBeenCalled();
   });
 
   test("a non-tools/call method bypasses the tool-visibility gate", async ({
@@ -272,8 +318,61 @@ describe("mcpServerProxyRoutes gate pass-through", () => {
     expect(res.statusCode).toBe(500);
     expect(mockCreateServerScopedServer).toHaveBeenCalledWith({
       mcpServerId: server.id,
+      installId: server.id,
       catalogId: catalog.id,
       caller: { kind: "caller", userId: user.id, organizationId: org.id },
     });
+  });
+
+  test("an installation admin cannot run another user's desktop MCP server; its owner can", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeInternalMcpCatalog,
+  }) => {
+    const org = await makeOrganization();
+    const admin = await makeUser();
+    const owner = await makeUser();
+    await makeMember(admin.id, org.id, { role: ADMIN_ROLE_NAME });
+    await makeMember(owner.id, org.id, { role: "member" });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      serverType: "desktop_mcp",
+      desktopConfig: { command: "/opt/files/mcp" },
+    });
+    // As Install creates it: the owner is also a user of the installation.
+    const server = await McpServerModel.create({
+      name: catalog.name,
+      catalogId: catalog.id,
+      serverType: "desktop_mcp",
+      scope: "personal",
+      ownerId: owner.id,
+      userId: owner.id,
+    });
+    mockCreateServerScopedServer.mockImplementation(() => {
+      throw new Error("transport unavailable in test");
+    });
+
+    app = await buildApp(admin.id, org.id);
+    const asAdmin = await app.inject({
+      method: "POST",
+      url: `/api/mcp/server/${server.id}`,
+      headers: JSON_HEADERS,
+      payload: rpc("tools/list", {}),
+    });
+    await app.close();
+    app = await buildApp(owner.id, org.id);
+    const asOwner = await app.inject({
+      method: "POST",
+      url: `/api/mcp/server/${server.id}`,
+      headers: JSON_HEADERS,
+      payload: rpc("tools/list", {}),
+    });
+
+    expect(asAdmin.statusCode).toBe(403);
+    expect(asAdmin.json().error.message).toMatch(/another user's computer/);
+    // The owner gets through the gate to the transport.
+    expect(asOwner.statusCode).toBe(500);
+    expect(mockCreateServerScopedServer).toHaveBeenCalledTimes(1);
   });
 });

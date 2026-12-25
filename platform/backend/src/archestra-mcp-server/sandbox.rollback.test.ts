@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +16,7 @@ import {
 } from "@archestra/shared";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import {
   ConversationAttachmentModel,
   ConversationModel,
@@ -46,6 +46,10 @@ import {
   test,
   vi,
 } from "@/test";
+import {
+  useFilesystemVolume,
+  storeFilesOnFilesystem,
+} from "@/test/file-storage";
 import { type Agent, asSandboxId } from "@/types";
 import {
   type ArchestraContext,
@@ -151,14 +155,8 @@ describe("sandbox tools (runtime enabled)", () => {
     },
   );
 
-  const originalRunnerHost = config.daggerRuntime.runnerHost;
-
   afterEach(() => {
     vi.restoreAllMocks();
-    // The routing tests write this directly; restoreAllMocks does not undo a
-    // property assignment, so a leaked host would silently reroute later tests.
-    (config.daggerRuntime as { runnerHost?: string }).runnerHost =
-      originalRunnerHost;
   });
 
   async function makeConversationCtx(): Promise<ArchestraContext> {
@@ -293,16 +291,15 @@ describe("sandbox tools (runtime enabled)", () => {
       expect(textOf(personResult)).toContain("No accessible sandbox");
     });
 
-    test("routes an unbound agent to its organization's default engine when no BYO host is set", async () => {
+    test("routes an unbound agent to its organization's default engine", async () => {
       const ctx = await makeConversationCtx();
       const runSpy = stubRunCommand("sbx-1");
-      (config.daggerRuntime as { runnerHost?: string }).runnerHost = undefined;
       const orgTarget = {
         environmentId: "11111111-1111-4111-8111-111111111111",
         namespace: "team-ns",
       };
       const targetSpy = vi
-        .spyOn(daggerEnvironmentRuntimeManager, "organizationDefaultTarget")
+        .spyOn(codeSandboxManager, "organizationDefaultTarget")
         .mockReturnValue(orgTarget);
 
       await executeArchestraTool(
@@ -314,28 +311,6 @@ describe("sandbox tools (runtime enabled)", () => {
       expect(targetSpy).toHaveBeenCalled();
       expect(runSpy).toHaveBeenCalledWith(
         expect.objectContaining({ environment: orgTarget }),
-      );
-    });
-
-    test("defers an unbound agent to an explicit BYO runner host without an org target", async () => {
-      const ctx = await makeConversationCtx();
-      const runSpy = stubRunCommand("sbx-1");
-      (config.daggerRuntime as { runnerHost?: string }).runnerHost =
-        "tcp://dagger:1234";
-      const targetSpy = vi.spyOn(
-        daggerEnvironmentRuntimeManager,
-        "organizationDefaultTarget",
-      );
-
-      await executeArchestraTool(
-        TOOL_RUN_COMMAND_FULL_NAME,
-        { command: "echo hi" },
-        ctx,
-      );
-
-      expect(targetSpy).not.toHaveBeenCalled();
-      expect(runSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ environment: undefined }),
       );
     });
 
@@ -369,10 +344,7 @@ describe("sandbox tools (runtime enabled)", () => {
     }
 
     // An agent bound to an environment carries that environment's egress policy.
-    // A BYO runner host serves unbound runs only: letting it capture a bound
-    // agent would run the agent's code on the shared engine with unrestricted
-    // egress, silently defeating the environment's network isolation.
-    test("a bound agent runs on its environment's engine even when a BYO runner host is set", async ({
+    test("a bound agent runs on its environment's target", async ({
       makeAgent,
       seedAndAssignArchestraTools,
     }) => {
@@ -387,19 +359,11 @@ describe("sandbox tools (runtime enabled)", () => {
         environment.id,
       );
       const runSpy = stubRunCommand("sbx-1");
-      (config.daggerRuntime as { runnerHost?: string }).runnerHost =
-        "tcp://byo:1234";
       const envTarget = { environmentId: environment.id, namespace: "env-ns" };
       const envSpy = vi
-        .spyOn(
-          daggerEnvironmentRuntimeManager,
-          "environmentTargetForEnvironment",
-        )
+        .spyOn(codeSandboxManager, "environmentTargetForEnvironment")
         .mockReturnValue(envTarget);
-      const orgSpy = vi.spyOn(
-        daggerEnvironmentRuntimeManager,
-        "organizationDefaultTarget",
-      );
+      const orgSpy = vi.spyOn(codeSandboxManager, "organizationDefaultTarget");
 
       await executeArchestraTool(
         TOOL_RUN_COMMAND_FULL_NAME,
@@ -432,10 +396,8 @@ describe("sandbox tools (runtime enabled)", () => {
         { networkPolicy: { egressMode: "off" } },
       );
       const runSpy = stubRunCommand("sbx-1");
-      (config.daggerRuntime as { runnerHost?: string }).runnerHost =
-        "tcp://byo:1234";
       const envSpy = vi.spyOn(
-        daggerEnvironmentRuntimeManager,
+        codeSandboxManager,
         "environmentTargetForEnvironment",
       );
       const agentTarget = {
@@ -443,7 +405,7 @@ describe("sandbox tools (runtime enabled)", () => {
         namespace: "env-ns",
       };
       const agentSpy = vi
-        .spyOn(daggerEnvironmentRuntimeManager, "agentTarget")
+        .spyOn(codeSandboxManager, "agentTarget")
         .mockReturnValue(agentTarget);
 
       await executeArchestraTool(
@@ -462,7 +424,7 @@ describe("sandbox tools (runtime enabled)", () => {
       );
     });
 
-    test("an unbound agent with its own network policy skips the BYO runner host for its own engine", async ({
+    test("an unbound agent with its own network policy runs on its own target", async ({
       makeAgent,
       seedAndAssignArchestraTools,
     }) => {
@@ -473,15 +435,11 @@ describe("sandbox tools (runtime enabled)", () => {
         { networkPolicy: { egressMode: "off" } },
       );
       const runSpy = stubRunCommand("sbx-1");
-      (config.daggerRuntime as { runnerHost?: string }).runnerHost =
-        "tcp://byo:1234";
       const agentTarget = {
         environmentId: "33333333-3333-4333-8333-333333333333",
         namespace: "org-ns",
       };
-      vi.spyOn(daggerEnvironmentRuntimeManager, "agentTarget").mockReturnValue(
-        agentTarget,
-      );
+      vi.spyOn(codeSandboxManager, "agentTarget").mockReturnValue(agentTarget);
 
       await executeArchestraTool(
         TOOL_RUN_COMMAND_FULL_NAME,
@@ -505,9 +463,7 @@ describe("sandbox tools (runtime enabled)", () => {
         { networkPolicy: { egressMode: "off" } },
       );
       const runSpy = stubRunCommand("sbx-1");
-      vi.spyOn(daggerEnvironmentRuntimeManager, "agentTarget").mockReturnValue(
-        undefined,
-      );
+      vi.spyOn(codeSandboxManager, "agentTarget").mockReturnValue(undefined);
 
       const result = await executeArchestraTool(
         TOOL_RUN_COMMAND_FULL_NAME,
@@ -568,7 +524,7 @@ describe("sandbox tools (runtime enabled)", () => {
       );
       const runSpy = stubRunCommand("sbx-1");
       vi.spyOn(
-        daggerEnvironmentRuntimeManager,
+        codeSandboxManager,
         "environmentTargetForEnvironment",
       ).mockReturnValue(undefined);
 
@@ -605,15 +561,13 @@ describe("sandbox tools (runtime enabled)", () => {
       );
       await EnvironmentModel.delete(environment.id, organizationId);
       const runSpy = stubRunCommand("sbx-1");
-      (config.daggerRuntime as { runnerHost?: string }).runnerHost = undefined;
       const orgTarget = {
         environmentId: "22222222-2222-4222-8222-222222222222",
         namespace: "org-ns",
       };
-      vi.spyOn(
-        daggerEnvironmentRuntimeManager,
-        "organizationDefaultTarget",
-      ).mockReturnValue(orgTarget);
+      vi.spyOn(codeSandboxManager, "organizationDefaultTarget").mockReturnValue(
+        orgTarget,
+      );
 
       await executeArchestraTool(
         TOOL_RUN_COMMAND_FULL_NAME,
@@ -629,14 +583,10 @@ describe("sandbox tools (runtime enabled)", () => {
     test("an unbound agent whose organization row is missing gets no engine", async () => {
       const ctx = await makeConversationCtx();
       const runSpy = stubRunCommand("sbx-1");
-      (config.daggerRuntime as { runnerHost?: string }).runnerHost = undefined;
       vi.spyOn(OrganizationModel, "getDefaultEngineTarget").mockResolvedValue(
         null,
       );
-      const orgSpy = vi.spyOn(
-        daggerEnvironmentRuntimeManager,
-        "organizationDefaultTarget",
-      );
+      const orgSpy = vi.spyOn(codeSandboxManager, "organizationDefaultTarget");
 
       await executeArchestraTool(
         TOOL_RUN_COMMAND_FULL_NAME,
@@ -1278,7 +1228,7 @@ describe("sandbox tools (runtime enabled)", () => {
 
     // Guards the propagation path the handler test above cannot reach: the real
     // exportArtifact must let a typed name collision escape rather than flatten it
-    // into a generic, retryable storage error. Only the Dagger boundary is stubbed.
+    // into a generic, retryable storage error. Only the runtime boundary is stubbed.
     test("exportArtifact rethrows a name collision instead of masking it", async () => {
       const sandbox = await SkillSandboxModel.create({
         organizationId,
@@ -1286,7 +1236,7 @@ describe("sandbox tools (runtime enabled)", () => {
         conversationId: null,
         defaultCwd: "/home/sandbox",
       });
-      // Stub only the Dagger runtime boundary: its availability gate and the
+      // Stub only the runtime boundary: its availability gate and the
       // artifact read. fileStore + the files table stay real so the collision
       // (and its rethrow) is genuine.
       vi.spyOn(sandboxRuntimeService, "isEnabled", "get").mockReturnValue(true);
@@ -1309,7 +1259,7 @@ describe("sandbox tools (runtime enabled)", () => {
 
     // overwrite replaces the same-named persistent file in place (keeps its id)
     // instead of colliding, so a regenerated sandbox file can supersede the one
-    // exported earlier. Only the Dagger boundary is stubbed.
+    // exported earlier. Only the runtime boundary is stubbed.
     test("exportArtifact with overwrite replaces an existing file in place", async () => {
       const sandbox = await SkillSandboxModel.create({
         organizationId,
@@ -1519,15 +1469,15 @@ describe("sandbox tools (runtime enabled)", () => {
       expect(uploadSpy).not.toHaveBeenCalled();
     });
 
-    // uploadFile does no Dagger work, so enabling the runtime engine lets these
+    // uploadFile does no sandbox work, so enabling the runtime engine lets these
     // exercise the real persistence + validation path against PGlite.
     describe("with the runtime engine available", () => {
-      const originalDagger = config.daggerRuntime.enabled;
+      const originalSandbox = config.codeRuntime.enabled;
       beforeEach(() => {
-        (config.daggerRuntime as { enabled: boolean }).enabled = true;
+        (config.codeRuntime as { enabled: boolean }).enabled = true;
       });
       afterAll(() => {
-        (config.daggerRuntime as { enabled: boolean }).enabled = originalDagger;
+        (config.codeRuntime as { enabled: boolean }).enabled = originalSandbox;
       });
 
       test("persists uploaded bytes as an ordered replay event", async () => {
@@ -1645,12 +1595,12 @@ describe("sandbox tools (runtime enabled)", () => {
     // the real runtime is enabled here (no runCommand mock) so the revocation
     // gate runs; a deleted skill must fail the call before any container build.
     describe("revocation gate", () => {
-      const originalDagger = config.daggerRuntime.enabled;
+      const originalSandbox = config.codeRuntime.enabled;
       beforeEach(() => {
-        (config.daggerRuntime as { enabled: boolean }).enabled = true;
+        (config.codeRuntime as { enabled: boolean }).enabled = true;
       });
       afterAll(() => {
-        (config.daggerRuntime as { enabled: boolean }).enabled = originalDagger;
+        (config.codeRuntime as { enabled: boolean }).enabled = originalSandbox;
       });
 
       test("run_command fails before materialize when a mounted skill was deleted", async () => {
@@ -3430,24 +3380,21 @@ describe("edit_file / delete_file", () => {
   // and the Files panel deletes them, so delete_file must reach them too.
   describe("hand-placed project files (filesystem provider)", () => {
     let root: string;
-    let savedProvider: typeof config.fileStorage.provider;
-    let savedRoot: string;
+    let restoreVolume: () => void;
 
     beforeEach(async () => {
       root = await fs.mkdtemp(path.join(os.tmpdir(), "delete-file-overlay-"));
-      savedProvider = config.fileStorage.provider;
-      savedRoot = config.fileStorage.filesystemRoot;
-      config.fileStorage.provider = "filesystem";
-      config.fileStorage.filesystemRoot = root;
+      restoreVolume = useFilesystemVolume(root);
+      await storeFilesOnFilesystem({ organizationId });
     });
     afterEach(async () => {
-      config.fileStorage.provider = savedProvider;
-      config.fileStorage.filesystemRoot = savedRoot;
+      restoreVolume();
       await fs.rm(root, { recursive: true, force: true });
     });
 
     async function drop(folder: string, name: string, content: string) {
-      const dir = path.join(root, folder);
+      // The provider writes in the organization's own directory.
+      const dir = path.join(root, organizationId, folder);
       await fs.mkdir(dir, { recursive: true });
       await fs.writeFile(path.join(dir, name), content);
       return path.join(dir, name);

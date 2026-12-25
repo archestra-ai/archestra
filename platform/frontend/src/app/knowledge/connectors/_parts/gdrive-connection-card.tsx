@@ -2,11 +2,11 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import { CheckCircle2, LinkIcon, TriangleAlert } from "lucide-react";
-import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useStartGoogleDriveOAuth } from "@/lib/knowledge/connector.query";
+import { useSearchParams } from "@/lib/navigation";
 
 type Connector = archestraApiTypes.GetConnectorResponses["200"];
 

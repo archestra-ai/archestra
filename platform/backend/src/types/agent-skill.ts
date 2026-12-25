@@ -16,7 +16,7 @@ import { ResourceVisibilityScopeSchema } from "./visibility";
  * an uncapped array turns a single authenticated request into as many
  * lookups as fit in the body.
  */
-const MAX_SKILLS_PER_AGENT = 1000;
+export const MAX_SKILLS_PER_AGENT = 1000;
 
 export const SelectAgentSkillSchema = createSelectSchema(
   schema.agentSkillsTable,
@@ -92,6 +92,47 @@ export type AgentSkillExclusionsResponse = z.infer<
 >;
 
 /**
+ * An upstream MCP skill a gateway republishes: the installation serving it and
+ * the upstream's own URI of its `SKILL.md` — the identity an upstream skill
+ * keeps across metadata refreshes.
+ */
+export const McpSkillSelectionSchema = z.object({
+  mcpServerId: UuidIdSchema.describe("The MCP installation serving the skill"),
+  uri: z
+    .string()
+    .min(1)
+    .max(2_048)
+    .describe("The upstream server's URI of the skill's SKILL.md"),
+});
+
+export type McpSkillSelection = z.infer<typeof McpSkillSelectionSchema>;
+
+/**
+ * A stored upstream-skill selection as the assignment endpoint returns it.
+ * Every descriptive field is nullable because a selection outlives what
+ * described it: the upstream can stop listing the skill, and the installation
+ * can be removed, and the admin must still see the entry to remove it.
+ */
+export const AssignedMcpSkillSchema = McpSkillSelectionSchema.extend({
+  name: z
+    .string()
+    .nullable()
+    .describe("Null while the upstream's synced listing no longer carries it"),
+  description: z.string().nullable(),
+  serverName: z
+    .string()
+    .nullable()
+    .describe("Null once the installation has been removed"),
+  catalogId: UuidIdSchema.nullable(),
+  scope: ResourceVisibilityScopeSchema.nullable(),
+  published: z
+    .boolean()
+    .describe("Whether the gateway serves this skill right now"),
+});
+
+export type AssignedMcpSkill = z.infer<typeof AssignedMcpSkillSchema>;
+
+/**
  * API shape of an agent's explicit skill assignments (Custom mode), plus the
  * Auto-mode toggle. The PUT body of /api/agents/:id/skills.
  */
@@ -105,6 +146,13 @@ export const AgentSkillAssignmentsSchema = z.object({
     .array(UuidIdSchema)
     .max(MAX_SKILLS_PER_AGENT)
     .describe("Skills explicitly assigned to the agent (Custom mode)"),
+  mcpSkills: z
+    .array(McpSkillSelectionSchema)
+    .max(MAX_SKILLS_PER_AGENT)
+    .optional()
+    .describe(
+      "Upstream MCP skills the gateway republishes (full replace). Always an explicit opt-in: Auto mode never publishes an upstream skill. Omit to leave the stored selection unchanged.",
+    ),
 });
 
 export type AgentSkillAssignments = z.infer<typeof AgentSkillAssignmentsSchema>;
@@ -115,6 +163,9 @@ export const AgentSkillAssignmentsResponseSchema =
     skills: z
       .array(AssignedSkillSchema)
       .describe("The assigned skills themselves, in `skillIds` order"),
+    mcpSkills: z
+      .array(AssignedMcpSkillSchema)
+      .describe("The upstream MCP skills the gateway republishes"),
   });
 
 export type AgentSkillAssignmentsResponse = z.infer<

@@ -1,6 +1,6 @@
 ---
 name: archestra-dev-interactions-migrations
-description: Use BEFORE writing or running any Drizzle migration that touches the `interactions` table (or any other very large, write-hot table). The interactions table is the platform's biggest, append-heavy table — every LLM proxy call writes a row — so a careless migration can take a write-blocking lock and stall the proxy. Covers which operations are safe vs table-rewriting/lock-taking, the "never rebuild an index in a transactional migration" rule, and a read-only audit procedure against the GKE staging database to size the risk first.
+description: Use BEFORE writing or running any Drizzle migration that touches the `interactions` table (or any other very large, write-hot table). The interactions table is the platform's biggest, append-heavy table — every LLM proxy call writes a row — so a careless migration can take a write-blocking lock and stall the proxy. Covers which operations are safe vs table-rewriting/lock-taking, the "never rebuild an index in a transactional migration" rule, and the read-only queries that size the table first.
 ---
 
 # Migrations against the `interactions` table
@@ -108,39 +108,16 @@ on the PostgreSQL major version that production runs:
 `interactions` itself stays out-of-band: its builds can exceed the Job's
 deadline.
 
-## Audit the table on staging before you ship
+## Size the table before you ship
 
 Before merging a migration that touches `interactions`, size the real table on
-the GKE staging database so you know the blast radius. This is **read-only** —
-never run the migration DDL by hand against staging or production; migrations
-deploy through the normal pipeline.
+a production-like database so you know the blast radius. This is **read-only**:
+never run the migration DDL by hand against a shared database; migrations
+deploy through the normal pipeline. For Archestra's own staging, the
+`archestra-staging-ops` skill in archestra-ai/infra says how to reach the
+database and run these queries.
 
-Access is via GCP/GKE IAM (managed separately from this repo), so the commands
-below grant nothing on their own.
-
-1. Switch kubectl to the GKE staging context:
-
-   ```bash
-   kubectl config get-contexts -o name | grep archestra-staging
-   # e.g. gke_<project>_us-central1-a_archestra-staging
-   kubectl config use-context <that-context>
-   ```
-
-2. Find the Postgres pod (namespace `archestra`, container `postgresql`):
-
-   ```bash
-   kubectl get pods -n archestra | grep postgresql   # archestra-platform-postgresql-0
-   ```
-
-3. Open a read-only psql session (use the app credentials already in the pod's
-   environment; do not export secrets):
-
-   ```bash
-   kubectl exec -it -n archestra archestra-platform-postgresql-0 -c postgresql \
-     -- bash -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_USER"'
-   ```
-
-4. Run the audit queries (all read-only):
+1. Run the audit queries (all read-only):
 
    ```sql
    -- PostgreSQL version. Metadata-only ADD COLUMN ... DEFAULT needs 11+.
@@ -171,7 +148,7 @@ below grant nothing on their own.
    LIMIT 10;
    ```
 
-5. Read the numbers:
+2. Read the numbers:
    - Metadata-only changes avoid a table rewrite, but can still wait for a
      conflicting transaction. Assess lock waits as well as table size.
    - A table rewrite or a non-concurrent index build scales with heap/index size.
@@ -180,9 +157,6 @@ below grant nothing on their own.
      the heap, and it holds the write lock the entire time. If that is more than
      a couple of seconds of estimated build time, do not do it in a transactional
      migration (see "The index rule").
-
-When you switch away, restore your previous kubectl context
-(`kubectl config use-context <previous>`).
 
 ## See also
 

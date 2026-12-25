@@ -1,6 +1,6 @@
 #!/bin/sh
 # Drives one benchmark run inside the prod platform image and owns reporting end to end: provisions the
-# bench env file, runs the benchmark against its Postgres sidecar + dedicated Dagger engine, then exports
+# bench env file, runs the benchmark against its Postgres sidecar, then exports
 # TensorBoard scalars, uploads artifacts to GCS, and posts the Slack summary. The final publish step's
 # exit code encodes harness health (zero passes ⇒ broken), so the pod's terminal phase is the signal CI
 # reads — CI applies the Job and leaves, it does not wait or copy anything out.
@@ -82,29 +82,18 @@ PY
   fi
 }
 
-cleanup_dagger() {
+on_exit() {
   status=$?
   trap - EXIT
   notify_early_failure
-  if [ -n "${DAGGER_ENGINE_POD:-}" ]; then
-    # Never let cleanup decide the exit code: under `set -e` a failed read here would replace the
-    # publish status, and that status is the run-health signal CI reads off the pod's terminal phase.
-    namespace=$(cat "${service_account_dir}/namespace" 2>/dev/null) || namespace=archestra
-    if ! curl -fsS --max-time 10 --request DELETE \
-      --cacert "${service_account_dir}/ca.crt" \
-      --header "Authorization: Bearer $(cat "${service_account_dir}/token")" \
-      "https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT_HTTPS:-443}/api/v1/namespaces/${namespace}/pods/${DAGGER_ENGINE_POD}" \
-      >/dev/null; then
-      printf 'warning: could not delete Dagger pod %s\n' "${DAGGER_ENGINE_POD}" >&2
-    fi
-  fi
   exit "${status}"
 }
-trap cleanup_dagger EXIT
+trap on_exit EXIT
 trap 'bench_phase=terminated; [ -z "${bench_pid}" ] || kill "${bench_pid}" 2>/dev/null || true; [ -z "${log_tail_pid}" ] || kill "${log_tail_pid}" 2>/dev/null || true; exit 143' HUP INT TERM
 
 # Check with the pod's actual identity; the CI deploy identity deliberately cannot impersonate it.
-namespace=$(cat "${service_account_dir}/namespace")
+# Code sandboxes run in their own namespace, so that is where the platform needs its rights.
+namespace="${ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE:?ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE must be set}"
 KUBECONFIG=/tmp/bench-kubeconfig
 export KUBECONFIG
 cat > "${KUBECONFIG}" <<EOF
@@ -142,8 +131,11 @@ require_rbac() {
   return 1
 }
 rbac_failures=0
+require_rbac 'create pods' create pods || rbac_failures=$((rbac_failures + 1))
 require_rbac 'exec into pods' create pods --subresource=exec || rbac_failures=$((rbac_failures + 1))
 require_rbac 'delete pods' delete pods || rbac_failures=$((rbac_failures + 1))
+require_rbac 'create statefulsets' create statefulsets.apps || rbac_failures=$((rbac_failures + 1))
+require_rbac 'create network policies' create networkpolicies.networking.k8s.io || rbac_failures=$((rbac_failures + 1))
 [ "${rbac_failures}" -eq 0 ] || exit 1
 
 # The bench resolves its Postgres from ARCHESTRA_BENCH_DATABASE_URL and creates a fresh per-run
@@ -205,10 +197,10 @@ fi
 # Final step: uploads to GCS, posts Slack, and exits non-zero on a broken harness so the pod's terminal
 # phase reflects run health. Capture the code explicitly: `set -e` would otherwise invoke the early
 # failure notifier after a normal (but unhealthy) publisher result, duplicating its Slack message.
-# Not `exec`ed, so the EXIT trap runs after publishing and removes the
-# separate Dagger pod. The benchmark runs in the background specifically so SIGTERM interrupts the
-# shell's `wait`, posts the early failure notice, and then tears down the Dagger engine before the
-# termination grace period expires.
+# Not `exec`ed, so the EXIT trap runs after publishing and posts the
+# early failure notice when needed. The benchmark runs in the background specifically so SIGTERM
+# interrupts the shell's `wait` and posts the early failure notice before the termination grace
+# period expires.
 bench_phase=publish
 set +e
 python3 /bench/scripts/publish_run.py --tb /work/tb --run-dir "${run_dir}" --tarball /work/run.tgz

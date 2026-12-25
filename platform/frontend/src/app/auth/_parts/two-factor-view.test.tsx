@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authClient } from "@/lib/clients/auth/auth-client";
+import { useSearchParams } from "@/lib/navigation";
 import { TwoFactorView } from "./two-factor-view";
 
 // Radix Checkbox needs ResizeObserver
@@ -13,7 +13,7 @@ global.ResizeObserver = class ResizeObserver {
   disconnect() {}
 };
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/clients/auth/auth-client");
 

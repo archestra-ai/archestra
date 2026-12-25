@@ -1,23 +1,25 @@
 import type { KnipConfig } from "knip";
 
 const config: KnipConfig = {
-  entry: ["src/mocks/**/*.ts", "sentry.*.config.ts"],
+  entry: [
+    "src/main.tsx",
+    "src/app/**/{page,layout}.tsx",
+    "src/mocks/**/*.ts",
+    // Bundled by the local build (`vite.local.config.ts`) only, as an alias.
+    "src/local/no-error-reporting.ts",
+  ],
   project: ["src/**/*.{ts,tsx}", "tests-integration/**/*.{ts,tsx}"],
   ignore: [],
   ignoreDependencies: [
-    // Used by Sentry for instrumentation
-    "import-in-the-middle",
-    "require-in-the-middle",
     // Used in globals.css via @import
     "tw-animate-css",
-    // Used via dynamic import in use-layout-nodes.ts (Knip doesn't detect the pattern)
-    "elkjs",
-    // Provides tsc, which scripts/type-check.ts runs for `pnpm type-check`.
-    "typescript-7",
+    // Provides tsrs, which scripts/type-check.ts runs for `pnpm type-check`.
+    "tsrs",
   ],
   ignoreBinaries: [
-    // biome and tsx are in the workspace root package.json
-    "biome",
+    // oxlint, oxfmt and tsx are in the workspace root package.json
+    "oxlint",
+    "oxfmt",
     "tsx",
   ],
   rules: {

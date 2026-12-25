@@ -329,52 +329,54 @@ describe("LLM Proxy tool-call routing for gateway-connected clients", () => {
     content: Array<{ type: string; name?: string; input?: unknown }>;
   }) => body.content.filter((block) => block.type === "tool_use");
 
-  describe.each(
-    CONNECTIONS,
-  )("under the label $label (attested: $attested)", (connection) => {
-    test("releases a run_tool dispatch as the model wrote it", async () => {
-      anthropicStubOptions.nonStreamingToolUse = issueWriteDispatch(connection);
+  describe.each(CONNECTIONS)(
+    "under the label $label (attested: $attested)",
+    (connection) => {
+      test("releases a run_tool dispatch as the model wrote it", async () => {
+        anthropicStubOptions.nonStreamingToolUse =
+          issueWriteDispatch(connection);
 
-      const response = await send({
-        messages: [
-          { role: "user", content: "File a GitHub issue titled hello" },
-        ],
-        tools: gatewayMetaTools(connection),
+        const response = await send({
+          messages: [
+            { role: "user", content: "File a GitHub issue titled hello" },
+          ],
+          tools: gatewayMetaTools(connection),
+        });
+
+        expect(response.statusCode).toBe(200);
+        const toolUses = toolUsesOf(response.json());
+        expect(toolUses).toHaveLength(1);
+        expect(toolUses[0].name).toBe(runTool(connection));
       });
 
-      expect(response.statusCode).toBe(200);
-      const toolUses = toolUsesOf(response.json());
-      expect(toolUses).toHaveLength(1);
-      expect(toolUses[0].name).toBe(runTool(connection));
-    });
+      test("re-addresses a direct call to an undeclared tool through run_tool as the client spells it", async () => {
+        anthropicStubOptions.nonStreamingToolUse = {
+          name: GITHUB_ISSUE_WRITE,
+          input: { method: "create", title: "hello" },
+        };
 
-    test("re-addresses a direct call to an undeclared tool through run_tool as the client spells it", async () => {
-      anthropicStubOptions.nonStreamingToolUse = {
-        name: GITHUB_ISSUE_WRITE,
-        input: { method: "create", title: "hello" },
-      };
+        const response = await send({
+          messages: [
+            { role: "user", content: "File a GitHub issue titled hello" },
+          ],
+          tools: gatewayMetaTools(connection),
+        });
 
-      const response = await send({
-        messages: [
-          { role: "user", content: "File a GitHub issue titled hello" },
-        ],
-        tools: gatewayMetaTools(connection),
+        expect(response.statusCode).toBe(200);
+        // The client can only route the name it declared, never the platform's
+        // own `archestra__run_tool`.
+        expect(toolUsesOf(response.json())).toEqual([
+          expect.objectContaining({
+            name: runTool(connection),
+            input: {
+              tool_name: GITHUB_ISSUE_WRITE,
+              tool_args: { method: "create", title: "hello" },
+            },
+          }),
+        ]);
       });
-
-      expect(response.statusCode).toBe(200);
-      // The client can only route the name it declared, never the platform's
-      // own `archestra__run_tool`.
-      expect(toolUsesOf(response.json())).toEqual([
-        expect.objectContaining({
-          name: runTool(connection),
-          input: {
-            tool_name: GITHUB_ISSUE_WRITE,
-            tool_args: { method: "create", title: "hello" },
-          },
-        }),
-      ]);
-    });
-  });
+    },
+  );
 
   // Nothing proves either spelling of run_tool is the gateway's: the marker
   // does not bind the client's label, so two spellings of one demote both.
@@ -636,20 +638,20 @@ describe("LLM Proxy tool-call routing for gateway-connected clients", () => {
       });
     };
 
-    test.each([
-      false,
-      true,
-    ])("releases the gateway's run_tool dispatch as the model wrote it (stream=%s)", async (stream) => {
-      const response = await sendAzure(
-        [{ role: "user", content: "File a GitHub issue titled hello" }],
-        stream,
-      );
+    test.each([false, true])(
+      "releases the gateway's run_tool dispatch as the model wrote it (stream=%s)",
+      async (stream) => {
+        const response = await sendAzure(
+          [{ role: "user", content: "File a GitHub issue titled hello" }],
+          stream,
+        );
 
-      expect(response.statusCode, response.body).toBe(200);
-      // A genuine dispatch, not a direct call to repair through run_tool.
-      expect(responsesCallsOf(response.body, stream)).toEqual([
-        { name: RUN_TOOL, namespace: "mcp__gw", input: issueWrite },
-      ]);
-    });
+        expect(response.statusCode, response.body).toBe(200);
+        // A genuine dispatch, not a direct call to repair through run_tool.
+        expect(responsesCallsOf(response.body, stream)).toEqual([
+          { name: RUN_TOOL, namespace: "mcp__gw", input: issueWrite },
+        ]);
+      },
+    );
   });
 });

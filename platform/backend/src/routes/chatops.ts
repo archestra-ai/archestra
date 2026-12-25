@@ -14,6 +14,7 @@ import { ErrorCode, WebClient } from "@slack/web-api";
 import type { FastifyReply } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { grantAgentChannelTools } from "@/agents/chatops/agent-channel-tools";
 import {
   autoProvisionUser,
   buildWelcomeMessage,
@@ -35,11 +36,13 @@ import {
   SLACK_DEFAULT_CONNECTION_MODE,
   TELEGRAM_LINK_CODE_TTL_MS,
 } from "@/agents/chatops/constants";
+import { readGeneratedImageToken } from "@/agents/chatops/generated-image-links";
 import { isMsTeamsConfigured } from "@/agents/chatops/ms-teams-config";
 import { msTeamsDirectory } from "@/agents/chatops/ms-teams-directory";
 import { resolveMSTeamsUserEmail } from "@/agents/chatops/ms-teams-user";
 import { getMsTeamsSignInRedirectUri } from "@/agents/chatops/ms-teams-user-sign-in";
 import { slackAppFactory } from "@/agents/chatops/slack-app-factory";
+import { describeSlackAppMismatch } from "@/agents/chatops/slack-app-match";
 import SlackProvider from "@/agents/chatops/slack-provider";
 import TelegramProvider from "@/agents/chatops/telegram-provider";
 import {
@@ -51,6 +54,7 @@ import {
 import { isRateLimited } from "@/agents/utils";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasPermission } from "@/auth";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import logger from "@/logging";
@@ -60,15 +64,19 @@ import {
   ChatOpsConfigModel,
   InvitationModel,
   OrganizationModel,
+  SlackAgentBotLabelModel,
   UserModel,
 } from "@/models";
 import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import {
   MS_TEAMS_SIGN_IN_CALLBACK_PATH,
+  MS_TEAMS_GENERATED_IMAGE_PATH,
   MS_TEAMS_SIGN_IN_PATH,
 } from "@/routes/route-paths";
+import { assertSlackAgentBotNotManaged } from "@/services/iac-managed-children";
 import { assertMessagingChannelAllowed } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { fileStore } from "@/skills-sandbox/file-store";
 import {
   ApiError,
   type ChatOpsConnectionMode,
@@ -81,6 +89,7 @@ import {
   constructResponseSchema,
   createSortingQuerySchema,
   type IncomingChatMessage,
+  LabelWithDetailsSchema,
   MsTeamsChatOpsConfigViewSchema,
   SlackChatOpsConfigViewSchema,
   type SlackDbConfig,
@@ -566,6 +575,11 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
                                 value: "Show this help message",
                               },
                               {
+                                title: "list",
+                                value:
+                                  "List the agents you can send a message to",
+                              },
+                              {
                                 title: "/sign-out",
                                 value:
                                   "Stop letting me read the files you share in group chats",
@@ -808,7 +822,7 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
       } catch (error) {
         logger.error({ error }, "[ChatOps] Error processing MS Teams webhook");
         if (reply.sent) return;
-        throw new ApiError(500, "Internal server error");
+        throw msTeamsWebhookError(error);
       }
 
       if (sdk.failure) {
@@ -832,6 +846,49 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
  * Public: the pending sign-in key and the OAuth state are the proof, and the
  * completion only counts for the Teams user the card was made for.
  */
+/**
+ * An image a model drew, for a Teams message that shows it: Teams fetches an
+ * image from a URL and cannot take its bytes. Public: the signed token names
+ * the one file it serves, its owner and an expiry.
+ */
+export const msTeamsGeneratedImageRoutes: FastifyPluginAsyncZod = async (
+  fastify,
+) => {
+  fastify.get(
+    `${MS_TEAMS_GENERATED_IMAGE_PATH}/:token`,
+    {
+      schema: {
+        description: "Serve an image a model drew, for a Teams message",
+        tags: ["ChatOps Webhooks"],
+        params: z.object({ token: z.string().max(1024) }),
+      },
+    },
+    async (request, reply) => {
+      const claims = readGeneratedImageToken(request.params.token);
+      const file = claims
+        ? await fileStore
+            .get({
+              ref: claims.fileId,
+              organizationId: claims.organizationId,
+              userId: claims.userId,
+            })
+            .catch(() => null)
+        : null;
+      if (!file || !file.mimeType.startsWith("image/")) {
+        throw new ApiError(404, "Image not found");
+      }
+      // An image only: never run on this origin, whatever its stored type.
+      return reply
+        .header("Content-Type", file.mimeType)
+        .header("Content-Length", String(file.data.byteLength))
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .header("Cache-Control", "private, max-age=86400")
+        .send(file.data);
+    },
+  );
+};
+
 const msTeamsSignInRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.get(
     MS_TEAMS_SIGN_IN_PATH,
@@ -941,6 +998,7 @@ const msTeamsSignInRoutes: FastifyPluginAsyncZod = async (fastify) => {
 const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
   await fastify.register(msTeamsWebhookRoutes);
   await fastify.register(msTeamsSignInRoutes);
+  await fastify.register(msTeamsGeneratedImageRoutes);
 
   /**
    * Slack webhook endpoint
@@ -956,7 +1014,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     fastify.post(
       path,
       {
-        // biome-ignore lint/suspicious/noExplicitAny: Fastify hook types don't align with our shared helper signature
+        // oxlint-disable-next-line typescript/no-explicit-any -- Fastify hook types don't align with our shared helper signature
         preParsing: [captureSlackRawBody as any],
         schema: {
           description: "Slack Events API webhook endpoint",
@@ -1109,7 +1167,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     fastify.post(
       path,
       {
-        // biome-ignore lint/suspicious/noExplicitAny: Fastify hook types don't align with our shared helper signature
+        // oxlint-disable-next-line typescript/no-explicit-any -- Fastify hook types don't align with our shared helper signature
         preParsing: [captureSlackRawBody as any],
         schema: {
           description: "Slack interactive components endpoint",
@@ -1262,7 +1320,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.post(
     "/api/webhooks/chatops/slack/slash-command",
     {
-      // biome-ignore lint/suspicious/noExplicitAny: Fastify hook types don't align with our shared helper signature
+      // oxlint-disable-next-line typescript/no-explicit-any -- Fastify hook types don't align with our shared helper signature
       preParsing: [captureSlackRawBody as any],
       schema: {
         description: "Slack slash commands endpoint",
@@ -2280,6 +2338,9 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) => {
       const bots = await ChatOpsConfigModel.getSlackAgentBots();
       const main = await ChatOpsConfigModel.getSlackConfig();
+      const labels = await SlackAgentBotLabelModel.getLabelsForMany(
+        bots.map((bot) => bot.agentId),
+      );
       const creatorNames = await UserModel.getNamesByIds([
         ...new Set(
           [...bots, ...(main ? [main] : [])].flatMap(
@@ -2327,6 +2388,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
               : null,
             /** Why Slack refused the last name or icon update. */
             identitySyncError: bot.identitySyncError ?? null,
+            labels: labels.get(bot.agentId) ?? [],
           };
         }),
       );
@@ -2457,7 +2519,9 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
-      await ChatOpsConfigModel.saveSlackAgentBot({
+      // No code declared this bot, so labels left from a removed one go.
+      await SlackAgentBotLabelModel.syncLabels(agentId, []);
+      const isNewBot = await ChatOpsConfigModel.saveSlackAgentBot({
         ...main,
         agentId,
         connectionMode,
@@ -2465,6 +2529,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         managed: canUpdateSlack,
         ...(canUpdateSlack && { configTokenUserId: request.user.id }),
       });
+      if (isNewBot) await grantAgentChannelTools(agentId);
       await ChatOpsConfigModel.saveSlackConfig({
         enabled: false,
         botToken: "",
@@ -2503,6 +2568,12 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           appId: z.string().max(256).optional(),
           connectionMode: ChatOpsConnectionModeSchema.optional(),
           appLevelToken: z.string().max(512).optional(),
+          labels: z
+            .array(LabelWithDetailsSchema)
+            .optional()
+            .describe(
+              "Key/value labels for the bot. Given, they replace its labels.",
+            ),
         }),
         response: constructResponseSchema(z.object({ success: z.boolean() })),
       },
@@ -2525,7 +2596,17 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const existing = (await ChatOpsConfigModel.getSlackAgentBots()).find(
         (bot) => bot.agentId === agentId,
       );
-      const body = request.body;
+      const { labels, ...body } = request.body;
+      await assertSlackAgentBotNotManaged({
+        organizationId: request.organizationId,
+        agentId,
+      });
+      await assertLabelsWritable({
+        organizationId: request.organizationId,
+        kind: "slackAgentBot",
+        currentIds: existing ? [agentId] : [],
+        nextLabels: labels,
+      });
       const merged = {
         ...existing,
         agentId,
@@ -2557,7 +2638,13 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         );
       }
 
-      await ChatOpsConfigModel.saveSlackAgentBot(merged);
+      // Before the bot is saved, so it is never out without its lock. A new
+      // bot also clears what a removed one left.
+      if (labels !== undefined || !existing)
+        await SlackAgentBotLabelModel.syncLabels(agentId, labels ?? []);
+      if (await ChatOpsConfigModel.saveSlackAgentBot(merged)) {
+        await grantAgentChannelTools(merged.agentId);
+      }
       await chatOpsManager.reinitialize();
       assertSlackStarted(merged, agentId);
       return reply.send({ success: true });
@@ -2606,9 +2693,10 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         );
       }
       // Existing apps become managed like the ones Archestra creates.
-      const migrated = await slackAppFactory.migrateExistingApps(
-        request.user.id,
-      );
+      const migrated = await slackAppFactory.migrateExistingApps({
+        userId: request.user.id,
+        organizationId: request.organizationId,
+      });
       return reply.send({ success: true, migrated });
     },
   );
@@ -2637,7 +2725,10 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
       try {
         return reply.send({
-          migrated: await slackAppFactory.migrateExistingApps(request.user.id),
+          migrated: await slackAppFactory.migrateExistingApps({
+            userId: request.user.id,
+            organizationId: request.organizationId,
+          }),
         });
       } catch (error) {
         throw new ApiError(400, errorMessage(error));
@@ -2691,6 +2782,11 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ) {
         throw new ApiError(404, "Agent not found");
       }
+      // A new app replaces the agent's bot, which the code may own.
+      await assertSlackAgentBotNotManaged({
+        organizationId: request.organizationId,
+        agentId,
+      });
       try {
         return reply.send(
           await slackAppFactory.createAgentApp({
@@ -2797,7 +2893,12 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (!bot) {
         throw new ApiError(404, "This agent has no Slack bot");
       }
+      await assertSlackAgentBotNotManaged({
+        organizationId: request.organizationId,
+        agentId: request.params.agentId,
+      });
       await ChatOpsConfigModel.deleteSlackAgentBot(request.params.agentId);
+      await SlackAgentBotLabelModel.syncLabels(request.params.agentId, []);
       await chatOpsManager.reinitialize();
       // An app Archestra created goes from Slack too, so it does not linger in
       // the workspace's channels.
@@ -2954,7 +3055,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (!config.chatops.telegramEnabled) {
         throw new ApiError(
           400,
-          "The Telegram integration is not enabled on this deployment. Set ARCHESTRA_CHATOPS_TELEGRAM_ENABLED=true (or ARCHESTRA_BETA=true) and restart.",
+          "The Telegram integration is not enabled on this deployment. Remove ARCHESTRA_CHATOPS_TELEGRAM_ENABLED=false and restart.",
         );
       }
       await assertMessagingChannelAllowed({
@@ -3224,7 +3325,10 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // If the provider can discover channels eagerly, do it now
       const provider = chatOpsManager.getChatOpsProvider(providerType);
       const workspaceId = provider?.getWorkspaceId();
-      if (provider && workspaceId) {
+      if (providerType === "slack") {
+        // Slack discovery includes agent bots even without a connected router.
+        await chatOpsManager.discoverSlackChannels(null);
+      } else if (provider && workspaceId) {
         await chatOpsManager.discoverChannels({
           provider,
           context: null,
@@ -3293,17 +3397,21 @@ function assertSlackStarted(config: SlackDbConfig, agentId?: string): void {
 
 /**
  * Check Slack credentials before saving them: the bot token with auth.test,
- * and for Socket Mode the app-level token by opening a connection.
+ * and for Socket Mode the app-level token by opening a connection, and that
+ * both tokens are of the same Slack app.
  */
 async function validateSlackCredentials(config: {
   enabled: boolean;
   botToken: string;
+  appId: string;
   connectionMode: ChatOpsConnectionMode;
   appLevelToken: string;
 }): Promise<void> {
+  const botClient = makeSlackCheckClient(config.botToken);
+  let botId: string | undefined;
   if (config.enabled && config.botToken) {
     try {
-      await makeSlackCheckClient(config.botToken).auth.test();
+      botId = (await botClient.auth.test()).bot_id;
     } catch (error) {
       throwIfSlackUnreachable(error, config.connectionMode);
       throw new ApiError(
@@ -3327,6 +3435,19 @@ async function validateSlackCredentials(config: {
         "Invalid Slack App-Level Token — could not open a Socket Mode connection. Please check your App-Level Token.",
       );
     }
+
+    let mismatch: string | null;
+    try {
+      mismatch = await describeSlackAppMismatch({
+        client: botClient,
+        botId,
+        config,
+      });
+    } catch (error) {
+      throwIfSlackUnreachable(error, config.connectionMode);
+      throw error;
+    }
+    if (mismatch) throw new ApiError(400, mismatch);
   }
 }
 
@@ -3430,6 +3551,7 @@ const SlackAgentBotSummarySchema = z.object({
   connected: z.boolean(),
   botUserId: z.string().nullable(),
   teamId: z.string().nullable(),
+  labels: z.array(LabelWithDetailsSchema),
 });
 
 async function getProviderInfo(
@@ -3463,11 +3585,11 @@ async function getProviderInfo(
         displayName: "Jira",
         configured: Boolean(
           stored?.organizationId === organizationId &&
-            stored.enabled &&
-            (stored.ingressMode === "poll" || stored.webhookSecret) &&
-            stored.bots.some(
-              (bot) => bot.enabled && bot.apiToken && bot.accountId,
-            ),
+          stored.enabled &&
+          (stored.ingressMode === "poll" || stored.webhookSecret) &&
+          stored.bots.some(
+            (bot) => bot.enabled && bot.apiToken && bot.accountId,
+          ),
         ),
       };
     }
@@ -4365,4 +4487,38 @@ async function requireAgentSlackBot(params: {
     throw new ApiError(404, "This agent has no connected Slack bot");
   }
   return provider;
+}
+
+/**
+ * The webhook's answer for a failure inside the Agents SDK. Microsoft Entra
+ * refusing the bot's own app credentials (an expired or wrong client secret)
+ * fails every activity until an administrator replaces the secret, so it gets
+ * its own message and is marked as the identity provider's answer rather than
+ * a fault of ours. Anything else stays a 500 that keeps the real error as its
+ * cause, so error reporting shows what failed instead of the generic text.
+ */
+function msTeamsWebhookError(error: unknown): ApiError {
+  const apiError = isRejectedBotCredential(error)
+    ? Object.assign(
+        new ApiError(
+          502,
+          "Microsoft Entra refused the MS Teams bot's app credentials. Check that its client secret is correct and has not expired.",
+        ),
+        { upstream: true },
+      )
+    : new ApiError(500, "Internal server error");
+  apiError.cause = error;
+  return apiError;
+}
+
+/** MSAL's error codes for a token request whose client credentials were refused. */
+const REJECTED_CLIENT_CREDENTIAL_CODES = new Set([
+  "invalid_client",
+  "unauthorized_client",
+]);
+
+function isRejectedBotCredential(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = (error as { errorCode?: unknown }).errorCode;
+  return typeof code === "string" && REJECTED_CLIENT_CREDENTIAL_CODES.has(code);
 }

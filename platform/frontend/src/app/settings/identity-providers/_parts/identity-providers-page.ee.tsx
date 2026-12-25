@@ -3,19 +3,20 @@
 import {
   BUILT_IN_IDENTITY_PROVIDER_IDS,
   IDENTITY_PROVIDER_ID,
+  type IdentityProviderFormValues,
   type IdentityProviderId,
 } from "@archestra/shared";
-import { useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { useIdentityProviders } from "@/lib/auth/identity-provider.query.ee";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useSearchParams } from "@/lib/navigation";
 import { CreateIdentityProviderDialog } from "./create-identity-provider-dialog.ee";
 import { EditIdentityProviderDialog } from "./edit-identity-provider-dialog.ee";
 import type { IdentityProviderDialogSection } from "./identity-provider-dialog-shell.ee";
 import { IdentityProviderList } from "./identity-provider-list.ee";
 
 /** Configuration for a predefined identity provider card */
-interface IdpConfig {
+export interface IdpConfig {
   /** Internal ID for the config (used as React key) */
   id: string;
   /** Canonical provider ID used for registration and callbacks */
@@ -67,7 +68,7 @@ interface IdpConfig {
 }
 
 // Predefined identity provider configurations
-const IDP_CONFIGS: IdpConfig[] = [
+export const IDP_CONFIGS: IdpConfig[] = [
   {
     id: "okta",
     // Use the canonical provider ID from shared constants
@@ -284,28 +285,7 @@ export function IdentityProvidersSettingsContent() {
 
   // Find existing providers by matching provider ID
   const getProviderStatus = useCallback(
-    (config: IdpConfig) => {
-      const provider = identityProviders.find((p) => {
-        // For predefined providers, match exactly by canonical provider ID
-        if (config.providerId) {
-          return p.providerId === config.providerId;
-        }
-
-        // For generic providers (empty providerId), match custom providers by
-        // provider type as well (OIDC vs SAML).
-        const isCustomProvider = !BUILT_IN_IDENTITY_PROVIDER_IDS.includes(
-          p.providerId as IdentityProviderId,
-        );
-        if (!isCustomProvider) {
-          return false;
-        }
-
-        // Determine provider type from config presence
-        const existingProviderType = p.samlConfig ? "saml" : "oidc";
-        return existingProviderType === config.providerType;
-      });
-      return provider;
-    },
+    (config: IdpConfig) => findConfiguredProvider(config, identityProviders),
     [identityProviders],
   );
 
@@ -358,59 +338,7 @@ export function IdentityProvidersSettingsContent() {
         <CreateIdentityProviderDialog
           open={!!createConfig}
           onOpenChange={(open) => !open && setCreateConfig(null)}
-          defaultValues={
-            createConfig.config.providerType === "saml"
-              ? {
-                  providerId: createConfig.config.providerId || "",
-                  issuer: createConfig.config.defaultSamlConfig?.issuer || "",
-                  domain: "",
-                  providerType: "saml" as const,
-                  roleMapping: { rules: [] },
-                  samlConfig: {
-                    issuer: createConfig.config.defaultSamlConfig?.issuer || "",
-                    entryPoint:
-                      createConfig.config.defaultSamlConfig?.entryPoint || "",
-                    cert: createConfig.config.defaultSamlConfig?.cert || "",
-                    callbackUrl:
-                      createConfig.config.defaultSamlConfig?.callbackUrl ||
-                      `${typeof window !== "undefined" ? window.location.origin : ""}/api/auth/sso/saml2/sp/acs/{providerId}`,
-                    spMetadata: {},
-                    mapping:
-                      createConfig.config.defaultSamlConfig?.mapping || {},
-                  },
-                }
-              : {
-                  providerId: createConfig.config.providerId || "",
-                  issuer: createConfig.config.defaultOidcConfig?.issuer || "",
-                  domain: "",
-                  providerType: "oidc" as const,
-                  roleMapping: { rules: [] },
-                  oidcConfig: {
-                    ...createConfig.config.defaultOidcConfig,
-                    issuer: createConfig.config.defaultOidcConfig?.issuer || "",
-                    discoveryEndpoint:
-                      createConfig.config.defaultOidcConfig
-                        ?.discoveryEndpoint || "",
-                    enableRpInitiatedLogout:
-                      createConfig.config.defaultOidcConfig
-                        ?.enableRpInitiatedLogout ?? true,
-                    scopes: createConfig.config.defaultOidcConfig?.scopes || [
-                      "openid",
-                      "email",
-                      "profile",
-                    ],
-                    mapping: createConfig.config.defaultOidcConfig?.mapping || {
-                      id: "sub",
-                      email: "email",
-                      name: "name",
-                    },
-                    clientId: "",
-                    clientSecret: "",
-                    pkce: !createConfig.config.disablePkce,
-                    overrideUserInfo: true,
-                  },
-                }
-          }
+          defaultValues={newIdentityProviderValues(createConfig.config)}
           providerName={createConfig.config.name}
           hidePkce={createConfig.config.disablePkce}
           hideProviderId={createConfig.config.hideProviderId}
@@ -437,4 +365,85 @@ function getDeepLinkedSection(
   return section === "team-sync" || section === "role-mapping"
     ? section
     : undefined;
+}
+
+/**
+ * The provider registered in a predefined card's place: the one with its
+ * canonical provider ID, or for a generic card, the custom provider of the
+ * same protocol.
+ */
+export function findConfiguredProvider<
+  T extends { providerId: string; samlConfig?: unknown },
+>(config: IdpConfig, providers: T[]): T | undefined {
+  return providers.find((p) => {
+    // For predefined providers, match exactly by canonical provider ID
+    if (config.providerId) {
+      return p.providerId === config.providerId;
+    }
+
+    // For generic providers (empty providerId), match custom providers by
+    // provider type as well (OIDC vs SAML).
+    const isCustomProvider = !BUILT_IN_IDENTITY_PROVIDER_IDS.includes(
+      p.providerId as IdentityProviderId,
+    );
+    if (!isCustomProvider) {
+      return false;
+    }
+
+    // Determine provider type from config presence
+    const existingProviderType = p.samlConfig ? "saml" : "oidc";
+    return existingProviderType === config.providerType;
+  });
+}
+
+/** The form's starting values for a new provider from a predefined card. */
+export function newIdentityProviderValues(
+  config: IdpConfig,
+): Partial<IdentityProviderFormValues> {
+  return config.providerType === "saml"
+    ? {
+        providerId: config.providerId || "",
+        issuer: config.defaultSamlConfig?.issuer || "",
+        domain: "",
+        providerType: "saml" as const,
+        roleMapping: { rules: [] },
+        samlConfig: {
+          issuer: config.defaultSamlConfig?.issuer || "",
+          entryPoint: config.defaultSamlConfig?.entryPoint || "",
+          cert: config.defaultSamlConfig?.cert || "",
+          callbackUrl:
+            config.defaultSamlConfig?.callbackUrl ||
+            `${typeof window !== "undefined" ? window.location.origin : ""}/api/auth/sso/saml2/sp/acs/{providerId}`,
+          spMetadata: {},
+          mapping: config.defaultSamlConfig?.mapping || {},
+        },
+      }
+    : {
+        providerId: config.providerId || "",
+        issuer: config.defaultOidcConfig?.issuer || "",
+        domain: "",
+        providerType: "oidc" as const,
+        roleMapping: { rules: [] },
+        oidcConfig: {
+          ...config.defaultOidcConfig,
+          issuer: config.defaultOidcConfig?.issuer || "",
+          discoveryEndpoint: config.defaultOidcConfig?.discoveryEndpoint || "",
+          enableRpInitiatedLogout:
+            config.defaultOidcConfig?.enableRpInitiatedLogout ?? true,
+          scopes: config.defaultOidcConfig?.scopes || [
+            "openid",
+            "email",
+            "profile",
+          ],
+          mapping: config.defaultOidcConfig?.mapping || {
+            id: "sub",
+            email: "email",
+            name: "name",
+          },
+          clientId: "",
+          clientSecret: "",
+          pkce: !config.disablePkce,
+          overrideUserInfo: true,
+        },
+      };
 }

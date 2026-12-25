@@ -31,9 +31,8 @@ describe("user limit usage routes", () => {
       Object.assign(request, { organizationId, user: admin });
     });
     registerAuditLogHook(app);
-    const { default: defaultUserLimitRoutes } = await import(
-      "./default-user-limit"
-    );
+    const { default: defaultUserLimitRoutes } =
+      await import("./default-user-limit");
     await app.register(defaultUserLimitRoutes);
   });
 
@@ -143,7 +142,75 @@ describe("user limit usage routes", () => {
       custom: 1,
       none: 0,
       organizationDefault: 3,
+      organizationDefaultAt: 1,
+      organizationDefaultNear: 1,
       flaggedCustom: 0,
+    });
+  });
+
+  test("lists only the users on the organization default, idle ones included", async ({
+    makeUser,
+    makeMember,
+    makeInteraction,
+  }) => {
+    const production = await EnvironmentModel.create({
+      organizationId,
+      name: "Production",
+    });
+    await EnvironmentDefaultUserLimitModel.create({
+      organizationId,
+      environmentId: null,
+      limitValue: 10,
+      cleanupInterval: "calendar_month",
+    });
+    await EnvironmentDefaultUserLimitModel.create({
+      organizationId,
+      environmentId: production.id,
+      limitValue: 5,
+    });
+    const blocked = await member({ makeUser, makeMember }, "Blocked Bea");
+    await makeInteraction(agentId, { userId: blocked.id, cost: "12" });
+    await member({ makeUser, makeMember }, "Idle Ida");
+    const custom = await member({ makeUser, makeMember }, "Custom Cy");
+    await LimitModel.create({
+      entityType: "user",
+      entityId: custom.id,
+      limitType: "token_cost",
+      limitValue: 100,
+      cleanupInterval: "calendar_month",
+    });
+    const prod = await member({ makeUser, makeMember }, "Prod Pat");
+    const interaction = await makeInteraction(agentId, {
+      userId: prod.id,
+      cost: "4",
+    });
+    await db
+      .update(schema.interactionsTable)
+      .set({ environmentId: production.id })
+      .where(eq(schema.interactionsTable.id, interaction.id));
+
+    const first = await list("?status=default&limit=2&offset=0");
+    const second = await list("?status=default&limit=2&offset=2");
+
+    expect(
+      [...first.data, ...second.data].map((row) => [row.name, row.spent]),
+    ).toEqual([
+      ["Blocked Bea", 12],
+      ["Admin", 0],
+      ["Idle Ida", 0],
+    ]);
+    expect(
+      [...first.data, ...second.data].every(
+        (row) => row.source === "organization_default",
+      ),
+    ).toBe(true);
+    expect(first.pagination).toMatchObject({ total: 3, hasNext: true });
+    expect(first.summary).toMatchObject({
+      organizationDefault: 3,
+      organizationDefaultAt: 1,
+      organizationDefaultNear: 0,
+      environmentDefault: 1,
+      custom: 1,
     });
   });
 
@@ -247,6 +314,47 @@ describe("user limit usage routes", () => {
       status: "ok",
     });
     expect(body.summary).toMatchObject({ total: 1, none: 1 });
+  });
+
+  test("counts a limited user who spent less than a cent", async ({
+    makeUser,
+    makeMember,
+    makeInteraction,
+  }) => {
+    await EnvironmentDefaultUserLimitModel.create({
+      organizationId,
+      environmentId: null,
+      limitValue: 10,
+      cleanupInterval: "calendar_month",
+    });
+    const user = await member({ makeUser, makeMember }, "Light Lou");
+    await makeInteraction(agentId, { userId: user.id, cost: "0.0027" });
+    await makeInteraction(agentId, { userId: user.id, cost: "0.0000001" });
+
+    const body = await list("?search=lou");
+
+    expect(body.data[0]).toMatchObject({
+      name: "Light Lou",
+      source: "organization_default",
+    });
+    expect(body.data[0].spent).toBeCloseTo(0.0027001, 10);
+    expect(body.summary.spenders).toBe(1);
+    expect(body.summary.spent).toBeCloseTo(0.0027001, 10);
+  });
+
+  test("sums everyone's spend without float drift", async ({
+    makeUser,
+    makeMember,
+    makeInteraction,
+  }) => {
+    const first = await member({ makeUser, makeMember }, "Drift One");
+    const second = await member({ makeUser, makeMember }, "Drift Two");
+    await makeInteraction(agentId, { userId: first.id, cost: "0.7" });
+    await makeInteraction(agentId, { userId: second.id, cost: "0.105" });
+
+    const body = await list("?search=drift");
+
+    expect(body.summary.spent).toBe(0.805);
   });
 
   test("pages through users", async ({ makeUser, makeMember }) => {

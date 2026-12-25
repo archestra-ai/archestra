@@ -22,6 +22,7 @@ import type {
   LlmOauthClientProviderKey,
 } from "@/types/llm-oauth-client";
 import {
+  type A2aTraceMode,
   MANAGED_OAUTH_CLIENT_METADATA_TYPE,
   ManagedOauthClientMetadataSchema,
 } from "@/types/managed-oauth-client";
@@ -168,6 +169,7 @@ class ManagedOauthClientModel {
   static async create(params: {
     organizationId: string;
     name: string;
+    icon?: string | null;
     serviceAccountId?: string | null;
     scopes?: OAuthClientScope[];
     allowedGatewayIds?: string[];
@@ -182,6 +184,8 @@ class ManagedOauthClientModel {
     /** Team a client-credentials client's spend is charged to. */
     billingTeamId?: string | null;
     modelPoolIds?: string[];
+    autoRouterIds?: string[];
+    a2aTraceMode?: A2aTraceMode;
   }) {
     const grantType = params.grantType ?? "client_credentials";
     const isAuthorizationCode = grantType === "authorization_code";
@@ -218,6 +222,8 @@ class ManagedOauthClientModel {
         : (params.billingTeamId ?? null),
       // Like provider keys, pools only apply to client-credentials clients.
       modelPoolIds: isAuthorizationCode ? [] : (params.modelPoolIds ?? []),
+      autoRouterIds: isAuthorizationCode ? [] : (params.autoRouterIds ?? []),
+      a2aTraceMode: params.a2aTraceMode ?? "session",
     };
 
     const client = await withDbTransaction(async (tx) => {
@@ -228,6 +234,7 @@ class ManagedOauthClientModel {
           clientId: `${params.legacyKind ? `${params.legacyKind}_oauth_` : "oauth_"}${randomBytes(18).toString("base64url")}`,
           clientSecret: clientSecretHash,
           name: params.name,
+          icon: params.icon ?? null,
           serviceAccountId: params.serviceAccountId ?? null,
           // authorization_code is a confidential client (client_secret_post) that
           // additionally requires PKCE; its tokens flow through better-auth's
@@ -304,6 +311,32 @@ class ManagedOauthClientModel {
     return client ? ((await hydrateOauthClients([client]))[0] ?? null) : null;
   }
 
+  /**
+   * Whether A2A runs this client starts continue the trace its request names.
+   * Read on its own because the A2A request path asks nothing else of the
+   * client. A disabled client, or one not managed here, is traced by session.
+   */
+  static async continuesCallerTrace(clientId: string): Promise<boolean> {
+    const [client] = await db
+      .select({
+        metadata: schema.oauthClientsTable.metadata,
+        disabled: schema.oauthClientsTable.disabled,
+      })
+      .from(schema.oauthClientsTable)
+      .where(
+        and(
+          eq(schema.oauthClientsTable.clientId, clientId),
+          managedClientCondition(),
+        ),
+      )
+      .limit(1);
+    if (!client || client.disabled) return false;
+    return (
+      ManagedOauthClientMetadataSchema.safeParse(client.metadata).data
+        ?.a2aTraceMode === "caller"
+    );
+  }
+
   static async findByProviderApiKeyId(params: {
     providerApiKeyId: string;
     organizationId: string;
@@ -334,6 +367,15 @@ class ManagedOauthClientModel {
       .limit(1);
 
     if (!client?.clientSecret || client.disabled) {
+      return null;
+    }
+    // An authorization_code client's secret is stored as a lookup digest that
+    // better-auth checks, not as a password hash, and such a client never
+    // authenticates as itself here.
+    if (
+      ManagedOauthClientMetadataSchema.safeParse(client.metadata).data
+        ?.grantType !== "client_credentials"
+    ) {
       return null;
     }
     if (
@@ -386,6 +428,8 @@ class ManagedOauthClientModel {
     id: string;
     organizationId: string;
     name: string;
+    /** Omit to keep the current icon; null clears it. */
+    icon?: string | null;
     serviceAccountId?: string | null;
     scopes?: OAuthClientScope[];
     allowedGatewayIds?: string[];
@@ -396,6 +440,10 @@ class ManagedOauthClientModel {
     billingTeamId?: string | null;
     /** Omit to keep the current pools. */
     modelPoolIds?: string[];
+    /** Omit to keep the current auto routers. */
+    autoRouterIds?: string[];
+    /** Omit to keep the current mode. */
+    a2aTraceMode?: A2aTraceMode;
   }) {
     // The grant type is fixed at creation; reload the client to preserve it and
     // to apply only the fields that grant type actually uses.
@@ -437,6 +485,10 @@ class ManagedOauthClientModel {
       modelPoolIds: isAuthorizationCode
         ? []
         : (params.modelPoolIds ?? existing.modelPoolIds),
+      autoRouterIds: isAuthorizationCode
+        ? []
+        : (params.autoRouterIds ?? existing.autoRouterIds),
+      a2aTraceMode: params.a2aTraceMode ?? existing.a2aTraceMode,
     };
 
     const client = await withDbTransaction(async (tx) => {
@@ -453,6 +505,7 @@ class ManagedOauthClientModel {
         .update(schema.oauthClientsTable)
         .set({
           name: params.name,
+          ...(params.icon !== undefined ? { icon: params.icon } : {}),
           ...(params.serviceAccountId !== undefined
             ? { serviceAccountId: params.serviceAccountId }
             : {}),
@@ -534,11 +587,13 @@ class ManagedOauthClientModel {
     return {
       id: client.id,
       name: client.name,
+      icon: client.icon,
       clientId: client.clientId,
       serviceAccountId: client.serviceAccountId,
       organizationId: client.organizationId,
       grantType: client.grantType,
       includeFutureProviders: client.includeFutureProviders,
+      a2aTraceMode: client.a2aTraceMode,
       scopes: [...client.scopes].sort(),
       allowedGatewayIds: [...client.allowedGatewayIds].sort(),
       // Sort by providerApiKeyId so audit diffs ignore source ordering and
@@ -740,10 +795,13 @@ async function hydrateOauthClients(
         clientId: client.clientId,
         serviceAccountId: client.serviceAccountId,
         name: client.name ?? client.clientId,
+        icon: client.icon,
         organizationId: metadata.organizationId,
         grantType: metadata.grantType,
         includeFutureProviders: metadata.includeFutureProviders,
         modelPoolIds: metadata.modelPoolIds,
+        autoRouterIds: metadata.autoRouterIds,
+        a2aTraceMode: metadata.a2aTraceMode,
         scopes: clientScopes(client),
         allowedGatewayIds: metadata.allowedGatewayIds,
         providerApiKeys: metadata.providerApiKeys

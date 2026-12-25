@@ -1,7 +1,6 @@
 "use client";
 
 import { ArrowLeft, CircleAlert, CircleCheck, Github } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AuthCallbackLayout } from "@/components/auth-callback-layout";
 import { LoadingState } from "@/components/loading";
@@ -15,7 +14,12 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useAgentRuntimePreflight } from "@/lib/agent-runtime.query";
-import { consumeGitHubConnectionReturn } from "@/lib/github-connection-return";
+import {
+  consumeGitHubConnectionPopup,
+  consumeGitHubConnectionReturn,
+  GITHUB_CONNECTION_CHANNEL,
+} from "@/lib/github-connection-return";
+import { useRouter } from "@/lib/navigation";
 import { useCompleteGitHubUserConnection } from "@/lib/runtime-credentials.query";
 
 export default function GitHubConnectionCallback() {
@@ -23,6 +27,7 @@ export default function GitHubConnectionCallback() {
   const started = useRef(false);
   const [initialized, setInitialized] = useState(false);
   const [returnTo, setReturnTo] = useState("/account/credentials");
+  const [popup, setPopup] = useState(false);
   const returnLabel = returnTo.startsWith("/agents/")
     ? "your agent"
     : returnTo.startsWith("/chat")
@@ -38,16 +43,34 @@ export default function GitHubConnectionCallback() {
       const query = new URLSearchParams(window.location.search);
       const code = query.get("code");
       const state = query.get("state");
+      const inPopup = consumeGitHubConnectionPopup(state);
       const destination = consumeGitHubConnectionReturn(state);
+      setPopup(inPopup);
       setReturnTo(destination);
       setInitialized(true);
       window.history.replaceState(null, "", window.location.pathname);
-      if (!code || !state || query.has("error")) return;
+      // Started from a popup: tell the page that opened it, then close.
+      const report = (ok: boolean) => {
+        if (!inPopup || !state) return false;
+        const channel = new BroadcastChannel(GITHUB_CONNECTION_CHANNEL);
+        channel.postMessage({ state, ok });
+        channel.close();
+        if (ok) window.close();
+        return true;
+      };
+      if (!code || !state || query.has("error")) {
+        report(false);
+        return;
+      }
       complete.mutate(
         { code, state },
         {
           onSuccess: () => {
+            if (report(true)) return;
             if (!setupAgentId(destination)) router.replace(destination);
+          },
+          onError: () => {
+            report(false);
           },
         },
       );
@@ -57,7 +80,7 @@ export default function GitHubConnectionCallback() {
     };
   }, [complete, router]);
 
-  const agentId = setupAgentId(returnTo);
+  const agentId = popup ? null : setupAgentId(returnTo);
   if (complete.isSuccess && agentId) {
     return <GitHubSetupResult agentId={agentId} returnTo={returnTo} />;
   }
@@ -84,7 +107,9 @@ export default function GitHubConnectionCallback() {
             {pending
               ? "Finishing sign-in for your GitHub account."
               : success
-                ? `Taking you back to ${returnLabel}…`
+                ? popup
+                  ? "You can close this window."
+                  : `Taking you back to ${returnLabel}…`
                 : "This sign-in couldn’t be completed. Your existing connection has not changed."}
           </CardDescription>
         </CardHeader>
@@ -128,7 +153,7 @@ export default function GitHubConnectionCallback() {
             </p>
           )}
         </CardContent>
-        {!pending && !success && (
+        {!pending && !success && !popup && (
           <CardFooter>
             <Button className="w-full" onClick={() => router.replace(returnTo)}>
               <ArrowLeft aria-hidden="true" />

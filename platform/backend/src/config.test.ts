@@ -13,7 +13,6 @@ import {
 } from "vitest";
 import config, {
   agentRuntimeWorkspaceStorage,
-  betaFeatureEnabled,
   deriveOllamaNativeBaseUrl,
   getAnalyticsConfig,
   getAppAssetBaseOrigin,
@@ -32,6 +31,7 @@ import config, {
   getRumOtlpAuthHeaders,
   getSentryConfig,
   getTrustedOrigins,
+  isChatMaxOutputTokensConfigured,
   isCodeRuntimeEnabled,
   k8sMemoryQuantityToBytes,
   parseActiveChatRunPollIntervalMs,
@@ -45,24 +45,21 @@ import config, {
   parseClampedInt,
   parseClampedIntOrZero,
   parseClusterDnsIps,
-  parseCodeRuntimeDaggerRunnerHost,
   parseCommaSeparatedList,
   parseConnectorSyncMaxDuration,
   parseContentMaxLength,
   parseDatabasePoolMax,
   parseDatabaseStatementTimeoutMillis,
-  parseEngineDeniedCidrs,
-  parseFileStorageFilesystemRoot,
+  parseSandboxDeniedCidrs,
+  parseFilesystemBlobProviderVolume,
   parseFileStorageProvider,
   parseFileStorageS3Config,
   parseFrontendBaseUrl,
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   parseHelmReleaseName,
   // SPDX-SnippetEnd
   parseK8sResourceQuantity,
   parseKeepAliveTimeoutMs,
+  parseListenPorts,
   parseLlmProxyPlugins,
   parseLogContentMode,
   parseLogFormat,
@@ -74,18 +71,27 @@ import config, {
   parseMetricsPort,
   parseNonNegativeInt,
   parseOpenAppaConfig,
+  parseOpenAppaPolicyCheckName,
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  parseOptionalNamespace,
   parseOptionalPort,
   parseOtelCaptureContent,
+  parseMcpOAuthClientMetadataUrl,
+  parseMcpOAuthClientName,
+  parseNocturneCuratorIsolation,
   parseProcessType,
   parseRefreshTokenReuseGraceSeconds,
   parseRetentionDays,
   parseSampleRate,
-  parseSandboxMemoryMaxBytes,
   parseShutdownSeconds,
+  parseSpiffeTrustDomain,
   parseSreApiServerCidrs,
   parseTrustProxy,
   parseVirtualKeyDefaultExpiration,
   resolveAllowedOrigins,
+  resolveAuthCookiePrefix,
   validateShutdownPodGrace,
 } from "./config";
 
@@ -107,6 +113,7 @@ describe("getAnalyticsConfig", () => {
   beforeEach(() => {
     process.env = { ...originalEnv };
     delete process.env.ARCHESTRA_ANALYTICS;
+    delete process.env.ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED;
     delete process.env.ARCHESTRA_ANALYTICS_POSTHOG_KEY;
     delete process.env.ARCHESTRA_ANALYTICS_POSTHOG_HOST;
   });
@@ -140,6 +147,21 @@ describe("getAnalyticsConfig", () => {
     expect(getAnalyticsConfig().enabled).toBe(true);
   });
 
+  test("defaults to disabled in production with an enterprise license", () => {
+    process.env.NODE_ENV = "production";
+    process.env.ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED = "true";
+
+    expect(getAnalyticsConfig().enabled).toBe(false);
+  });
+
+  test("explicit ARCHESTRA_ANALYTICS=enabled wins with an enterprise license", () => {
+    process.env.NODE_ENV = "production";
+    process.env.ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED = "true";
+    process.env.ARCHESTRA_ANALYTICS = "enabled";
+
+    expect(getAnalyticsConfig().enabled).toBe(true);
+  });
+
   test("explicit ARCHESTRA_ANALYTICS=disabled wins in production", () => {
     process.env.NODE_ENV = "production";
     process.env.ARCHESTRA_ANALYTICS = "disabled";
@@ -166,6 +188,7 @@ describe("getAnalyticsConfig", () => {
 describe("getSentryConfig", () => {
   beforeEach(() => {
     vi.stubEnv("ARCHESTRA_ANALYTICS", undefined);
+    vi.stubEnv("ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED", undefined);
     vi.stubEnv("ARCHESTRA_SENTRY_BACKEND_DSN", undefined);
     vi.stubEnv("ARCHESTRA_SENTRY_ENVIRONMENT", undefined);
     vi.stubEnv("NODE_ENV", "production");
@@ -519,6 +542,75 @@ describe("getRumOtlpAuthHeaders", () => {
   });
 });
 
+describe("parseSpiffeTrustDomain", () => {
+  test("defaults to the frontend's hostname", () => {
+    expect(
+      parseSpiffeTrustDomain({
+        rawValue: undefined,
+        frontendBaseUrl: "https://archestra.example.com:8443",
+      }),
+    ).toBe("archestra.example.com");
+  });
+
+  test("takes a configured trust domain", () => {
+    expect(
+      parseSpiffeTrustDomain({
+        rawValue: " prod.example.org ",
+        frontendBaseUrl: "https://archestra.example.com",
+      }),
+    ).toBe("prod.example.org");
+  });
+
+  test("rejects a value that is not a trust domain", () => {
+    for (const rawValue of ["Example.com", "spiffe://example.com", "a b"]) {
+      expect(() =>
+        parseSpiffeTrustDomain({
+          rawValue,
+          frontendBaseUrl: "https://archestra.example.com",
+        }),
+      ).toThrow(/SPIFFE trust domain/);
+    }
+  });
+});
+
+describe("parseMcpOAuthClientMetadataUrl", () => {
+  test("is unset when blank", () => {
+    expect(parseMcpOAuthClientMetadataUrl(undefined)).toBeUndefined();
+    expect(parseMcpOAuthClientMetadataUrl("  ")).toBeUndefined();
+  });
+
+  test("keeps a valid client ID URL exactly as written", () => {
+    expect(
+      parseMcpOAuthClientMetadataUrl(
+        " https://cimd.Example.com/archestra/client-metadata.json?v=1 ",
+      ),
+    ).toBe("https://cimd.Example.com/archestra/client-metadata.json?v=1");
+    expect(
+      parseMcpOAuthClientMetadataUrl("http://localhost:4000/cimd.json"),
+    ).toBe("http://localhost:4000/cimd.json");
+  });
+
+  test.each([
+    ["not a URL", "client-metadata.json", /it is not a URL/],
+    ["plain HTTP", "http://cimd.example.com/doc.json", /does not use https/],
+    ["no path", "https://cimd.example.com/", /has no path/],
+    ["a fragment", "https://cimd.example.com/doc.json#x", /fragment/],
+    ["an empty fragment", "https://cimd.example.com/doc.json#", /fragment/],
+    ["credentials", "https://u:p@cimd.example.com/doc.json", /credentials/],
+    ["a dot segment", "https://cimd.example.com/a/../doc.json", /segment/],
+  ])("rejects %s", (_name, rawValue, message) => {
+    expect(() => parseMcpOAuthClientMetadataUrl(rawValue)).toThrow(message);
+  });
+});
+
+describe("parseMcpOAuthClientName", () => {
+  test("trims a name and leaves a blank one unset", () => {
+    expect(parseMcpOAuthClientName(" Acme Archestra ")).toBe("Acme Archestra");
+    expect(parseMcpOAuthClientName(" ")).toBeUndefined();
+    expect(parseMcpOAuthClientName(undefined)).toBeUndefined();
+  });
+});
+
 describe("parseFrontendBaseUrl", () => {
   test("defaults to localhost when unset or blank", () => {
     expect(parseFrontendBaseUrl(undefined)).toBe("http://localhost:3000");
@@ -829,6 +921,137 @@ describe("parseBodyLimit", () => {
   });
 });
 
+describe("resolveAuthCookiePrefix", () => {
+  // Browsers ignore the port of a cookie, so two local stacks on one host
+  // need cookie names of their own.
+  test("a development run on another port names its cookies with the port", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 47610,
+        production: false,
+      }),
+    ).toBe("archestra_47610");
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 41733,
+        production: false,
+      }),
+    ).toBe("archestra_41733");
+  });
+
+  test("the default port keeps the default prefix", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 3000,
+        production: false,
+      }),
+    ).toBe("archestra");
+  });
+
+  // A new name would sign every person out once at the upgrade.
+  test("a production run keeps the default prefix on every port", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: "  ",
+        port: 8080,
+        production: true,
+      }),
+    ).toBe("archestra");
+  });
+
+  test("ARCHESTRA_AUTH_COOKIE_PREFIX wins", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: " staging ",
+        port: 47610,
+        production: false,
+      }),
+    ).toBe("staging");
+    expect(
+      resolveAuthCookiePrefix({
+        configured: "staging",
+        port: 3000,
+        production: true,
+      }),
+    ).toBe("staging");
+  });
+});
+
+describe("parseListenPorts", () => {
+  const unset = {
+    port: undefined,
+    deprecatedApiPort: undefined,
+    internalApiBaseUrl: undefined,
+  };
+
+  test("listens on 3000 alone by default", () => {
+    expect(parseListenPorts(unset)).toEqual({
+      port: 3000,
+      deprecatedPorts: [],
+    });
+  });
+
+  test("ARCHESTRA_PORT chooses the port", () => {
+    expect(parseListenPorts({ ...unset, port: " 8080 " }).port).toBe(8080);
+  });
+
+  test("the deprecated API port is a further port", () => {
+    expect(parseListenPorts({ ...unset, deprecatedApiPort: "9000" })).toEqual({
+      port: 3000,
+      deprecatedPorts: [9000],
+    });
+  });
+
+  // A deployment set up when this URL decided the API's port keeps that port.
+  test("the internal API URL's port is a further port", () => {
+    expect(
+      parseListenPorts({
+        ...unset,
+        internalApiBaseUrl: "http://archestra.default.svc:9000",
+      }).deprecatedPorts,
+    ).toEqual([9000]);
+  });
+
+  test("a port is listened on once, and never besides the main port", () => {
+    expect(
+      parseListenPorts({
+        port: "3000",
+        deprecatedApiPort: "9000",
+        internalApiBaseUrl: "http://127.0.0.1:9000",
+      }).deprecatedPorts,
+    ).toEqual([9000]);
+    expect(
+      parseListenPorts({
+        port: "9000",
+        deprecatedApiPort: "9000",
+        internalApiBaseUrl: "http://127.0.0.1:9000",
+      }),
+    ).toEqual({ port: 9000, deprecatedPorts: [] });
+  });
+
+  test.each(["https://api.example.com", "not a url", ""])(
+    "an internal API URL that names no port (%j) adds none",
+    (url) => {
+      expect(
+        parseListenPorts({ ...unset, internalApiBaseUrl: url }).deprecatedPorts,
+      ).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["ARCHESTRA_PORT", { ...unset, port: "http" }],
+    ["ARCHESTRA_PORT", { ...unset, port: "0" }],
+    ["ARCHESTRA_DEPRECATED_API_PORT", { ...unset, deprecatedApiPort: "70000" }],
+  ])("refuses a %s that is not a port", (name, env) => {
+    expect(() => parseListenPorts(env)).toThrow(
+      `${name} must be a port number`,
+    );
+  });
+});
+
 describe("parseKeepAliveTimeoutMs", () => {
   const DEFAULT_VALUE = 620_000;
 
@@ -848,24 +1071,22 @@ describe("parseKeepAliveTimeoutMs", () => {
   });
 
   // Zero cannot express "never close" downstream — Fastify coerces a falsy
-  // keepAliveTimeout back to its own 72s default and the Next.js standalone
-  // server ignores it — so honouring 0 would quietly apply a timeout the
+  // keepAliveTimeout back to its own 72s default — so honouring 0 would
+  // quietly apply a timeout the
   // operator did not ask for. Fall back to the documented default instead.
-  test.each([
-    ["0"],
-    ["-1"],
-    ["-620000"],
-  ])("falls back to the default for non-positive input %s", (value) => {
-    expect(parseKeepAliveTimeoutMs(value, DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
-  });
+  test.each([["0"], ["-1"], ["-620000"]])(
+    "falls back to the default for non-positive input %s",
+    (value) => {
+      expect(parseKeepAliveTimeoutMs(value, DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
+    },
+  );
 
-  test.each([
-    ["abc"],
-    ["null"],
-    ["  "],
-  ])("falls back to the default for unparsable input %s", (value) => {
-    expect(parseKeepAliveTimeoutMs(value, DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
-  });
+  test.each([["abc"], ["null"], ["  "]])(
+    "falls back to the default for unparsable input %s",
+    (value) => {
+      expect(parseKeepAliveTimeoutMs(value, DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
+    },
+  );
 
   // parseInt would stop at the first non-digit and hand back the leading
   // prefix: "620_000" -> 620ms, "620s" -> 620ms, "1.5" -> 1ms. A sub-second
@@ -894,9 +1115,12 @@ describe("parseKeepAliveTimeoutMs", () => {
     // Number("0x1") is 1: a 1ms keep-alive, the exact sub-second window this
     // guard exists to reject, slipping through as a "valid" positive integer.
     ["0x1"],
-  ])("refuses to truncate malformed input %s to a sub-second timeout", (value) => {
-    expect(parseKeepAliveTimeoutMs(value, REJECTED)).toBe(REJECTED);
-  });
+  ])(
+    "refuses to truncate malformed input %s to a sub-second timeout",
+    (value) => {
+      expect(parseKeepAliveTimeoutMs(value, REJECTED)).toBe(REJECTED);
+    },
+  );
 });
 
 describe("getOtelExporterOtlpEndpoint", () => {
@@ -1193,6 +1417,22 @@ describe("parseContentMaxLength", () => {
 });
 
 describe("parseChatMaxOutputTokens", () => {
+  test.each([
+    [undefined, false],
+    ["", false],
+    ["32k", false],
+    ["0", false],
+    ["1.5", false],
+    ["1000001", false],
+    [" 16000 ", true],
+    ["32768", true],
+    ["1e6", true],
+  ])("only accepted ceilings count as explicit (%s)", (value, expected) => {
+    expect(isChatMaxOutputTokensConfigured(value as string | undefined)).toBe(
+      expected,
+    );
+  });
+
   test("should return default 32768 when no value provided", () => {
     expect(parseChatMaxOutputTokens(undefined)).toBe(32768);
   });
@@ -1616,22 +1856,20 @@ describe("Anthropic Vertex AI config", () => {
       enabled: true,
       expectedProject: "test-project",
     },
-  ])("project '$project' enables Vertex AI: $enabled (legacy flag '$legacyEnabled')", async ({
-    project,
-    legacyEnabled,
-    enabled,
-    expectedProject,
-  }) => {
-    vi.stubEnv("ARCHESTRA_ANTHROPIC_VERTEX_AI_PROJECT", project);
-    vi.stubEnv("ARCHESTRA_ANTHROPIC_VERTEX_AI_ENABLED", legacyEnabled);
+  ])(
+    "project '$project' enables Vertex AI: $enabled (legacy flag '$legacyEnabled')",
+    async ({ project, legacyEnabled, enabled, expectedProject }) => {
+      vi.stubEnv("ARCHESTRA_ANTHROPIC_VERTEX_AI_PROJECT", project);
+      vi.stubEnv("ARCHESTRA_ANTHROPIC_VERTEX_AI_ENABLED", legacyEnabled);
 
-    const { default: cfg } = await import("./config");
+      const { default: cfg } = await import("./config");
 
-    expect(cfg.llm.anthropic.vertexAi).toMatchObject({
-      enabled,
-      project: expectedProject,
-    });
-  });
+      expect(cfg.llm.anthropic.vertexAi).toMatchObject({
+        enabled,
+        project: expectedProject,
+      });
+    },
+  );
 });
 
 describe("chat active run config", () => {
@@ -1911,6 +2149,33 @@ describe("release image digests", () => {
   });
 });
 
+describe("parseServiceAccountBootstrap", () => {
+  test("declares nothing when unset or empty", async () => {
+    const { parseServiceAccountBootstrap } = await import("./config");
+    expect(parseServiceAccountBootstrap(undefined)).toBeNull();
+    expect(parseServiceAccountBootstrap("  ")).toBeNull();
+    expect(parseServiceAccountBootstrap("[]")).toBeNull();
+  });
+
+  test("returns the declared accounts", async () => {
+    const { parseServiceAccountBootstrap } = await import("./config");
+    expect(
+      parseServiceAccountBootstrap(
+        '[{"name":"crossplane","roles":["member"]}]',
+      ),
+    ).toEqual([{ name: "crossplane", roles: ["member"] }]);
+  });
+
+  test("fails startup on a value that is not a JSON array", async () => {
+    const { parseServiceAccountBootstrap } = await import("./config");
+    for (const raw of ["not json", '{"name":"crossplane"}']) {
+      expect(() => parseServiceAccountBootstrap(raw)).toThrow(
+        /ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP/,
+      );
+    }
+  });
+});
+
 describe("mcp gateway config", () => {
   const originalEnv = process.env;
 
@@ -1991,16 +2256,14 @@ describe("mcp gateway config", () => {
     expect(cfg.mcpGateway.subscriptionMaxDurationMs).toBe(2_147_483_647);
   });
 
-  test.each([
-    "-1",
-    "Infinity",
-    "NaN",
-    "1.5",
-  ])("disables subscription stream expiry for invalid value %s", async (value) => {
-    process.env.ARCHESTRA_MCP_GATEWAY_SUBSCRIPTION_MAX_DURATION_MS = value;
-    const { default: cfg } = await import("./config");
-    expect(cfg.mcpGateway.subscriptionMaxDurationMs).toBe(0);
-  });
+  test.each(["-1", "Infinity", "NaN", "1.5"])(
+    "disables subscription stream expiry for invalid value %s",
+    async (value) => {
+      process.env.ARCHESTRA_MCP_GATEWAY_SUBSCRIPTION_MAX_DURATION_MS = value;
+      const { default: cfg } = await import("./config");
+      expect(cfg.mcpGateway.subscriptionMaxDurationMs).toBe(0);
+    },
+  );
 });
 
 describe("rum export config", () => {
@@ -2312,25 +2575,28 @@ describe("parseFileStorageS3Config", () => {
   });
 });
 
-describe("parseFileStorageFilesystemRoot", () => {
-  test("ignores the root when provider is db", () => {
-    expect(parseFileStorageFilesystemRoot({ provider: "db", value: "" })).toBe(
-      "",
-    );
+describe("parseFilesystemBlobProviderVolume", () => {
+  test("is the fixed volume path unless the filesystem provider is set", () => {
+    expect(
+      parseFilesystemBlobProviderVolume({ provider: "db", value: "/mnt/x" }),
+    ).toBe("/data/archestra_results");
+    expect(
+      parseFilesystemBlobProviderVolume({ provider: "s3", value: undefined }),
+    ).toBe("/data/archestra_results");
   });
 
-  test("trims a configured absolute root for the filesystem provider", () => {
+  test("is the deprecated root while the filesystem provider is set", () => {
     expect(
-      parseFileStorageFilesystemRoot({
+      parseFilesystemBlobProviderVolume({
         provider: "filesystem",
-        value: "  /data/archestra_results  ",
+        value: "  /mnt/files/  ",
       }),
-    ).toBe("/data/archestra_results");
+    ).toBe("/mnt/files");
   });
 
   test("requires a root when provider is filesystem", () => {
     expect(() =>
-      parseFileStorageFilesystemRoot({ provider: "filesystem", value: " " }),
+      parseFilesystemBlobProviderVolume({ provider: "filesystem", value: " " }),
     ).toThrow(
       "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT is required when ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem",
     );
@@ -2338,7 +2604,7 @@ describe("parseFileStorageFilesystemRoot", () => {
 
   test("rejects a relative root for the filesystem provider", () => {
     expect(() =>
-      parseFileStorageFilesystemRoot({
+      parseFilesystemBlobProviderVolume({
         provider: "filesystem",
         value: "relative/dir",
       }),
@@ -2347,6 +2613,18 @@ describe("parseFileStorageFilesystemRoot", () => {
     );
   });
 });
+describe("parseNocturneCuratorIsolation", () => {
+  test("defaults to process and accepts sandbox", () => {
+    expect(parseNocturneCuratorIsolation(undefined)).toBe("process");
+    expect(parseNocturneCuratorIsolation("")).toBe("process");
+    expect(parseNocturneCuratorIsolation(" Sandbox ")).toBe("sandbox");
+  });
+
+  test("refuses any other value instead of weakening the confinement", () => {
+    expect(() => parseNocturneCuratorIsolation("sandbx")).toThrow();
+  });
+});
+
 describe("parseProcessType", () => {
   test("should return 'all' when undefined", () => {
     expect(parseProcessType(undefined)).toBe("all");
@@ -2413,146 +2691,20 @@ describe("parseSampleRate", () => {
   });
 });
 
-describe("parseCodeRuntimeDaggerRunnerHost", () => {
-  test("should return undefined when host is unset", () => {
-    expect(parseCodeRuntimeDaggerRunnerHost(undefined)).toBeUndefined();
-  });
-
-  test("should trim and return kube-pod runner host", () => {
-    expect(
-      parseCodeRuntimeDaggerRunnerHost(
-        " kube-pod://dagger-runtime-engine-0?namespace=dagger&container=dagger-engine ",
-      ),
-    ).toBe(
-      "kube-pod://dagger-runtime-engine-0?namespace=dagger&container=dagger-engine",
-    );
-  });
-
-  test("should trim and return TCP runner host", () => {
-    expect(
-      parseCodeRuntimeDaggerRunnerHost(
-        " tcp://dagger-runtime.dagger.svc.cluster.local:1234 ",
-      ),
-    ).toBe("tcp://dagger-runtime.dagger.svc.cluster.local:1234");
-  });
-
-  // A blank host is the normal "no sandbox here" case, not a misconfiguration:
-  // it must stay silent. A malformed one is logged. The gate relies on exactly
-  // this distinction to decide whether to fail closed.
-  test("treats a whitespace-only host as unset, without logging an error", () => {
-    vi.mocked(logger.error).mockClear();
-    expect(parseCodeRuntimeDaggerRunnerHost("   ")).toBeUndefined();
-    expect(logger.error).not.toHaveBeenCalled();
-  });
-
-  test("rejects a supported scheme in the wrong case, and says so", () => {
-    vi.mocked(logger.error).mockClear();
-    expect(
-      parseCodeRuntimeDaggerRunnerHost("TCP://dagger:1234"),
-    ).toBeUndefined();
-    expect(logger.error).toHaveBeenCalled();
-  });
-
-  test("should return undefined for unsupported runner hosts", () => {
-    expect(
-      parseCodeRuntimeDaggerRunnerHost("unix:///run/dagger/engine.sock"),
-    ).toBeUndefined();
-  });
-});
-
 describe("isCodeRuntimeEnabled", () => {
   const base = {
-    runnerHost: undefined,
-    runnerHostEnv: undefined,
     codeRuntimeEnabledEnv: undefined,
     kubeconfig: undefined,
     loadKubeconfigFromCurrentCluster: undefined,
   };
 
-  test("enabled when an explicit runner host is configured, even without k8s", () => {
+  test("disabled when the orchestrator is turned off, even with the flag and k8s configured", () => {
     expect(
       isCodeRuntimeEnabled({
         ...base,
-        runnerHost: "tcp://dagger.dagger.svc.cluster.local:1234",
-        runnerHostEnv: "tcp://dagger.dagger.svc.cluster.local:1234",
-      }),
-    ).toBe(true);
-  });
-
-  test("an explicit runner host wins even when the flag is unset", () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: "kube-pod://engine?namespace=dagger",
-        codeRuntimeEnabledEnv: undefined,
-      }),
-    ).toBe(true);
-  });
-
-  // The documented kill switch: "To turn it off, set ARCHESTRA_CODE_RUNTIME_ENABLED
-  // =false". It must beat a runner host, or an operator cannot disable the sandbox
-  // on a deployment (quickstart, BYO) that supplies one.
-  // A host that is set but malformed parses to `undefined`, which is otherwise
-  // indistinguishable from "unset". Falling through to the k8s path would
-  // provision code-managed engines for an operator who asked for a BYO runner,
-  // while the parser logs "code runtime disabled".
-  test("a malformed runner host disables, it does not fall through to k8s", () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: undefined,
-        runnerHostEnv: "http://not-a-dagger-scheme:1234",
         codeRuntimeEnabledEnv: "true",
         loadKubeconfigFromCurrentCluster: "true",
-      }),
-    ).toBe(false);
-  });
-
-  test("a blank runner host is 'unset', not malformed", () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: undefined,
-        runnerHostEnv: "   ",
-        codeRuntimeEnabledEnv: "true",
-        loadKubeconfigFromCurrentCluster: "true",
-      }),
-    ).toBe(true);
-  });
-
-  // The contract that matters is the parser and the gate together: the parser is
-  // what turns a malformed host into `undefined` in production.
-  test("parser + gate: a malformed host fails closed end to end", () => {
-    const envValue = "https://dagger.example.com";
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: parseCodeRuntimeDaggerRunnerHost(envValue),
-        runnerHostEnv: envValue,
-        codeRuntimeEnabledEnv: "true",
-        loadKubeconfigFromCurrentCluster: "true",
-      }),
-    ).toBe(false);
-  });
-
-  test("parser + gate: a supported host enables", () => {
-    const envValue = "kube-pod://engine?namespace=dagger";
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: parseCodeRuntimeDaggerRunnerHost(envValue),
-        runnerHostEnv: envValue,
-      }),
-    ).toBe(true);
-  });
-
-  test('"false" disables even when an explicit runner host is set', () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        codeRuntimeEnabledEnv: "false",
-        runnerHost: "tcp://dagger:1234",
-        runnerHostEnv: "tcp://dagger:1234",
+        orchestratorEnabledEnv: "false",
       }),
     ).toBe(false);
   });
@@ -2627,21 +2779,18 @@ describe("isCodeRuntimeEnabled", () => {
   // boolean. This gate recomputes the predicate from raw env (importing
   // k8s/shared would be a circular dependency), so it must agree: any value
   // other than the exact string "true" is NOT the orchestrator being configured.
-  test.each([
-    "TRUE",
-    "1",
-    "yes",
-    "True",
-    " true ",
-  ])("loadKubeconfigFromCurrentCluster=%s does not count as configured", (value) => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        codeRuntimeEnabledEnv: "true",
-        loadKubeconfigFromCurrentCluster: value,
-      }),
-    ).toBe(false);
-  });
+  test.each(["TRUE", "1", "yes", "True", " true "])(
+    "loadKubeconfigFromCurrentCluster=%s does not count as configured",
+    (value) => {
+      expect(
+        isCodeRuntimeEnabled({
+          ...base,
+          codeRuntimeEnabledEnv: "true",
+          loadKubeconfigFromCurrentCluster: value,
+        }),
+      ).toBe(false);
+    },
+  );
 
   test("nothing configured stays off", () => {
     expect(isCodeRuntimeEnabled(base)).toBe(false);
@@ -2684,58 +2833,6 @@ describe("k8sMemoryQuantityToBytes", () => {
   });
 });
 
-describe("parseSandboxMemoryMaxBytes", () => {
-  test("defaults to 5Gi and resolves a quantity to bytes", () => {
-    expect(parseSandboxMemoryMaxBytes(undefined, "6Gi")).toBe(5 * 1024 ** 3);
-    expect(parseSandboxMemoryMaxBytes("1Gi", "6Gi")).toBe(1024 ** 3);
-    expect(parseSandboxMemoryMaxBytes("512Mi", "6Gi")).toBe(512 * 1024 ** 2);
-  });
-
-  // The value lands in a cgroup's memory.max. Read as a bare number, "5Gi"
-  // would become a 5-byte ceiling and kill every run that allocated anything,
-  // so an unparseable value has to fall back rather than be honoured.
-  test("falls back and reports a value that is not a quantity", () => {
-    const logged = vi.mocked(logger.error);
-    logged.mockClear();
-    expect(parseSandboxMemoryMaxBytes("5 gigabytes", "6Gi")).toBe(
-      5 * 1024 ** 3,
-    );
-    expect(logged).toHaveBeenCalledTimes(1);
-
-    logged.mockClear();
-    expect(parseSandboxMemoryMaxBytes("0", "6Gi")).toBe(5 * 1024 ** 3);
-    expect(logged).toHaveBeenCalledTimes(1);
-  });
-
-  // The ceiling bounds a cgroup the scheduler cannot see, so the request is the
-  // only thing reserving node capacity for it. At or above the request the
-  // engine can hold more than it reserved, and the shortfall is charged to
-  // whatever else the node runs — the value still applies, but it is flagged.
-  test("flags a ceiling that is not below the engine's memory request", () => {
-    const logged = vi.mocked(logger.error);
-    logged.mockClear();
-    expect(parseSandboxMemoryMaxBytes("4Gi", "4Gi")).toBe(4 * 1024 ** 3);
-    expect(logged).toHaveBeenCalledTimes(1);
-
-    logged.mockClear();
-    parseSandboxMemoryMaxBytes("1Gi", "512Mi");
-    expect(logged).toHaveBeenCalledTimes(1);
-
-    logged.mockClear();
-    parseSandboxMemoryMaxBytes("1Gi", "4Gi");
-    expect(logged).not.toHaveBeenCalled();
-  });
-
-  test("does not flag when the request is not a parseable quantity", () => {
-    const logged = vi.mocked(logger.error);
-    logged.mockClear();
-    expect(parseSandboxMemoryMaxBytes("4Gi", "not-a-quantity")).toBe(
-      4 * 1024 ** 3,
-    );
-    expect(logged).not.toHaveBeenCalled();
-  });
-});
-
 describe("parseClusterDnsIps", () => {
   test("keeps IPv4 and IPv6 resolver addresses", () => {
     expect(parseClusterDnsIps(" 172.20.0.10 , fd00:ec2::10 ")).toEqual([
@@ -2755,18 +2852,18 @@ describe("parseClusterDnsIps", () => {
   });
 });
 
-describe("parseEngineDeniedCidrs", () => {
+describe("parseSandboxDeniedCidrs", () => {
   test("returns an empty list when unset or empty", () => {
-    expect(parseEngineDeniedCidrs(undefined)).toEqual([]);
-    expect(parseEngineDeniedCidrs("")).toEqual([]);
+    expect(parseSandboxDeniedCidrs(undefined)).toEqual([]);
+    expect(parseSandboxDeniedCidrs("")).toEqual([]);
   });
 
   test("keeps valid IPv4 CIDRs", () => {
-    expect(parseEngineDeniedCidrs("100.68.0.0/16,34.118.224.0/20")).toEqual([
+    expect(parseSandboxDeniedCidrs("100.68.0.0/16,34.118.224.0/20")).toEqual([
       "100.68.0.0/16",
       "34.118.224.0/20",
     ]);
-    expect(parseEngineDeniedCidrs("0.0.0.0/0,255.255.255.255/32")).toEqual([
+    expect(parseSandboxDeniedCidrs("0.0.0.0/0,255.255.255.255/32")).toEqual([
       "0.0.0.0/0",
       "255.255.255.255/32",
     ]);
@@ -2777,7 +2874,7 @@ describe("parseEngineDeniedCidrs", () => {
   // leaves a privileged engine running with no egress policy at all. Dropping
   // the bad entry keeps the built-in denials in force.
   test("trims whitespace around entries", () => {
-    expect(parseEngineDeniedCidrs(" 10.1.0.0/16 , 192.0.2.0/24 ")).toEqual([
+    expect(parseSandboxDeniedCidrs(" 10.1.0.0/16 , 192.0.2.0/24 ")).toEqual([
       "10.1.0.0/16",
       "192.0.2.0/24",
     ]);
@@ -2785,7 +2882,7 @@ describe("parseEngineDeniedCidrs", () => {
 
   test("drops every entry when none is valid, and logs them", () => {
     vi.mocked(logger.error).mockClear();
-    expect(parseEngineDeniedCidrs("nonsense,also-bad")).toEqual([]);
+    expect(parseSandboxDeniedCidrs("nonsense,also-bad")).toEqual([]);
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining("nonsense"),
     );
@@ -2794,7 +2891,7 @@ describe("parseEngineDeniedCidrs", () => {
   // A leading zero makes an octet octal-ambiguous across parsers, so the whole
   // entry is rejected rather than silently denying a different range.
   test("rejects an octet with a leading zero", () => {
-    expect(parseEngineDeniedCidrs("010.0.0.0/8")).toEqual([]);
+    expect(parseSandboxDeniedCidrs("010.0.0.0/8")).toEqual([]);
   });
 
   test.each([
@@ -2805,7 +2902,7 @@ describe("parseEngineDeniedCidrs", () => {
     "10.0.0.0/8/8",
     "fc00::/7", // IPv6 goes on the v6 rule, not this list
   ])("drops the invalid entry %s", (bad) => {
-    expect(parseEngineDeniedCidrs(`10.1.0.0/16,${bad},192.0.2.0/24`)).toEqual([
+    expect(parseSandboxDeniedCidrs(`10.1.0.0/16,${bad},192.0.2.0/24`)).toEqual([
       "10.1.0.0/16",
       "192.0.2.0/24",
     ]);
@@ -3019,6 +3116,62 @@ describe("parseMcpIdleHibernationSeconds", () => {
   });
 });
 // SPDX-SnippetEnd
+
+describe("parseOptionalNamespace", () => {
+  test("takes a valid namespace name", () => {
+    expect(
+      parseOptionalNamespace(
+        "agent-runtimes",
+        "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE",
+      ),
+    ).toBe("agent-runtimes");
+    expect(
+      parseOptionalNamespace(
+        "  agent-runtimes  ",
+        "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE",
+      ),
+    ).toBe("agent-runtimes");
+  });
+
+  test("unset or blank leaves runs in their fallback namespace", () => {
+    expect(
+      parseOptionalNamespace(
+        undefined,
+        "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE",
+      ),
+    ).toBeUndefined();
+    expect(
+      parseOptionalNamespace("   ", "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE"),
+    ).toBeUndefined();
+  });
+
+  test("ignores a name Kubernetes would reject", () => {
+    expect(
+      parseOptionalNamespace(
+        "Agent-Runtimes",
+        "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE",
+      ),
+    ).toBeUndefined();
+    expect(
+      parseOptionalNamespace(
+        "agent_runtimes",
+        "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE",
+      ),
+    ).toBeUndefined();
+    expect(
+      parseOptionalNamespace(
+        "-agent-runtimes",
+        "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE",
+      ),
+    ).toBeUndefined();
+    expect(
+      parseOptionalNamespace(
+        "a".repeat(64),
+        "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE",
+      ),
+    ).toBeUndefined();
+  });
+});
 
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -3403,77 +3556,6 @@ describe("parseRetentionDays", () => {
   });
 });
 
-describe("betaFeatureEnabled", () => {
-  const originalEnv = process.env;
-
-  beforeEach(() => {
-    process.env = { ...originalEnv };
-    delete process.env.ARCHESTRA_BETA;
-  });
-
-  afterEach(() => {
-    process.env = originalEnv;
-  });
-
-  describe("with ARCHESTRA_BETA unset", () => {
-    test("an unset flag stays off", () => {
-      expect(betaFeatureEnabled(undefined)).toBe(false);
-    });
-
-    test("a blank flag stays off", () => {
-      expect(betaFeatureEnabled("")).toBe(false);
-    });
-
-    test('an explicit "true" enables the flag', () => {
-      expect(betaFeatureEnabled("true")).toBe(true);
-    });
-
-    test('an explicit "false" disables the flag', () => {
-      expect(betaFeatureEnabled("false")).toBe(false);
-    });
-  });
-
-  describe("with ARCHESTRA_BETA=true", () => {
-    beforeEach(() => {
-      process.env.ARCHESTRA_BETA = "true";
-    });
-
-    test("an unset flag falls back to beta (on)", () => {
-      expect(betaFeatureEnabled(undefined)).toBe(true);
-    });
-
-    test("a blank flag falls back to beta (on)", () => {
-      expect(betaFeatureEnabled("")).toBe(true);
-    });
-
-    test('an explicit "false" still wins over beta', () => {
-      expect(betaFeatureEnabled("false")).toBe(false);
-    });
-
-    test('an explicit "true" stays on', () => {
-      expect(betaFeatureEnabled("true")).toBe(true);
-    });
-  });
-
-  describe("with ARCHESTRA_BETA set to a non-true value", () => {
-    test('"false" does not trigger the fallback', () => {
-      process.env.ARCHESTRA_BETA = "false";
-      expect(betaFeatureEnabled(undefined)).toBe(false);
-    });
-
-    test("any other value is treated as off", () => {
-      process.env.ARCHESTRA_BETA = "1";
-      expect(betaFeatureEnabled(undefined)).toBe(false);
-    });
-  });
-
-  test('only the exact string "true" enables a flag', () => {
-    expect(betaFeatureEnabled("TRUE")).toBe(false);
-    expect(betaFeatureEnabled("yes")).toBe(false);
-    expect(betaFeatureEnabled("1")).toBe(false);
-  });
-});
-
 describe("parseLogContentMode", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -3796,37 +3878,82 @@ describe("parseOtelCaptureContent", () => {
 });
 
 describe("OpenAPPA feature configuration", () => {
-  test.each([
-    undefined,
-    "",
-    "false",
-    "true",
-    " true ",
-  ])("requires explicit opt-in for external reports independently of analytics (%s)", (forwarding) => {
-    for (const analytics of ["disabled", "enabled", undefined]) {
-      vi.stubEnv("ARCHESTRA_ANALYTICS", analytics);
-      for (const environment of ["production", "development"]) {
-        vi.stubEnv("NODE_ENV", environment);
-        expect(
-          parseOpenAppaConfig({ yellForwardingEnabled: forwarding })
-            .yellForwardingEnabled,
-        ).toBe(forwarding?.trim() === "true");
-        expect(getAnalyticsConfig().enabled).toBe(
-          analytics ? analytics !== "disabled" : environment === "production",
-        );
+  test.each([undefined, "", "false", "true", " true "])(
+    "requires explicit opt-in for external reports independently of analytics (%s)",
+    (forwarding) => {
+      vi.stubEnv("ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED", undefined);
+      for (const analytics of ["disabled", "enabled", undefined]) {
+        vi.stubEnv("ARCHESTRA_ANALYTICS", analytics);
+        for (const environment of ["production", "development"]) {
+          vi.stubEnv("NODE_ENV", environment);
+          expect(
+            parseOpenAppaConfig({ yellForwardingEnabled: forwarding })
+              .yellForwardingEnabled,
+          ).toBe(forwarding?.trim() === "true");
+          expect(getAnalyticsConfig().enabled).toBe(
+            analytics ? analytics !== "disabled" : environment === "production",
+          );
+        }
       }
-    }
+    },
+  );
+
+  test.each(["TRUE", "enabled", "1", "yes", "disabled"])(
+    "rejects invalid external reporting configuration (%s)",
+    (yellForwardingEnabled) => {
+      expect(() => parseOpenAppaConfig({ yellForwardingEnabled })).toThrow(
+        "ARCHESTRA_OPENAPPA_YELL_FORWARDING_ENABLED must be true or false",
+      );
+    },
+  );
+
+  test("the policy check's name defaults to a product-free one, is trimmed, and is bounded", () => {
+    expect(parseOpenAppaPolicyCheckName(undefined)).toBe(
+      "Check OpenAPPA Guardrails",
+    );
+    expect(parseOpenAppaPolicyCheckName("  ")).toBe(
+      "Check OpenAPPA Guardrails",
+    );
+    expect(parseOpenAppaPolicyCheckName(" Acme policy ")).toBe("Acme policy");
+    expect(() => parseOpenAppaPolicyCheckName("x".repeat(101))).toThrow(
+      "ARCHESTRA_OPENAPPA_POLICY_CHECK_NAME must be at most 100 characters",
+    );
+    expect(
+      parseOpenAppaConfig({ policyCheckName: "Acme policy" }),
+    ).toMatchObject({ policyCheckName: "Acme policy" });
   });
 
-  test.each([
-    "TRUE",
-    "enabled",
-    "1",
-    "yes",
-    "disabled",
-  ])("rejects invalid external reporting configuration (%s)", (yellForwardingEnabled) => {
-    expect(() => parseOpenAppaConfig({ yellForwardingEnabled })).toThrow(
-      "ARCHESTRA_OPENAPPA_YELL_FORWARDING_ENABLED must be true or false",
+  test("self-service Guardrails is unset by default, and set only to enabled or disabled", () => {
+    expect(parseOpenAppaConfig()).not.toHaveProperty("selfService");
+    expect(parseOpenAppaConfig({ selfService: " " })).not.toHaveProperty(
+      "selfService",
+    );
+    expect(parseOpenAppaConfig({ selfService: "enabled" }).selfService).toBe(
+      "enabled",
+    );
+    expect(parseOpenAppaConfig({ selfService: "disabled" }).selfService).toBe(
+      "disabled",
+    );
+    expect(() => parseOpenAppaConfig({ selfService: "true" })).toThrow(
+      "ARCHESTRA_OPENAPPA_SELF_SERVICE must be one of: enabled, disabled",
+    );
+  });
+
+  test("auto-merge of self-served pull requests is unset by default, and set only to enabled or disabled", () => {
+    expect(parseOpenAppaConfig()).not.toHaveProperty("selfServiceAutoMerge");
+    expect(
+      parseOpenAppaConfig({ selfServiceAutoMerge: "" }),
+    ).not.toHaveProperty("selfServiceAutoMerge");
+    expect(
+      parseOpenAppaConfig({ selfServiceAutoMerge: " enabled " })
+        .selfServiceAutoMerge,
+    ).toBe("enabled");
+    expect(
+      parseOpenAppaConfig({ selfServiceAutoMerge: "disabled" })
+        .selfServiceAutoMerge,
+    ).toBe("disabled");
+    expect(() => parseOpenAppaConfig({ selfServiceAutoMerge: "on" })).toThrow(
+      "ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE must be one of: enabled, disabled",
     );
   });
 
@@ -3840,12 +3967,7 @@ describe("OpenAPPA feature configuration", () => {
     }
   });
 
-  test.each([
-    undefined,
-    "false",
-    "true",
-  ])("makes OpenAPPA available independently of the beta switch (value=%s)", (beta) => {
-    vi.stubEnv("ARCHESTRA_BETA", beta);
+  test("enables OpenAPPA and the appa proxy plugin by default", () => {
     expect(parseOpenAppaConfig().enabled).toBe(true);
     expect(parseLlmProxyPlugins(undefined)).toEqual(["appa"]);
     expect(parseLlmProxyPlugins("")).toEqual(["appa"]);
@@ -3861,39 +3983,31 @@ describe("OpenAPPA feature configuration", () => {
     );
   });
 
-  test("the Break the glass variables override only while set, and refuse other values", () => {
-    expect(parseOpenAppaConfig()).not.toHaveProperty("breakTheGlassOverrides");
+  test("the human approval variable overrides only while set, and refuses other values", () => {
+    expect(parseOpenAppaConfig()).not.toHaveProperty(
+      "humanApprovalModeOverride",
+    );
+    expect(parseOpenAppaConfig({ humanApprovalMode: " " })).not.toHaveProperty(
+      "humanApprovalModeOverride",
+    );
     expect(
-      parseOpenAppaConfig({ humanApprovalMode: "", softBlockMode: " " }),
-    ).not.toHaveProperty("breakTheGlassOverrides");
-    expect(
-      parseOpenAppaConfig({ humanApprovalMode: "block" })
-        .breakTheGlassOverrides,
-    ).toEqual({ humanApprovalMode: "block" });
-    expect(
-      parseOpenAppaConfig({
-        humanApprovalMode: " unattended ",
-        softBlockMode: "allow",
-      }).breakTheGlassOverrides,
-    ).toEqual({
-      humanApprovalMode: "unattended",
-      unapprovableBlockMode: "allow",
-    });
+      parseOpenAppaConfig({ humanApprovalMode: " unattended " })
+        .humanApprovalModeOverride,
+    ).toBe("unattended");
     expect(() => parseOpenAppaConfig({ humanApprovalMode: "always" })).toThrow(
       "ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE must be one of: block, unattended, everywhere",
-    );
-    expect(() => parseOpenAppaConfig({ softBlockMode: "waive" })).toThrow(
-      "ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE must be one of: refuse, allow",
     );
   });
 
   test("enables database policies without a container path", () => {
     expect(parseOpenAppaConfig()).toEqual({
       enabled: true,
+      policyCheckName: "Check OpenAPPA Guardrails",
       yellEnabled: true,
       yellForwardingEnabled: false,
       offerSigningSecret: "",
-      postgresMaxConnections: 4,
+      cacheMaxBytes: 256 * 1024 * 1024,
+      postgresMaxConnections: 12,
     });
     expect(
       parseOpenAppaConfig({
@@ -3951,12 +4065,12 @@ describe("OpenAPPA feature configuration", () => {
   });
 
   test.each([
-    [undefined, 4],
-    ["", 4],
+    [undefined, 12],
+    ["", 12],
     ["8", 8],
-    ["0", 4],
-    ["65", 4],
-    ["many", 4],
+    ["0", 12],
+    ["65", 12],
+    ["many", 12],
   ])("reads the ledger pool size (value=%s)", (value, expected) => {
     expect(
       parseOpenAppaConfig({ postgresMaxConnections: value })
@@ -3964,22 +4078,41 @@ describe("OpenAPPA feature configuration", () => {
     ).toBe(expected);
   });
 
+  test.each([
+    ["0", 0],
+    ["67108864", 67108864],
+    ["4294967295", 4294967295],
+    ["12MB", 268435456],
+    ["4294967296", 268435456],
+  ])("reads the OpenAPPA cache budget (value=%s)", (value, expected) => {
+    expect(parseOpenAppaConfig({ cacheMaxBytes: value }).cacheMaxBytes).toBe(
+      expected,
+    );
+  });
+
+  test("warns when an invalid cache budget falls back to the default", () => {
+    parseOpenAppaConfig({ cacheMaxBytes: "8GiB" });
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Invalid ARCHESTRA_OPENAPPA_CACHE_MAX_BYTES, using default 268435456",
+    );
+  });
+
   describe("review summary model (explicit opt-in)", () => {
     test.each([
       { provider: undefined, model: undefined },
       { provider: "", model: "" },
       { provider: "  ", model: " " },
-    ])("stays disabled when both variables are blank (%j)", ({
-      provider,
-      model,
-    }) => {
-      const result = parseOpenAppaConfig({
-        reviewSummaryProvider: provider,
-        reviewSummaryModel: model,
-      });
-      expect(result.reviewSummary).toBeUndefined();
-      expect(result).not.toHaveProperty("reviewSummary");
-    });
+    ])(
+      "stays disabled when both variables are blank (%j)",
+      ({ provider, model }) => {
+        const result = parseOpenAppaConfig({
+          reviewSummaryProvider: provider,
+          reviewSummaryModel: model,
+        });
+        expect(result.reviewSummary).toBeUndefined();
+        expect(result).not.toHaveProperty("reviewSummary");
+      },
+    );
 
     test("enables with a supported chat provider and model", () => {
       expect(
@@ -4023,19 +4156,19 @@ describe("OpenAPPA feature configuration", () => {
       );
     });
 
-    test.each([
-      "voyage",
-      "jev",
-    ])("rejects a non-chat provider (%s)", (provider) => {
-      expect(() =>
-        parseOpenAppaConfig({
-          reviewSummaryProvider: provider,
-          reviewSummaryModel: "some-model",
-        }),
-      ).toThrow(
-        `ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER "${provider}" does not support chat completions`,
-      );
-    });
+    test.each(["voyage", "jev"])(
+      "rejects a non-chat provider (%s)",
+      (provider) => {
+        expect(() =>
+          parseOpenAppaConfig({
+            reviewSummaryProvider: provider,
+            reviewSummaryModel: "some-model",
+          }),
+        ).toThrow(
+          `ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER "${provider}" does not support chat completions`,
+        );
+      },
+    );
   });
 });
 

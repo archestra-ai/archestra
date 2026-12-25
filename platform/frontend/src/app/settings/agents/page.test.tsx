@@ -1,7 +1,7 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -35,7 +35,7 @@ vi.mock("@/components/settings/runtime-template-section", () => ({
   RuntimeTemplateSection: () => <div>Runtime templates</div>,
 }));
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({
     children,
     href,
@@ -170,7 +170,29 @@ const mutateAsync = vi.fn();
 const saveTiers = vi.fn();
 
 vi.mock("@/lib/organization.query");
+vi.mock("@/lib/auth/auth.query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/auth.query")>()),
+  useHasPermissions: vi.fn(),
+}));
 
+let mockAutoRouters: Array<{
+  id: string;
+  name: string;
+  label: string;
+  description: string;
+}> = [];
+
+vi.mock("@/lib/hooks/use-organization-default-model", () => ({
+  useOrganizationDefaultModel: () => ({
+    model: null,
+    label: null,
+    autoRoutedTiers: null,
+    autoRouters: mockAutoRouters,
+    defaultAutoRouterId: null,
+  }),
+}));
+
+import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
   useAgentRuntimeTiers,
   useAppearanceSettings,
@@ -183,7 +205,16 @@ import {
   useUpdateSecuritySettings,
 } from "@/lib/organization.query";
 import { agentRuntimeTiersSeed } from "@/mocks/data/organization";
+import { AgentRuntimeSettings } from "./_parts/agent-runtime-settings";
 import AgentSettingsPage from "./page";
+
+function renderRuntimesPage() {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AgentRuntimeSettings />
+    </QueryClientProvider>,
+  );
+}
 
 function renderPage() {
   const queryClient = new QueryClient({
@@ -221,6 +252,7 @@ beforeEach(() => {
   ];
   mockRuntimeBackend = null;
   mockRuntimeEnabled = undefined;
+  mockAutoRouters = [];
   mockModels = [
     {
       id: "gemini-2.5-pro",
@@ -234,6 +266,9 @@ beforeEach(() => {
     isGlobalAdmin: true,
     isLoading: false,
   });
+  vi.mocked(useHasPermissions).mockReturnValue({
+    data: true,
+  } as ReturnType<typeof useHasPermissions>);
   vi.mocked(useOrganization).mockReturnValue({
     data: mockOrganization,
   } as unknown as ReturnType<typeof useOrganization>);
@@ -262,12 +297,10 @@ beforeEach(() => {
 });
 
 describe("AgentSettingsPage", () => {
-  it("shows the configured runtime backend as a managed row only when enabled", () => {
-    const { rerender } = renderPage();
+  it("shows the configured runtime backend as a managed row below the tiers, only when enabled", () => {
+    const { rerender } = renderRuntimesPage();
 
-    expect(
-      screen.getByRole("heading", { name: "Agent Runtime Beta" }),
-    ).toBeVisible();
+    expect(screen.getByText("Runtime templates")).toBeVisible();
 
     expect(
       screen.queryByRole("heading", { name: "Runtime backend" }),
@@ -287,7 +320,7 @@ describe("AgentSettingsPage", () => {
     };
     rerender(
       <QueryClientProvider client={new QueryClient()}>
-        <AgentSettingsPage />
+        <AgentRuntimeSettings />
       </QueryClientProvider>,
     );
 
@@ -305,12 +338,12 @@ describe("AgentSettingsPage", () => {
       screen.queryByText("registry.example.test/agent:latest"),
     ).not.toBeInTheDocument();
 
-    const messagingChannels = screen.getByText("Available messaging channels");
+    const runtimeTiers = screen.getByRole("heading", { name: "Runtime tiers" });
     const runtimeBackend = screen.getByRole("heading", {
       name: "Runtime backend",
     });
     expect(
-      messagingChannels.compareDocumentPosition(runtimeBackend) &
+      runtimeTiers.compareDocumentPosition(runtimeBackend) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
@@ -361,6 +394,119 @@ describe("AgentSettingsPage", () => {
     renderPage();
 
     expect(screen.getByText("Free models only")).toBeInTheDocument();
+  });
+});
+
+describe("Default model on an auto router", () => {
+  const routers = [
+    {
+      id: "router-a",
+      name: "auto",
+      label: "Auto",
+      description: "Haiku, Sonnet, Opus",
+    },
+    {
+      id: "router-b",
+      name: "auto:support",
+      label: "Auto · support",
+      description: "Flash, Pro, Ultra",
+    },
+  ];
+  const useSavedOrganization = (overrides: Record<string, unknown>) => {
+    mockOrganization = { ...mockOrganization, ...overrides };
+    vi.mocked(useOrganization).mockReturnValue({
+      data: mockOrganization,
+    } as unknown as ReturnType<typeof useOrganization>);
+  };
+  const openDefaultPicker = (
+    user: ReturnType<typeof userEvent.setup>,
+    selected: RegExp,
+  ) => user.click(screen.getByRole("button", { name: selected }));
+
+  beforeEach(() => {
+    // cmdk, inside the key dropdown, needs both in jsdom.
+    global.ResizeObserver = class ResizeObserver {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    };
+    Element.prototype.scrollIntoView = vi.fn();
+    mockAutoRouters = routers;
+    mutateAsync.mockResolvedValue({});
+  });
+
+  it("offers each router and saves the picked one's id, leaving the model and key alone", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await openDefaultPicker(user, /gemini - org/);
+    expect(
+      screen.getByRole("option", { name: /^Auto\s*Haiku, Sonnet, Opus/ }),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("option", { name: /Auto · support.*Flash, Pro, Ultra/ }),
+    );
+
+    expect(
+      screen.getByText(
+        /New chats and agents on the default use Auto · support/,
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({
+        defaultAutoRouterId: "router-b",
+      }),
+    );
+  });
+
+  it("moves the default from one router to another", async () => {
+    useSavedOrganization({ defaultAutoRouterId: "router-b" });
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(
+      screen.getByText(
+        /New chats and agents on the default use Auto · support/,
+      ),
+    ).toBeInTheDocument();
+    await openDefaultPicker(user, /^Auto · support$/);
+    await user.click(
+      screen.getByRole("option", { name: /^Auto\s*Haiku, Sonnet, Opus/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({
+        defaultAutoRouterId: "router-a",
+      }),
+    );
+  });
+
+  it("sends null when a provider key replaces the router, and offers the fast and smart models again", async () => {
+    useSavedOrganization({ defaultAutoRouterId: "router-a" });
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(screen.queryByText("Fast model")).not.toBeInTheDocument();
+    await openDefaultPicker(user, /^Auto$/);
+    await user.click(screen.getByRole("option", { name: /gemini - org/ }));
+
+    expect(screen.getByText("Fast model")).toBeInTheDocument();
+    expect(screen.getByText("Smart model")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({ defaultAutoRouterId: null }),
+    );
+  });
+
+  it("keeps a saved router that is no longer offered selected as Auto", () => {
+    mockAutoRouters = [];
+    useSavedOrganization({ defaultAutoRouterId: "router-gone" });
+    renderPage();
+
+    expect(
+      screen.getByText(/New chats and agents on the default use Auto\./),
+    ).toBeInTheDocument();
   });
 });
 
@@ -580,7 +726,7 @@ describe("Runtime tiers", () => {
   it("lists the tiers smallest first with their memory, pools and default; the header links the docs and explains pools, with no search or hint text", async () => {
     enableRuntime();
     const user = userEvent.setup();
-    renderPage();
+    renderRuntimesPage();
 
     expect(block()).toHaveTextContent(
       "Runtime tiers control compute and other resources allocation to agent runtimes.",
@@ -627,7 +773,7 @@ describe("Runtime tiers", () => {
     enableRuntime();
     saveTiers.mockResolvedValue({});
     const user = userEvent.setup();
-    renderPage();
+    renderRuntimesPage();
 
     await user.click(screen.getByRole("button", { name: "Edit L" }));
     const dialog = screen.getByRole("dialog", { name: "Edit tier" });
@@ -695,7 +841,7 @@ describe("Runtime tiers", () => {
     enableRuntime();
     saveTiers.mockResolvedValue({});
     const user = userEvent.setup();
-    renderPage();
+    renderRuntimesPage();
 
     await user.click(screen.getByRole("button", { name: "Edit M" }));
     const dialog = screen.getByRole("dialog", { name: "Edit tier" });
@@ -732,26 +878,30 @@ describe("Runtime tiers", () => {
   });
 
   it("keeps edit validation stable during the dialog exit animation", async () => {
-    // jsdom has no live computed styles. Model the browser's exit animation
-    // so Radix keeps the real dialog mounted after its open state changes.
+    // The test DOM has no live computed styles. Model the browser's exit
+    // animation so Radix keeps the real dialog mounted after its open state
+    // changes.
     const computedStyle = window.getComputedStyle.bind(window);
     const styles = vi
       .spyOn(window, "getComputedStyle")
       .mockImplementation((element, pseudo) => {
         const result = computedStyle(element, pseudo);
-        if (element.getAttribute("role") === "dialog")
-          Object.defineProperty(result, "animationName", {
+        if (element.getAttribute("role") !== "dialog") return result;
+        // The computed style takes no new properties; one that inherits
+        // from it does.
+        return Object.create(result, {
+          animationName: {
             get: () =>
               element.getAttribute("data-state") === "closed"
                 ? "dialog-exit"
                 : "none",
-          });
-        return result;
+          },
+        });
       });
     try {
       enableRuntime();
       const user = userEvent.setup();
-      renderPage();
+      renderRuntimesPage();
       await user.click(screen.getByRole("button", { name: "Edit L" }));
       const dialog = screen.getByRole("dialog", { name: "Edit tier" });
       const name = within(dialog).getByLabelText("Name");
@@ -772,7 +922,7 @@ describe("Runtime tiers", () => {
     enableRuntime();
     saveTiers.mockResolvedValue({});
     const user = userEvent.setup();
-    renderPage();
+    renderRuntimesPage();
 
     await user.click(
       within(block()).getByRole("button", { name: "Create tier" }),
@@ -816,7 +966,7 @@ describe("Runtime tiers", () => {
   it("deletes a tier after a confirmation, never the default, and shows a refusal in the dialog", async () => {
     enableRuntime();
     const user = userEvent.setup();
-    renderPage();
+    renderRuntimesPage();
 
     expect(screen.getByRole("button", { name: "Delete M" })).toBeDisabled();
     saveTiers.mockRejectedValueOnce(
@@ -844,13 +994,12 @@ describe("Runtime tiers", () => {
     expect(saveTiers).toHaveBeenCalledTimes(2);
   });
 
-  it("locks the table for anyone but an administrator", () => {
+  it("locks the table without the permission to update organization settings", () => {
     enableRuntime();
-    vi.mocked(useIsGlobalAdmin).mockReturnValue({
-      isGlobalAdmin: false,
-      isLoading: false,
-    });
-    renderPage();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: false,
+    } as ReturnType<typeof useHasPermissions>);
+    renderRuntimesPage();
 
     expect(
       within(block()).queryByRole("button", { name: "Create tier" }),
@@ -859,7 +1008,9 @@ describe("Runtime tiers", () => {
       within(block()).queryByRole("button", { name: "Edit L" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByText("Only administrators can change the tiers."),
+      screen.getByText(
+        "Changing the tiers needs permission to update organization settings.",
+      ),
     ).toBeVisible();
   });
 });

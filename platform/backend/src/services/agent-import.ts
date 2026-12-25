@@ -1,4 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
+import { labelsForCopy } from "@/auth/iac-managed-lock";
 import db, { schema } from "@/database";
 import { knowledgeSourceAccessControlService } from "@/knowledge-base";
 import logger from "@/logging";
@@ -67,8 +68,12 @@ export async function importAgentFromPayload(
   // 3. Resolve name (deduplicate if collision)
   const agentName = await resolveAgentName(data.agent.name, organizationId);
 
-  // 4. Resolve labels
-  const labels = data.labels.map((l) => ({ key: l.key, value: l.value }));
+  // 4. Resolve labels. An import is a copy: no code declared it, so it does
+  // not carry the organization's IaC-managed label.
+  const labels = await labelsForCopy(
+    organizationId,
+    data.labels.map((l) => ({ key: l.key, value: l.value })),
+  );
 
   // 5. Resolve knowledge bases (by name)
   const knowledgeBaseIds = await resolveKnowledgeBases({

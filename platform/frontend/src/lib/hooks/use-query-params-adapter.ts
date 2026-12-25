@@ -1,7 +1,7 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useRef } from "react";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
 export type QueryParamUpdates = Record<string, string | null | undefined>;
 

@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 
 import {
   ARCHESTRA_MCP_SERVER_NAME,
@@ -474,5 +474,37 @@ describe("project app link tools (link_app_to_project, unlink_app_from_project)"
     expect(result.isError).toBe(true);
     expect((result.content[0] as any).text).toContain("App not found");
     expect(await linkedAppIds(project.id)).toEqual([]);
+  });
+
+  test("unlink needs app read, as the unlink route does", async ({
+    makeApp,
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    const project = await makeProject("app-read-gated");
+    const board = await makeApp({ organizationId, authorId: userId });
+    await projectService.linkApp({
+      id: project.id,
+      appId: board.id,
+      organizationId,
+      userId,
+    });
+    // Can see every project but holds no app permission.
+    const role = await makeCustomRole(organizationId, {
+      permission: { project: ["read", "update", "admin"] },
+    });
+    const projectOnly = await makeUser();
+    await makeMember(projectOnly.id, organizationId, { role: role.role });
+
+    const result = await executeArchestraTool(
+      UNLINK_TOOL_NAME,
+      { project_id: project.id, app_id: board.id },
+      { ...context, userId: projectOnly.id },
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("read apps");
+    expect(await linkedAppIds(project.id)).toEqual([board.id]);
   });
 });

@@ -73,86 +73,86 @@ afterAll(() => {
 });
 
 describe("Jira setup", () => {
-  it.each([
-    "scoped",
-    "classic",
-  ] as const)("sends the selected %s token type when verifying a Jira bot", async (tokenType) => {
-    const agentId = "00000000-0000-4000-8000-000000000002";
-    const agent = {
-      id: agentId,
-      name: "Jira Responder",
-      agentType: "agent",
-      scope: "org",
-      icon: null,
-      runtime: null,
-    };
-    let body: unknown;
-    server.use(
-      http.get(`${ORIGIN}/api/agents/options/page`, () =>
-        HttpResponse.json({
-          data: [agent],
-          pagination: { hasNext: false, nextCursor: null },
+  it.each(["scoped", "classic"] as const)(
+    "sends the selected %s token type when verifying a Jira bot",
+    async (tokenType) => {
+      const agentId = "00000000-0000-4000-8000-000000000002";
+      const agent = {
+        id: agentId,
+        name: "Jira Responder",
+        agentType: "agent",
+        scope: "org",
+        icon: null,
+        runtime: null,
+      };
+      let body: unknown;
+      server.use(
+        http.get(`${ORIGIN}/api/agents/options/page`, () =>
+          HttpResponse.json({
+            data: [agent],
+            pagination: { hasNext: false, nextCursor: null },
+          }),
+        ),
+        http.get(`${ORIGIN}/api/agents/options`, () =>
+          HttpResponse.json({
+            data: [agent],
+            pagination: { hasNext: false, nextCursor: null },
+          }),
+        ),
+        http.post(`${ORIGIN}/api/chatops/jira/bots`, async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json({
+            id: "00000000-0000-4000-8000-000000000003",
+            agentId,
+            accountId: "verified-jira-account",
+            displayName: "Jira Bot",
+            email: "bot@example.test",
+            enabled: true,
+            hasApiToken: true,
+            fallbackServiceAccountId: null,
+            fallbackReviewerUserId: null,
+          });
         }),
-      ),
-      http.get(`${ORIGIN}/api/agents/options`, () =>
-        HttpResponse.json({
-          data: [agent],
-          pagination: { hasNext: false, nextCursor: null },
-        }),
-      ),
-      http.post(`${ORIGIN}/api/chatops/jira/bots`, async ({ request }) => {
-        body = await request.json();
-        return HttpResponse.json({
-          id: "00000000-0000-4000-8000-000000000003",
-          agentId,
-          accountId: "verified-jira-account",
-          displayName: "Jira Bot",
-          email: "bot@example.test",
-          enabled: true,
-          hasApiToken: true,
-          fallbackServiceAccountId: null,
-          fallbackReviewerUserId: null,
-        });
-      }),
-    );
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(
-      await screen.findByRole("button", { name: "Connect Jira bot" }),
-    );
-    expect(
-      screen.getByRole("combobox", { name: "Token type" }),
-    ).toHaveTextContent("Service account / scoped API token");
-    await user.click(screen.getByRole("combobox", { name: "" }));
-    await user.click(
-      await screen.findByRole("option", { name: /Jira Responder/ }),
-    );
-    await user.type(
-      screen.getByLabelText("Jira account email"),
-      "bot@example.test",
-    );
-    await user.type(
-      screen.getByLabelText("Jira API token"),
-      "example-api-token",
-    );
-    if (tokenType === "classic") {
-      await user.click(screen.getByRole("combobox", { name: "Token type" }));
-      await user.click(
-        screen.getByRole("option", { name: "Classic API token" }),
       );
-    }
-    await user.click(
-      screen.getByRole("button", { name: "Verify and connect" }),
-    );
-    await waitFor(() =>
-      expect(body).toEqual({
-        agentId,
-        email: "bot@example.test",
-        apiToken: "example-api-token",
-        tokenType,
-      }),
-    );
-  });
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(
+        await screen.findByRole("button", { name: "Connect Jira bot" }),
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Token type" }),
+      ).toHaveTextContent("Service account / scoped API token");
+      await user.click(screen.getByRole("combobox", { name: "" }));
+      await user.click(
+        await screen.findByRole("option", { name: /Jira Responder/ }),
+      );
+      await user.type(
+        screen.getByLabelText("Jira account email"),
+        "bot@example.test",
+      );
+      await user.type(
+        screen.getByLabelText("Jira API token"),
+        "example-api-token",
+      );
+      if (tokenType === "classic") {
+        await user.click(screen.getByRole("combobox", { name: "Token type" }));
+        await user.click(
+          screen.getByRole("option", { name: "Classic API token" }),
+        );
+      }
+      await user.click(
+        screen.getByRole("button", { name: "Verify and connect" }),
+      );
+      await waitFor(() =>
+        expect(body).toEqual({
+          agentId,
+          email: "bot@example.test",
+          apiToken: "example-api-token",
+          tokenType,
+        }),
+      );
+    },
+  );
 
   it("preserves an existing secret when saving the redacted configuration", async () => {
     let body: unknown;
@@ -163,6 +163,7 @@ describe("Jira setup", () => {
       }),
     );
     renderPage();
+    await openSetup();
     expect(await screen.findByLabelText("Jira site URL")).toHaveValue(
       config.siteUrl,
     );
@@ -175,10 +176,12 @@ describe("Jira setup", () => {
         ingressMode: "hmac",
       }),
     );
-    expect(screen.getByLabelText("Webhook signing secret")).toHaveValue("");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
   });
 
-  it("requires a valid new secret and clears it after a successful save", async () => {
+  it("requires a valid new secret and closes after a successful save", async () => {
     server.use(
       http.get(CONFIG_URL, () =>
         HttpResponse.json({ ...config, hasWebhookSecret: false }),
@@ -192,6 +195,7 @@ describe("Jira setup", () => {
       }),
     );
     renderPage();
+    await openSetup();
     const secret = await screen.findByLabelText("Webhook signing secret");
     fireEvent.change(secret, { target: { value: "short" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Jira site" }));
@@ -204,7 +208,7 @@ describe("Jira setup", () => {
     await waitFor(() =>
       expect(body).toMatchObject({ webhookSecret: "example-shared-secret" }),
     );
-    await waitFor(() => expect(secret).toHaveValue(""));
+    await waitFor(() => expect(secret).not.toBeInTheDocument());
   });
 
   it("saves private-install polling without requesting a webhook secret", async () => {
@@ -227,6 +231,7 @@ describe("Jira setup", () => {
       }),
     );
     renderPage();
+    await openSetup();
     fireEvent.change(await screen.findByLabelText("Webhook signing secret"), {
       target: { value: "short" },
     });
@@ -275,6 +280,11 @@ describe("Jira setup", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 });
+
+/** The site is saved in these tests, so its step offers "Reconfigure". */
+async function openSetup() {
+  fireEvent.click(await screen.findByRole("button", { name: "Reconfigure" }));
+}
 
 function renderPage() {
   const client = new QueryClient({

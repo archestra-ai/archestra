@@ -41,10 +41,16 @@ test("production hooks preserve a nested proxy stream and return readiness 503",
     const readiness = await fetch(`${url}/ready`);
     expect(readiness.status).toBe(503);
     expect(await readiness.json()).toMatchObject({
-      error: { message: "Server is shutting down" },
+      error: {
+        message: "Server is shutting down",
+        internal_code: "server_draining",
+      },
     });
     const rejected = await fetch(`${url}/v1/openai/stream`);
     expect(rejected.status).toBe(503);
+    expect(await rejected.json()).toMatchObject({
+      error: { internal_code: "server_draining" },
+    });
     expect(reported).toEqual([false, false]);
     const close = app.close();
     finish();

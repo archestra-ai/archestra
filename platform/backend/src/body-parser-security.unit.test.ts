@@ -57,18 +57,17 @@ server.listen(0, "127.0.0.1", () => {
 });
 `;
 
-test.each([
-  "gzip",
-  "deflate",
-  "br",
-])("SDK HTTP parser survives trailing bytes after a %s body", (encoding) => {
-  const result = spawnSync(
-    process.execPath,
-    ["--input-type=commonjs", "-e", scenario, parserPath, encoding],
-    { encoding: "utf8", timeout: 5_000 },
-  );
-  expect(result.error).toBeUndefined();
-  expect(result.stderr).toBe("");
-  expect(result.status).toBe(0);
-  expect(result.stdout).toBe("survived");
-});
+test.each(["gzip", "deflate", "br"])(
+  "SDK HTTP parser survives trailing bytes after a %s body",
+  (encoding) => {
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=commonjs", "-e", scenario, parserPath, encoding],
+      { encoding: "utf8", timeout: 5_000 },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("survived");
+  },
+);

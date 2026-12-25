@@ -3,22 +3,25 @@ import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import logger from "@/logging";
 import { ChatOpsChannelBindingModel, OrganizationModel } from "@/models";
-import type {
-  AddApprovalRequestFormOptions,
-  ChatOpsApprovalDecision,
-  ChatOpsEventHandler,
-  ChatOpsProvider,
-  ChatOpsProviderType,
-  ChatReplyOptions,
-  ChatThreadMessage,
-  ChatThreadMessageFile,
-  DiscoveredChannel,
-  IncomingChatMessage,
-  SkippedAttachment,
-  TelegramDbConfig,
-  ThreadFileOutcome,
-  ThreadHistoryParams,
-  UpdateApprovalRequestOptions,
+import {
+  type AddApprovalRequestFormOptions,
+  type AgentChannel,
+  type AgentChannelPost,
+  AgentChannelRefusal,
+  type ChatOpsApprovalDecision,
+  type ChatOpsEventHandler,
+  type ChatOpsProvider,
+  type ChatOpsProviderType,
+  type ChatReplyOptions,
+  type ChatThreadMessage,
+  type ChatThreadMessageFile,
+  type DiscoveredChannel,
+  type IncomingChatMessage,
+  type SkippedAttachment,
+  type TelegramDbConfig,
+  type ThreadFileOutcome,
+  type ThreadHistoryParams,
+  type UpdateApprovalRequestOptions,
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
 import { trackBackgroundWork } from "@/utils/background-work";
@@ -29,6 +32,8 @@ import {
 } from "./constants";
 import {
   errorMessage,
+  escapedPrefixWithin,
+  formatApprovalAlsoAccepts,
   formatApprovalReviewText,
   stripDuplicateAgentFooter,
 } from "./utils";
@@ -301,7 +306,11 @@ class TelegramProvider implements ChatOpsProvider {
       ? markdownToTelegramHtml(
           `\`\`\`\n${formatApprovalReviewText(options.reviewText)}\n\`\`\``,
         )
-      : approvalRequestHtml(options.toolName, options.toolArgs);
+      : approvalRequestHtml(
+          options.toolName,
+          options.toolArgs,
+          formatApprovalAlsoAccepts(options.alsoAccepts, escapeHtml),
+        );
 
     const metadata = options.originalMessage.metadata ?? {};
     await this.callApi("sendMessage", {
@@ -377,6 +386,67 @@ class TelegramProvider implements ChatOpsProvider {
         message_thread_id: metadata.messageThreadId,
       }),
     });
+  }
+
+  /**
+   * Agent channels (ChatOpsProvider): the groups assigned to this agent.
+   * Telegram has one bot per deployment, so an agent posts as that bot.
+   * There is no reading: Telegram bots cannot fetch message history, and a
+   * bot's own updates hold only what arrived while it listened.
+   */
+  readonly agentChannelReadRefusal =
+    "Telegram bots cannot read message history, so this agent cannot read its Telegram groups. It can still post there.";
+
+  async listAgentChannels(agentId: string): Promise<AgentChannel[]> {
+    return (await ChatOpsChannelBindingModel.findByAgentId(agentId))
+      .filter(
+        (binding) => binding.provider === this.providerId && !binding.isDm,
+      )
+      .map((binding) => ({
+        channelId: binding.channelId,
+        workspaceId: binding.workspaceId,
+        name: binding.channelName,
+      }));
+  }
+
+  /** Post in a group, or with `threadId` reply to that message. */
+  async postAgentChannelMessage(params: {
+    channel: AgentChannel;
+    text: string;
+    threadId?: string;
+  }): Promise<AgentChannelPost> {
+    if (
+      params.threadId !== undefined &&
+      (!/^[1-9]\d*$/.test(params.threadId) ||
+        !Number.isSafeInteger(Number(params.threadId)))
+    )
+      throw new AgentChannelRefusal(
+        "In Telegram, thread_id is the ID of the message to reply to.",
+      );
+    let messageId: string;
+    try {
+      messageId = await this.sendMessage({
+        chatId: params.channel.channelId,
+        text: params.text,
+        ...(params.threadId && {
+          replyToMessageId: Number(params.threadId),
+          requireReply: true,
+        }),
+      });
+    } catch (error) {
+      if (
+        error instanceof TelegramApiError &&
+        error.code >= 400 &&
+        error.code < 500
+      )
+        throw new AgentChannelRefusal(error.message);
+      throw error;
+    }
+    return {
+      messageId,
+      threadId: params.threadId ?? messageId,
+      permalink: null,
+    };
   }
 
   /** Bots cannot read chat history in Telegram; context rides the message itself. */
@@ -915,6 +985,7 @@ class TelegramProvider implements ChatOpsProvider {
     text: string;
     messageThreadId?: number;
     replyToMessageId?: number;
+    requireReply?: boolean;
   }): Promise<string> {
     const base = {
       chat_id: params.chatId,
@@ -924,7 +995,7 @@ class TelegramProvider implements ChatOpsProvider {
       ...(params.replyToMessageId != null && {
         reply_parameters: {
           message_id: params.replyToMessageId,
-          allow_sending_without_reply: true,
+          allow_sending_without_reply: !params.requireReply,
         },
       }),
       link_preview_options: { is_disabled: true },
@@ -936,7 +1007,18 @@ class TelegramProvider implements ChatOpsProvider {
         parse_mode: "HTML",
       });
       return String(result.message_id);
-    } catch {
+    } catch (error) {
+      // Only a markup rejection establishes that a plain-text retry is safe.
+      if (
+        !(
+          error instanceof TelegramApiError &&
+          error.code === 400 &&
+          /parse entities|parse end tag|unsupported start tag/i.test(
+            error.description,
+          )
+        )
+      )
+        throw error;
       const result = await this.callApi<TelegramMessage>("sendMessage", {
         ...base,
         text: params.text,
@@ -1080,11 +1162,23 @@ class TelegramProvider implements ChatOpsProvider {
       description?: string;
     };
     if (!body.ok) {
-      throw new Error(
-        `Telegram ${method} failed: ${body.error_code ?? response.status} ${body.description ?? ""}`.trim(),
+      throw new TelegramApiError(
+        method,
+        body.error_code ?? response.status,
+        body.description ?? "",
       );
     }
     return body.result as T;
+  }
+}
+
+class TelegramApiError extends Error {
+  constructor(
+    method: string,
+    readonly code: number,
+    readonly description: string,
+  ) {
+    super(`Telegram ${method} failed: ${code} ${description}`.trim());
   }
 }
 
@@ -1143,8 +1237,10 @@ export function markdownToTelegramHtml(markdown: string): string {
 function approvalRequestHtml(
   toolName: string,
   args: Record<string, unknown> | undefined,
+  /** Already escaped. */
+  alsoAccepts: string | undefined,
 ): string {
-  const header = `<b>Approval required</b>\n<code>${escapeHtml(toolName)}</code>\nReview this tool call before it can continue.`;
+  const header = `<b>Approval required</b>\n<code>${escapeHtml(toolName)}</code>\nReview this tool call before it can continue.${alsoAccepts ? `\n\n${alsoAccepts}` : ""}`;
   const entries = Object.entries(args ?? {});
   if (entries.length === 0) return header;
 
@@ -1191,17 +1287,7 @@ function argValueText(value: unknown): string {
 function escapeHtmlWithin(text: string, maxLength: number): string {
   const escaped = escapeHtml(text);
   if (escaped.length <= maxLength) return escaped;
-  // Longest prefix whose escaped form leaves room for the "…".
-  let low = 0;
-  let high = Math.min(text.length, maxLength - 1);
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (escapeHtml(text.slice(0, mid)).length <= maxLength - 1) low = mid;
-    else high = mid - 1;
-  }
-  // Never split a surrogate pair: Telegram rejects malformed UTF-16.
-  const end = /[\uD800-\uDBFF]/.test(text[low - 1] ?? "") ? low - 1 : low;
-  return `${escapeHtml(text.slice(0, end))}…`;
+  return `${escapedPrefixWithin(text, maxLength - 1, escapeHtml)}…`;
 }
 
 function escapeHtml(text: string): string {

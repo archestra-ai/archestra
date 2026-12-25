@@ -7,6 +7,7 @@ import { z } from "zod";
 import { isMcpInstallationAdmin } from "@/auth/mcp-catalog-permissions";
 import type { GatedCaller } from "@/auth/permission-gated";
 import { McpServerModel, ToolModel } from "@/models";
+import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError, type McpServer, UuidIdSchema } from "@/types";
 import {
   createStatelessTransport,
@@ -18,9 +19,8 @@ import { createServerScopedServer } from "./mcp-server-gateway.utils";
  * Server-scoped MCP proxy: `POST /api/mcp/server/:mcpServerId`. Serves an
  * installed external server's MCP App runtime (its `ui://` resource + tool
  * calls) from the Apps page, with no agent context. `mcpServerId` is bound from
- * the route. Session-authenticated; the per-server access check is the
- * authorization gate (the caller must be able to view this install). Tool calls
- * run with the install's own credentials (see `mcp-client.callToolForServer`).
+ * the route. Tool calls require use of both the connection and the Registry
+ * entry and run with the installation's credentials.
  */
 const mcpServerProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.addHook("onClose", () => {
@@ -44,25 +44,29 @@ const mcpServerProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const body = request.body as Record<string, unknown>;
       const userId = request.user.id;
       const { organizationId } = request;
+      const isToolCall = body.method === "tools/call";
 
-      // Authorization: the caller must be able to view this installed server
-      // (team/personal/org). McpServerModel.findById applies that access filter
-      // and returns null otherwise. Cached briefly; the key includes the org so
-      // entries can't leak across orgs.
+      // Tool calls resolve the current connection and its Registry entry on
+      // every request. Other methods can reuse the visibility lookup.
       const cacheKey = `${mcpServerId}:${userId}:${organizationId}`;
-      let server = serverAccessCache.get(cacheKey);
+      let server = isToolCall ? undefined : serverAccessCache.get(cacheKey);
       if (!server) {
         const isMcpServerAdmin = await isMcpInstallationAdmin({
           userId: userId,
           organizationId: organizationId,
         });
+        // An app in an environment the server is shared with runs against the
+        // install's copy there (see resolveUiAppInstallIdForCaller). That copy
+        // is reached on the install's terms: its access, Registry entry and
+        // tools.
+        const [target] = await McpServerModel.findByIdsBasic([mcpServerId]);
         server =
           (await McpServerModel.findById(
-            mcpServerId,
+            target?.replicaOfId ?? mcpServerId,
             userId,
             isMcpServerAdmin,
           )) ?? undefined;
-        if (server) serverAccessCache.set(cacheKey, server);
+        if (server && !isToolCall) serverAccessCache.set(cacheKey, server);
       }
       if (!server || !server.catalogId) {
         throw new ApiError(
@@ -70,11 +74,29 @@ const mcpServerProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "You don't have access to this MCP server, or it doesn't exist.",
         );
       }
+      // A desktop MCP server runs on its owner's computer: an installation
+      // admin who can see another user's installation does not run it there.
+      if (server.serverType === "desktop_mcp" && server.ownerId !== userId) {
+        throw new ApiError(
+          403,
+          "This MCP server runs on another user's computer. Install it to use it on yours.",
+        );
+      }
       const { catalogId } = server;
 
-      // Gate tools/call on _meta.ui.visibility: model-only tools are not
-      // app-callable. Fail-closed on unknown tools. Mirrors the agent proxy.
-      if (body.method === "tools/call") {
+      if (isToolCall) {
+        if (!(await McpServerModel.userCanUseCredential(userId, server.id))) {
+          throw new ApiError(
+            403,
+            "You don't have access to use this connection.",
+          );
+        }
+        await ResourcePermissions.requireMcpCatalogUse({
+          organizationId,
+          userId,
+          catalogId,
+        });
+        // Model-only and unknown tools cannot be called from MCP Apps.
         const denied = await rejectDisallowedToolCall(catalogId, body, reply, {
           kind: "caller",
           userId,
@@ -88,6 +110,7 @@ const mcpServerProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
       try {
         ({ server: mcp } = createServerScopedServer({
           mcpServerId,
+          installId: server.id,
           catalogId,
           caller: { kind: "caller", userId, organizationId },
         }));

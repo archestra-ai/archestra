@@ -7,12 +7,15 @@ import {
 } from "@/models";
 import type { ExternalConsultFilters } from "@/models/openappa-external-consult";
 import { clientSessionId } from "@/openappa/actor";
-import { withoutTrajectoryStamp } from "@/openappa/trajectory-stamp";
-import type { ExternalConsult } from "@/types/openappa-external-consults";
+import { recordsCall } from "@/openappa/call-id";
+import type {
+  ExternalConsult,
+  ExternalConsultSource,
+} from "@/types/openappa-external-consults";
 
 /** What one viewer may read of the organization's consults. */
 type ExternalConsultAccess = {
-  /** The one caller whose consults the viewer reads; absent with `log:admin`. */
+  /** The one caller whose consults the viewer reads; absent with `guardrailsLog:admin`. */
   callerId: string | undefined;
   canSeeMembers: boolean;
 };
@@ -24,7 +27,12 @@ export async function externalConsultAccess(params: {
   organizationId: string;
 }): Promise<ExternalConsultAccess> {
   const [canSeeAllLogs, canSeeMembers] = await Promise.all([
-    userHasPermission(params.userId, params.organizationId, "log", "admin"),
+    userHasPermission(
+      params.userId,
+      params.organizationId,
+      "guardrailsLog",
+      "admin",
+    ),
     userHasPermission(params.userId, params.organizationId, "member", "read"),
   ]);
   return {
@@ -100,9 +108,7 @@ export async function findExternalConsult(params: {
       sessionId: llmSessionId,
     });
     mcpToolCallId =
-      calls.find(
-        (call) => withoutTrajectoryStamp(call.llmToolCallId) === callId,
-      )?.id ?? null;
+      calls.find((call) => recordsCall(callId, call.llmToolCallId))?.id ?? null;
   }
 
   return {
@@ -110,6 +116,17 @@ export async function findExternalConsult(params: {
     llmSessionId,
     mcpToolCallId,
   };
+}
+
+/** The externals asked in the consults a viewer may read, by name. */
+export async function listExternalConsultSources(params: {
+  organizationId: string;
+  access: ExternalConsultAccess;
+}): Promise<ExternalConsultSource[]> {
+  return await OpenappaExternalConsultModel.findSources({
+    organizationId: params.organizationId,
+    callerId: params.access.callerId,
+  });
 }
 
 /** Up to `max` of the consults a viewer may read, in the same order. */

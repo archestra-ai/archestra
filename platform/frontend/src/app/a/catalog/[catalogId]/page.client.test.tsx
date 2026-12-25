@@ -9,7 +9,6 @@ import {
 } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import {
@@ -22,6 +21,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import CatalogAppRunPage from "./page.client";
 
 const API_ORIGIN = "http://localhost:9000";
@@ -68,13 +68,13 @@ const resolution = {
 let searchString = "";
 const server = setupServer();
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({ children, ...props }: { children: ReactNode }) => (
     <a {...props}>{children}</a>
   ),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 
 vi.mock("@/components/mcp-app/app-frame", () => ({

@@ -10,10 +10,9 @@ import {
   LockKeyhole,
   TriangleAlert,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { use, useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { sessionTitleOf } from "@/app/llm/logs/_parts/logs-table-format";
+import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -38,6 +37,7 @@ import {
   useInteraction,
   useInteractionSessions,
   useInteractionSummaries,
+  useSessionChatErrors,
   useSessionHandoffs,
   useSessionLineage,
 } from "@/lib/interactions/interaction.query";
@@ -47,6 +47,7 @@ import {
 } from "@/lib/interactions/llm-log-links";
 import { useMcpServerDisplayByName } from "@/lib/mcp-logs/use-mcp-server-display";
 import { useModelPools } from "@/lib/model-pools.query";
+import { useParams, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   GuardrailsProvider,
   TraceDetails,
@@ -55,6 +56,10 @@ import {
 import { mergedRecordsQuery, pageEndsAt } from "./_parts/page-window";
 import { buildRanOn, type SessionHandoffs } from "./_parts/ran-on";
 import type { RanOnParties } from "./_parts/ran-on-strip";
+import {
+  type SessionChatError,
+  SessionChatErrors,
+} from "./_parts/session-chat-errors";
 import { SessionFacts } from "./_parts/session-facts";
 import {
   SessionHeaderIcon,
@@ -69,13 +74,9 @@ import { DETAILS_PANE_DEFAULT_HEIGHT } from "./_parts/split-handle";
 import { useLinkedRequest } from "./_parts/use-linked-request";
 import { useSessionToolCalls } from "./_parts/use-session-tool-calls";
 
-export default function SessionDetailPage({
-  paramsPromise,
-}: {
-  paramsPromise: Promise<{ id: string }>;
-}) {
+export default function SessionDetailPage() {
   // The session key: a session id, or a sessionless request's own id.
-  const sessionId = decodeURIComponent(use(paramsPromise).id);
+  const { id: sessionId } = useParams<{ id: string }>();
   const appName = useAppName();
   const openappaEnabled = useFeature("openappaEnabled") === true;
   const { pageIndex, pageSize, offset, setPagination } =
@@ -164,6 +165,28 @@ export default function SessionDetailPage({
     sessionId,
     enabled: openappaEnabled,
   });
+  // Read only for a session whose chat showed errors, so other sessions do
+  // not pay for a request that would come back empty.
+  const { data: chatErrors = NO_CHAT_ERRORS } = useSessionChatErrors({
+    sessionId,
+    enabled: (sessionData?.chatErrorCount ?? 0) > 0,
+  });
+  const requestIdByChatErrorId = useMemo(
+    () =>
+      lastRequestBeforeEachError({
+        chatErrors,
+        requests: interactions,
+        nextRequest: hasNextPage ? nextRequest : null,
+      }),
+    [chatErrors, interactions, hasNextPage, nextRequest],
+  );
+  const chatErrorsByRowId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const requestId of requestIdByChatErrorId.values()) {
+      counts.set(requestId, (counts.get(requestId) ?? 0) + 1);
+    }
+    return counts;
+  }, [requestIdByChatErrorId]);
 
   // Use session data from API for accurate totals, fall back to page data
   const totalInputTokens =
@@ -346,11 +369,10 @@ export default function SessionDetailPage({
       : null;
 
   // A pooled row names the member key it went to.
-  const poolsEnabled = useFeature("llmModelPoolsEnabled") === true;
   const { data: canReadPools } = useHasPermissions({ llmModel: ["read"] });
   const hasPooledRows = traceRequests.some((row) => row.modelPoolId);
   const { data: pools } = useModelPools({
-    enabled: poolsEnabled && Boolean(canReadPools) && hasPooledRows,
+    enabled: Boolean(canReadPools) && hasPooledRows,
     toastOnError: false,
   });
   const poolKeyNames = useMemo(
@@ -367,6 +389,7 @@ export default function SessionDetailPage({
   );
   const spans = timeline?.spans ?? [];
   const [pickedKey, setPickedKey] = useState<string | null>(null);
+  const requestsSectionRef = useRef<HTMLElement>(null);
 
   const unavailableSession =
     sessionResponse !== undefined && sessionResponse.data.length === 0;
@@ -509,12 +532,32 @@ export default function SessionDetailPage({
             trajectory={
               openappaEnabled ? { session: sessionData, lineage } : null
             }
+            status={sessionData ?? null}
+          />
+
+          <SessionChatErrors
+            chatErrors={chatErrors}
+            requestIdByErrorId={requestIdByChatErrorId}
+            onShowRequest={(requestId) => {
+              if (!interactions.some((row) => row.id === requestId)) {
+                openRequest(requestId);
+                return;
+              }
+              // The list keeps its selected row in view; bring the list
+              // itself into the page's view, or the click seems to do nothing.
+              setPickedKey(requestSpanKey(requestId));
+              requestsSectionRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              });
+            }}
           />
 
           {/* overflow-clip, not hidden, below lg: hidden would make the card
               a scroll container and break the sticky pane headers. isolate
               keeps the list's sticky column header under the page header. */}
           <section
+            ref={requestsSectionRef}
             aria-label="Requests and request details"
             className="isolate overflow-clip rounded-lg border bg-card shadow-[0_1px_2px_0_rgb(0_0_0/0.03)] lg:overflow-hidden"
           >
@@ -538,6 +581,7 @@ export default function SessionDetailPage({
                 onSelect={setPickedKey}
                 ranOn={ranOn}
                 poolKeyNames={poolKeyNames}
+                chatErrorsByRowId={chatErrorsByRowId}
                 notice={
                   <ToolCallsNotice
                     failed={sessionToolCalls.isError}
@@ -619,6 +663,38 @@ export default function SessionDetailPage({
 // Internal helpers
 // ============================================================================
 
+const NO_CHAT_ERRORS: SessionChatError[] = [];
+
+/**
+ * Ties each chat error to the request logged last before it on this page: the
+ * turn the chat was running when it failed. An error past the next page's
+ * first request belongs to a later page, and one before this page's first
+ * request to an earlier one; neither is tied.
+ */
+function lastRequestBeforeEachError({
+  chatErrors,
+  requests,
+  nextRequest,
+}: {
+  chatErrors: SessionChatError[];
+  requests: { id: string; createdAt: string }[];
+  nextRequest: { createdAt: string } | null;
+}): Map<string, string> {
+  const tied = new Map<string, string>();
+  const nextAt = nextRequest ? new Date(nextRequest.createdAt).getTime() : null;
+  for (const chatError of chatErrors) {
+    const at = new Date(chatError.createdAt).getTime();
+    if (nextAt !== null && nextAt <= at) continue;
+    let match: string | null = null;
+    for (const request of requests) {
+      if (new Date(request.createdAt).getTime() > at) break;
+      match = request.id;
+    }
+    if (match) tied.set(chatError.id, match);
+  }
+  return tied;
+}
+
 /** What the request list cannot show about this page's records, if anything. */
 function ToolCallsNotice({
   failed,
@@ -679,69 +755,65 @@ function ToolCallsNotice({
   return (
     <div className="space-y-2 border-b px-4 py-2">
       {failed ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button variant="outline" size="xs" onClick={onRetry}>
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <TriangleAlert />
           <span className="font-medium">Tool calls didn't load</span>
           <InlineNoticeText>
             The requests are complete; the MCP tool calls between them are
             missing.
           </InlineNoticeText>
-          <Button
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={onRetry}
-          >
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : null}
       {requestLookupFailed ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button variant="outline" size="xs" onClick={onRetryRequestLookup}>
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <TriangleAlert />
           <InlineNoticeText>
             Couldn't find the page that holds the linked request.
           </InlineNoticeText>
-          <Button
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={onRetryRequestLookup}
-          >
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : null}
       {toolCallLookupFailed ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button variant="outline" size="xs" onClick={onRetryToolCallLookup}>
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <TriangleAlert />
           <InlineNoticeText>
             Couldn't find the page that holds the linked tool call.
           </InlineNoticeText>
-          <Button
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={onRetryToolCallLookup}
-          >
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : null}
       {sessionStartFailed ? (
-        <InlineNotice variant="neutral">
+        <InlineNotice
+          variant="neutral"
+          action={
+            <Button variant="outline" size="xs" onClick={onRetrySessionStart}>
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <InlineNoticeText>
             Times on the axis count from this page's first request: the
             session's start didn't load.
           </InlineNoticeText>
-          <Button
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={onRetrySessionStart}
-          >
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : null}
       {/* A cap, not a problem: one quiet line. */}
@@ -787,33 +859,36 @@ function ToolCallsNotice({
         </p>
       ) : null}
       {failedRuns.length > 0 ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button variant="outline" size="xs" onClick={onRetryFailedRuns}>
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <TriangleAlert />
           <span className="font-medium">Agent Runtime records didn't load</span>
           <InlineNoticeText>
             {`${failedRuns.map((run) => run.agentName).join(", ")}: ${failedRuns.length === 1 ? "its" : "their"} requests and tool calls are missing from this trace.`}
           </InlineNoticeText>
-          <Button
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={onRetryFailedRuns}
-          >
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : null}
       {missingToolCallId ? (
-        <InlineNotice variant="neutral">
+        <InlineNotice
+          variant="neutral"
+          action={
+            <Button variant="outline" size="xs" asChild>
+              <Link href={`/mcp/logs/${missingToolCallId}`}>
+                <span>Open tool call</span>
+                <ArrowUpRight />
+              </Link>
+            </Button>
+          }
+        >
           <InlineNoticeText>
             The linked tool call isn't among this page's records.
           </InlineNoticeText>
-          <Button variant="outline" size="xs" className="ml-auto" asChild>
-            <Link href={`/mcp/logs/${missingToolCallId}`}>
-              <span>Open tool call</span>
-              <ArrowUpRight />
-            </Link>
-          </Button>
         </InlineNotice>
       ) : null}
       {missingRequest ? (

@@ -101,41 +101,12 @@ export function runWorkspaceCommand(input: string[]): number {
     if (manifest.name !== "@frontend") {
       throw new Error(`Unexpected workspace: ${manifest.name}`);
     }
-    const envelope = detectResourceEnvelope();
-    const constrained = heavyLaneActive(envelope);
-    const explicitBundler = args.some((arg) =>
-      ["--webpack", "--turbo", "--turbopack"].includes(arg),
-    );
-    const nodeOptions = process.env.NODE_OPTIONS ?? "";
-    const buildArgs = [...(!explicitBundler ? ["--turbopack"] : []), ...args];
     return runWorkspaceChecks([
       {
         label: "frontend build",
-        command: constrained ? "bash" : "next",
-        args: constrained
-          ? [
-              path.join(path.dirname(SCRIPT), "dev-lite.sh"),
-              "frontend-artifact",
-              "build",
-              ...buildArgs,
-            ]
-          : ["build", ...buildArgs],
-        peakBytes: 3.7 * 1024 ** 3,
-        env: constrained
-          ? {
-              ...process.env,
-              ARCHESTRA_DEV_LITE_SOURCE_MAPS:
-                process.env.ARCHESTRA_DEV_LITE_SOURCE_MAPS ?? "false",
-              CIRCLE_NODE_TOTAL:
-                process.env.CIRCLE_NODE_TOTAL ??
-                String(envelope.availableParallelism + 1),
-              NODE_OPTIONS: /--max[-_]old[-_]space[-_]size(?:=|\s)/.test(
-                nodeOptions,
-              )
-                ? nodeOptions
-                : `${nodeOptions} --max-old-space-size=2048`.trim(),
-            }
-          : process.env,
+        command: "vite",
+        args: ["build", ...args],
+        peakBytes: 2 * 1024 ** 3,
       },
     ]);
   }
@@ -219,6 +190,8 @@ function vitestCheck(workspace: string, args: string[]): WorkspaceCheck {
     label: `tests (${workspace})`,
     command: "vitest",
     args,
+    // Start Node with deterministic defaults for date and number assertions.
+    env: { ...process.env, TZ: "UTC", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" },
     // The runner, one sized worker and its native/DOM state. Small runtimes
     // pause the servers while these run, and serialize tests with compilers.
     peakBytes: (workspace === "shared" ? 1.0 : 2.6) * 1024 ** 3,
@@ -255,15 +228,18 @@ function staticChecks(workspace: string, tests: boolean): WorkspaceCheck[] {
           },
         ]
       : []),
-    { label: `biome (${workspace})`, command: "biome", args: ["ci"] },
+    { label: `oxlint (${workspace})`, command: "oxlint", args: [] },
+    { label: `oxfmt (${workspace})`, command: "oxfmt", args: ["--check"] },
   ];
   if (workspace === "backend") {
-    checks.push(
-      {
+    if (tests) {
+      checks.push({
         label: "declaration cache (backend)",
         command: process.execPath,
         args: ["--test", "../scripts/backend-types-prebuilt.test.mjs"],
-      },
+      });
+    }
+    checks.push(
       nodeCheck(
         workspace,
         "migration journal",
@@ -275,13 +251,6 @@ function staticChecks(workspace: string, tests: boolean): WorkspaceCheck[] {
         workspace,
         "migration lint",
         "src/standalone-scripts/lint-drizzle-migrations.ts",
-        [],
-        { standalone: true },
-      ),
-      nodeCheck(
-        workspace,
-        "sandbox base",
-        "src/standalone-scripts/check-sandbox-base-sync.ts",
         [],
         { standalone: true },
       ),

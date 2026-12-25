@@ -52,8 +52,10 @@ export function registerAppaLanguage(monaco: Monaco) {
           ["keyword", "", "appa.review", "appa.review"],
         ],
         [/^\s*expect\b/, "keyword"],
+        // Monarch needs every group to match, so the server segment of a
+        // two-part call (`mcp/read {`) is an empty group, not a missing one.
         [
-          /^(\s*)([A-Za-z0-9_.-]+\/)([A-Za-z0-9_.-]+\/)?([A-Za-z0-9_.-]+)(?=\s*\{)/,
+          /^(\s*)([A-Za-z0-9_.-]+\/)((?:[A-Za-z0-9_.-]+\/)?)([A-Za-z0-9_.-]+)(?=\s*\{)/,
           ["", "appa.family", "appa.server", "appa.tool"],
         ],
         [/^(\s*)([A-Za-z_][\w-]*)(\s*)(:)/, ["", "appa.key", "", "delimiter"]],

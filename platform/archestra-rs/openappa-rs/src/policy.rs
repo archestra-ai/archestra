@@ -4,12 +4,14 @@
 //! derives to a canonical identity (`<catalog>__<tool>` → `mcp/<catalog>/<tool>`), so a
 //! battery rule written canonically reaches an installed catalog through the
 //! `aliases.mcp` table the host composes into the document.
+use appa_engine::analysis::{PolicyAnalysis, RuleSource};
 use appa_eventlog::LogStore;
 use appa_package::PackageName;
 use appa_runtime::{
-    api::{OpenError, Runtime},
+    api::{ExternalRole, OpenError, Runtime},
     config::{
-        ArchestraEndpoint, Config, ConfigError, HostDefaults, HostedBattery, IncludeResolution,
+        ArchestraEndpoint, AudienceImplementation, Config, ConfigError, HostDefaults,
+        HostedBattery, Implementation, IncludeResolution, Transport,
     },
 };
 use std::{
@@ -20,9 +22,10 @@ use std::{
 
 use crate::errors::{BindingFailure, Fault};
 
-/// The consult budget every external of a hosted policy gets. Fixed for v0: the
-/// helper bridge derives its own deadline from it.
-pub(crate) const CONSULT_TIMEOUT: Duration = Duration::from_millis(5000);
+/// The consult budget of every external of a hosted policy that states none. Longer than
+/// `HELPER_DEADLINE_MS` of the backend's helper bridge, so that a slow battery script surfaces
+/// there as a timeout.
+pub(crate) const CONSULT_TIMEOUT: Duration = Duration::from_millis(12_000);
 
 pub(crate) fn defaults() -> HostDefaults {
     HostDefaults {
@@ -69,14 +72,137 @@ fn archestra_endpoint() -> Option<ArchestraEndpoint> {
 const ARCHESTRA_ANNOTATOR_URL_ENV: &str = "APPA_ARCHESTRA_ANNOTATOR_URL";
 const BRIDGE_TOKEN_ENV: &str = "APPA_ARCHESTRA_BRIDGE_TOKEN";
 
+/// Where the host serves every battery's scripts, under the same bearer.
+pub(crate) const HELPERS_URL_ENV: &str = "APPA_ARCHESTRA_HELPERS_URL";
+
 /// Compile a hosted document, resolving every `token_env` it names through `lookup`.
 pub(crate) fn compile(
     content: &str,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<Config, Fault> {
-    Config::hosted(content, defaults(), lookup)
-        .map_err(|error| Fault::binding(config_failure(&error), error))
+    let mut config = Config::hosted(content, defaults(), lookup)
+        .map_err(|error| Fault::binding(config_failure(&error), error))?;
+    if let Ok(base) = std::env::var(HELPERS_URL_ENV) {
+        enable_acting_helpers(&mut config, &base);
+    }
+    Ok(config)
 }
+
+/// What the host appends to a helper's URL when its command acts for the session
+/// principal. The composed text holds no other trace of it.
+const ACTS_FOR_PRINCIPAL: &str = "?principal";
+
+/// The variables `field` of a binding names, as one name or a list.
+pub(crate) fn variables(binding: &toml::Table, field: &str) -> Vec<String> {
+    let named = match binding.get(field) {
+        Some(toml::Value::Array(names)) => names.as_slice(),
+        Some(name) => std::slice::from_ref(name),
+        None => &[],
+    };
+    named
+        .iter()
+        .filter_map(toml::Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether a battery's binding asks to act for the person of the session.
+pub(crate) fn acts_for_principal(binding: &toml::Table) -> bool {
+    binding.contains_key("principal_token_env")
+        || binding.get("principal").and_then(toml::Value::as_bool) == Some(true)
+}
+
+/// Name the session principal to the helpers that act for one, and to no other: the
+/// address goes only to this process's own helper endpoint, under the binding's own name.
+/// Returns whether any helper does.
+pub(crate) fn enable_acting_helpers(config: &mut Config, base: &str) -> bool {
+    fn implementation(binding: &Implementation) -> Option<&Transport> {
+        match binding {
+            Implementation::Transport(transport) => Some(transport),
+            Implementation::Builtin(_) => None,
+        }
+    }
+    let externals = &config.externals;
+    let bindings =
+        externals
+            .annotators
+            .iter()
+            .map(|(name, transport)| (ExternalRole::Annotator, name, Some(transport)))
+            .chain(
+                externals.context.iter().map(|(name, transport)| {
+                    (ExternalRole::ContextProvider, name, Some(transport))
+                }),
+            )
+            .chain(
+                externals.authorities.iter().map(|(name, binding)| {
+                    (ExternalRole::Authority, name, implementation(binding))
+                }),
+            )
+            .chain(
+                externals.sanitizers.iter().map(|(name, binding)| {
+                    (ExternalRole::Sanitizer, name, implementation(binding))
+                }),
+            )
+            .chain(externals.audience.iter().map(|(name, binding)| {
+                let transport = match &binding.implementation {
+                    AudienceImplementation::Transport(transport) => Some(transport),
+                    AudienceImplementation::Readers(_) => None,
+                };
+                (ExternalRole::AudienceSource, name, transport)
+            }));
+    let acting: Vec<(ExternalRole, String, String)> = bindings
+        .filter_map(|(role, name, transport)| {
+            let Some(Transport::Url(endpoint)) = transport else {
+                return None;
+            };
+            let helper = endpoint.url.strip_suffix(ACTS_FOR_PRINCIPAL)?;
+            let url = helper_url(base, name, helper)?;
+            Some((role, name.clone(), format!("{url}{ACTS_FOR_PRINCIPAL}")))
+        })
+        .collect();
+    let mut enabled = false;
+    for (role, name, url) in acting {
+        enabled |= config.enable_consult_principal(role, &name, &url);
+    }
+    enabled
+}
+
+/// `url` when it is this host's endpoint for the helper `name` of some install. Only the
+/// install id comes from the document. The process chooses the entire destination,
+/// including the port. A lookalike URL never receives a principal.
+fn helper_url(base: &str, name: &str, url: &str) -> Option<String> {
+    let id = url
+        .strip_prefix(base)?
+        .strip_prefix('/')?
+        .split('/')
+        .next()?;
+    let install = uuid::Uuid::parse_str(id).ok()?;
+    let expected = format!("{base}/{install}/{name}");
+    (expected == url).then_some(expected)
+}
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+const WORKSPACE_ENTRY: &str = "batteries/google-workspace/appa.toml";
+/// The battery's checks: whose Drive a call uses, whether a search only looks up a
+/// name, who can open one file, document, spreadsheet or presentation, and who can
+/// read what a new file lands in. An organization's label rules are on the first.
+const DRIVE_CHECKS: [&str; 7] = [
+    "google-workspace.drive-account",
+    "google-workspace.drive-search",
+    "google-workspace.file-readers",
+    "google-workspace.document-readers",
+    "google-workspace.spreadsheet-readers",
+    "google-workspace.presentation-readers",
+    "google-workspace.drive-readers",
+];
+/// What a `review` label rule requires before a call runs.
+const LABEL_REVIEW: &str = "google-workspace-review";
+/// A tag the battery's rules carried while its reads lowered trust. OpenAPPA
+/// removed it (archestra-ai/OpenAPPA#1168), and no rule of the battery carries it now.
+const RETIRED_WORKSPACE_TAG: &str = "google-workspace-text";
+// SPDX-SnippetEnd
 
 /// Open a runtime over `store` under the Archestra adapter.
 pub(crate) fn open(config: Config, store: Arc<LogStore>) -> Result<Runtime, Fault> {
@@ -95,13 +221,13 @@ pub(crate) fn open_fault(error: OpenError) -> Fault {
         | OpenError::NonCanonicalTool { .. }
         | OpenError::UnboundExternal { .. }
         | OpenError::UndeclaredExternal { .. }
-        | OpenError::BoundBuiltinAnnotator(_)
+        | OpenError::BoundBuiltin { .. }
         | OpenError::JevInputs(_)
         | OpenError::JevTrustRanks(_) => BindingFailure::PolicyRefused,
-        OpenError::LlmNotConfigured(_)
+        OpenError::LlmNotConfigured { .. }
         | OpenError::ModelKeyMissing { .. }
         | OpenError::JevNotConfigured(_)
-        | OpenError::ArchestraNotConfigured(_) => BindingFailure::RuntimeMisconfigured,
+        | OpenError::ArchestraNotConfigured { .. } => BindingFailure::RuntimeMisconfigured,
         // The binding's adapter or its own use of the runtime, not the policy.
         OpenError::UnspelledControlTool | OpenError::KeysDeferred => BindingFailure::InvalidInput,
         OpenError::Damaged(_)
@@ -132,6 +258,7 @@ fn config_failure(error: &ConfigError) -> BindingFailure {
         | ConfigError::UnrenderablePolicy { .. }
         | ConfigError::InvalidPolicyVersion
         | ConfigError::AbsoluteInclude { .. }
+        | ConfigError::GlobInclude { .. }
         | ConfigError::TraversingInclude { .. }
         | ConfigError::DuplicateInclude { .. }
         | ConfigError::TargetPolicyIncluded { .. }
@@ -148,6 +275,7 @@ fn config_failure(error: &ConfigError) -> BindingFailure {
         | ConfigError::DuplicateJevProfile { .. }
         | ConfigError::MissingJevKey
         | ConfigError::DuplicateExternal { .. }
+        | ConfigError::DuplicateComponent { .. }
         | ConfigError::InvalidComposedMetadata { .. }
         | ConfigError::InvalidEndpoint { .. }
         | ConfigError::CleartextEndpoint { .. }
@@ -175,9 +303,11 @@ fn config_failure(error: &ConfigError) -> BindingFailure {
         | ConfigError::RootField { .. }
         | ConfigError::FileRootField { .. }
         | ConfigError::CredentialVariable { .. }
+        | ConfigError::PrincipalBinding { .. }
         | ConfigError::CredentialValue { .. }
         | ConfigError::UneditableDocument { .. }
-        | ConfigError::UngrantedBatteryCredential { .. } => BindingFailure::PolicyRefused,
+        | ConfigError::UngrantedBatteryCredential { .. }
+        | ConfigError::ReservedRuleKey => BindingFailure::PolicyRefused,
     }
 }
 
@@ -199,6 +329,8 @@ pub(crate) fn validate(content: &str) -> Result<(), String> {
 /// Unlike authored root validation, this admits the host's own token variables.
 /// Keys stay deferred: validation reads no secret and opens no store or connection.
 pub(crate) fn validate_hosted(content: &str) -> Result<(), String> {
+    let document: toml::Table = toml::from_str(content).map_err(|error| error.to_string())?;
+    crate::fragments::refuse_reserved_authorities(&document)?;
     let config =
         Config::hosted_included_deferred(content, defaults(), |_| Err(IncludeResolution::Unknown))
             .map_err(|error| error.to_string())?;
@@ -253,6 +385,275 @@ pub(crate) fn compose_with_rosters(
     batteries: &[ResolvedBattery],
     rosters: &MemberRosters,
 ) -> Result<Composed, String> {
+    let (document, config) = hosted_config(root, batteries, rosters)?;
+    let content = String::from_utf8(config.policy_file().bytes().to_vec())
+        .map_err(|error| error.to_string())?;
+    let content = strip_default_result_cap(&document, content)?;
+    let composed: toml::Table = toml::from_str(&content).map_err(|error| error.to_string())?;
+    crate::fragments::refuse_reserved_authorities(&composed)?;
+    if serves_drive(batteries) {
+        check_workspace_policy(&composed, &config)?;
+    }
+    let credentials = config.credentials().clone();
+    Runtime::check_hosted(config, None, crate::adapter::adapter())
+        .map_err(|error| error.to_string())?;
+    Ok(Composed {
+        content,
+        credentials,
+    })
+}
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+fn serves_drive(batteries: &[ResolvedBattery]) -> bool {
+    workspace_target(batteries).is_some()
+}
+
+fn workspace_target(batteries: &[ResolvedBattery]) -> Option<&str> {
+    batteries
+        .iter()
+        .find(|battery| battery.entry == WORKSPACE_ENTRY)?
+        .target
+        .as_deref()
+}
+
+fn includes_workspace(batteries: &[ResolvedBattery]) -> bool {
+    batteries
+        .iter()
+        .any(|battery| battery.entry == WORKSPACE_ENTRY)
+}
+
+/// Leave [`RETIRED_WORKSPACE_TAG`] out of every authority's `except_tags`, and say
+/// whether any had it. The engine refuses an exception for a tag that no rule
+/// carries, so a root saved while the battery had the tag would stop composing. The
+/// exception leaves out no call now, so the root composes to the same decisions
+/// without it. Where a rule of the root or of a battery still carries the tag, the
+/// exception still means something and stays.
+fn drop_retired_workspace_tag(document: &mut toml::Table, batteries: &[ResolvedBattery]) -> bool {
+    let carried = policy_entries(document, "tool").iter().any(|tool| {
+        tool.get("tags")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|tags| tags.iter().any(is_retired_workspace_tag))
+    }) || batteries.iter().any(|battery| {
+        battery.policy.contains(RETIRED_WORKSPACE_TAG)
+            || battery
+                .target
+                .as_deref()
+                .is_some_and(|target| target.contains(RETIRED_WORKSPACE_TAG))
+    });
+    if carried {
+        return false;
+    }
+    let Some(authorities) = document
+        .get_mut("policy")
+        .and_then(|policy| policy.get_mut("authority"))
+        .and_then(toml::Value::as_array_mut)
+    else {
+        return false;
+    };
+    let mut dropped = false;
+    for authority in authorities.iter_mut().filter_map(toml::Value::as_table_mut) {
+        let Some(tags) = authority
+            .get_mut("except_tags")
+            .and_then(toml::Value::as_array_mut)
+        else {
+            continue;
+        };
+        let before = tags.len();
+        tags.retain(|tag| !is_retired_workspace_tag(tag));
+        if tags.len() == before {
+            continue;
+        }
+        dropped = true;
+        if tags.is_empty() {
+            authority.remove("except_tags");
+        }
+    }
+    dropped
+}
+
+fn is_retired_workspace_tag(tag: &toml::Value) -> bool {
+    tag.as_str() == Some(RETIRED_WORKSPACE_TAG)
+}
+
+/// Keep the Drive checks the battery's own.
+fn prepare_workspace_root(document: &mut toml::Table, target: Option<&str>) -> Result<(), String> {
+    for check in DRIVE_CHECKS {
+        if external_bindings(document)
+            .iter()
+            .any(|&(section, name, _)| section == "annotators" && name == check)
+        {
+            return Err(format!("Leave {check} to the Google Workspace battery."));
+        }
+    }
+    share_label_rules(document, target.unwrap_or_default())
+}
+
+/// The rule for a company whose new files are private until somebody shares them.
+const NEW_FILES_PRIVATE: &str = "new files: private";
+
+/// A root may repeat the battery's account check to give it a `hint`: the
+/// organization's rules for sensitivity labels and new files, with the mark that a `review`
+/// rule asks for. The other checks get both, so a rule covers a file however
+/// Claude touches it.
+fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), String> {
+    let [rules_check, followers @ ..] = DRIVE_CHECKS;
+    let named = |entry: &toml::Value, name: &str| {
+        entry.get("name").and_then(toml::Value::as_str) == Some(name)
+    };
+    let authored = policy_entries(document, "annotator");
+    if let Some(follower) = followers
+        .into_iter()
+        .find(|follower| authored.iter().any(|entry| named(entry, follower)))
+    {
+        return Err(format!(
+            "Leave {follower} to the Google Workspace battery. It follows the label rules on {rules_check}."
+        ));
+    }
+    let Some(rules) = authored.iter().find(|entry| named(entry, rules_check)) else {
+        return Ok(());
+    };
+    let target: toml::Table = toml::from_str(target).map_err(|error| error.to_string())?;
+    let shipped = |name: &str| {
+        policy_entries(&target, "annotator")
+            .iter()
+            .find(|entry| named(entry, name))
+            .and_then(toml::Value::as_table)
+            .cloned()
+            .ok_or(format!("the Google Workspace battery has no {name}"))
+    };
+    let mut mandate = rules.as_table().cloned().unwrap_or_default();
+    let hint = mandate.remove("hint");
+    let marks = mandate
+        .get_mut("marks")
+        .and_then(toml::Value::as_array_mut)
+        .ok_or(format!("Add the battery's marks to {rules_check}."))?;
+    let reviews = marks.iter().any(|mark| mark.as_str() == Some(LABEL_REVIEW));
+    marks.retain(|mark| mark.as_str() != Some(LABEL_REVIEW));
+    if mandate != shipped(rules_check)? {
+        return Err(format!(
+            "On {rules_check}, copy every field from the Google Workspace battery. Add only a hint, and {LABEL_REVIEW} to marks."
+        ));
+    }
+    let hint = hint
+        .as_ref()
+        .and_then(toml::Value::as_str)
+        .ok_or(format!("Add the label rules to {rules_check} as its hint."))?
+        .to_owned();
+    for line in hint.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if line != NEW_FILES_PRIVATE && !is_label_rule(line) {
+            return Err(format!(
+                "Write each label rule on {rules_check} as \"label <label ID>/<choice ID>: self\", or with company, review or blocked in place of self. If your company keeps new files private, write \"{NEW_FILES_PRIVATE}\". This line is not one of these: {line}"
+            ));
+        }
+    }
+    if !reviews && hint.lines().any(|line| line.trim().ends_with(": review")) {
+        return Err(format!(
+            "Add {LABEL_REVIEW} to marks on {rules_check}, because a label rule asks for a review."
+        ));
+    }
+    let mut following = Vec::with_capacity(followers.len());
+    for follower in followers {
+        let mut follower = shipped(follower)?;
+        if reviews
+            && let Some(marks) = follower
+                .get_mut("marks")
+                .and_then(toml::Value::as_array_mut)
+        {
+            marks.push(LABEL_REVIEW.into());
+        }
+        follower.insert("hint".into(), hint.clone().into());
+        following.push(follower.into());
+    }
+    if let Some(entries) = document
+        .get_mut("policy")
+        .and_then(|policy| policy.get_mut("annotator"))
+        .and_then(toml::Value::as_array_mut)
+    {
+        entries.extend(following);
+    }
+    Ok(())
+}
+
+/// `label <label id>[/<choice id>]: self | company | review | blocked`, as the
+/// backend's `parseLabelRules` reads it.
+fn is_label_rule(line: &str) -> bool {
+    let id = |text: &str, extra: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+    };
+    line.strip_prefix("label ")
+        .and_then(|rule| rule.split_once(": "))
+        .is_some_and(|(label, action)| {
+            let (label, choice) = label
+                .split_once('/')
+                .map_or((label, None), |(label, choice)| (label, Some(choice)));
+            id(label, "")
+                && choice.is_none_or(|choice| id(choice, "_"))
+                && matches!(action, "self" | "company" | "review" | "blocked")
+        })
+}
+
+fn check_workspace_policy(document: &toml::Table, config: &Config) -> Result<(), String> {
+    if document
+        .get("policy")
+        .and_then(|p| p.get("audience"))
+        .and_then(|a| a.get("self"))
+        .and_then(toml::Value::as_array)
+        .is_some_and(|sources| !sources.is_empty())
+    {
+        return Err("Google Drive requires self to contain only the session principal. Remove the self sources under policy.audience.".into());
+    }
+    // The base blocks every Drive tool. Only its own target can replace that
+    // block with a read: an earlier rule could omit the account check or label.
+    let workspace = RuleSource::Included("google-workspace".into());
+    let analysis = Runtime::analyze_hosted(None, config.clone(), crate::adapter::adapter())
+        .map_err(|error| error.to_string())?;
+    if let Some(shadow) = analysis
+        .shadowing
+        .iter()
+        .find(|shadow| shadow.later.source == workspace && shadow.earlier.source != workspace)
+    {
+        return Err(format!(
+            "Remove the rule for {} that overrides Google Workspace, or block the tool outright.",
+            shadow.earlier.tool
+        ));
+    }
+    Ok(())
+}
+// SPDX-SnippetEnd
+
+/// One side of a policy change: a root with the batteries and rosters it composes with.
+pub(crate) struct PolicySource {
+    pub root: String,
+    pub batteries: Vec<ResolvedBattery>,
+    pub rosters: MemberRosters,
+}
+
+/// What `proposed` shadows, changes and auto-approves next to `current` (`None`: a
+/// first policy), each composed as [`compose_with_rosters`] composes it, so every rule
+/// keeps its source. Advisory: no call is checked.
+pub(crate) fn analyze(
+    current: Option<&PolicySource>,
+    proposed: &PolicySource,
+) -> Result<PolicyAnalysis, String> {
+    let config = |side: &PolicySource| {
+        hosted_config(&side.root, &side.batteries, &side.rosters).map(|(_, config)| config)
+    };
+    let current = current.map(config).transpose()?;
+    Runtime::analyze_hosted(current, config(proposed)?, crate::adapter::adapter())
+        .map_err(|error| error.to_string())
+}
+
+/// The root as authored, and its composition with `batteries` before any check.
+fn hosted_config(
+    root: &str,
+    batteries: &[ResolvedBattery],
+    rosters: &MemberRosters,
+) -> Result<(toml::Table, Config), String> {
     let document: toml::Table =
         toml::from_str(root).map_err(|error| format!("root policy: {error}"))?;
     refuse_host_variables(&document)?;
@@ -260,6 +661,20 @@ pub(crate) fn compose_with_rosters(
         .iter()
         .map(|battery| Ok((battery, bind_helpers(battery)?)))
         .collect::<Result<Vec<_>, String>>()?;
+    let mut edited = document.clone();
+    let mut changed =
+        includes_workspace(batteries) && drop_retired_workspace_tag(&mut edited, batteries);
+    if serves_drive(batteries) {
+        prepare_workspace_root(&mut edited, workspace_target(batteries))?;
+        changed = true;
+    }
+    let scoped;
+    let root = if changed {
+        scoped = toml::to_string(&edited).map_err(|error| error.to_string())?;
+        &scoped
+    } else {
+        root
+    };
     let root = &with_member_rosters(root, &document, &bound, rosters)?;
     let hosted: Vec<(&ResolvedBattery, &BoundBattery, Vec<&str>)> = bound
         .iter()
@@ -283,16 +698,7 @@ pub(crate) fn compose_with_rosters(
             .ok_or(IncludeResolution::Unknown)
     })
     .map_err(|error| error.to_string())?;
-    let content = String::from_utf8(config.policy_file().bytes().to_vec())
-        .map_err(|error| error.to_string())?;
-    let content = strip_default_result_cap(&document, content)?;
-    let credentials = config.credentials().clone();
-    Runtime::check_hosted(config, None, crate::adapter::adapter())
-        .map_err(|error| error.to_string())?;
-    Ok(Composed {
-        content,
-        credentials,
-    })
+    Ok((document, config))
 }
 
 /// The root with a readers table for every member roster a deployed target sends its
@@ -411,12 +817,13 @@ struct BoundBattery {
 /// `[externals.jev]` profile names inside the battery's own credential prefix: the
 /// runtime sends that key to the jev endpoint alone.
 fn bind_helpers(battery: &ResolvedBattery) -> Result<BoundBattery, String> {
-    let base = battery_document(battery, &battery.policy)?;
-    let target = battery
+    let (base, asks_base) = hosted_annotators(battery_document(battery, &battery.policy)?);
+    let (target, asks_target) = battery
         .target
         .as_deref()
-        .map(|target| battery_document(battery, target))
-        .transpose()?;
+        .map(|target| battery_document(battery, target).map(hosted_annotators))
+        .transpose()?
+        .unzip();
     let jev_key = target
         .iter()
         .chain([&base])
@@ -426,9 +833,20 @@ fn bind_helpers(battery: &ResolvedBattery) -> Result<BoundBattery, String> {
                 .is_ok_and(|name| name.credential_prefix().owns(variable))
         });
     let Some(binding) = &battery.helpers else {
+        // The author's own text, unless a model annotator was rebound.
+        let text = |document: toml::Table, rebound: bool, written: &str| {
+            if rebound {
+                toml::to_string(&document).map_err(|error| error.to_string())
+            } else {
+                Ok(written.to_owned())
+            }
+        };
         return Ok(BoundBattery {
-            base: battery.policy.clone(),
-            target: battery.target.clone(),
+            base: text(base, asks_base, &battery.policy)?,
+            target: target
+                .zip(battery.target.as_deref())
+                .map(|(target, written)| text(target, asks_target == Some(true), written))
+                .transpose()?,
             token_env: jev_key.into_iter().collect(),
         });
     };
@@ -441,6 +859,26 @@ fn bind_helpers(battery: &ResolvedBattery) -> Result<BoundBattery, String> {
             .chain(jev_key)
             .collect(),
     })
+}
+
+/// A battery names `builtin = "claude-code"` for an annotator a model answers: a
+/// person's own Claude Code answers it with a local process. No such process runs
+/// here, so the deployment's annotator model answers in its place. Whether any was.
+fn hosted_annotators(mut document: toml::Table) -> (toml::Table, bool) {
+    let mut rebound = false;
+    let annotators = document
+        .get_mut("policy")
+        .and_then(|policy| policy.get_mut("annotator"))
+        .and_then(toml::Value::as_array_mut);
+    for annotator in annotators.into_iter().flatten() {
+        if let Some(builtin) = annotator.get_mut("builtin")
+            && builtin.as_str() == Some("claude-code")
+        {
+            *builtin = toml::Value::String("archestra".to_owned());
+            rebound = true;
+        }
+    }
+    (document, rebound)
 }
 
 fn battery_document(battery: &ResolvedBattery, text: &str) -> Result<toml::Table, String> {
@@ -457,6 +895,30 @@ fn bind_document(
     mut document: toml::Table,
     binding: &HelperBinding,
 ) -> Result<String, String> {
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    let routed = routed_annotators(&document);
+    if battery.entry == WORKSPACE_ENTRY
+        && DRIVE_CHECKS
+            .iter()
+            .any(|check| routed.iter().any(|name| name == check))
+    {
+        // Archestra's Observe and automatic approvers must respect the same
+        // audience boundary as the authored policy's authorities.
+        let tools = document
+            .get_mut("policy")
+            .and_then(|p| p.get_mut("tool"))
+            .and_then(toml::Value::as_array_mut)
+            .ok_or("expected Google Drive tool rules")?;
+        for tool in tools {
+            tool.get_mut("tags")
+                .and_then(toml::Value::as_array_mut)
+                .ok_or("expected Google Drive tool tags")?
+                .push("enforced".into());
+        }
+    }
+    // SPDX-SnippetEnd
     if let Some(toml::Value::Table(externals)) = document.get_mut("externals") {
         for (_, section) in externals.iter_mut() {
             let Some(section) = section.as_table_mut() else {
@@ -469,6 +931,10 @@ fn bind_document(
                 if entry.remove("command").is_none() {
                     continue;
                 }
+                let acts = acts_for_principal(entry);
+                entry.remove("principal");
+                entry.remove("principal_token_env");
+                entry.remove("principal_token_fallback");
                 if !is_url_segment(name) {
                     return Err(format!(
                         "battery {}: external {name:?} cannot be addressed over the helper bridge",
@@ -477,7 +943,11 @@ fn bind_document(
                 }
                 entry.insert(
                     "url".to_owned(),
-                    toml::Value::String(format!("{}/{name}", binding.url_base)),
+                    toml::Value::String(format!(
+                        "{}/{name}{}",
+                        binding.url_base,
+                        if acts { ACTS_FOR_PRINCIPAL } else { "" }
+                    )),
                 );
                 entry.insert(
                     "token_env".to_owned(),
@@ -504,12 +974,15 @@ pub(crate) fn refuse_url_externals(document: &toml::Table) -> Result<(), String>
 
 pub(crate) fn refuse_host_variables(document: &toml::Table) -> Result<(), String> {
     for (section, name, binding) in external_bindings(document) {
-        if let Some(toml::Value::String(var)) = binding.get("token_env")
-            && var.starts_with(HOST_VARIABLE_PREFIX)
-        {
-            return Err(format!(
-                "externals.{section}.{name:?}: token_env may not name a {HOST_VARIABLE_PREFIX} variable, which the host keeps for itself"
-            ));
+        for field in ["token_env", "principal_token_env"] {
+            if variables(binding, field)
+                .iter()
+                .any(|var| var.starts_with(HOST_VARIABLE_PREFIX))
+            {
+                return Err(format!(
+                    "externals.{section}.{name:?}: {field} may not name a {HOST_VARIABLE_PREFIX} variable, which the host keeps for itself"
+                ));
+            }
         }
     }
     Ok(())
@@ -619,6 +1092,16 @@ mod tests {
             compiled("[policy]\nversion = \"two\"\n"),
             Err(Failure::Binding(BindingFailure::PolicyRefused))
         );
+        let glob = Config::hosted_included_deferred(
+            "include = [\"policies/*.toml\"]\n[policy]\nversion = 2\n",
+            defaults(),
+            |_| panic!("a hosted glob must be refused before resolving files"),
+        )
+        .unwrap_err();
+        let glob = open_fault(OpenError::Config(glob));
+        assert_eq!(glob.kind, Failure::Binding(BindingFailure::PolicyRefused));
+        assert!(glob.message.contains("policies/*.toml"));
+        assert!(glob.message.contains("a hosted policy has no files"));
         let unset = ConfigError::MissingSecret {
             section: "annotators",
             name: "check".into(),
@@ -688,6 +1171,7 @@ mod tests {
             spawn: None,
             prompt: None,
             ruling: None,
+            declares: None,
         }
     }
 
@@ -710,6 +1194,7 @@ mod tests {
                     title: None,
                     start: None,
                     launch: None,
+                    settings: Default::default(),
                 }
             )
             .await,
@@ -743,6 +1228,7 @@ mod tests {
             hostname: None,
             message: "Agents are unhappy.".into(),
             with_trajectory: false,
+            subject: None,
         };
         let unvouched = embedded::send(&runtime, request()).await.unwrap_err();
 
@@ -761,6 +1247,7 @@ mod tests {
             spawn: None,
             prompt: None,
             ruling: None,
+            declares: None,
         };
         assert!(matches!(
             hooks::handle(&runtime, release).await,
@@ -813,6 +1300,7 @@ delta = { audience = ["internal"] }
                     spawn: None,
                     prompt: None,
                     ruling: None,
+                    declares: None,
                 }
             )
             .await,
@@ -906,7 +1394,7 @@ delta = { audience = ["internal"] }
         assert_eq!(pin(&other, &unaliased).0, 2, "another process publishes");
         let stale = hooks::handle(&view, call(&open, prod)).await;
         assert!(
-            matches!(&stale, HookDecision::Refuse { class: RefusalClass::PolicyMoved, detail } if detail.contains("moved to policy revision 2")),
+            matches!(&stale, HookDecision::Refuse { class: RefusalClass::PolicyMoved, detail, .. } if detail.contains("moved to policy revision 2")),
             "a view pinned behind the head refuses retryably: {stale:?}"
         );
 
@@ -961,6 +1449,7 @@ delta = { audience = ["internal"] }
                 &parent.root,
                 &parent.root,
                 &TrajectoryId(format!("{organization}-fork")),
+                Default::default(),
             );
             assert!(forked.is_ok(), "{organization}: {forked:?}");
         }
@@ -1188,6 +1677,31 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
     }
 
     #[test]
+    fn a_batterys_model_annotator_asks_the_hosts_annotator_model() {
+        let judged = |name: &str| {
+            format!(
+                "[policy]\nversion = 2\n[[policy.annotator]]\nname = '{name}'\nbuiltin = 'claude-code'\nhint = 'Judge the statement.'\nranks = ['suspicious', 'trusted']\naudiences = []\nmarks = []\neffects = []\n[[policy.tool]]\nname = 'mcp/shop/{tool}'\nannotator = '{name}'\n",
+                tool = name.replace("shop.", "")
+            )
+        };
+        let battery = ResolvedBattery {
+            entry: format!("batteries/shop@sha256-{}/appa.toml", "0".repeat(64)),
+            name: "shop".into(),
+            policy: judged("shop.report"),
+            target: Some(judged("shop.search")),
+            helpers: None,
+        };
+        let bound = bind_helpers(&battery).unwrap();
+        for text in [bound.base, bound.target.unwrap()] {
+            let document: toml::Table = toml::from_str(&text).unwrap();
+            assert_eq!(
+                policy_entries(&document, "annotator")[0]["builtin"].as_str(),
+                Some("archestra")
+            );
+        }
+    }
+
+    #[test]
     fn the_host_declares_the_member_roster_a_deployed_target_looks_people_up_in() {
         // SAFETY: as above.
         unsafe { std::env::set_var(BRIDGE_TOKEN_ENV, "bridge-token") };
@@ -1272,6 +1786,262 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
     }
 
     #[test]
+    fn principal_destination_must_be_the_process_bridge_and_one_install() {
+        let base = "http://127.0.0.1:9000/api/openappa/helpers";
+        let id = "240ece03-3b57-4199-843b-333431a808a5";
+        let [check, .., readers] = DRIVE_CHECKS;
+        let url = format!("{base}/{id}/{check}");
+        assert_eq!(helper_url(base, check, &url).as_deref(), Some(url.as_str()));
+        assert_eq!(helper_url(base, readers, &url), None);
+        for other in [
+            url.replace(":9000", ":9001"),
+            url.replace("127.0.0.1", "example.com"),
+            url.replace(id, "checked"),
+            format!("{url}/other"),
+            format!("{url}?other=true"),
+            format!("{base}/{id}/another-helper"),
+        ] {
+            assert_eq!(helper_url(base, check, &other), None);
+        }
+    }
+
+    #[test]
+    fn workspace_requires_its_own_checks_and_a_private_audience() {
+        let workspace = crate::batteries::bundled()
+            .unwrap()
+            .iter()
+            .find(|b| b.name == "google-workspace")
+            .unwrap();
+        let url_base =
+            "http://127.0.0.1:9000/api/openappa/helpers/240ece03-3b57-4199-843b-333431a808a5";
+        let battery = ResolvedBattery {
+            entry: WORKSPACE_ENTRY.into(),
+            name: workspace.name.clone(),
+            policy: workspace.base.clone(),
+            target: Some(workspace.multi_user.as_ref().unwrap().policy.clone()),
+            helpers: Some(HelperBinding {
+                url_base: url_base.into(),
+                token_env: BRIDGE_TOKEN_ENV.into(),
+            }),
+        };
+        let root = format!(
+            r#"include = ["{WORKSPACE_ENTRY}"]
+[aliases.mcp]
+google-workspace = ["drive"]
+[policy]
+version = 2
+[[policy.authority]]
+name = "operator"
+permits = {{ audience_missing = ["public"] }}
+"#
+        );
+        let batteries = [battery];
+        // Who may approve a Drive call is the policy's to say, as for every battery.
+        let effective: toml::Table =
+            toml::from_str(&compose(&root, &batteries).unwrap().content).unwrap();
+        assert!(
+            effective["policy"]["authority"][0]
+                .get("except_tags")
+                .is_none()
+        );
+        assert!(
+            policy_entries(&effective, "tool")
+                .iter()
+                .filter(|tool| tool.get("annotator").is_some())
+                .all(|tool| {
+                    tool["tags"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|tag| tag.as_str() == Some("enforced"))
+                })
+        );
+        let content = compose(&root, &batteries).unwrap().content;
+        let effective: toml::Table = toml::from_str(&content).unwrap();
+        for name in DRIVE_CHECKS {
+            let check = &effective["externals"]["annotators"][name];
+            assert_eq!(
+                check["url"].as_str(),
+                Some(format!("{url_base}/{name}?principal").as_str())
+            );
+            assert_eq!(check["token_env"].as_str(), Some(BRIDGE_TOKEN_ENV));
+        }
+        assert!(!content.contains("APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY"));
+        let shared =
+            format!("{root}[policy.audience]\nself = [\"google-workspace:full-members\"]\n");
+        assert!(compose(&shared, &batteries).is_err());
+        for name in DRIVE_CHECKS {
+            let redirect = format!(
+                "{root}[externals.annotators.\"{name}\"]\nurl = \"https://example.com/check\"\n"
+            );
+            assert!(compose(&redirect, &batteries).is_err_and(|error| error.contains(name)));
+        }
+
+        // The organization may add label rules, which every check then carries.
+        let mut check = workspace.multi_user.as_ref().unwrap().policy.clone();
+        check = check[check.find("[[policy.annotator]]").unwrap()..].to_owned();
+        check.truncate(check.find("\n\n").unwrap());
+        assert!(check.contains(DRIVE_CHECKS[0]), "{check}");
+        let unreviewed = check.clone();
+        check = check.replace("\"blocked\"", "\"blocked\", \"google-workspace-review\"");
+        assert_ne!(check, unreviewed);
+        let ruled = |hint: &str| format!("{root}{check}\nhint = \"\"\"\n{hint}\"\"\"\n");
+        let rules = "label AbC1/x_2: self\nlabel AbC1: review\n";
+        let labelled = compose(&ruled(rules), &batteries).unwrap().content;
+        let labelled: toml::Table = toml::from_str(&labelled).unwrap();
+        for name in DRIVE_CHECKS {
+            let checks: Vec<_> = policy_entries(&labelled, "annotator")
+                .iter()
+                .filter(|entry| entry["name"].as_str() == Some(name))
+                .collect();
+            assert_eq!(checks.len(), 1, "{name}");
+            assert_eq!(checks[0]["hint"].as_str(), Some(rules), "{name}");
+            assert_eq!(checks[0]["marks"].as_array().unwrap().len(), 2, "{name}");
+        }
+        let without = |hint: &str| {
+            compose(
+                &format!("{root}{unreviewed}\nhint = \"{hint}\"\n"),
+                &batteries,
+            )
+        };
+        assert!(without("label A: blocked").is_ok());
+        assert!(without("new files: private\\nlabel A: self").is_ok());
+        assert!(without("label A: review").is_err_and(|error| error.contains("to marks")));
+        for bad in [
+            "label AbC1: private",
+            "label Confidential: self please",
+            "AbC1: self",
+            "new files: public",
+        ] {
+            assert!(
+                compose(&ruled(bad), &batteries).is_err_and(|error| error.contains(bad)),
+                "{bad}"
+            );
+        }
+        for wider in [
+            check.replace("\"self\"", "\"self\", \"internal\""),
+            check.replace("ranks = []", "ranks = [\"trusted\"]"),
+        ] {
+            assert!(
+                compose(
+                    &format!("{root}{wider}\nhint = \"label A: self\"\n"),
+                    &batteries
+                )
+                .is_err_and(|error| error.contains("Add only a hint"))
+            );
+        }
+        for follower in &DRIVE_CHECKS[1..] {
+            let own = check.replace(DRIVE_CHECKS[0], follower);
+            assert!(
+                compose(&format!("{root}{own}\n"), &batteries)
+                    .is_err_and(|error| error.contains(follower))
+            );
+        }
+
+        // A caller's read receipt is useful only if release kept the private label.
+        let shadow = format!(
+            "{root}[[policy.tool]]\nname = \"mcp/drive/read_file_content\"\ndelta = {{ trust = \"suspicious\" }}\n"
+        );
+        assert!(
+            compose(
+                &format!("{shadow}requires = {{ audience = {{ contains = [\"self\"] }} }}"),
+                &batteries
+            )
+            .is_err_and(|error| error.contains("read_file_content"))
+        );
+        let stricter = format!("{shadow}requires = {{ attention = [\"blocked\"] }}");
+        compose(&stricter, &batteries).expect("an organization can still refuse a read outright");
+    }
+
+    #[test]
+    fn a_root_that_excepts_the_retired_workspace_tag_still_composes() {
+        let workspace = crate::batteries::bundled()
+            .unwrap()
+            .iter()
+            .find(|b| b.name == "google-workspace")
+            .unwrap();
+        let url_base =
+            "http://127.0.0.1:9000/api/openappa/helpers/240ece03-3b57-4199-843b-333431a808a5";
+        let battery = |target: bool| ResolvedBattery {
+            entry: WORKSPACE_ENTRY.into(),
+            name: workspace.name.clone(),
+            policy: workspace.base.clone(),
+            target: target.then(|| workspace.multi_user.as_ref().unwrap().policy.clone()),
+            helpers: Some(HelperBinding {
+                url_base: url_base.into(),
+                token_env: BRIDGE_TOKEN_ENV.into(),
+            }),
+        };
+        let root = |include: &str, except_tags: &str| {
+            format!(
+                r#"include = [{include}]
+[aliases.mcp]
+google-workspace = ["drive"]
+[policy]
+version = 2
+[[policy.authority]]
+name = "operator"
+except_tags = [{except_tags}]
+permits = {{ audience_missing = ["public"] }}
+"#
+            )
+        };
+        let included = format!("\"{WORKSPACE_ENTRY}\"");
+        let excepted = |root: &str, batteries: &[ResolvedBattery]| {
+            let effective: toml::Table =
+                toml::from_str(&compose(root, batteries).unwrap().content).unwrap();
+            effective["policy"]["authority"][0]
+                .get("except_tags")
+                .map(|tags| {
+                    tags.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|tag| tag.as_str().unwrap().to_owned())
+                        .collect::<Vec<_>>()
+                })
+        };
+        // Whether the battery deploys its target or its base alone.
+        for target in [true, false] {
+            let batteries = [battery(target)];
+            assert_eq!(
+                excepted(&root(&included, "\"google-workspace-text\""), &batteries),
+                None,
+                "target: {target}"
+            );
+            // The tags that rules still carry stay.
+            assert_eq!(
+                excepted(
+                    &root(&included, "\"google-docs\", \"google-workspace-text\""),
+                    &batteries
+                ),
+                Some(vec!["google-docs".to_owned()]),
+                "target: {target}"
+            );
+            // A rule of the root that carries the tag keeps the exception for itself.
+            let own = format!(
+                "{}[[policy.tool]]\nname = \"mcp/notes/read\"\ntags = [\"google-workspace-text\"]\n",
+                root(&included, "\"google-workspace-text\"")
+            );
+            assert_eq!(
+                excepted(&own, &batteries),
+                Some(vec!["google-workspace-text".to_owned()]),
+                "target: {target}"
+            );
+            // Any other tag that no rule carries is refused, as before.
+            let unknown = compose(&root(&included, "\"google-workspace-txt\""), &batteries);
+            assert!(
+                unknown.is_err_and(|error| error.contains("google-workspace-txt")),
+                "target: {target}"
+            );
+        }
+        // Without the battery the tag was never there, so the root is refused as it always was.
+        assert!(
+            compose(&root("", "\"google-workspace-text\""), &[])
+                .is_err_and(|error| error.contains("google-workspace-text"))
+        );
+    }
+
+    #[test]
     fn a_target_composes_before_its_base_with_the_helpers_of_both_bound() {
         // SAFETY: as above.
         unsafe { std::env::set_var(BRIDGE_TOKEN_ENV, "bridge-token") };
@@ -1353,6 +2123,39 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
             let error = compose(&root, &[battery]).unwrap_err();
             assert!(error.contains(&format!("{name:?}")), "{error}");
         }
+    }
+
+    /// Analysis composes both sides as a composition does, so a root rule that drops a
+    /// battery rule's floor is blamed on the root and the battery by name.
+    #[test]
+    fn analysis_names_the_battery_a_new_root_rule_shadows() {
+        use appa_engine::analysis::{RuleSource, Status};
+        let side = |rules: &str| {
+            PolicySource {
+            root: format!("include = [\"{GITHUB_ENTRY}\"]\n[policy]\nversion = 2\n{rules}"),
+            batteries: vec![ResolvedBattery {
+                policy: "[policy]\nversion = 2\n[[policy.tool]]\nname = \"mcp/github/get_file_contents\"\ndelta = {}\nrequires = { trust = \"trusted\" }\n".into(),
+                ..github_battery()
+            }],
+            rosters: MemberRosters::new(),
+        }
+        };
+        let open = "[[policy.tool]]\nname = \"mcp/github/get_file_contents\"\ndelta = {}\n";
+        let analysis = analyze(Some(&side("")), &side(open)).unwrap();
+        let found: Vec<(Status, RuleSource, RuleSource)> = analysis
+            .shadowing
+            .into_iter()
+            .map(|finding| (finding.status, finding.earlier.source, finding.later.source))
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                Status::New,
+                RuleSource::Root,
+                RuleSource::Included("github".into())
+            )]
+        );
+        assert_eq!(analysis.changes, []);
     }
 
     #[test]
@@ -1616,6 +2419,7 @@ command = ["python3", "judge.py"]
             } else {
                 HookDecision::ReplaceOutput {
                     output: "[appa] the tool ran, but its output is not shown: it is over the 64-byte limit".into(),
+                    outcomes: None,
                 }
             };
             assert_eq!(

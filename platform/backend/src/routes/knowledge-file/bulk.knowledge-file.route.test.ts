@@ -5,6 +5,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import { KbDirectoryModel, KbFileModel } from "@/models";
+import { createKnowledgeFile } from "@/services/knowledge-file-bytes";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 import type { AuditEventName } from "@/types/audit-log";
@@ -39,7 +40,7 @@ describe("knowledge repository bulk routes", () => {
   });
 
   const makeFile = (filename: string, orgId = organizationId) =>
-    KbFileModel.create({
+    createKnowledgeFile({
       organizationId: orgId,
       directoryId: null,
       filename,
@@ -130,6 +131,19 @@ describe("knowledge repository bulk routes", () => {
 
     test("rejects an empty batch", async () => {
       expect((await bulkDelete([])).statusCode).toBe(400);
+    });
+
+    test("reports an id that is not a uuid as not found and deletes the rest", async () => {
+      const file = await makeFile("next-to-malformed.txt");
+
+      const response = await bulkDelete(["not-a-uuid", file.id]);
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        succeeded: [{ id: file.id, name: "next-to-malformed.txt" }],
+        failed: [{ id: "not-a-uuid", name: null, error: "File not found" }],
+      });
+      expect(await findFile(file.id)).toBeNull();
     });
 
     test("writes one audit record covering the batch", async () => {

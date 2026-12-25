@@ -1,4 +1,4 @@
-import type { Cube, CubeRow } from "../(costs)/costs/cost-explorer-data";
+import type { Cube, CubeRow } from "@/app/usage/spend/cost-explorer-data";
 import type { UsageViewProps } from "./usage-data";
 
 export type UsageMetric =

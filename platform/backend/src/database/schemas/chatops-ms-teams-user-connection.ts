@@ -1,4 +1,5 @@
 import {
+  index,
   pgTable,
   text,
   timestamp,
@@ -35,6 +36,7 @@ const chatopsMsTeamsUserConnectionsTable = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    index("chatops_ms_teams_user_connections_secret_id_idx").on(table.secretId),
     uniqueIndex("chatops_ms_teams_user_connections_tenant_user_uidx").on(
       table.tenantId,
       table.aadObjectId,

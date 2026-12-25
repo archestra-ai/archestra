@@ -37,6 +37,10 @@ export function drainScopeHeaders(): Record<string, string> {
   return token && live.has(token) ? { [HEADER]: token } : {};
 }
 
+export function hasLiveDrainScopes(): boolean {
+  return live.size > 0;
+}
+
 /** Consume before auth/schema hooks or forwarding can expose this local proof. */
 export function takeDrainScope(request: {
   headers: Headers;

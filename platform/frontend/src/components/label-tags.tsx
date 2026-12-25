@@ -38,7 +38,11 @@ export function LabelTags({ labels }: LabelTagsProps) {
         <TooltipContent>
           <div className="flex flex-wrap gap-1 max-w-xs">
             {labels.map((label) => (
-              <Badge key={label.key} variant="secondary" className="text-xs">
+              <Badge
+                key={label.key}
+                variant="secondary"
+                className="block max-w-full shrink rounded-md text-left text-xs whitespace-normal [overflow-wrap:anywhere]"
+              >
                 <span className="font-semibold">{label.key}:</span>
                 <span className="ml-1">{label.value}</span>
               </Badge>

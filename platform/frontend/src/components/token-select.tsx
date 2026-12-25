@@ -10,9 +10,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { useMcpServersGroupedByCatalog } from "@/lib/mcp/mcp-server.query";
 import { cn } from "@/lib/utils/tailwind";
-import Divider from "./divider";
 import { LoadingState } from "./loading";
 
 // Special value for dynamic team credential option
@@ -72,13 +72,13 @@ export function TokenSelect({
     value !== DYNAMIC_CREDENTIAL_VALUE &&
     !staticTargets.some((credential) => credential.id === value);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: it's expected here to avoid unneeded invocations
   useEffect(() => {
     if (shouldSetDefaultValue && !value) {
       // Resolve-at-call-time is the default; pinning a static credential is an
       // explicit choice.
       onValueChange(DYNAMIC_CREDENTIAL_VALUE);
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- it's expected here to avoid unneeded invocations
   }, []);
 
   if (isLoading) {
@@ -148,7 +148,7 @@ export function TokenSelect({
               </>
             )}
             {organizationCredentials.length > 0 &&
-              teamCredentials.length > 0 && <Divider className="my-2" />}
+              teamCredentials.length > 0 && <Separator className="my-2" />}
             {teamCredentials.length > 0 && (
               <>
                 <div className="px-2 pt-1 pb-1 text-xs text-muted-foreground">

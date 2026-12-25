@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+
+import { setTimeout } from "node:timers/promises";
 import Fastify from "fastify";
 import client from "prom-client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -21,7 +23,10 @@ vi.mock("@/config", async (importOriginal) => {
   };
 });
 
-import { registerStandaloneMetricsEndpoint } from "@/metrics-registration";
+import {
+  initializeProcessMetrics,
+  registerStandaloneMetricsEndpoint,
+} from "@/metrics-registration";
 import { setOpenappaEngineMetricsCollector } from "@/observability/metrics/openappa";
 
 beforeEach(() => client.register.clear());
@@ -29,6 +34,40 @@ afterEach(() => {
   client.register.clear();
   setOpenappaEngineMetricsCollector(undefined);
   client.register.setContentType(client.Registry.PROMETHEUS_CONTENT_TYPE);
+});
+
+test("the worker's first scrape retains event-loop stalls before endpoint registration", async () => {
+  initializeProcessMetrics();
+  await setTimeout(30);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  await setTimeout(30);
+
+  const app = Fastify() as FastifyInstanceWithZod;
+  try {
+    await registerStandaloneMetricsEndpoint({
+      fastify: app,
+      enableDefaultMetrics: false,
+    });
+    const unauthorized = await app.inject({ method: "GET", url: "/metrics" });
+    expect(unauthorized.statusCode).toBe(401);
+    const response = await app.inject({
+      method: "GET",
+      url: "/metrics",
+      headers: { authorization: "Bearer test-secret" },
+    });
+    expect(response.statusCode).toBe(200);
+    const maximumLag = response.body.match(
+      /^nodejs_eventloop_lag_max_seconds ([\d.e+-]+)$/m,
+    );
+    expect(maximumLag).not.toBeNull();
+    expect(Number(maximumLag?.[1])).toBeGreaterThanOrEqual(0.09);
+    expect(response.body).toMatch(/^process_cpu_user_seconds_total /m);
+    expect(
+      response.body.match(/^# TYPE nodejs_eventloop_lag_max_seconds /gm),
+    ).toHaveLength(1);
+  } finally {
+    await app.close();
+  }
 });
 
 for (const format of [

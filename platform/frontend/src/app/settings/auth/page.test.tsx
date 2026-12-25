@@ -26,7 +26,7 @@ vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/clients/auth/auth-client");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/role.query", () => ({
   useRoles: vi.fn(() => ({
@@ -50,7 +50,6 @@ vi.mock("@/lib/role.query", () => ({
   })),
 }));
 
-import { useSearchParams } from "next/navigation";
 import {
   useAllPermissions,
   useHasPermissions,
@@ -63,11 +62,13 @@ import {
   useSmallTeamTier,
 } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 import {
+  useIsGlobalAdmin,
   useOrganization,
   useUpdateAuthSettings,
 } from "@/lib/organization.query";
-// biome-ignore lint/style/noRestrictedImports: asserts the dual-licensed RUM teardown; inert without the feature
+// oxlint-disable-next-line no-restricted-imports -- asserts the dual-licensed RUM teardown; inert without the feature
 import { rumClient } from "@/lib/rum.ee";
 import AuthSettingsPage from "./page";
 
@@ -108,6 +109,10 @@ describe("AuthSettingsPage", () => {
           isPending: mockOrganizationPending,
         }) as ReturnType<typeof useOrganization>,
     );
+    vi.mocked(useIsGlobalAdmin).mockReturnValue({
+      isGlobalAdmin: true,
+      isLoading: false,
+    });
     vi.mocked(useUpdateAuthSettings).mockReturnValue({
       mutateAsync,
       reset: vi.fn(),
@@ -190,10 +195,10 @@ describe("AuthSettingsPage", () => {
     );
     await user.click(screen.getByRole("option", { name: "24 hours" }));
 
-    // Default roles: retain member and add admin. The role picker is a searchable popover,
-    // so its options are buttons rather than listbox options.
+    // Default roles: retain member and add admin. The picker applies each
+    // choice at once; Escape closes it.
     await user.click(screen.getByTestId("default-member-role-select"));
-    await user.click(screen.getByRole("option", { name: /admin/i }));
+    await user.click(screen.getByRole("checkbox", { name: /^Admin/ }));
     await user.keyboard("{Escape}");
 
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -207,6 +212,45 @@ describe("AuthSettingsPage", () => {
         defaultMemberRole: "member,admin",
       });
     });
+  });
+
+  it("saves the IaC lock as key:value with the other auth settings, and refuses anything else", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const input = screen.getByRole("textbox", { name: "IaC-managed label" });
+
+    await user.type(input, "managed-by=terraform");
+    expect(
+      await screen.findByText("Use key:value, such as managed-by:terraform"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.clear(input);
+    await user.type(input, " managed-by : terraform ");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({
+        iacManagedLabel: { key: "managed-by", value: "terraform" },
+      }),
+    );
+  });
+
+  it("turns the IaC lock off with the clear button", async () => {
+    mockOrganization = {
+      ...mockOrganization,
+      iacManagedLabel: { key: "managed-by", value: "terraform" },
+    };
+    const user = userEvent.setup();
+    renderPage();
+    expect(
+      screen.getByRole("textbox", { name: "IaC-managed label" }),
+    ).toHaveValue("managed-by:terraform");
+
+    await user.click(screen.getByRole("button", { name: "Turn off the lock" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({ iacManagedLabel: null }),
+    );
   });
 
   it("discards changes without saving when cancelled", async () => {

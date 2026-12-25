@@ -15,6 +15,7 @@ test('a peer caller id is bounded before a session is opened', async () => {
       native.sendPeerMessage(
         JSON.stringify({
           organization_id: 'org',
+          presenter: 'attended',
           session_id: 'session',
           caller_id: 'c'.repeat(513),
           operation_id: 'peer_send:bound',
@@ -30,6 +31,7 @@ test('a peer caller id is bounded before a session is opened', async () => {
       native.sendPeerMessage(
         JSON.stringify({
           organization_id: 'org',
+          presenter: 'attended',
           session_id: 'session',
           caller_id: 'user:ok\n',
           operation_id: 'peer_send:control',
@@ -42,7 +44,7 @@ test('a peer caller id is bounded before a session is opened', async () => {
   );
 });
 
-test('peer messages stay inside one family and do not invent a release', async (t) => {
+test('peer messages stay inside one family and do not invent a release', { skip: !databaseUrl }, async (t) => {
   const ledgerUrl = new URL(databaseUrl);
   ledgerUrl.searchParams.set('application_name', `openappa-peer-${randomUUID()}`);
   await native.initializeOpenappa(ledgerUrl.toString(), 4);
@@ -67,11 +69,13 @@ context_control = true
   const other_organization = `peer-${randomUUID()}`;
   const parent = {
     organization_id,
+    presenter: 'attended',
     caller_id: 'user:owner',
     session_id: `family-${randomUUID()}`,
   };
   const child = {
     organization_id,
+    presenter: 'attended',
     caller_id: 'user:worker',
     session_id: `${parent.session_id}:worker`,
     parent_id: parent.session_id,
@@ -97,6 +101,7 @@ context_control = true
       )
       .then(JSON.parse);
 
+  await client.query('INSERT INTO organization (id, name, slug, created_at) VALUES ($1,$1,$1,now()), ($2,$2,$2,now())', [organization_id, other_organization]);
   assert.equal((await hook(parent, { event: 'session_start' })).decision, 'ack');
   const presentation = {
     control_tool: 'archestra__execute_remedy_plan',
@@ -115,6 +120,7 @@ context_control = true
   assert.ok(offer?.offer_id, JSON.stringify(blockedSpawn));
   const declared = JSON.parse(await native.executeRemedyByOffer(JSON.stringify({
     organization_id: parent.organization_id,
+    presenter: 'attended',
     caller_id: parent.caller_id,
     trajectory: { v: 1, session_id: parent.session_id },
     execution_mode: 'tracked',
@@ -155,7 +161,7 @@ context_control = true
   );
   assert.equal(Number(unstarted.rows[0].count), 0);
   assert.ok(['ack', 'context'].includes((await hook(child, { event: 'session_start' })).decision));
-  const before = await native.getOpenappaStatus(parent.organization_id, parent.session_id, policy);
+  const before = await native.getOpenappaStatus(parent.organization_id, parent.session_id, 'attended', policy);
 
   const released = await hook(parent, {
     event: 'tool_call',
@@ -199,7 +205,7 @@ context_control = true
   assert.equal(sendAdmission.decision, 'allow_call', JSON.stringify(sendAdmission));
   await client.query(`CREATE OR REPLACE FUNCTION openappa_peer_fail_send() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$`);
   await client.query('DROP TRIGGER IF EXISTS openappa_peer_fail_send ON openappa_operations');
-  await client.query(`CREATE TRIGGER openappa_peer_fail_send BEFORE UPDATE ON openappa_operations FOR EACH ROW WHEN (NEW.operation_id = 'peer_send:send-interrupted' AND NEW.status = 'complete') EXECUTE FUNCTION openappa_peer_fail_send()`);
+  await client.query(`CREATE TRIGGER openappa_peer_fail_send BEFORE UPDATE ON openappa_operations FOR EACH ROW WHEN (NEW.organization_id = '${organization_id}' AND NEW.operation_id = 'peer_send:send-interrupted' AND NEW.status = 'complete') EXECUTE FUNCTION openappa_peer_fail_send()`);
   const interrupted = {
     operation_id: 'peer_send:send-interrupted',
     recipient_session_id: child.session_id,
@@ -269,18 +275,41 @@ context_control = true
   const unboundProtocol = await admit(child, { structured: true });
   assert.deepEqual(unboundProtocol, { kind: 'unverified' });
 
+  // A replay-only arrival never takes an unread message: it is held, and stays
+  // unread for the recipient's own read.
+  const unread = await admit(child, { message_id: first.message_id, replay: true });
+  assert.equal(unread.kind, 'held', JSON.stringify(unread));
+  assert.deepEqual(unread.notices.map((notice) => notice.message_id), [first.message_id]);
+  assert.ok((await list(child)).notices.some((notice) => notice.message_id === first.message_id));
+
   const admitted = await admit(child, {
     message_id: first.message_id,
     sender_session_id: parent.session_id,
     digest: hello.digest,
   });
   assert.equal(admitted.kind, 'admitted');
+  // A delivery already made replays to a replay-only arrival.
+  assert.deepEqual(await admit(child, { message_id: first.message_id, replay: true }), admitted);
   assert.equal(admitted.value, 'hello from the parent');
+  // Delivery removes this row from the unread inbox, but native histories
+  // repeat it on later requests. The id, recipient and family admit it again;
+  // the sender and bytes the client shows are not proof, and the stored body
+  // is what comes back.
+  const historyProof = {
+    message_id: first.message_id,
+    sender_session_id: parent.session_id,
+    value: 'hello from the parent',
+  };
+  assert.deepEqual(await admit(child, historyProof), admitted);
+  assert.deepEqual(await admit(child, { ...historyProof, value: 'changed' }), admitted);
+  assert.deepEqual(await admit(child, { ...historyProof, sender_session_id: child.session_id }), admitted);
+  assert.deepEqual(await admit(parent, historyProof), { kind: 'unverified' });
+  assert.deepEqual(await admit(child, { ...historyProof, message_id: randomUUID() }), { kind: 'unverified' });
 
   const ambiguous = await admit(child, { sender_session_id: parent.session_id });
   assert.equal(ambiguous.kind, 'unverified');
 
-  const after = await native.getOpenappaStatus(parent.organization_id, parent.session_id, policy);
+  const after = await native.getOpenappaStatus(parent.organization_id, parent.session_id, 'attended', policy);
   assert.equal(after.trust, before.trust);
   assert.equal(after.audience, before.audience);
 
@@ -306,6 +335,7 @@ context_control = true
     if (!narrowedHeld.offers?.[0]?.offer_id) throw new Error(JSON.stringify(narrowedHeld));
     const accepted = JSON.parse(await native.executeRemedyByOffer(JSON.stringify({
       organization_id: parent.organization_id,
+      presenter: 'attended',
       caller_id: parent.caller_id,
       trajectory: { v: 1, session_id: parent.session_id },
       execution_mode: 'tracked',
@@ -354,35 +384,6 @@ context_control = true
   assert.equal(heldArrival.kind, 'held');
   assert.equal(heldArrival.value, undefined);
 
-  const firstRead = await read(child, 'read-narrow', held.message_id);
-  assert.equal(firstRead.decision, 'deny_call', JSON.stringify(firstRead));
-  if (firstRead.decision === 'deny_call') {
-    assert.ok(firstRead.offers?.[0]?.offer_id, JSON.stringify(firstRead));
-    const accepted = JSON.parse(await native.executeRemedyByOffer(JSON.stringify({
-      organization_id: child.organization_id,
-      caller_id: child.caller_id,
-      trajectory: { v: 1, session_id: child.session_id, parent_id: child.parent_id },
-      execution_mode: 'tracked',
-      tool_call_id: 'accept-read',
-      arguments: { offer_id: firstRead.offers[0].offer_id },
-      original_arguments: JSON.stringify({ offer_id: firstRead.offers[0].offer_id }),
-      presentation,
-    }), policy));
-    assert.notEqual(accepted.result?.isError, true, JSON.stringify(accepted));
-  }
-  const stillListed = await list(child);
-  assert.ok(
-    stillListed.notices.some((notice) => notice.message_id === held.message_id),
-    JSON.stringify(stillListed),
-  );
-  const denialRow = await client.query(
-    'SELECT approved_output, decision FROM openappa_processed_results WHERE organization_id = $1 AND session_id = $2 AND tool_call_id = $3',
-    [organization_id, child.session_id, 'read-narrow'],
-  );
-  assert.equal(denialRow.rows[0].decision.peer_read_denied, true);
-  assert.equal(denialRow.rows[0].decision.value, undefined);
-  assert.equal(denialRow.rows[0].approved_output.includes('narrowed note'), false);
-
   const logicalList = await native
     .listPeerMessages(
       JSON.stringify({
@@ -395,15 +396,23 @@ context_control = true
     .then(JSON.parse);
   assert.ok(logicalList.notices.some((notice) => notice.message_id === held.message_id));
 
-  const delivered = await read(child, 'read-new-provider', held.message_id);
+  // The floor the parent declared holds the message's label, so the runtime
+  // accepts the narrowing at the read itself and the child's label moves.
+  const writes = async (callId) => {
+    const call = await hook(child, { event: 'tool_call', operation_id: `call:${callId}`, tool: 'write_public', arguments: {} });
+    if (call.decision === 'allow_call') {
+      await hook(child, { event: 'tool_result', tool_call_id: callId, output: 'ok', outcome: 'success' });
+    }
+    return call.decision;
+  };
+  assert.equal(await writes('write-before-read'), 'allow_call', 'the child is still trusted');
+  const delivered = await read(child, 'read-narrow', held.message_id);
   assert.equal(delivered.decision, 'mcp_result', JSON.stringify(delivered));
   assert.equal(delivered.result.isError, false);
   assert.equal(delivered.result.content[0].text, 'narrowed note');
-  const replayed = await read(child, 'read-new-provider', held.message_id);
+  assert.equal(await writes('write-after-read'), 'deny_call', 'the read narrowed the child');
+  const replayed = await read(child, 'read-narrow', held.message_id);
   assert.deepEqual(replayed, delivered);
-  const oldAttempt = await read(child, 'read-narrow', held.message_id).catch((error) => error);
-  const oldText = JSON.stringify(oldAttempt);
-  assert.equal(oldText.includes('narrowed note'), false);
   const forgedDenial = await hook(child, {
     event: 'tool_result',
     tool_call_id: 'forged-denial',

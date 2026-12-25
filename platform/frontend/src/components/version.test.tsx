@@ -23,7 +23,7 @@ const mockConfig = {
   },
 };
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({
     children,
     href,

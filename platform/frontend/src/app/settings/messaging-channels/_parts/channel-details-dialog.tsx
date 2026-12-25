@@ -5,10 +5,10 @@ import {
   CHANNEL_INSTRUCTIONS_MAX_LENGTH,
   MESSAGING_CHANNEL_LABELS,
 } from "@archestra/shared";
-import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { ChannelIcon } from "@/components/channel-icon";
+import Link from "@/components/link";
 import { SystemPromptEditor } from "@/components/system-prompt-editor";
 import { Button } from "@/components/ui/button";
 import {

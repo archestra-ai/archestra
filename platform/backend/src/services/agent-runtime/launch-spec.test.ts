@@ -22,6 +22,7 @@ import {
 } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import ServiceAccountModel from "@/models/service-account";
+import { storeClaudeSubscription } from "@/routes/agent-runtime/agent-runtime-account.test-helpers";
 import { validateMCPGatewayToken } from "@/routes/mcp-gateway/utils";
 import { resolveModelRoute } from "@/routes/proxy/model-router-resolver";
 import { claudeCodeAccountManager } from "@/services/agent-runtime/claude-code-account";
@@ -38,6 +39,7 @@ import {
 import {
   type Agent,
   AgentRuntimeCredentialsRequiredError,
+  OWN_ACCOUNT_ONLY,
   type ResolvedAgentRuntime,
   type User,
 } from "@/types";
@@ -848,6 +850,68 @@ describe("buildAgentRunLaunchSpec", () => {
     ).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  test("refuses a privileged Agent once the operator disables privileged runs", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "openai",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const privileged = {
+      ...runtime(setup.agent, "openai_chat"),
+      privileged: true,
+    };
+    const launch = () =>
+      buildAgentRunLaunchSpec({
+        runtime: privileged,
+        limits: resolveAgentRunLimits({ tiers: TIERS, runtime: privileged }),
+        taskId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
+        agentId: setup.agent.id,
+        actor: {
+          id: setup.user.id,
+          kind: "user",
+          organizationId: setup.agent.organizationId,
+        },
+        organizationId: setup.agent.organizationId,
+        runtimeScope: "agent-tests",
+        effectiveNetworkPolicy: { source: "built_in", policy: null },
+        appName: "Archestra",
+        runMode: "one_shot",
+      });
+    const previous = config.agentRuntime.allowPrivileged;
+    try {
+      // The Agent was saved while privileged runs were allowed.
+      config.agentRuntime.allowPrivileged = true;
+      expect((await launch()).spec.privileged).toBe(true);
+
+      config.agentRuntime.allowPrivileged = false;
+      const providerKeyId = setup.agent.llmApiKeyId as string;
+      const keysBefore =
+        await VirtualApiKeyModel.countByProviderApiKeyId(providerKeyId);
+      await expect(launch()).rejects.toMatchObject({
+        statusCode: 403,
+        message: expect.stringContaining("privileged"),
+      });
+      // Refused before anything was minted for the run.
+      expect(
+        await VirtualApiKeyModel.countByProviderApiKeyId(providerKeyId),
+      ).toBe(keysBefore);
+    } finally {
+      config.agentRuntime.allowPrivileged = previous;
+    }
+  });
+
   test("rejects a Responses-only model for a Chat Completions image", async ({
     makeOrganization,
     makeAdmin,
@@ -958,392 +1022,137 @@ describe("buildAgentRunLaunchSpec", () => {
     { vertexEnabled: true, model: "opus[1m]", expectedModel: "opus[1m]" },
     { vertexEnabled: false, model: "sonnet", expectedModel: "sonnet" },
     { vertexEnabled: false, model: "default", expectedModel: "default" },
-  ])("routes managed Claude subscription inference through a personal passthrough key (%j)", async ({
-    vertexEnabled,
-    model,
-    expectedModel,
-  }, {
-    makeOrganization,
-    makeAdmin,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-    makeAgent,
-  }) => {
-    config.llm.anthropic.vertexAi.enabled = vertexEnabled;
-    vi.mocked(claudeCodeAccountManager.requireConnection).mockResolvedValue(
-      "managed-subscription-token",
-    );
-    const setup = await makeConfiguredAgent({
-      provider: "anthropic",
-      modelId: "claude-opus-4-8",
-      contextLength: 1_000_000,
-      makeOrganization,
-      makeAdmin,
-      makeMember,
-      makeSecret,
-      makeLlmProviderApiKey,
-      makeAgent,
-    });
-    const configuredRuntime = runtime(setup.agent, "anthropic");
-    configuredRuntime.command = ["archestra-claude-code"];
-    configuredRuntime.environment = [
-      { key: "ANTHROPIC_CUSTOM_HEADERS", value: "X-Archestra-Run-Id: bypass" },
-    ];
-    configuredRuntime.claudeCode = {
-      authentication: "subscription",
-      model,
-    };
-    configuredRuntime.credentials = [
+  ])(
+    "routes managed Claude subscription inference through a personal passthrough key (%j)",
+    async (
+      { vertexEnabled, model, expectedModel },
       {
-        key: "CLAUDE_CODE_OAUTH_TOKEN",
-        scope: "per_user",
-        label: "Claude Code subscription token",
-        required: false,
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
       },
-    ];
-    await UserCredentialModel.upsert({
-      organizationId: setup.agent.organizationId,
-      userId: setup.user.id,
-      agentId: setup.agent.id,
-      key: "CLAUDE_CODE_OAUTH_TOKEN",
-      value: "claude-subscription-token",
-    });
-    const taskId = crypto.randomUUID();
-    const runId = crypto.randomUUID();
-
-    const { spec, virtualApiKeyId } = await buildAgentRunLaunchSpec({
-      runtime: configuredRuntime,
-      limits: resolveAgentRunLimits({
-        runtime: configuredRuntime,
-        tiers: TIERS,
-      }),
-      taskId,
-      runId,
-      agentId: setup.agent.id,
-      actor: {
-        id: setup.user.id,
-        kind: "user",
-        organizationId: setup.agent.organizationId,
-      },
-      organizationId: setup.agent.organizationId,
-      runtimeScope: "agent-tests",
-      effectiveNetworkPolicy: { source: "built_in", policy: null },
-      appName: "Archestra",
-      runMode: "one_shot",
-    });
-
-    expect(spec.secretEnv.ARCHESTRA_VIRTUAL_KEY).toMatch(/^arch_/);
-    expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe(
-      spec.secretEnv.ARCHESTRA_VIRTUAL_KEY,
-    );
-    expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).not.toBe(
-      "managed-subscription-token",
-    );
-    expect(JSON.stringify(spec)).not.toContain("managed-subscription-token");
-    expect(JSON.stringify(spec)).not.toContain("claude-subscription-token");
-    expect(spec.secretEnv).not.toHaveProperty("ANTHROPIC_API_KEY");
-    expect(spec.secretEnv).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
-    expect(spec.secretEnv).not.toHaveProperty("OPENAI_API_KEY");
-    expect(spec.env.ANTHROPIC_BASE_URL).toBe(
-      `https://platform.example.test/v1/anthropic/${setup.agent.id}`,
-    );
-    expect(spec.env).not.toHaveProperty("ANTHROPIC_CUSTOM_HEADERS");
-    expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toContain(
-      `X-Archestra-Virtual-Key: ${spec.secretEnv.ARCHESTRA_VIRTUAL_KEY}`,
-    );
-    expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toContain(
-      `X-Archestra-Run-Id: ${taskId}`,
-    );
-    expect(spec.env.ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL).toBe(expectedModel);
-    expect(spec.env).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
-    expect(spec.env).not.toHaveProperty("CLAUDE_CONFIG_DIR");
-    expect(spec.env.ARCHESTRA_AGENT_RUNTIME_RUN_ID).toBe(taskId);
-
-    expect(virtualApiKeyId).toBeTruthy();
-    expect(
-      await VirtualApiKeyModel.validateToken(
-        spec.secretEnv.ARCHESTRA_VIRTUAL_KEY,
-      ),
-    ).toMatchObject({
-      virtualKey: {
-        id: virtualApiKeyId,
-        keyType: "passthrough",
-        scope: "personal",
-        authorId: setup.user.id,
-      },
-    });
-    expect(claudeCodeAccountManager.requireConnection).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: setup.user.id,
-        runtime: configuredRuntime,
-      }),
-    );
-
-    const secondLaunch = await buildAgentRunLaunchSpec({
-      runtime: configuredRuntime,
-      limits: resolveAgentRunLimits({
-        runtime: configuredRuntime,
-        tiers: TIERS,
-      }),
-      taskId: crypto.randomUUID(),
-      runId: crypto.randomUUID(),
-      agentId: setup.agent.id,
-      actor: {
-        id: setup.user.id,
-        kind: "user",
-        organizationId: setup.agent.organizationId,
-      },
-      organizationId: setup.agent.organizationId,
-      runtimeScope: "agent-tests",
-      effectiveNetworkPolicy: { source: "built_in", policy: null },
-      appName: "Archestra",
-      runMode: "one_shot",
-    });
-    expect(secondLaunch.virtualApiKeyId).not.toBe(virtualApiKeyId);
-    expect(secondLaunch.spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe(
-      secondLaunch.spec.secretEnv.ARCHESTRA_VIRTUAL_KEY,
-    );
-    expect(secondLaunch.spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).not.toBe(
-      spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN,
-    );
-  });
-
-  test.for([
-    false,
-    true,
-  ])("runs Claude Code on Bedrock with a provider key (subscription connected: %s)", async (connected, {
-    makeOrganization,
-    makeAdmin,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-    makeAgent,
-  }) => {
-    const setup = await makeConfiguredAgent({
-      provider: "bedrock",
-      modelId: "us.anthropic.claude-sonnet-4-6",
-      contextLength: 1_000_000,
-      makeOrganization,
-      makeAdmin,
-      makeMember,
-      makeSecret,
-      makeLlmProviderApiKey,
-      makeAgent,
-    });
-    const configuredRuntime = runtime(setup.agent, "anthropic");
-    configuredRuntime.command = ["archestra-claude-code"];
-    configuredRuntime.credentials = [
-      {
-        key: "CLAUDE_CODE_OAUTH_TOKEN",
-        scope: "per_user",
-        label: "Claude subscription",
-        required: true,
-      },
-    ];
-    configuredRuntime.environment = [
-      { key: "ANTHROPIC_BEDROCK_BASE_URL", value: "https://bypass.invalid" },
-      { key: "AWS_BEARER_TOKEN_BEDROCK", value: "bypass-token" },
-      { key: "CLAUDE_CODE_USE_BEDROCK", value: "0" },
-      { key: "CLAUDE_CODE_SKIP_BEDROCK_AUTH", value: "1" },
-    ];
-    if (connected)
-      await UserCredentialModel.upsert({
-        organizationId: setup.agent.organizationId,
-        userId: setup.user.id,
-        agentId: setup.agent.id,
-        key: "CLAUDE_CODE_OAUTH_TOKEN",
-        value: "unused-subscription-token",
-      });
-    const preflight = await preflightAgentRuntimeCredentials({
-      runtime: configuredRuntime,
-      organizationId: setup.agent.organizationId,
-      userId: setup.user.id,
-    });
-    expect(preflight).toEqual({
-      configured: [],
-      missing: [],
-      misconfigured: [],
-    });
-    const taskId = crypto.randomUUID();
-    const { spec, virtualApiKeyId } = await buildAgentRunLaunchSpec({
-      runtime: configuredRuntime,
-      limits: resolveAgentRunLimits({
-        runtime: configuredRuntime,
-        tiers: TIERS,
-      }),
-      taskId,
-      runId: crypto.randomUUID(),
-      agentId: setup.agent.id,
-      actor: {
-        id: setup.user.id,
-        kind: "user",
-        organizationId: setup.agent.organizationId,
-      },
-      organizationId: setup.agent.organizationId,
-      runtimeScope: "agent-tests",
-      effectiveNetworkPolicy: { source: "built_in", policy: null },
-      appName: "Archestra",
-      runMode: "one_shot",
-    });
-    expect(spec.env).toMatchObject({
-      CLAUDE_CODE_USE_BEDROCK: "1",
-      ANTHROPIC_BEDROCK_BASE_URL: `https://platform.example.test/v1/bedrock/${setup.agent.id}`,
-      ARCHESTRA_LLM_PROXY_URL: `https://platform.example.test/v1/bedrock/${setup.agent.id}`,
-      ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: "us.anthropic.claude-sonnet-4-6",
-    });
-    expect(spec.env).not.toHaveProperty("AWS_BEARER_TOKEN_BEDROCK");
-    expect(spec.env).not.toHaveProperty("CLAUDE_CODE_SKIP_BEDROCK_AUTH");
-    expect(spec.secretEnv.AWS_BEARER_TOKEN_BEDROCK).toBe(
-      spec.secretEnv.ARCHESTRA_VIRTUAL_KEY,
-    );
-    expect(spec.secretEnv.AWS_BEARER_TOKEN_BEDROCK).toMatch(/^arch_/);
-    expect(spec.secretEnv).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
-    expect(spec.secretEnv).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
-    expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toContain(
-      `X-Archestra-Run-Id: ${taskId}`,
-    );
-    assert(virtualApiKeyId);
-    const key = await VirtualApiKeyModel.findById(virtualApiKeyId);
-    expect(key).toMatchObject({
-      keyType: "standard",
-      scope: "personal",
-      authorId: setup.user.id,
-    });
-    expect(
-      await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId),
-    ).toEqual([
-      expect.objectContaining({
-        provider: "bedrock",
-        providerApiKeyId: setup.agent.llmApiKeyId,
-      }),
-    ]);
-  });
-
-  test.for([
-    false,
-    true,
-  ])("runs Claude Code on Vertex without a subscription (connected: %s)", async (connected, {
-    makeOrganization,
-    makeAdmin,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-    makeAgent,
-  }) => {
-    config.llm.anthropic.vertexAi.enabled = true;
-    config.llm.anthropic.vertexAi.project = "test-project";
-    const setup = await makeConfiguredAgent({
-      provider: "anthropic",
-      modelId: "claude-sonnet-4-6",
-      contextLength: 1_000_000,
-      apiKey: "",
-      makeOrganization,
-      makeAdmin,
-      makeMember,
-      makeSecret,
-      makeLlmProviderApiKey,
-      makeAgent,
-    });
-    const configuredRuntime = runtime(setup.agent, "anthropic");
-    configuredRuntime.command = ["archestra-claude-code"];
-    configuredRuntime.credentials = [
-      {
-        key: "CLAUDE_CODE_OAUTH_TOKEN",
-        scope: "per_user",
-        label: "Claude subscription",
-        required: true,
-      },
-    ];
-    if (connected)
-      await UserCredentialModel.upsert({
-        organizationId: setup.agent.organizationId,
-        userId: setup.user.id,
-        agentId: setup.agent.id,
-        key: "CLAUDE_CODE_OAUTH_TOKEN",
-        value: "unused-subscription-token",
-      });
-    await expect(
-      preflightAgentRuntimeCredentials({
-        runtime: configuredRuntime,
-        organizationId: setup.agent.organizationId,
-        userId: setup.user.id,
-      }),
-    ).resolves.toEqual({ configured: [], missing: [], misconfigured: [] });
-    const taskId = crypto.randomUUID();
-    const { spec, virtualApiKeyId } = await buildAgentRunLaunchSpec({
-      runtime: configuredRuntime,
-      limits: resolveAgentRunLimits({
-        runtime: configuredRuntime,
-        tiers: TIERS,
-      }),
-      taskId,
-      runId: crypto.randomUUID(),
-      agentId: setup.agent.id,
-      actor: {
-        id: setup.user.id,
-        kind: "user",
-        organizationId: setup.agent.organizationId,
-      },
-      organizationId: setup.agent.organizationId,
-      runtimeScope: "agent-tests",
-      effectiveNetworkPolicy: { source: "built_in", policy: null },
-      appName: "Archestra",
-      runMode: "one_shot",
-    });
-    expect(spec.env).toMatchObject({
-      ANTHROPIC_BASE_URL: `https://platform.example.test/v1/anthropic/${setup.agent.id}`,
-      ARCHESTRA_LLM_PROXY_URL: `https://platform.example.test/v1/anthropic/${setup.agent.id}`,
-      ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: "claude-sonnet-4-6",
-    });
-    expect(spec.env).not.toHaveProperty("CLAUDE_CODE_USE_BEDROCK");
-    expect(spec.env).not.toHaveProperty("GOOGLE_APPLICATION_CREDENTIALS");
-    expect(spec.secretEnv.ANTHROPIC_AUTH_TOKEN).toBe(
-      spec.secretEnv.ARCHESTRA_VIRTUAL_KEY,
-    );
-    expect(spec.secretEnv.ANTHROPIC_AUTH_TOKEN).toMatch(/^arch_/);
-    expect(spec.secretEnv).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
-    expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toContain(
-      `X-Archestra-Run-Id: ${taskId}`,
-    );
-    assert(virtualApiKeyId);
-    expect(await VirtualApiKeyModel.findById(virtualApiKeyId)).toMatchObject({
-      keyType: "standard",
-      scope: "personal",
-      authorId: setup.user.id,
-    });
-    expect(
-      await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId),
-    ).toEqual([
-      expect.objectContaining({
+    ) => {
+      config.llm.anthropic.vertexAi.enabled = vertexEnabled;
+      vi.mocked(claudeCodeAccountManager.requireConnection).mockResolvedValue(
+        "managed-subscription-token",
+      );
+      const setup = await makeConfiguredAgent({
         provider: "anthropic",
-        providerApiKeyId: setup.agent.llmApiKeyId,
-      }),
-    ]);
-  });
+        modelId: "claude-opus-4-8",
+        contextLength: 1_000_000,
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      await storeClaudeSubscription({
+        organizationId: setup.agent.organizationId,
+        userId: setup.user.id,
+      });
+      const configuredRuntime = runtime(setup.agent, "anthropic");
+      configuredRuntime.command = ["archestra-claude-code"];
+      configuredRuntime.environment = [
+        {
+          key: "ANTHROPIC_CUSTOM_HEADERS",
+          value: "X-Archestra-Run-Id: bypass",
+        },
+      ];
+      configuredRuntime.claudeCode = {
+        authentication: "subscription",
+        model,
+      };
+      configuredRuntime.credentials = [
+        {
+          key: "CLAUDE_CODE_OAUTH_TOKEN",
+          scope: "per_user",
+          label: "Claude Code subscription token",
+          required: false,
+        },
+      ];
+      await UserCredentialModel.upsert({
+        organizationId: setup.agent.organizationId,
+        userId: setup.user.id,
+        agentId: setup.agent.id,
+        key: "CLAUDE_CODE_OAUTH_TOKEN",
+        value: "claude-subscription-token",
+      });
+      const taskId = crypto.randomUUID();
+      const runId = crypto.randomUUID();
 
-  test("never falls back to Anthropic API billing for Claude Code", async ({
-    makeOrganization,
-    makeAdmin,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-    makeAgent,
-  }) => {
-    const setup = await makeConfiguredAgent({
-      provider: "anthropic",
-      makeOrganization,
-      makeAdmin,
-      makeMember,
-      makeSecret,
-      makeLlmProviderApiKey,
-      makeAgent,
-    });
-    const configuredRuntime = runtime(setup.agent, "anthropic");
-    configuredRuntime.command = ["archestra-claude-code"];
+      const { spec, virtualApiKeyId } = await buildAgentRunLaunchSpec({
+        runtime: configuredRuntime,
+        limits: resolveAgentRunLimits({
+          runtime: configuredRuntime,
+          tiers: TIERS,
+        }),
+        taskId,
+        runId,
+        agentId: setup.agent.id,
+        actor: {
+          id: setup.user.id,
+          kind: "user",
+          organizationId: setup.agent.organizationId,
+        },
+        organizationId: setup.agent.organizationId,
+        runtimeScope: "agent-tests",
+        effectiveNetworkPolicy: { source: "built_in", policy: null },
+        appName: "Archestra",
+        runMode: "one_shot",
+      });
 
-    await expect(
-      buildAgentRunLaunchSpec({
+      expect(spec.secretEnv.ARCHESTRA_VIRTUAL_KEY).toMatch(/^arch_/);
+      expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe(
+        spec.secretEnv.ARCHESTRA_VIRTUAL_KEY,
+      );
+      expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).not.toBe(
+        "managed-subscription-token",
+      );
+      expect(JSON.stringify(spec)).not.toContain("managed-subscription-token");
+      expect(JSON.stringify(spec)).not.toContain("claude-subscription-token");
+      expect(spec.secretEnv).not.toHaveProperty("ANTHROPIC_API_KEY");
+      expect(spec.secretEnv).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+      expect(spec.secretEnv).not.toHaveProperty("OPENAI_API_KEY");
+      expect(spec.env.ANTHROPIC_BASE_URL).toBe(
+        `https://platform.example.test/v1/anthropic/${setup.agent.id}`,
+      );
+      expect(spec.env).not.toHaveProperty("ANTHROPIC_CUSTOM_HEADERS");
+      expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toContain(
+        `X-Archestra-Virtual-Key: ${spec.secretEnv.ARCHESTRA_VIRTUAL_KEY}`,
+      );
+      expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toContain(
+        `X-Archestra-Run-Id: ${taskId}`,
+      );
+      expect(spec.env.ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL).toBe(expectedModel);
+      expect(spec.env).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+      expect(spec.env).not.toHaveProperty("CLAUDE_CONFIG_DIR");
+      expect(spec.env.ARCHESTRA_AGENT_RUNTIME_RUN_ID).toBe(taskId);
+
+      expect(virtualApiKeyId).toBeTruthy();
+      expect(
+        await VirtualApiKeyModel.validateToken(
+          spec.secretEnv.ARCHESTRA_VIRTUAL_KEY,
+        ),
+      ).toMatchObject({
+        virtualKey: {
+          id: virtualApiKeyId,
+          keyType: "passthrough",
+          scope: "personal",
+          authorId: setup.user.id,
+        },
+      });
+      expect(claudeCodeAccountManager.requireConnection).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: setup.user.id,
+          runtime: configuredRuntime,
+        }),
+      );
+
+      const secondLaunch = await buildAgentRunLaunchSpec({
         runtime: configuredRuntime,
         limits: resolveAgentRunLimits({
           runtime: configuredRuntime,
@@ -1361,14 +1170,307 @@ describe("buildAgentRunLaunchSpec", () => {
         runtimeScope: "agent-tests",
         effectiveNetworkPolicy: { source: "built_in", policy: null },
         appName: "Archestra",
-        runMode: "interactive",
-      }),
-    ).rejects.toMatchObject({
-      statusCode: 409,
-      code: "AGENT_RUNTIME_CREDENTIALS_REQUIRED",
-      agentId: setup.agent.id,
-      missing: [{ key: "CLAUDE_CODE_ACCOUNT", label: "Claude Code account" }],
+        runMode: "one_shot",
+      });
+      expect(secondLaunch.virtualApiKeyId).not.toBe(virtualApiKeyId);
+      expect(secondLaunch.spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe(
+        secondLaunch.spec.secretEnv.ARCHESTRA_VIRTUAL_KEY,
+      );
+      expect(secondLaunch.spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).not.toBe(
+        spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN,
+      );
+    },
+  );
+
+  test.for([false, true])(
+    "runs Claude Code on Bedrock with a provider key (subscription connected: %s)",
+    async (
+      connected,
+      {
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      },
+    ) => {
+      const setup = await makeConfiguredAgent({
+        provider: "bedrock",
+        modelId: "us.anthropic.claude-sonnet-4-6",
+        contextLength: 1_000_000,
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const configuredRuntime = runtime(setup.agent, "anthropic");
+      configuredRuntime.command = ["archestra-claude-code"];
+      configuredRuntime.credentials = [
+        {
+          key: "CLAUDE_CODE_OAUTH_TOKEN",
+          scope: "per_user",
+          label: "Claude subscription",
+          required: true,
+        },
+      ];
+      configuredRuntime.environment = [
+        { key: "ANTHROPIC_BEDROCK_BASE_URL", value: "https://bypass.invalid" },
+        { key: "AWS_BEARER_TOKEN_BEDROCK", value: "bypass-token" },
+        { key: "CLAUDE_CODE_USE_BEDROCK", value: "0" },
+        { key: "CLAUDE_CODE_SKIP_BEDROCK_AUTH", value: "1" },
+      ];
+      if (connected)
+        await UserCredentialModel.upsert({
+          organizationId: setup.agent.organizationId,
+          userId: setup.user.id,
+          agentId: setup.agent.id,
+          key: "CLAUDE_CODE_OAUTH_TOKEN",
+          value: "unused-subscription-token",
+        });
+      const preflight = await preflightAgentRuntimeCredentials({
+        runtime: configuredRuntime,
+        organizationId: setup.agent.organizationId,
+        userId: setup.user.id,
+      });
+      expect(preflight).toEqual({
+        configured: [],
+        missing: [],
+        misconfigured: [],
+      });
+      const taskId = crypto.randomUUID();
+      const { spec, virtualApiKeyId } = await buildAgentRunLaunchSpec({
+        runtime: configuredRuntime,
+        limits: resolveAgentRunLimits({
+          runtime: configuredRuntime,
+          tiers: TIERS,
+        }),
+        taskId,
+        runId: crypto.randomUUID(),
+        agentId: setup.agent.id,
+        actor: {
+          id: setup.user.id,
+          kind: "user",
+          organizationId: setup.agent.organizationId,
+        },
+        organizationId: setup.agent.organizationId,
+        runtimeScope: "agent-tests",
+        effectiveNetworkPolicy: { source: "built_in", policy: null },
+        appName: "Archestra",
+        runMode: "one_shot",
+      });
+      expect(spec.env).toMatchObject({
+        CLAUDE_CODE_USE_BEDROCK: "1",
+        ANTHROPIC_BEDROCK_BASE_URL: `https://platform.example.test/v1/bedrock/${setup.agent.id}`,
+        ARCHESTRA_LLM_PROXY_URL: `https://platform.example.test/v1/bedrock/${setup.agent.id}`,
+        ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: "us.anthropic.claude-sonnet-4-6",
+      });
+      expect(spec.env).not.toHaveProperty("AWS_BEARER_TOKEN_BEDROCK");
+      expect(spec.env).not.toHaveProperty("CLAUDE_CODE_SKIP_BEDROCK_AUTH");
+      expect(spec.secretEnv.AWS_BEARER_TOKEN_BEDROCK).toBe(
+        spec.secretEnv.ARCHESTRA_VIRTUAL_KEY,
+      );
+      expect(spec.secretEnv.AWS_BEARER_TOKEN_BEDROCK).toMatch(/^arch_/);
+      expect(spec.secretEnv).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+      expect(spec.secretEnv).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+      expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toContain(
+        `X-Archestra-Run-Id: ${taskId}`,
+      );
+      assert(virtualApiKeyId);
+      const key = await VirtualApiKeyModel.findById(virtualApiKeyId);
+      expect(key).toMatchObject({
+        keyType: "standard",
+        scope: "personal",
+        authorId: setup.user.id,
+      });
+      expect(
+        await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId),
+      ).toEqual([
+        expect.objectContaining({
+          provider: "bedrock",
+          providerApiKeyId: setup.agent.llmApiKeyId,
+        }),
+      ]);
+    },
+  );
+
+  test.for([false, true])(
+    "runs Claude Code on Vertex without a subscription (connected: %s)",
+    async (
+      connected,
+      {
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      },
+    ) => {
+      config.llm.anthropic.vertexAi.enabled = true;
+      config.llm.anthropic.vertexAi.project = "test-project";
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        modelId: "claude-sonnet-4-6",
+        contextLength: 1_000_000,
+        apiKey: "",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const configuredRuntime = runtime(setup.agent, "anthropic");
+      configuredRuntime.command = ["archestra-claude-code"];
+      configuredRuntime.credentials = [
+        {
+          key: "CLAUDE_CODE_OAUTH_TOKEN",
+          scope: "per_user",
+          label: "Claude subscription",
+          required: true,
+        },
+      ];
+      if (connected)
+        await UserCredentialModel.upsert({
+          organizationId: setup.agent.organizationId,
+          userId: setup.user.id,
+          agentId: setup.agent.id,
+          key: "CLAUDE_CODE_OAUTH_TOKEN",
+          value: "unused-subscription-token",
+        });
+      await expect(
+        preflightAgentRuntimeCredentials({
+          runtime: configuredRuntime,
+          organizationId: setup.agent.organizationId,
+          userId: setup.user.id,
+        }),
+      ).resolves.toEqual({ configured: [], missing: [], misconfigured: [] });
+      const taskId = crypto.randomUUID();
+      const { spec, virtualApiKeyId } = await buildAgentRunLaunchSpec({
+        runtime: configuredRuntime,
+        limits: resolveAgentRunLimits({
+          runtime: configuredRuntime,
+          tiers: TIERS,
+        }),
+        taskId,
+        runId: crypto.randomUUID(),
+        agentId: setup.agent.id,
+        actor: {
+          id: setup.user.id,
+          kind: "user",
+          organizationId: setup.agent.organizationId,
+        },
+        organizationId: setup.agent.organizationId,
+        runtimeScope: "agent-tests",
+        effectiveNetworkPolicy: { source: "built_in", policy: null },
+        appName: "Archestra",
+        runMode: "one_shot",
+      });
+      expect(spec.env).toMatchObject({
+        ANTHROPIC_BASE_URL: `https://platform.example.test/v1/anthropic/${setup.agent.id}`,
+        ARCHESTRA_LLM_PROXY_URL: `https://platform.example.test/v1/anthropic/${setup.agent.id}`,
+        ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: "claude-sonnet-4-6",
+      });
+      expect(spec.env).not.toHaveProperty("CLAUDE_CODE_USE_BEDROCK");
+      expect(spec.env).not.toHaveProperty("GOOGLE_APPLICATION_CREDENTIALS");
+      expect(spec.secretEnv.ANTHROPIC_AUTH_TOKEN).toBe(
+        spec.secretEnv.ARCHESTRA_VIRTUAL_KEY,
+      );
+      expect(spec.secretEnv.ANTHROPIC_AUTH_TOKEN).toMatch(/^arch_/);
+      expect(spec.secretEnv).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+      expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toContain(
+        `X-Archestra-Run-Id: ${taskId}`,
+      );
+      assert(virtualApiKeyId);
+      expect(await VirtualApiKeyModel.findById(virtualApiKeyId)).toMatchObject({
+        keyType: "standard",
+        scope: "personal",
+        authorId: setup.user.id,
+      });
+      expect(
+        await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId),
+      ).toEqual([
+        expect.objectContaining({
+          provider: "anthropic",
+          providerApiKeyId: setup.agent.llmApiKeyId,
+        }),
+      ]);
+    },
+  );
+
+  // Held to each person's own subscription: saved before people could
+  // choose its account, or locked to subscriptions since.
+  for (const accountLock of [OWN_ACCOUNT_ONLY, "subscription"] as const) {
+    test(`never falls back to Anthropic API billing for Claude Code (account lock: ${accountLock})`, async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const configuredRuntime = runtime(setup.agent, "anthropic");
+      configuredRuntime.command = ["archestra-claude-code"];
+      configuredRuntime.accountLock = accountLock;
+
+      await expect(
+        buildAgentRunLaunchSpec(
+          launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        code: "AGENT_RUNTIME_CREDENTIALS_REQUIRED",
+        agentId: setup.agent.id,
+        missing: [{ key: "CLAUDE_CODE_ACCOUNT", label: "Claude Code account" }],
+      });
     });
+  }
+
+  test("where each person chooses, Claude Code runs on the agent's API key for someone who never connected Claude", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "anthropic",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const configuredRuntime = runtime(setup.agent, "anthropic");
+    configuredRuntime.command = ["archestra-claude-code"];
+
+    const { spec, virtualApiKeyId } = await buildAgentRunLaunchSpec(
+      launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+    );
+
+    assert(virtualApiKeyId && setup.agent.llmApiKeyId);
+    expect(
+      (await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId)).map(
+        (entry) => entry.providerApiKeyId,
+      ),
+    ).toEqual([setup.agent.llmApiKeyId]);
+    expect(spec.env.ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH).toBeUndefined();
+    expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(claudeCodeAccountManager.requireConnection).not.toHaveBeenCalled();
   });
 
   for (const { scenario, modelId, linked, authRejected, expectedStatus } of [
@@ -1534,7 +1636,363 @@ describe("buildAgentRunLaunchSpec", () => {
     });
   }
 
-  test("never falls back to an OpenAI API key for Codex", async ({
+  for (const command of [
+    ["archestra-codex"],
+    ["archestra-codex-runtime"],
+  ] as const) {
+    // Held to each person's own ChatGPT subscription: saved before people
+    // could choose its account, or locked to subscriptions since.
+    for (const { accountLock, refusedWith } of [
+      { accountLock: OWN_ACCOUNT_ONLY, refusedWith: "never falls back" },
+      {
+        accountLock: "subscription",
+        refusedWith: "locked to each person's own subscription",
+      },
+    ] as const) {
+      test(`never falls back to an OpenAI API key for Codex (${command[0]}, account lock: ${accountLock})`, async ({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      }) => {
+        const setup = await makeConfiguredAgent({
+          provider: "openai",
+          makeOrganization,
+          makeAdmin,
+          makeMember,
+          makeSecret,
+          makeLlmProviderApiKey,
+          makeAgent,
+        });
+        const configuredRuntime = runtime(setup.agent, "openai_responses");
+        configuredRuntime.command = [...command];
+        configuredRuntime.accountLock = accountLock;
+
+        const refused = await buildAgentRunLaunchSpec(
+          launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+        ).catch((error) => error);
+
+        expect(refused).toMatchObject({
+          statusCode: 409,
+          message: expect.stringContaining(refusedWith),
+        });
+        expect(refused.message).toMatch(/^Connect your own ChatGPT/);
+      });
+    }
+
+    test(`where each person chooses, Codex runs on the agent's API key for someone who never connected ChatGPT (${command[0]})`, async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "openai",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const configuredRuntime = runtime(setup.agent, "openai_responses");
+      configuredRuntime.command = [...command];
+
+      const { virtualApiKeyId } = await buildAgentRunLaunchSpec(
+        launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+      );
+
+      assert(virtualApiKeyId && setup.agent.llmApiKeyId);
+      expect(
+        (await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId)).map(
+          (entry) => entry.providerApiKeyId,
+        ),
+      ).toEqual([setup.agent.llmApiKeyId]);
+    });
+  }
+
+  describe("a custom image that declares Claude Code", () => {
+    test("runs on the acting person's connected Claude subscription", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      vi.mocked(claudeCodeAccountManager.requireConnection).mockResolvedValue(
+        "connected",
+      );
+      await storeClaudeSubscription({
+        organizationId: setup.agent.organizationId,
+        userId: setup.user.id,
+      });
+      const configuredRuntime = customClaudeRuntime(setup.agent, {
+        authentication: "subscription",
+      });
+
+      const { spec } = await buildAgentRunLaunchSpec(
+        launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+      );
+
+      expect(spec.env.ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH).toBe("subscription");
+      expect(spec.env.ANTHROPIC_BASE_URL).toBe(
+        `https://platform.example.test/v1/anthropic/${setup.agent.id}`,
+      );
+      expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toMatch(/^arch_/);
+      expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toContain(
+        `X-Archestra-Virtual-Key: ${spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN}`,
+      );
+      expect(spec.secretEnv.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(spec.secretEnv.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+    });
+
+    test("ignores a declared subscription token and refuses it where nothing replaces it", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      vi.mocked(claudeCodeAccountManager.requireConnection).mockResolvedValue(
+        "connected",
+      );
+      await storeClaudeSubscription({
+        organizationId: setup.agent.organizationId,
+        userId: setup.user.id,
+      });
+      await UserCredentialModel.upsert({
+        organizationId: setup.agent.organizationId,
+        userId: setup.user.id,
+        agentId: setup.agent.id,
+        key: "CLAUDE_CODE_OAUTH_TOKEN",
+        value: "pasted-subscription-token",
+      });
+      const withPastedToken = (
+        authentication: "provider" | "subscription",
+      ) => ({
+        ...customClaudeRuntime(setup.agent, { authentication }),
+        credentials: [
+          {
+            key: "CLAUDE_CODE_OAUTH_TOKEN",
+            scope: "per_user" as const,
+            label: "Claude Code subscription token",
+            required: false,
+          },
+        ],
+      });
+
+      const { spec } = await buildAgentRunLaunchSpec(
+        launchParams({
+          setup,
+          runtime: withPastedToken("subscription"),
+          actor: "user",
+        }),
+      );
+      expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toMatch(/^arch_/);
+      expect(JSON.stringify(spec)).not.toContain("pasted-subscription-token");
+
+      await expect(
+        buildAgentRunLaunchSpec(
+          launchParams({
+            setup,
+            runtime: withPastedToken("provider"),
+            actor: "user",
+          }),
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        message: expect.stringContaining(
+          "Remove the CLAUDE_CODE_OAUTH_TOKEN credential from this runtime",
+        ),
+      });
+    });
+
+    test("locked to each person's own subscription, asks the person to connect a Claude account first", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const configuredRuntime = {
+        ...customClaudeRuntime(setup.agent, { authentication: "subscription" }),
+        accountLock: "subscription" as const,
+      };
+
+      await expect(
+        buildAgentRunLaunchSpec(
+          launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        code: "AGENT_RUNTIME_CREDENTIALS_REQUIRED",
+        missing: [{ key: "CLAUDE_CODE_ACCOUNT" }],
+      });
+    });
+
+    test("where each person chooses, runs on the agent's API key for someone who never connected Claude", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const configuredRuntime = customClaudeRuntime(setup.agent, {
+        authentication: "subscription",
+      });
+
+      const { spec, virtualApiKeyId } = await buildAgentRunLaunchSpec(
+        launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+      );
+
+      assert(virtualApiKeyId && setup.agent.llmApiKeyId);
+      expect(
+        (await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId)).map(
+          (entry) => entry.providerApiKeyId,
+        ),
+      ).toEqual([setup.agent.llmApiKeyId]);
+      expect(spec.env.ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH).toBeUndefined();
+      expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    });
+
+    test("needs a run acting as a signed-in person", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const configuredRuntime = customClaudeRuntime(setup.agent, {
+        authentication: "subscription",
+      });
+
+      await expect(
+        buildAgentRunLaunchSpec(
+          launchParams({ setup, runtime: configuredRuntime, actor: "system" }),
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        message: expect.stringContaining("signed-in user"),
+      });
+    });
+
+    test("bills the agent's provider key when set to provider authentication", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const configuredRuntime = customClaudeRuntime(setup.agent, {
+        authentication: "provider",
+      });
+
+      const { spec } = await buildAgentRunLaunchSpec(
+        launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+      );
+
+      expect(spec.env.ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH).toBeUndefined();
+      expect(spec.env.ARCHESTRA_AGENT_RUNTIME_MODEL).toBe("selected-model");
+      expect(spec.secretEnv.ANTHROPIC_API_KEY).toMatch(/^arch_/);
+      expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    });
+
+    test("stays on the provider path when the image declares no Claude Code settings", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const configuredRuntime = runtime(setup.agent, "anthropic");
+      configuredRuntime.command = ["custom-agent"];
+
+      const { spec } = await buildAgentRunLaunchSpec(
+        launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+      );
+
+      expect(spec.env.ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH).toBeUndefined();
+      expect(spec.secretEnv.ANTHROPIC_API_KEY).toMatch(/^arch_/);
+      expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+      expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toBeUndefined();
+    });
+  });
+
+  test("reports the optional personal credentials the run starts without", async ({
     makeOrganization,
     makeAdmin,
     makeMember,
@@ -1543,7 +2001,7 @@ describe("buildAgentRunLaunchSpec", () => {
     makeAgent,
   }) => {
     const setup = await makeConfiguredAgent({
-      provider: "openai",
+      provider: "anthropic",
       makeOrganization,
       makeAdmin,
       makeMember,
@@ -1551,34 +2009,96 @@ describe("buildAgentRunLaunchSpec", () => {
       makeLlmProviderApiKey,
       makeAgent,
     });
-    const configuredRuntime = runtime(setup.agent, "openai_responses");
-    configuredRuntime.command = ["archestra-codex"];
-
-    await expect(
-      buildAgentRunLaunchSpec({
-        runtime: configuredRuntime,
-        limits: resolveAgentRunLimits({
-          runtime: configuredRuntime,
-          tiers: TIERS,
-        }),
-        taskId: crypto.randomUUID(),
-        runId: crypto.randomUUID(),
-        agentId: setup.agent.id,
-        actor: {
-          id: setup.user.id,
-          kind: "user",
-          organizationId: setup.agent.organizationId,
-        },
-        organizationId: setup.agent.organizationId,
-        runtimeScope: "agent-tests",
-        effectiveNetworkPolicy: { source: "built_in", policy: null },
-        appName: "Archestra",
-        runMode: "interactive",
-      }),
-    ).rejects.toMatchObject({
-      statusCode: 409,
-      message: expect.stringContaining("never falls back"),
+    const configuredRuntime = runtime(setup.agent, "anthropic");
+    configuredRuntime.credentials = [
+      {
+        key: "GITHUB_TOKEN",
+        scope: "per_user",
+        label: "GitHub token",
+        required: false,
+      },
+      {
+        key: "LINEAR_TOKEN",
+        scope: "per_user",
+        label: "Linear token",
+        required: false,
+      },
+      {
+        key: "SENTRY_TOKEN",
+        scope: "per_user",
+        label: "Sentry token",
+        required: false,
+      },
+    ];
+    await UserCredentialModel.upsert({
+      organizationId: setup.agent.organizationId,
+      userId: setup.user.id,
+      agentId: setup.agent.id,
+      key: "LINEAR_TOKEN",
+      value: "linear-token",
     });
+
+    const { spec, unavailableCredentials } = await buildAgentRunLaunchSpec({
+      ...launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+      // A value handed over for this run is one the run has.
+      ephemeralCredentials: { SENTRY_TOKEN: "sentry-token" },
+    });
+
+    expect(spec.secretEnv.GITHUB_TOKEN).toBeUndefined();
+    expect(unavailableCredentials).toEqual([
+      { key: "GITHUB_TOKEN", label: "GitHub token" },
+    ]);
+  });
+
+  test("does not report a credential the runtime gets through its alias or the Agent's environment", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "anthropic",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const configuredRuntime = runtime(setup.agent, "anthropic");
+    configuredRuntime.environment = [
+      { key: "DOCS_TOKEN", value: "docs" },
+      // An empty value gives the runtime nothing to use.
+      { key: "WIKI_TOKEN", value: "" },
+    ];
+    configuredRuntime.credentials = [
+      "GITHUB_TOKEN",
+      "GH_TOKEN",
+      "DOCS_TOKEN",
+      "WIKI_TOKEN",
+    ].map((key) => ({
+      key,
+      scope: "per_user" as const,
+      label: key,
+      required: false,
+    }));
+    await UserCredentialModel.upsert({
+      organizationId: setup.agent.organizationId,
+      userId: setup.user.id,
+      agentId: setup.agent.id,
+      key: "GITHUB_TOKEN",
+      value: "github-token",
+    });
+
+    const { unavailableCredentials } = await buildAgentRunLaunchSpec(
+      launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+    );
+
+    expect(unavailableCredentials).toEqual([
+      { key: "WIKI_TOKEN", label: "WIKI_TOKEN" },
+    ]);
   });
 
   test("does not inject a Claude subscription token into a custom runtime", async ({
@@ -1639,7 +2159,9 @@ describe("buildAgentRunLaunchSpec", () => {
       }),
     ).rejects.toMatchObject({
       statusCode: 409,
-      message: expect.stringContaining("only be injected"),
+      message: expect.stringContaining(
+        "Remove the CLAUDE_CODE_OAUTH_TOKEN credential",
+      ),
     });
   });
 });
@@ -1714,6 +2236,7 @@ function runtime(
 ): ResolvedAgentRuntime {
   return {
     agentId: agent.id,
+    accountLock: null,
     organizationId: agent.organizationId,
     environmentId: null,
     secretId: null,
@@ -1728,5 +2251,44 @@ function runtime(
     ttlHours: null,
     maxCostUsd: null,
     idleTimeoutMinutes: null,
+  };
+}
+
+function customClaudeRuntime(
+  agent: Agent,
+  claudeCode: NonNullable<ResolvedAgentRuntime["claudeCode"]>,
+): ResolvedAgentRuntime {
+  return {
+    ...runtime(agent, "anthropic"),
+    command: ["custom-agent"],
+    claudeCode,
+  };
+}
+
+function launchParams(params: {
+  setup: { agent: Agent; user: User };
+  runtime: ResolvedAgentRuntime;
+  actor: "user" | "system";
+}): Parameters<typeof buildAgentRunLaunchSpec>[0] {
+  const { agent, user } = params.setup;
+  return {
+    runtime: params.runtime,
+    limits: resolveAgentRunLimits({ runtime: params.runtime, tiers: TIERS }),
+    taskId: crypto.randomUUID(),
+    runId: crypto.randomUUID(),
+    agentId: agent.id,
+    actor:
+      params.actor === "user"
+        ? { id: user.id, kind: "user", organizationId: agent.organizationId }
+        : {
+            id: "system",
+            kind: "system",
+            organizationId: agent.organizationId,
+          },
+    organizationId: agent.organizationId,
+    runtimeScope: "agent-tests",
+    effectiveNetworkPolicy: { source: "built_in", policy: null },
+    appName: "Archestra",
+    runMode: "one_shot",
   };
 }

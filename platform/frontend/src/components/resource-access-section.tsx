@@ -6,7 +6,8 @@ import {
   type InitialPermissionGrant,
   InitialResourcePermissions,
 } from "@/components/initial-resource-permissions";
-import { ResourcePermissions } from "@/components/resource-permissions";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 
 /**
  * The one place a form asks "who can reach this".
@@ -28,6 +29,8 @@ export function ResourceAccessSection({
   onDirtyChange,
   registerSave,
   standalone,
+  labels,
+  variant = "default",
 }: {
   resource: ScopedResource;
   /** Omitted while the object is still being created. */
@@ -43,7 +46,18 @@ export function ResourceAccessSection({
   registerSave?: (save: (() => Promise<void>) | null) => void;
   /** Set when the section is a tab pane of its own, not one field among many. */
   standalone?: boolean;
+  /**
+   * The saved object's labels. One that carries the organization's
+   * IaC-managed label shows its access without letting anyone change it here.
+   */
+  labels?: ReadonlyArray<{ key: string; value: string }> | null;
+  /**
+   * `kit`: the create form's access list drawn with the kit's RowList (/next
+   * pages). A saved object's access is always kit.
+   */
+  variant?: "default" | "kit";
 }) {
+  const lockedReason = useIacManagedLockReason(labels);
   if (!id)
     return (
       <InitialResourcePermissions
@@ -51,6 +65,7 @@ export function ResourceAccessSection({
         grants={grants ?? []}
         onChange={onGrantsChange ?? (() => {})}
         standalone={standalone}
+        variant={variant}
       />
     );
   // The panel carries the one heading. A second "Who has access" above the
@@ -61,9 +76,8 @@ export function ResourceAccessSection({
       scope={id}
       onDirtyChange={onDirtyChange}
       registerSave={registerSave}
-      standalone={standalone}
       title="Permissions"
-      embedded
+      lockedReason={lockedReason && `${lockedReason}.`}
     />
   );
 }

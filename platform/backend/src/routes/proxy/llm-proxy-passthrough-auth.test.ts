@@ -7,7 +7,10 @@ import {
 import { accessGrants, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
-import { createPassthroughAuthenticator } from "./llm-proxy-auth";
+import {
+  createPassthroughAuthenticator,
+  getPassthroughUpstream,
+} from "./llm-proxy-auth";
 
 /**
  * The platform check every catch-all route runs before its upstream sees the
@@ -205,6 +208,33 @@ describe("createPassthroughAuthenticator", () => {
       const request = requestWith({ authorization: `Bearer ${token}` });
       await authenticate({ request, agentId: agent.id });
       expect(request.headers.authorization).toBeUndefined();
+      expect(getPassthroughUpstream(request, "https://default.example")).toBe(
+        "https://default.example",
+      );
+    });
+
+    test("sends the mapped key to its own endpoint when the route follows the key", async ({
+      makeAgent,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const agent = await makeAgent();
+      const token = await virtualKeyFor({
+        organizationId: agent.organizationId,
+        provider: "anthropic",
+        baseUrl: "https://anthropic-compatible.example/inference",
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const request = requestWith({ authorization: `Bearer ${token}` });
+      await createPassthroughAuthenticator("anthropic", {
+        upstreamFollowsKey: true,
+      })({ request, agentId: agent.id });
+      expect(request.headers.authorization).toBeUndefined();
+      expect(request.headers["x-api-key"]).toBe("sk-anthropic-mapped");
+      expect(getPassthroughUpstream(request, "https://default.example")).toBe(
+        "https://anthropic-compatible.example/inference",
+      );
     });
 
     test("still passes, forwarding nothing, when it maps no key of the provider", async ({

@@ -52,7 +52,7 @@ export function copilotLegacyEnvSetShell(resultVar: string): string {
   return [
     `${resultVar}=''`,
     `for archestra_copilot_var in ${COPILOT_LEGACY_PROVIDER_ENV_VARS.join(" ")}; do`,
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion in the emitted script
+    // oxlint-disable-next-line no-template-curly-in-string -- shell parameter expansion in the emitted script
     '  eval "archestra_copilot_val=\\${$archestra_copilot_var:-}"',
     `  [ -z "$archestra_copilot_val" ] || ${resultVar}="$${resultVar} $archestra_copilot_var"`,
     "done",

@@ -111,9 +111,10 @@ function nativeContentToText(content: NativeMessage["content"]): string {
 // REQUEST ADAPTER
 // =============================================================================
 
-class OllamaNativeRequestAdapter
-  implements LLMRequestAdapter<NativeRequest, NativeMessages>
-{
+class OllamaNativeRequestAdapter implements LLMRequestAdapter<
+  NativeRequest,
+  NativeMessages
+> {
   readonly provider = PROVIDER;
   private request: NativeRequest;
   private modifiedModel: string | null = null;
@@ -307,9 +308,7 @@ class OllamaNativeRequestAdapter
 // RESPONSE ADAPTER
 // =============================================================================
 
-class OllamaNativeResponseAdapter
-  implements LLMResponseAdapter<NativeResponse>
-{
+class OllamaNativeResponseAdapter implements LLMResponseAdapter<NativeResponse> {
   readonly provider = PROVIDER;
   private response: NativeResponse;
 
@@ -397,9 +396,10 @@ class OllamaNativeResponseAdapter
 // STREAM ADAPTER
 // =============================================================================
 
-class OllamaNativeStreamAdapter
-  implements LLMStreamAdapter<NativeStreamChunk, NativeResponse>
-{
+class OllamaNativeStreamAdapter implements LLMStreamAdapter<
+  NativeStreamChunk,
+  NativeResponse
+> {
   readonly provider = PROVIDER;
   readonly state: StreamAccumulatorState;
   /**

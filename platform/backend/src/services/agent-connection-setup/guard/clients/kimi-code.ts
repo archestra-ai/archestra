@@ -56,8 +56,6 @@ export const KIMI_CODE_GUARD_CLIENT: StartupGuardClient = {
     "--version",
     "-V",
   ],
-  disconnectNote:
-    "Disconnecting any row removes the whole Kimi Code connection. Reconnect from the Connect page.",
   mcpDisconnectCommands: disconnect,
   skillsDisconnectCommands: disconnect,
   skillsRefreshCommands: refreshSkills,

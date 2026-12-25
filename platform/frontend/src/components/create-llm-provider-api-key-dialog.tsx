@@ -16,6 +16,8 @@ import {
   LLM_PROVIDER_API_KEY_PLACEHOLDER,
   LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
+  serializeAzureIdentity,
+  serializeVertexAiSettings,
   serializeExtraHeaders,
 } from "@/components/llm-provider-api-key-form";
 import { Button } from "@/components/ui/button";
@@ -81,7 +83,15 @@ export function CreateLlmProviderApiKeyDialog({
   const [labels, setLabels] = useState<ProfileLabel[]>([]);
   const labelsRef = useRef<ProfileLabelsRef>(null);
   const lastResetKeyRef = useRef<string | null>(null);
-  const visibleProviderIdsKey = providerCatalog.visibleIds.join(",");
+  // Providers a person may add this kind of credential for: an API key needs
+  // the provider's API keys on, a sign-in its personal subscription.
+  const visibleProviderIdsKey = providerCatalog.visibleIds
+    .filter(
+      credentialMode === "subscription"
+        ? providerCatalog.canAddPersonalSubscription
+        : providerCatalog.canAddApiKey,
+    )
+    .join(",");
   const allowedProviderIdsKey = allowedProviders?.join(",") ?? null;
   const availableProviders = useMemo(() => {
     const visibleProviders = visibleProviderIdsKey
@@ -140,6 +150,7 @@ export function CreateLlmProviderApiKeyDialog({
     getIsCreateFormValid({
       azureOpenAiEntraIdEnabled: azureOpenAiEntraIdEnabled === true,
       anthropicKeylessAuthEnabled: anthropicKeylessAuthEnabled === true,
+      geminiVertexAiEnabled: geminiVertexAiEnabled === true,
 
       values: formValues,
     });
@@ -175,6 +186,8 @@ export function CreateLlmProviderApiKeyDialog({
         baseUrl: values.baseUrl || undefined,
         inferenceBaseUrl: values.inferenceBaseUrl || undefined,
         extraHeaders: serializeExtraHeaders(values.extraHeaders) ?? undefined,
+        azureIdentity: serializeAzureIdentity(values) ?? undefined,
+        vertexAiSettings: serializeVertexAiSettings(values) ?? undefined,
         shared,
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -353,12 +366,14 @@ function getDefaultFormValues(params: {
 function getIsCreateFormValid(params: {
   azureOpenAiEntraIdEnabled: boolean;
   anthropicKeylessAuthEnabled: boolean;
+  geminiVertexAiEnabled: boolean;
 
   values: LlmProviderApiKeyFormValues;
 }) {
   const {
     azureOpenAiEntraIdEnabled,
     anthropicKeylessAuthEnabled,
+    geminiVertexAiEnabled,
 
     values,
   } = params;
@@ -369,11 +384,12 @@ function getIsCreateFormValid(params: {
 
   return Boolean(
     values.apiKey !== LLM_PROVIDER_API_KEY_PLACEHOLDER &&
-      (isProviderApiKeyOptional({
-        provider: values.provider,
-        azureEntraIdEnabled: azureOpenAiEntraIdEnabled,
-        anthropicKeylessAuthEnabled,
-      }) ||
-        values.apiKey),
+    (isProviderApiKeyOptional({
+      provider: values.provider,
+      azureEntraIdEnabled: azureOpenAiEntraIdEnabled,
+      anthropicKeylessAuthEnabled,
+      geminiVertexAiEnabled,
+    }) ||
+      values.apiKey),
   );
 }

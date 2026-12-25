@@ -2,8 +2,10 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type {
   ComposeBatteryInput,
   ComposedPolicy,
+  ComposePolicyInput,
   DispatchPolicy,
   HelperBindingInput,
+  LineRefusal,
   BatteryPackage as NativeBatteryPackage,
   PolicyDeclarations,
   TokenEnvReader,
@@ -12,6 +14,7 @@ import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { LRUCacheManager } from "@/cache-manager";
 import config from "@/config";
 import logger from "@/logging";
+import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import { OpenappaCredentialError } from "@/openappa/failure";
@@ -20,6 +23,10 @@ import {
   OPENAPPA_HELPERS_PREFIX,
 } from "@/routes/route-paths";
 import { resolveCredentialValue } from "@/services/credentials";
+import {
+  type ExpandedRoot,
+  openappaRepositoryIncludes,
+} from "@/services/openappa-github-access";
 import { ApiError } from "@/types";
 import type {
   BatteryPackageFile,
@@ -28,8 +35,18 @@ import type {
 } from "@/types/openappa-batteries";
 import { mapWithConcurrency } from "@/utils/concurrency";
 import { archestraAudience } from "./archestra-audience";
-import { type DeployedBattery, declaredCredentials } from "./battery-target";
-import { withHostToolRules } from "./host-tool-rules";
+import {
+  type DeployedBattery,
+  declaredAnnotators,
+  declaredCredentials,
+} from "./battery-target";
+import {
+  withHostClientCodingAliases,
+  withHostClientToolRules,
+  withHostToolRules,
+} from "./host-tool-rules";
+import { parsePolicyToml } from "./policy-text";
+import type { RepositoryBatteries } from "./repository-batteries";
 
 /** How each resolved entry deploys here, by its `include` spelling. */
 export type DeployedEntries = ReadonlyMap<string, DeployedBattery>;
@@ -80,6 +97,12 @@ type BoundPolicy = {
   content: string;
   resolution: PolicyResolution;
   credentialSource: Record<string, CredentialSource>;
+  /** The repository files folded into `content`, when the root includes any. */
+  included?: ExpandedRoot["included"];
+  /** Why they could not be folded in; `content` then leaves them out. */
+  foldErrors?: string[];
+  /** The policy repository's own batteries the root includes, by content hash. */
+  repositoryBatteries: RepositoryBatteries;
 };
 
 /**
@@ -126,8 +149,8 @@ export function packageContentHash(files: BatteryPackageFile[]): string {
  * Resolution is exact. A bundled spelling resolves to the bundled battery of that
  * name at the current pin and to nothing else; a hashed spelling resolves to the
  * organization's stored package with exactly that content hash, whose manifest must
- * name the same battery. There is no by-name fallback and an upload never shadows a
- * bundled battery.
+ * name the same battery, or to a battery of the policy repository's own the caller
+ * read. There is no by-name fallback and an upload never shadows a bundled battery.
  */
 class OpenAppaDeclarations {
   /** Presented by the runtime on every helper consult; minted at boot, never stored. */
@@ -161,6 +184,7 @@ class OpenAppaDeclarations {
    */
   publishBridgeToken(): string {
     process.env[OPENAPPA_BRIDGE_TOKEN_ENV] = this.bridgeToken;
+    process.env.APPA_ARCHESTRA_HELPERS_URL = helpersUrl();
     process.env[OPENAPPA_ARCHESTRA_ANNOTATOR_URL_ENV] =
       `http://127.0.0.1:${config.api.port}${OPENAPPA_ARCHESTRA_ANNOTATOR_PATH}`;
     // Default for an omitted `externals.max_body_bytes`. An explicit policy
@@ -183,7 +207,10 @@ class OpenAppaDeclarations {
   async resolve(params: {
     organizationId: string;
     content: string;
+    /** The policy repository's batteries `content` spells by their hash. */
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<PolicyResolution> {
+    const { repositoryBatteries } = params;
     const native = await loadNative();
     const declarations = await native.parseOpenappaDeclarations(params.content);
     const errors = [...declarations.errors];
@@ -193,6 +220,9 @@ class OpenAppaDeclarations {
       spelling: EntrySpelling;
     }> = [];
     for (const include of declarations.include) {
+      // A repository file is the host's to fold in before composing, not a
+      // battery; resolveWithBindings folds it.
+      if (openappaRepositoryIncludes.isRepositoryFile(include.entry)) continue;
       const spelling = classify(include.entry);
       if (!spelling) {
         errors.push(
@@ -200,6 +230,11 @@ class OpenAppaDeclarations {
         );
         continue;
       }
+      if (
+        spelling.packageHash !== null &&
+        repositoryBatteries?.has(spelling.packageHash)
+      )
+        spelling.source = "repository";
       declared.push({ entry: include.entry, line: include.line, spelling });
     }
     // Entries resolve against the bundle and the package store independently,
@@ -212,6 +247,7 @@ class OpenAppaDeclarations {
         this.resolveSpelling({
           organizationId: params.organizationId,
           ...spelling,
+          repositoryBatteries,
         }),
     );
     const batteries = settled.map((result) => {
@@ -239,6 +275,39 @@ class OpenAppaDeclarations {
   }
 
   /**
+   * The annotators the batteries `content` includes declare, by name, with
+   * the battery that declares each. A battery that does not resolve declares
+   * none here; resolving the root says why.
+   */
+  async batteryHelpers(params: {
+    organizationId: string;
+    content: string;
+  }): Promise<Map<string, string>> {
+    const include = parsePolicyToml(params.content)?.include;
+    const spellings = (Array.isArray(include) ? include : []).flatMap(
+      (entry) => {
+        const spelling = typeof entry === "string" ? classify(entry) : null;
+        return spelling ? [spelling] : [];
+      },
+    );
+    const settled = await mapWithConcurrency(
+      spellings,
+      RESOLVE_CONCURRENCY,
+      (spelling) =>
+        this.resolveSpelling({
+          organizationId: params.organizationId,
+          ...spelling,
+        }),
+    );
+    const helpers = new Map<string, string>();
+    for (const result of settled)
+      if (result.status === "fulfilled" && result.value)
+        for (const name of declaredAnnotators(result.value))
+          helpers.set(name, result.value.name);
+    return helpers;
+  }
+
+  /**
    * Resolve a root document with the organization's stored bindings applied.
    * A `[credentials]` line in the text wins; a stored binding fills a variable
    * the text leaves out, and only when an included battery reads it, since the
@@ -247,10 +316,33 @@ class OpenAppaDeclarations {
   async resolveWithBindings(params: {
     organizationId: string;
     content: string;
+    /** Batteries read elsewhere than the accepted commit, for a text already expanded. */
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<BoundPolicy> {
-    const { organizationId, content } = params;
+    const { organizationId } = params;
+    // The repository files the root includes are folded in first: everything
+    // after this composes a root whose include list names batteries alone.
+    // Files that cannot be read resolve the root without them and say why; a
+    // composition refuses such a root, so the last one that opened stays.
+    const expanded = await openappaRepositoryIncludes.expand(params);
+    const failed = expanded.errors.length > 0;
+    const content = failed
+      ? openappaRepositoryIncludes.withoutFiles(params.content)
+      : expanded.content;
+    const repositoryBatteries = new Map([
+      ...(params.repositoryBatteries ?? []),
+      ...expanded.batteries,
+    ]);
+    const included = {
+      repositoryBatteries,
+      ...(failed
+        ? { foldErrors: expanded.errors }
+        : expanded.included.length > 0
+          ? { included: expanded.included }
+          : {}),
+    };
     const [resolution, bindings] = await Promise.all([
-      this.resolve(params),
+      this.resolve({ organizationId, content, repositoryBatteries }),
       OpenAppaCredentialBindingModel.list(organizationId),
     ]);
     const credentialSource: Record<string, CredentialSource> =
@@ -269,7 +361,8 @@ class OpenAppaDeclarations {
       (binding) =>
         read.has(binding.variable) && !(binding.variable in credentialSource),
     );
-    if (filling.length === 0) return { content, resolution, credentialSource };
+    if (filling.length === 0)
+      return { content, resolution, credentialSource, ...included };
     const native = await loadNative();
     const edited = await native.editOpenappaPolicy(
       content,
@@ -284,9 +377,10 @@ class OpenAppaDeclarations {
         { organizationId, errors: edited.errors },
         "OpenAPPA credential bindings could not be applied to the policy",
       );
-      return { content, resolution, credentialSource };
+      return { content, resolution, credentialSource, ...included };
     }
     return {
+      ...included,
       content: edited.content,
       resolution: {
         ...resolution,
@@ -436,37 +530,88 @@ class OpenAppaDeclarations {
     held?: ReadonlySet<string>;
     memberRosters?: Record<string, Record<string, string>>;
     helperOwner?: (entry: EntryResolution, deployed: DeployedBattery) => string;
-  }): Promise<ComposedPolicy> {
+  }): Promise<ComposedPolicy & { input: ComposePolicyInput }> {
     const native = await loadNative();
     const tokenEnv = this.publishBridgeToken();
-    const composed = await native.composeOpenappaPolicy({
-      root: params.root,
-      memberRosters: params.memberRosters,
-      batteries: this.composeInputs({
-        entries: params.resolution.entries,
-        deployed: params.deployed,
-        helpers: (entry, deployed) => {
-          if (params.held?.has(entry.name)) return "stub";
-          if (deployed.externals.length === 0) return null;
-          const owner =
-            params.helperOwner?.(entry, deployed) ?? CHECKED_HELPER_OWNER;
-          return { urlBase: helperUrlBase(owner), tokenEnv };
-        },
-      }),
+    const batteries = this.composeInputs({
+      entries: params.resolution.entries,
+      deployed: params.deployed,
+      helpers: (entry, deployed) => {
+        if (params.held?.has(entry.name)) return "stub";
+        if (deployed.externals.length === 0) return null;
+        const owner =
+          params.helperOwner?.(entry, deployed) ?? CHECKED_HELPER_OWNER;
+        return { urlBase: helperUrlBase(owner), tokenEnv };
+      },
     });
+    const augmentedRoot = withHostClientToolRules({
+      root: withHostClientCodingAliases({
+        root: params.root,
+        batteries,
+      }),
+      batteries,
+      originalRoot: params.root,
+    });
+    let input: ComposePolicyInput = {
+      root: augmentedRoot,
+      memberRosters: params.memberRosters,
+      batteries,
+    };
+    let composed = await native.composeOpenappaPolicy(input);
+    if ((composed.content ?? null) === null && augmentedRoot !== params.root) {
+      input = { ...input, root: params.root };
+      composed = await native.composeOpenappaPolicy(input);
+    }
     // A check answers as the served composition does, its host tool rules (yell
     // and the peer read) included.
     const content = composed.content ?? null;
     return content === null
-      ? composed
+      ? { ...composed, input }
       : {
           ...composed,
+          input,
           content: await withHostToolRules({
             composed: content,
             serverName: archestraMcpBranding.serverName,
             validate: (text) => native.validateHostedOpenappaPolicy(text),
           }),
         };
+  }
+
+  /**
+   * What a save says about the lines a composed document serves besides
+   * Enforce: a line that cannot carry its approvers serves the document alone,
+   * and sessions meant for it follow Enforce. Composed under `settings`, or
+   * under the stored enforced marks for every line, as a dispatch composes it.
+   */
+  async lineWarnings(
+    content: string,
+    settings?: {
+      enforcedMarks: string[];
+      lines: ReadonlySet<LineRefusal["variant"]>;
+    },
+  ): Promise<string[]> {
+    const native = await loadNative();
+    const enforcedMarks =
+      settings?.enforcedMarks ??
+      (await GuardrailsDeploymentModel.get()).enforcedMarks ??
+      [];
+    const { refusals, withheld } = await native.checkOpenappaLines(
+      content,
+      enforcedMarks,
+      settings && [...settings.lines],
+    );
+    return [
+      ...refusals.map(({ variant, error }) =>
+        variant === "observe"
+          ? `Observe can't run with this policy, so new sessions follow Enforce: ${error}`
+          : `Automatic approval for requests a person would answer can't run with this policy, so those requests still ask a person: ${error}`,
+      ),
+      ...withheld.map(
+        ({ mark, enforcedTools, otherTools }) =>
+          `Mark ${JSON.stringify(mark)} is withheld because ${toolList("the enforced", enforcedTools)} may require it, so the approvers Observe and automatic approval add skip it for every tool, including ${toolList("untagged", otherTools)}.`,
+      ),
+    ];
   }
 
   /**
@@ -558,22 +703,24 @@ class OpenAppaDeclarations {
   }
 
   /**
-   * The batteries bundled with the pinned OpenAPPA checkout. One whose helpers
-   * the platform answers itself reads no credential and needs no setup.
+   * The batteries bundled with the pinned OpenAPPA checkout. A helper the
+   * platform answers itself uses this host's setup and credential requirements.
    */
   async bundledBatteries(): Promise<NativeBatteryPackage[]> {
     const native = await loadNative();
     this.bundled ??= native
       .listBundledOpenappaBatteries()
       .then((batteries) =>
-        batteries.map((battery) =>
-          archestraAudience.servesBattery({
-            batteryName: battery.name,
-            packageHash: null,
-          })
-            ? { ...battery, credentials: [], setup: undefined }
-            : battery,
-        ),
+        batteries.map((battery) => {
+          if (
+            archestraAudience.servesBattery({
+              batteryName: battery.name,
+              packageHash: null,
+            })
+          )
+            return { ...battery, credentials: [], setup: undefined };
+          return battery;
+        }),
       )
       .catch((error) => {
         this.bundled = null;
@@ -598,6 +745,7 @@ class OpenAppaDeclarations {
     name: string;
     source: BatterySource;
     packageHash: string | null;
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<NativeBatteryPackage | null> {
     const { organizationId, name, source, packageHash } = params;
     if (source === "bundled")
@@ -607,6 +755,10 @@ class OpenAppaDeclarations {
         ) ?? null
       );
     if (packageHash === null) return null;
+    if (source === "repository") {
+      const battery = params.repositoryBatteries?.get(packageHash);
+      return battery?.name === name ? battery : null;
+    }
     // Bytes under a hash never change, so an inspected package is reusable; the
     // files column is only read when nothing inspected them yet.
     const cached = this.inspected.get(packageHash);
@@ -658,9 +810,13 @@ class OpenAppaDeclarations {
 
 export const openappaDeclarations = new OpenAppaDeclarations();
 
+function helpersUrl(): string {
+  return `http://127.0.0.1:${config.api.port}${OPENAPPA_HELPERS_PREFIX}`;
+}
+
 /** The endpoint a battery's `command` helpers are served under, by owning row. */
 export function helperUrlBase(installId: string): string {
-  return `http://127.0.0.1:${config.api.port}${OPENAPPA_HELPERS_PREFIX}/${installId}`;
+  return `${helpersUrl()}/${installId}`;
 }
 
 /** The battery an entry that resolves to nothing composes as, under its own name. */
@@ -707,5 +863,11 @@ export function grantKey(grant: Pick<Grant, "battery" | "variable">): string {
 }
 
 const loadNative = () => import("@archestra/openappa-rs");
+
+/** `the enforced tool "a"`, or `untagged tools "a", "b"`. */
+function toolList(qualifier: string, tools: string[]): string {
+  const names = tools.map((tool) => JSON.stringify(tool)).join(", ");
+  return `${qualifier} ${tools.length === 1 ? "tool" : "tools"} ${names}`;
+}
 
 const RESOLVE_CONCURRENCY = 4;

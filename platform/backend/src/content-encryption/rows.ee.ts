@@ -23,12 +23,18 @@ export function decryptInteractionRow<T extends object>(row: T): T {
   return row;
 }
 
-/** Encrypt the content-bearing fields of an interaction insert, in place. */
-export function encryptInteractionInsert<T extends object>(values: T): T {
+/**
+ * Encrypt the content-bearing fields of an interaction insert, in place.
+ * `compress` is for rows written to the database; see encryptContentValue.
+ */
+export function encryptInteractionInsert<T extends object>(
+  values: T,
+  options: { compress?: boolean } = {},
+): T {
   const target = values as Record<string, unknown>;
   for (const [key, context] of INTERACTION_COLUMN_CONTEXTS) {
     if (key in target && target[key] !== null && target[key] !== undefined) {
-      target[key] = encryptContentValue(target[key], context);
+      target[key] = encryptContentValue(target[key], context, options);
     }
   }
   return values;
@@ -44,12 +50,18 @@ export function decryptMcpToolCallRow<T extends object>(row: T): T {
   return row;
 }
 
-/** Encrypt the content-bearing fields of a tool-call insert, in place. */
-export function encryptMcpToolCallInsert<T extends object>(values: T): T {
+/**
+ * Encrypt the content-bearing fields of a tool-call insert, in place.
+ * `compress` is for rows written to the database; see encryptContentValue.
+ */
+export function encryptMcpToolCallInsert<T extends object>(
+  values: T,
+  options: { compress?: boolean } = {},
+): T {
   const target = values as Record<string, unknown>;
   for (const [key, context] of MCP_TOOL_CALL_COLUMN_CONTEXTS) {
     if (key in target && target[key] !== null && target[key] !== undefined) {
-      target[key] = encryptContentValue(target[key], context);
+      target[key] = encryptContentValue(target[key], context, options);
     }
   }
   return values;

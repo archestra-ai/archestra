@@ -29,9 +29,6 @@ export const AuditEventNameSchema = z.enum([
   // recorded with identity only — a purge record must not preserve a copy of
   // the content the caller asked to destroy.
   "agent.purged",
-  // No route writes this any more (the bulk visibility endpoint is gone); it
-  // stays so records written before the removal still parse.
-  "agent.bulk_updated",
   "agent.bulk_deleted",
   "agentRun.created",
   "agentRun.canceled",
@@ -46,17 +43,19 @@ export const AuditEventNameSchema = z.enum([
   "agentRun.terminal_attached",
   "agentRun.terminal_detached",
   "agentRun.terminal_interrupted",
-  // No route emits these any more; kept so earlier records still parse.
-  "agentRun.shared",
-  "agentRun.unshared",
+  "blobProvider.created",
+  "blobProvider.updated",
+  "blobProvider.deleted",
+  "blobProvider.tested",
   // An admin signed a member out of the browser: their saved cookies were deleted
   "browserStorageState.deleted",
+  "costExport.created",
+  "costExport.updated",
+  "costExport.deleted",
+  "costExport.run",
   "credential.created",
   "credential.updated",
   "credential.deleted",
-  "runtimeCredential.created",
-  "runtimeCredential.updated",
-  "runtimeCredential.deleted",
   "agentTool.created",
   "agentTool.updated",
   "agentTool.deleted",
@@ -72,8 +71,6 @@ export const AuditEventNameSchema = z.enum([
   "app.created",
   "app.updated",
   "app.deleted",
-  // Retired with the bulk visibility endpoint; kept so old records parse.
-  "app.bulk_updated",
   "app.bulk_deleted",
   "chatOpsBinding.created",
   "chatOpsBinding.updated",
@@ -83,10 +80,15 @@ export const AuditEventNameSchema = z.enum([
   "plugin.created",
   "plugin.updated",
   "plugin.deleted",
+  "plugin.restored",
+  "plugin.purged",
   "plugin.syncTriggered",
   "clientConnection.updated",
+  "clientPrivacy.updated",
   "connectedClient.disconnected",
-  "connectionPromptSession.created",
+  "desktopDeviceSignIn.updated",
+  "desktopDevice.updated",
+  "desktopDevice.deleted",
   "connector.created",
   "connector.updated",
   "connector.deleted",
@@ -103,15 +105,12 @@ export const AuditEventNameSchema = z.enum([
   "environment.updated",
   "environment.deleted",
   "environment.bulk_deleted",
-  "githubAppConfig.created",
-  "githubAppConfig.updated",
-  "githubAppConfig.deleted",
-  "githubPat.created",
-  "githubPat.updated",
-  "githubPat.deleted",
   "identityProvider.created",
   "identityProvider.updated",
   "identityProvider.deleted",
+  "workloadIdentityProvider.created",
+  "workloadIdentityProvider.updated",
+  "workloadIdentityProvider.deleted",
   "internalMcpCatalog.created",
   "internalMcpCatalog.updated",
   "internalMcpCatalog.deleted",
@@ -128,17 +127,11 @@ export const AuditEventNameSchema = z.enum([
   "knowledgeDirectory.created",
   "knowledgeDirectory.updated",
   "knowledgeDirectory.deleted",
-  // Retired with the directory bulk visibility endpoint; kept so old records
-  // still parse.
-  "knowledgeDirectory.bulk_updated",
   "knowledgeDirectory.bulk_deleted",
   "knowledgeFile.created",
   "knowledgeFile.updated",
   "knowledgeFile.content_upserted",
   "knowledgeFile.deleted",
-  // Retired with the document bulk visibility endpoint; kept so old records
-  // still parse.
-  "knowledgeFile.bulk_updated",
   "knowledgeFile.bulk_deleted",
   "limit.created",
   "limit.updated",
@@ -153,25 +146,27 @@ export const AuditEventNameSchema = z.enum([
   "modelPool.created",
   "modelPool.updated",
   "modelPool.deleted",
+  "autoRouter.created",
+  "autoRouter.updated",
+  "autoRouter.deleted",
   "oauthClient.created",
   "oauthClient.updated",
   "oauthClient.deleted",
   "oauthClient.rotated",
   "oauthClient.bulk_deleted",
-  "llmOauthClient.created",
-  "llmOauthClient.updated",
-  "llmOauthClient.deleted",
-  "llmOauthClient.rotated",
-  "llmOauthClient.bulk_deleted",
+  // A workload OIDC token presented as a client assertion, accepted or
+  // refused (outcome says which). Written by the token endpoint.
+  "oauthClient.token_exchanged",
+  "oauthClientFederatedCredential.created",
+  "oauthClientFederatedCredential.updated",
+  "oauthClientFederatedCredential.deleted",
+  // An agent the credential admitted was forgotten, revoking its tokens.
+  "oauthClientFederatedCredential.agent_removed",
   "llmProviderApiKey.created",
   "llmProviderApiKey.updated",
   "llmProviderApiKey.deleted",
   "llmProxy.updated",
   "llmProviderApiKey.bulk_deleted",
-  "mcpOauthClient.created",
-  "mcpOauthClient.updated",
-  "mcpOauthClient.deleted",
-  "mcpOauthClient.rotated",
   "mcpServer.created",
   "mcpServer.updated",
   "mcpServer.deleted",
@@ -180,30 +175,17 @@ export const AuditEventNameSchema = z.enum([
   "mcpServer.hardReset",
   "mcpServer.bulk_deleted",
   "member.bulk_deleted",
-  // Retired with the MCP server installation request feature. Kept in the
-  // vocabulary because audit rows written before its removal still carry these
-  // names — dropping them would render that history as raw dotted keys. No
-  // route produces them any more.
-  "mcpServerInstallationRequest.created",
-  "mcpServerInstallationRequest.updated",
+  "member.provisioning_updated",
+  "member.soft_deleted",
   "member.created",
   "member.role_updated",
   "member.deleted",
-  // Retired with the LLM optimization rules feature. Kept in the vocabulary
-  // because audit rows written before its removal still carry these names —
-  // dropping them would render that history as raw dotted keys. No route
-  // produces them any more.
-  "optimizationRule.created",
-  "optimizationRule.updated",
-  "optimizationRule.deleted",
   "organization.updated",
   "project.created",
   "project.updated",
   "project.deleted",
   "project.restored",
   "project.purged",
-  // No route emits this any more; kept so earlier records still parse.
-  "project.bulk_updated",
   "project.bulk_deleted",
   "role.created",
   "role.updated",
@@ -213,6 +195,13 @@ export const AuditEventNameSchema = z.enum([
   "scheduleTrigger.updated",
   "scheduleTrigger.deleted",
   "scheduleTrigger.triggered",
+  "webhookTrigger.created",
+  "webhookTrigger.updated",
+  "webhookTrigger.deleted",
+  // Written by the delivery worker, not by a route
+  // (services/webhook-trigger-audit.ts): a delivery that started a run, or
+  // failed to start one.
+  "webhookTrigger.delivered",
   "serviceAccount.created",
   "serviceAccount.updated",
   "serviceAccount.deleted",
@@ -222,20 +211,25 @@ export const AuditEventNameSchema = z.enum([
   // refused attempt (outcome says which). Written by the public token
   // endpoint, not a route hook.
   "serviceAccount.token_exchanged",
+  "serviceAccount.delegation_approved",
+  "serviceAccount.delegation_revoked",
   "serviceAccountFederatedCredential.created",
   "serviceAccountFederatedCredential.updated",
   "serviceAccountFederatedCredential.deleted",
   "skill.created",
   "skill.updated",
+  "skill.deleted",
   // Soft-deleted across a batch of skills in one request. Distinct from the
   // per-skill actions so a sweep over many skills is recognizable as one act
-  // rather than a burst of unrelated edits. `bulk_updated` was the retired
-  // bulk visibility endpoint; it stays so records written before still parse.
-  "skill.bulk_updated",
-  "skill.deleted",
+  // rather than a burst of unrelated edits.
   "skill.bulk_deleted",
   "skill.restored",
+  // Restored across a batch of deleted skills in one request, for the same
+  // reason the bulk delete has its own action.
+  "skill.bulk_restored",
   "skill.purged",
+  // Permanently deleted across a batch of skills in one request.
+  "skill.bulk_purged",
   "skill.imported",
   "skillShareLink.created",
   "skillShareLink.rotated",
@@ -244,7 +238,6 @@ export const AuditEventNameSchema = z.enum([
   "team.updated",
   "team.deleted",
   "team.bulk_deleted",
-  "teamToken.rotated",
   "guardrailsPolicy.updated",
   "openappaYell.updated",
   "openappaBatteryInstall.created",
@@ -257,6 +250,7 @@ export const AuditEventNameSchema = z.enum([
   "userToken.rotated",
   "userLimitUsage.reset",
   "virtualApiKey.created",
+  "virtualApiKey.updated",
   "virtualApiKey.deleted",
   "virtualApiKey.bulk_deleted",
   // Auth surface
@@ -299,17 +293,21 @@ export const SelectAuditLogSchema = createSelectSchema(schema.auditLogsTable, {
   action: AuditEventNameSchema.or(z.string()),
   actorType: AuditActorTypeSchema,
   outcome: AuditOutcomeSchema,
-}).extend({
-  before: AuditableSnapshotSchema,
-  after: AuditableSnapshotSchema,
-});
+})
+  // Export delivery state is internal: the API and the exporter never show it.
+  .omit({ exportPending: true })
+  .extend({
+    before: AuditableSnapshotSchema,
+    after: AuditableSnapshotSchema,
+  });
 
 export const InsertAuditLogSchema = createInsertSchema(schema.auditLogsTable, {
   action: AuditEventNameSchema,
   actorType: AuditActorTypeSchema,
   outcome: AuditOutcomeSchema,
 })
-  .omit({ id: true, eventSequence: true, createdAt: true })
+  // AuditLogModel.create decides exportPending from the export settings.
+  .omit({ id: true, eventSequence: true, createdAt: true, exportPending: true })
   .extend({
     before: AuditableSnapshotSchema.optional(),
     after: AuditableSnapshotSchema.optional(),

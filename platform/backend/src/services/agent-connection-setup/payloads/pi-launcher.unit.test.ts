@@ -74,25 +74,24 @@ function packageFiles(root: string, entry = "dist/bundle/cli.js") {
 }
 
 describe("installed Pi entrypoint resolution", () => {
-  test.each([
-    "%dp0%",
-    "%_dp0%",
-    "%~dp0",
-  ])("resolves the full npm Windows wrapper with %s", (prefix) => {
-    const root = path.win32.join(
-      bin,
-      "node_modules/@earendil-works/pi-coding-agent",
-    );
-    const entry = "dist/bundle/cli.js";
-    expect(
-      resolve({
-        ...packageFiles(root, entry),
-        [path.win32.join(bin, "pi.cmd")]: npmShim(
-          `${prefix}\\node_modules\\@earendil-works\\pi-coding-agent\\${entry.replaceAll("/", "\\")}`,
-        ),
-      }),
-    ).toEqual([node, path.win32.join(root, entry)]);
-  });
+  test.each(["%dp0%", "%_dp0%", "%~dp0"])(
+    "resolves the full npm Windows wrapper with %s",
+    (prefix) => {
+      const root = path.win32.join(
+        bin,
+        "node_modules/@earendil-works/pi-coding-agent",
+      );
+      const entry = "dist/bundle/cli.js";
+      expect(
+        resolve({
+          ...packageFiles(root, entry),
+          [path.win32.join(bin, "pi.cmd")]: npmShim(
+            `${prefix}\\node_modules\\@earendil-works\\pi-coding-agent\\${entry.replaceAll("/", "\\")}`,
+          ),
+        }),
+      ).toEqual([node, path.win32.join(root, entry)]);
+    },
+  );
 
   test("follows a pnpm wrapper chain and reads bin metadata for a versioned non-cli.js entry", () => {
     const shimDir = path.win32.join(bin, "global/5/node_modules/.bin");
@@ -180,25 +179,28 @@ describe("native pi.dev Windows installation without npm metadata", () => {
   test.each([
     ["cmd", nativeCmd],
     ["ps1", nativePs1],
-  ])("resolves the exact supplied %s wrapper to its sibling Node launcher", (extension, source) => {
-    const nativeBin = "C:\\Users\\Test User 日本語\\.pi\\agent\\bin";
-    const launcher = path.win32.join(nativeBin, "pi-launcher.js");
-    for (const bytes of [
-      source,
-      source.toUpperCase(),
-      "\uFEFF" + source.replaceAll("\n", "\r\n"),
-    ]) {
-      expect(
-        resolve(
-          {
-            [path.win32.join(nativeBin, "pi." + extension)]: bytes,
-            [launcher]: "// native Pi launcher, no package.json",
-          },
-          nativeBin,
-        ),
-      ).toEqual([node, launcher]);
-    }
-  });
+  ])(
+    "resolves the exact supplied %s wrapper to its sibling Node launcher",
+    (extension, source) => {
+      const nativeBin = "C:\\Users\\Test User 日本語\\.pi\\agent\\bin";
+      const launcher = path.win32.join(nativeBin, "pi-launcher.js");
+      for (const bytes of [
+        source,
+        source.toUpperCase(),
+        "\uFEFF" + source.replaceAll("\n", "\r\n"),
+      ]) {
+        expect(
+          resolve(
+            {
+              [path.win32.join(nativeBin, "pi." + extension)]: bytes,
+              [launcher]: "// native Pi launcher, no package.json",
+            },
+            nativeBin,
+          ),
+        ).toEqual([node, launcher]);
+      }
+    },
+  );
 });
 
 test.each([
@@ -220,15 +222,18 @@ test.each([
   ["ps1", nativePs1.replace("& $node $launcher $args", "& $node $other $args")],
   ["ps1", nativePs1 + '\n$launcher = "other.js"'],
   ["cmd", '@ECHO "pi-launcher.js"'],
-])("does not infer native targets from dynamic, traversing or unrelated %s wrappers", (extension, source) => {
-  expect(() =>
-    resolve({
-      [path.win32.join(bin, "pi." + extension)]: source,
-      [path.win32.join(bin, "pi-launcher.js")]:
-        "// exists, but is not an authorized target",
-    }),
-  ).toThrow("Cannot resolve");
-});
+])(
+  "does not infer native targets from dynamic, traversing or unrelated %s wrappers",
+  (extension, source) => {
+    expect(() =>
+      resolve({
+        [path.win32.join(bin, "pi." + extension)]: source,
+        [path.win32.join(bin, "pi-launcher.js")]:
+          "// exists, but is not an authorized target",
+      }),
+    ).toThrow("Cannot resolve");
+  },
+);
 
 test.each([
   ["cmd", nativeCmd],

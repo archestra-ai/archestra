@@ -2,17 +2,10 @@ import { describe, expect, it } from "vitest";
 import { isValidModelPrice, normalizeModelPrice } from "./model-price";
 
 describe("isValidModelPrice", () => {
-  it.each([
-    "0",
-    "0.25",
-    ".5",
-    "1.",
-    " 2.50 ",
-    "+3",
-    "1e-2",
-    "99999999.99",
-  ])("accepts a complete decimal price: %s", (value) =>
-    expect(isValidModelPrice(value)).toBe(true));
+  it.each(["0", "0.25", ".5", "1.", " 2.50 ", "+3", "1e-2", "99999999.99"])(
+    "accepts a complete decimal price: %s",
+    (value) => expect(isValidModelPrice(value)).toBe(true),
+  );
 
   it.each([
     "0,25",

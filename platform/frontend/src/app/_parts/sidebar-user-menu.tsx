@@ -9,8 +9,9 @@ import {
   Settings,
   Sun,
 } from "lucide-react";
-import Link from "next/link";
 import { useTheme } from "next-themes";
+import Link from "@/components/link";
+import { OnboardingDot } from "@/components/onboarding-dot";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,12 +21,18 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSession } from "@/lib/auth/auth.query";
+import {
+  DELEGATIONS_SECTION_ID,
+  useDelegationsAwaitingYou,
+} from "@/lib/service-account-delegation.query";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
  * Sidebar footer user menu: avatar + name/email trigger. The theme switcher
  * sits at the top; below it are the personal destinations and Sign Out.
- * Renders nothing until a session exists.
+ * Renders nothing until a session exists. A dot on the avatar, and on
+ * Personal Settings, says a service account is waiting for the person to
+ * approve it acting on their behalf.
  *
  * The trigger markup (button > div > Avatar + text, chevron as direct svg
  * child) is load-bearing: the collapsed-sidebar styles in sidebar.tsx target
@@ -35,6 +42,7 @@ export function SidebarUserMenu() {
   const { data: session } = useSession();
   const { theme, setTheme } = useTheme();
   const user = session?.user;
+  const awaiting = useDelegationsAwaitingYou();
 
   if (!user) return null;
 
@@ -50,10 +58,19 @@ export function SidebarUserMenu() {
           className="h-auto w-full justify-between bg-transparent p-2 has-[>svg]:px-2 hover:bg-transparent text-foreground focus-visible:border-transparent focus-visible:ring-sidebar-ring focus-visible:ring-2"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <Avatar className="size-8 rounded-full">
-              {user.image && <AvatarImage src={user.image} alt={displayName} />}
-              <AvatarFallback className="text-xs">{initials}</AvatarFallback>
-            </Avatar>
+            <span className="relative shrink-0">
+              <Avatar className="size-8 rounded-full">
+                {user.image && (
+                  <AvatarImage src={user.image} alt={displayName} />
+                )}
+                <AvatarFallback className="text-xs">{initials}</AvatarFallback>
+              </Avatar>
+              <OnboardingDot
+                visible={awaiting > 0}
+                label="(a service account is waiting for your approval)"
+                className="absolute right-0 top-0 size-2 ring-2 ring-sidebar"
+              />
+            </span>
             <div className="min-w-0 flex-1 text-left leading-tight">
               <div className="truncate text-sm font-medium">{displayName}</div>
               {user.name && (
@@ -97,9 +114,17 @@ export function SidebarUserMenu() {
           ))}
         </div>
         <DropdownMenuItem asChild>
-          <Link href="/account">
+          <Link
+            href={
+              awaiting > 0 ? `/account#${DELEGATIONS_SECTION_ID}` : "/account"
+            }
+          >
             <Settings className="size-4" />
-            Personal Settings
+            <span className="flex-1">Personal Settings</span>
+            <OnboardingDot
+              visible={awaiting > 0}
+              label="(a service account is waiting for your approval)"
+            />
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>

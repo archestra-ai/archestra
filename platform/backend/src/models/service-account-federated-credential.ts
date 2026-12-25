@@ -1,15 +1,25 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { and, asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, getTableColumns } from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
 import type {
   FederatedCredentialClaimConditions,
   SelectServiceAccountFederatedCredential,
   ServiceAccountFederatedCredentialResponse,
-  UpdateServiceAccountFederatedCredentialBody,
 } from "@/types/service-account-federated-credential";
+import type { SelectWorkloadIdentityProvider } from "@/types/workload-identity-provider";
 
 const table = schema.serviceAccountFederatedCredentialsTable;
+const providers = schema.workloadIdentityProvidersTable;
+
+/** What an update may change, with the provider already resolved. */
+export type ServiceAccountFederatedCredentialChanges = Partial<{
+  name: string;
+  providerId: string;
+  audience: string;
+  subject: string;
+  claimConditions: FederatedCredentialClaimConditions;
+}>;
 
 class ServiceAccountFederatedCredentialModel {
   static readonly MAX_PER_SERVICE_ACCOUNT = 20;
@@ -18,9 +28,7 @@ class ServiceAccountFederatedCredentialModel {
     serviceAccountId: string;
     organizationId: string;
   }): Promise<ServiceAccountFederatedCredentialResponse[]> {
-    const rows = await db
-      .select()
-      .from(table)
+    const rows = await selectWithIssuer(db)
       .where(
         and(
           eq(table.serviceAccountId, params.serviceAccountId),
@@ -28,7 +36,7 @@ class ServiceAccountFederatedCredentialModel {
         ),
       )
       .orderBy(asc(table.createdAt));
-    return rows.map(toResponse);
+    return rows.map(({ credential, issuer }) => toResponse(credential, issuer));
   }
 
   static async countForServiceAccount(serviceAccountId: string) {
@@ -44,9 +52,7 @@ class ServiceAccountFederatedCredentialModel {
     serviceAccountId: string;
     organizationId: string;
   }): Promise<ServiceAccountFederatedCredentialResponse | null> {
-    const [row] = await db
-      .select()
-      .from(table)
+    const [row] = await selectWithIssuer(db)
       .where(
         and(
           eq(table.id, params.id),
@@ -55,24 +61,24 @@ class ServiceAccountFederatedCredentialModel {
         ),
       )
       .limit(1);
-    return row ? toResponse(row) : null;
+    return row ? toResponse(row.credential, row.issuer) : null;
   }
 
   static async findByIdForAudit(
     id: string,
     organizationId: string,
   ): Promise<Record<string, unknown> | null> {
-    const [row] = await db
-      .select()
-      .from(table)
+    const [found] = await selectWithIssuer(db)
       .where(and(eq(table.id, id), eq(table.organizationId, organizationId)))
       .limit(1);
-    if (!row) return null;
+    if (!found) return null;
+    const row = found.credential;
     return {
       id: row.id,
       serviceAccountId: row.serviceAccountId,
       name: row.name,
-      issuer: row.issuer,
+      providerId: row.providerId,
+      issuer: found.issuer,
       audience: row.audience,
       subject: row.subject,
       claimConditions: row.claimConditions,
@@ -81,20 +87,70 @@ class ServiceAccountFederatedCredentialModel {
     };
   }
 
-  /** The account's credentials for one issuer, compared exactly. */
+  /**
+   * The account's credentials whose provider has this issuer, compared
+   * exactly, with the provider. Every one names the same provider: an
+   * organization has one per issuer.
+   */
   static async findForIssuer(params: {
     serviceAccountId: string;
     issuer: string;
-  }): Promise<SelectServiceAccountFederatedCredential[]> {
+  }): Promise<
+    {
+      credential: SelectServiceAccountFederatedCredential;
+      provider: SelectWorkloadIdentityProvider;
+    }[]
+  > {
     return db
-      .select()
+      .select({
+        credential: getTableColumns(table),
+        provider: getTableColumns(providers),
+      })
       .from(table)
+      .innerJoin(providers, eq(providers.id, table.providerId))
       .where(
         and(
           eq(table.serviceAccountId, params.serviceAccountId),
-          eq(table.issuer, params.issuer),
+          eq(providers.issuer, params.issuer),
         ),
       )
+      .orderBy(asc(table.createdAt));
+  }
+
+  /**
+   * Every account's credentials for one issuer, with their account. A bearer
+   * token names no account, so its issuer picks the candidates.
+   */
+  static async findForIssuerAcrossAccounts(issuer: string): Promise<
+    {
+      credential: SelectServiceAccountFederatedCredential;
+      provider: SelectWorkloadIdentityProvider;
+      account: {
+        id: string;
+        name: string;
+        organizationId: string;
+        disabled: boolean;
+      };
+    }[]
+  > {
+    return db
+      .select({
+        credential: getTableColumns(table),
+        provider: getTableColumns(providers),
+        account: {
+          id: schema.serviceAccountsTable.id,
+          name: schema.serviceAccountsTable.name,
+          organizationId: schema.serviceAccountsTable.organizationId,
+          disabled: schema.serviceAccountsTable.disabled,
+        },
+      })
+      .from(table)
+      .innerJoin(
+        schema.serviceAccountsTable,
+        eq(schema.serviceAccountsTable.id, table.serviceAccountId),
+      )
+      .innerJoin(providers, eq(providers.id, table.providerId))
+      .where(eq(providers.issuer, issuer))
       .orderBy(asc(table.createdAt));
   }
 
@@ -120,14 +176,18 @@ class ServiceAccountFederatedCredentialModel {
     organizationId: string;
     serviceAccountId: string;
     name: string;
-    issuer: string;
+    provider: SelectWorkloadIdentityProvider;
     audience: string;
     subject: string;
     claimConditions: FederatedCredentialClaimConditions;
     createdBy: string | null;
   }): Promise<ServiceAccountFederatedCredentialResponse> {
-    const [row] = await db.insert(table).values(params).returning();
-    return toResponse(row);
+    const { provider, ...fields } = params;
+    const [row] = await db
+      .insert(table)
+      .values({ ...fields, providerId: provider.id })
+      .returning();
+    return toResponse(row, provider.issuer);
   }
 
   /**
@@ -139,7 +199,7 @@ class ServiceAccountFederatedCredentialModel {
     id: string;
     serviceAccountId: string;
     organizationId: string;
-    data: UpdateServiceAccountFederatedCredentialBody;
+    data: ServiceAccountFederatedCredentialChanges;
   }): Promise<ServiceAccountFederatedCredentialResponse | null> {
     return withDbTransaction(async (tx) => {
       const [existing] = await tx
@@ -154,13 +214,14 @@ class ServiceAccountFederatedCredentialModel {
         )
         .limit(1);
       if (!existing) return null;
-      if (Object.keys(params.data).length === 0) return toResponse(existing);
-
-      const [updated] = await tx
-        .update(table)
-        .set(params.data)
-        .where(eq(table.id, params.id))
-        .returning();
+      const [updated] =
+        Object.keys(params.data).length === 0
+          ? [existing]
+          : await tx
+              .update(table)
+              .set(params.data)
+              .where(eq(table.id, params.id))
+              .returning();
 
       if (trustChanged(existing, updated)) {
         await tx
@@ -172,7 +233,11 @@ class ServiceAccountFederatedCredentialModel {
             ),
           );
       }
-      return toResponse(updated);
+      const [provider] = await tx
+        .select({ issuer: providers.issuer })
+        .from(providers)
+        .where(eq(providers.id, updated.providerId));
+      return toResponse(updated, provider.issuer);
     });
   }
 
@@ -195,6 +260,14 @@ class ServiceAccountFederatedCredentialModel {
     return deleted.length > 0;
   }
 
+  /** Whether an edit changes which workload tokens the credential trusts. */
+  static changesTrust(
+    credential: TrustPolicy,
+    data: ServiceAccountFederatedCredentialChanges,
+  ): boolean {
+    return trustChanged(credential, { ...credential, ...data });
+  }
+
   static async markUsed(id: string): Promise<void> {
     await db
       .update(table)
@@ -207,14 +280,24 @@ export default ServiceAccountFederatedCredentialModel;
 
 // === Internal helpers
 
+/** Credentials with their provider's issuer, for responses. */
+function selectWithIssuer(database: Pick<typeof db, "select">) {
+  return database
+    .select({ credential: getTableColumns(table), issuer: providers.issuer })
+    .from(table)
+    .innerJoin(providers, eq(providers.id, table.providerId));
+}
+
 function toResponse(
   row: typeof table.$inferSelect,
+  issuer: string,
 ): ServiceAccountFederatedCredentialResponse {
   return {
     id: row.id,
     serviceAccountId: row.serviceAccountId,
     name: row.name,
-    issuer: row.issuer,
+    providerId: row.providerId,
+    issuer,
     audience: row.audience,
     subject: row.subject,
     claimConditions: row.claimConditions,
@@ -224,12 +307,14 @@ function toResponse(
   };
 }
 
-function trustChanged(
-  before: typeof table.$inferSelect,
-  after: typeof table.$inferSelect,
-): boolean {
+type TrustPolicy = Pick<
+  typeof table.$inferSelect,
+  "providerId" | "audience" | "subject" | "claimConditions"
+>;
+
+function trustChanged(before: TrustPolicy, after: TrustPolicy): boolean {
   return (
-    before.issuer !== after.issuer ||
+    before.providerId !== after.providerId ||
     before.audience !== after.audience ||
     before.subject !== after.subject ||
     JSON.stringify(sortedEntries(before.claimConditions)) !==

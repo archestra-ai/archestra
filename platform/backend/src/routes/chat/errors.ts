@@ -27,6 +27,7 @@ import {
 } from "@opentelemetry/api";
 import {
   APICallError,
+  DownloadError,
   NoOutputGeneratedError,
   NoSuchToolError,
   RetryError,
@@ -38,11 +39,15 @@ import logger from "@/logging";
 import { getActiveSessionId } from "@/observability/request-context";
 import { captureRawProviderErrorInSentry } from "@/observability/sentry";
 import { MICROSOFT_365_COPILOT_TOOLS_UNSUPPORTED_MESSAGE } from "@/routes/proxy/adapters/microsoft-365-copilot-graph-translator";
+import { ActiveChatRunShutdownError } from "@/services/active-chat-run";
+import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import {
   GithubCopilot,
   SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
 } from "@/types";
 import { LlmProviderAuthRequiredError } from "@/utils/llm-provider-auth-error";
+import { BedrockThinkingConfigurationError } from "./bedrock-provider-options";
+import { parseContextLengthErrorText } from "./context-trimming";
 import { ContextWindowExceededError } from "./normalization/enforce-context-window-limit";
 import { RequestTooLargeError } from "./normalization/enforce-request-size-limit";
 
@@ -52,13 +57,19 @@ import { RequestTooLargeError } from "./normalization/enforce-request-size-limit
 
 export class ProviderError extends Error {
   public readonly chatErrorResponse: ChatErrorResponse;
+  /** The model whose call failed, when the thrower knows it. */
+  public readonly model?: string;
 
-  constructor(chatErrorResponse: ChatErrorResponse) {
+  constructor(
+    chatErrorResponse: ChatErrorResponse,
+    options?: { model?: string },
+  ) {
     super(
       chatErrorResponse.originalError?.message || chatErrorResponse.message,
     );
     this.name = "ProviderError";
     this.chatErrorResponse = chatErrorResponse;
+    this.model = options?.model;
   }
 }
 
@@ -66,6 +77,8 @@ export class ProviderError extends Error {
  * A provider failure raised while a parent agent was waiting on a delegated
  * agent. Keeping this as a ProviderError preserves the parent run's existing
  * retry and provider-error handling while retaining where the failure began.
+ * The chat error response names the subagent and its model, so the error card
+ * does not attribute the failure to the conversation's own model.
  */
 export class SubagentProviderError extends ProviderError {
   public readonly subagentId: string;
@@ -76,7 +89,17 @@ export class SubagentProviderError extends ProviderError {
     subagentId: string;
     subagentName: string;
   }) {
-    super(params.providerError.chatErrorResponse);
+    const { providerError } = params;
+    super(
+      {
+        ...providerError.chatErrorResponse,
+        subagent: {
+          name: params.subagentName,
+          ...(providerError.model ? { model: providerError.model } : {}),
+        },
+      },
+      { model: providerError.model },
+    );
     this.name = "SubagentProviderError";
     this.subagentId = params.subagentId;
     this.subagentName = params.subagentName;
@@ -903,7 +926,8 @@ function mapBedrockErrorToCode(
  * - 403 -> permission_denied_error (no access to resource)
  * - 404 -> not_found_error (resource doesn't exist)
  * - 422 -> unprocessable_entity_error (valid request, can't process)
- * - 429 -> rate_limit_exceeded (quota exceeded)
+ * - 429 -> rate_limit_exceeded (too many requests), or insufficient_quota (the
+ *   account has no credit left)
  * - 500 -> server_error (internal error)
  * - 503 -> service_unavailable (temporarily down)
  */
@@ -938,8 +962,8 @@ function mapOpenAIErrorToCode(
         return ChatErrorCode.Authentication;
       case OpenAIErrorTypes.RATE_LIMIT:
         return ChatErrorCode.RateLimit;
-      case OpenAIErrorTypes.PERMISSION_DENIED:
-        return ChatErrorCode.PermissionDenied;
+      case OpenAIErrorTypes.INSUFFICIENT_QUOTA:
+        return ChatErrorCode.ProviderInsufficientBalance;
       case OpenAIErrorTypes.NOT_FOUND:
         return ChatErrorCode.NotFound;
       case OpenAIErrorTypes.SERVER_ERROR:
@@ -1716,6 +1740,25 @@ export function mapProviderError(
     };
   }
 
+  // Our own graceful shutdown stopped the run: a chat reply, or a queued task
+  // such as a scheduled run, which the queue hands back to run again. The AI
+  // SDK reports it as "Failed to process successful response", with the
+  // shutdown abort as the cause. Answer the way the stream itself does (see
+  // ui-stream-response.ts): a retryable network error, so the client re-sends
+  // the turn to a replica that is not shutting down. Not a provider failure,
+  // so nothing is reported.
+  const shutdown = findShutdownAbort(error);
+  if (shutdown) {
+    return {
+      code: ChatErrorCode.NetworkError,
+      message:
+        shutdown instanceof ActiveChatRunShutdownError
+          ? shutdown.message
+          : ChatErrorMessages[ChatErrorCode.NetworkError],
+      isRetryable: true,
+    };
+  }
+
   // Oversized request caught pre-flight (a large inline attachment) → an
   // actionable size error instead of the provider's generic rejection. The
   // error already carries the user-facing message with the size and limit.
@@ -1723,6 +1766,29 @@ export function mapProviderError(
     return {
       code: ChatErrorCode.RequestTooLarge,
       message: error.message,
+      isRetryable: false,
+    };
+  }
+
+  // These messages are authored locally, not arbitrary provider response text.
+  // Retrying unchanged cannot resolve a conflicting Nova reasoning setting.
+  if (error instanceof BedrockThinkingConfigurationError) {
+    return {
+      code: ChatErrorCode.InvalidRequest,
+      message: error.message,
+      isRetryable: false,
+    };
+  }
+
+  // A file attached by URL that the AI SDK would not or could not download
+  // before calling the model: a URL naming a loopback or private address,
+  // which it refuses so a message cannot reach internal services, or one that
+  // answered an error. The message's own input, not a provider failure, so
+  // the user is told why and nothing is reported.
+  if (DownloadError.isInstance(error)) {
+    return {
+      code: ChatErrorCode.InvalidRequest,
+      message: `A file attached to the message could not be downloaded: ${error.message}`,
       isRetryable: false,
     };
   }
@@ -1964,7 +2030,16 @@ export function mapProviderError(
   // is how cross-provider categories (context_length_exceeded, ...) are
   // surfaced uniformly without each mapper re-implementing the detection.
   const normalizedCode = extractArchestraInternalCode(responseBody);
-  if (normalizedCode === ArchestraInternalErrorCode.ContextLengthExceeded) {
+  if (
+    normalizedCode === ArchestraInternalErrorCode.ContextLengthExceeded ||
+    // A rejection whose message states the context limit, from a provider that
+    // gives it no code of its own (vLLM sends a bare 400 "BadRequestError").
+    // Left as a generic invalid request, it tells the user to try again, and
+    // the same conversation is rejected again.
+    ((errorCode === ChatErrorCode.InvalidRequest ||
+      errorCode === ChatErrorCode.Unknown) &&
+      parseContextLengthErrorText(responseBody ?? errorMessage) !== null)
+  ) {
     errorCode = ChatErrorCode.ContextTooLong;
   } else if (
     normalizedCode === ArchestraInternalErrorCode.ProviderInsufficientBalance
@@ -2085,9 +2160,11 @@ export function mapProviderError(
   // rejections and transient retryable provider-side conditions (server
   // errors, rate limits, empty turns, network blips) are expected operational
   // noise: they're already surfaced to the user, logged below, and don't
-  // indicate a bug.
+  // indicate a bug. So is an account out of credit, which is a 4xx except in
+  // the middle of a stream, where no status is left to carry it.
   const isExpectedProviderError =
     (statusCode !== undefined && statusCode >= 400 && statusCode < 500) ||
+    errorCode === ChatErrorCode.ProviderInsufficientBalance ||
     RetryableErrorCodes.has(errorCode);
 
   if (!isTerminatedStream && !isExpectedProviderError) {
@@ -2192,6 +2269,23 @@ function isSecretsUnavailableMessage(message: string): boolean {
 
 function isProviderInternalFailureMessage(message: string): boolean {
   return message.includes("unable to process your request");
+}
+
+/** The shutdown abort in an error's cause chain, if the run was stopped by one. */
+function findShutdownAbort(
+  error: unknown,
+): ActiveChatRunShutdownError | TaskInterruptedByShutdownError | undefined {
+  let current = error;
+  // A few levels cover the SDK's wrapping; the bound guards a cyclic chain.
+  for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
+    if (
+      current instanceof ActiveChatRunShutdownError ||
+      current instanceof TaskInterruptedByShutdownError
+    )
+      return current;
+    current = current.cause;
+  }
+  return undefined;
 }
 
 /**

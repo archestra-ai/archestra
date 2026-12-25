@@ -1,10 +1,10 @@
 import { renderHook } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useScopeFilterParams } from "./resource-scope-filter";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/agent.query", () => ({
   useLabelKeys: () => ({ data: [] }),

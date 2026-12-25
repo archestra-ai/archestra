@@ -2,11 +2,12 @@
  * Archestra's side of the Archestra tools' rules: the composed default policy
  * names every tool, the proxy's derived arguments reach the battery's rules,
  * and a preview is ruled as the app tool it runs. Calls are decided by the
- * runtime's replay, with the arguments the proxy evaluates them with. Four
+ * runtime's replay, with the arguments the proxy evaluates them with. Five
  * files probe a call: followed by a probe needing public readers, followed by
- * one needing trusted data, after a suspicious read, and after a read only the
- * requester may see. No audience source answers here, so a call that needs
- * `internal` after that read stops on the unanswered `archestra` source.
+ * one needing trusted data, after a suspicious read, after a read only the
+ * requester may see, and after a read the organization may see. A call
+ * refused after the requester-only read needs readers: `internal` if the
+ * organization-wide read lets it run, `public` if not.
  */
 import {
   ADMIN_ROLE_NAME,
@@ -138,6 +139,40 @@ describe("Archestra tools under the composed default policy", () => {
     ]);
   });
 
+  test("a server's own rules are read and previewed like the policy, and proposed only from trusted data the organization may read; none falls to the catch-all", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+  }) => {
+    const { organizationId } = await setUp({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+    });
+    const file = { mcpServerId: "s", content: "", expectedCommit: "c" };
+    expect(
+      await contracts(organizationId, [
+        evaluated("get_guardrails_server_rules", { mcpServerId: "s" }),
+        evaluated("preview_guardrails_server_rules_change", file),
+        evaluated("get_guardrails_server_rules_change_status", {
+          mcpServerId: "s",
+          number: 1,
+        }),
+        evaluated("propose_guardrails_server_rules_change", {
+          ...file,
+          summary: "m",
+        }),
+      ]),
+    ).toEqual([
+      // A read of the organization's own policy text: nothing asks a person.
+      "narrows/-",
+      "narrows/-",
+      "narrows/-",
+      // The pull request the organization reads, from trusted data only.
+      "-/trusted+internal",
+    ]);
+  });
+
   test("an approval prompt shows the call without the derived arguments", () => {
     const shown = (
       shortName: ArchestraToolShortName,
@@ -150,6 +185,7 @@ describe("Archestra tools under the composed default policy", () => {
           text: "Approve this call?",
           tool: call.name,
           arguments: JSON.stringify(call.args),
+          scope: [],
         },
       }).toolArgs;
     };
@@ -180,6 +216,7 @@ describe("Archestra tools under the composed default policy", () => {
           text: "Approve this call?",
           tool: "mcp/vault/transfer_credential",
           arguments: JSON.stringify(sent),
+          scope: [],
         },
       }).toolArgs,
     ).toEqual(sent);
@@ -296,6 +333,10 @@ name = "host/archestra/probe_read_self"
 delta = { audience = ["self"] }
 
 [[policy.tool]]
+name = "host/archestra/probe_read_internal"
+delta = { audience = ["internal"] }
+
+[[policy.tool]]
 name = "host/archestra/probe_publish"
 delta = {}
 requires = { audience = { contains = ["public"] } }
@@ -361,7 +402,13 @@ function step(name: string, args: unknown = {}): string {
   return `${name} {\n${lines.join("")}}\nexpect allow\n`;
 }
 
-type Step = { status: string; actual: string | null; error?: string };
+type Step = {
+  status: string;
+  actual: string | null;
+  error?: string;
+  /** The externals a step that could not run asked without an answer. */
+  unanswered?: { role: string; name: string }[];
+};
 
 /** Each call's contract, `<adds>/<needs>`, or what decided the call alone instead. */
 async function contracts(
@@ -378,6 +425,7 @@ async function contracts(
       `${call}${step("host/archestra/probe_act")}`,
       `${step("host/archestra/probe_read_web")}${call}`,
       `${step("host/archestra/probe_read_self")}${call}`,
+      `${step("host/archestra/probe_read_internal")}${call}`,
     ];
   });
   const steps: Step[][] = [];
@@ -400,17 +448,17 @@ async function contracts(
       steps[Number.parseInt(file.path, 10)] = file.steps;
   }
   return calls.map((_, index) => {
-    const [alone, publish] = steps[4 * index];
+    const [alone, publish] = steps[PROBE_FILES * index];
     if (alone.actual !== "allow") return decidedBy(alone);
     const allowed = (offset: number) =>
-      steps[4 * index + offset][1]?.actual === "allow";
+      steps[PROBE_FILES * index + offset][1]?.actual === "allow";
     const adds = [
       ...(publish?.actual === "allow" ? [] : ["narrows"]),
       ...(allowed(1) ? [] : ["suspicious"]),
     ];
     const needs = [
       ...(allowed(2) ? [] : ["trusted"]),
-      ...(allowed(3) ? [] : [needsAfterSelf(steps[4 * index + 3][1])]),
+      ...(allowed(3) ? [] : [allowed(4) ? "internal" : "public"]),
     ];
     return `${adds.join("+") || "-"}/${needs.join("+") || "-"}`;
   });
@@ -418,18 +466,16 @@ async function contracts(
 
 function decidedBy(alone: Step): string {
   if (alone.actual === "deny") return "refused";
-  const annotator = /annotator=(\S+) error=/.exec(alone.error ?? "")?.[1];
+  const annotator = (alone.unanswered ?? [])
+    .filter(({ role }) => role === "annotator")
+    .map(({ name }) => name)
+    .join("+");
   if (annotator === "archestra.llm-annotator") return "catch-all";
   return annotator ? `annotator ${annotator}` : `${alone.actual}`;
 }
 
-/** What a call refused after a requester-only read needs: `internal` asks its source. */
-function needsAfterSelf(after: Step | undefined): string {
-  return after?.status === "cannot_run" &&
-    /audience source "archestra" gave no answer/.test(after.error ?? "")
-    ? "internal"
-    : "public";
-}
+/** The files `contracts` replays per call. */
+const PROBE_FILES = 5;
 
 /** The replay engine's limit on files per run. */
 const REPLAY_FILES = 32;

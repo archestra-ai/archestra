@@ -9,8 +9,8 @@
     "express": "^5.2.1"
   },
   "overrides": {
-    "cross-spawn": ">=7.0.6",
-    "hono": ">=4.13.13",
+    "cross-spawn": "7.1.2",
+    "hono": ">=5.0.5",
     "@hono/node-server": ">=1.19.15 <2",
     "ip-address": ">=10.7.1",
     "path-to-regexp": ">=8.4.0",

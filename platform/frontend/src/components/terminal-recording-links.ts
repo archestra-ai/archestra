@@ -28,7 +28,7 @@ export function getTerminalRecordingLinkUrl(text: string): string | null {
 export function inferTerminalRecordingLinks(
   lines: ReturnType<typeof snapshotTerminalRecording>["lines"],
 ): void {
-  for (let start = 0; start < lines.length; ) {
+  for (let start = 0; start < lines.length;) {
     let end = start + 1;
     while (end < lines.length && lines[end].wrapped) end++;
     const group = lines.slice(start, end);

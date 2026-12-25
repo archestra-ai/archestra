@@ -41,7 +41,6 @@ const RUNNING_DIGEST = `sha256:${"1".repeat(64)}`;
 const NEW_DIGEST = `sha256:${"2".repeat(64)}`;
 const REGISTRY = "registry.example.com";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 
 describe("mcpImageUpdateChecker.checkAll", () => {

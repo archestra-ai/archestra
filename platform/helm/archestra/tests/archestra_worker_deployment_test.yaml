@@ -4,6 +4,18 @@ templates:
 values:
   - ../ci/test-values.yaml
 tests:
+  - it: declares the server's port and its deprecated former port
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+            - name: api-deprecated
+              containerPort: 9000
+              protocol: TCP
+
   - it: rejects bulk pool sourcing when every source is prefixed
     set:
       archestra.database.poolMaxFromEnvFrom: true
@@ -57,7 +69,7 @@ tests:
   - it: uses automatic sizing when explicitly chosen for unrelated bulk variables
     set:
       archestra.database.poolMaxFromEnvFrom: false
-      archestra.database.connectionBudget: 90
+      archestra.database.connectionBudget: 474
       archestra.envFrom:
         - configMapRef:
             name: application-settings
@@ -117,7 +129,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "13"
+            value: "1"
   - it: excludes workers from runtime API egress destinations
     asserts:
       - isNull:
@@ -202,7 +214,7 @@ tests:
           value: "true"
       - equal:
           path: spec.template.metadata.annotations["prometheus.io/port"]
-          value: "9000"
+          value: "3000"
       - equal:
           path: spec.template.metadata.annotations["prometheus.io/path"]
           value: "/metrics"
@@ -238,18 +250,13 @@ tests:
             mountPath: /var/diagnostics
             readOnly: false
 
-  - it: worker receives code runtime enabled env var but no runner host by default
+  - it: worker receives code runtime enabled env var by default
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_CODE_RUNTIME_ENABLED
             value: "true"
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
 
   - it: worker receives the code runtime kill switch when disabled
     set:
@@ -260,11 +267,6 @@ tests:
           content:
             name: ARCHESTRA_CODE_RUNTIME_ENABLED
             value: "false"
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
 
   - it: worker sets ARCHESTRA_KNOWLEDGE_BASE_PERFORCE_SHIM_IMAGE env var when perforceShim image is configured
     set:
@@ -479,3 +481,28 @@ tests:
           content:
             name: ARCHESTRA_DATABASE_AWS_REGION
             value: eu-west-1
+
+  # The Kubernetes image has no shell: the worker starts through Node.
+  - it: starts the worker with the Node start script
+    set:
+      archestra.worker.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["node", "./scripts/start-production.mjs"]
+
+  - it: starts the worker through the Node vault wrapper when vault secrets are on
+    set:
+      archestra.worker.enabled: true
+      archestra.initContainers.vaultSecrets.enabled: true
+      archestra.initContainers.vaultSecrets.secrets:
+        - envVar: ARCHESTRA_DATABASE_URL
+          path: secret/data/team/database_url
+          key: url
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["node", "/app/with-vault-env.mjs"]
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["node", "./scripts/start-production.mjs"]

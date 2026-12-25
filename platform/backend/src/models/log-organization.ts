@@ -65,15 +65,24 @@ export function interactionBelongsToOrganization(
 /**
  * Keep MCP tool-call reads inside the active organization. Tool calls belong
  * to either an agent or an app, and intentionally outlive soft deletion.
+ * `calls`: the owner columns to test, by default `mcp_tool_calls`' own (the
+ * hourly tool-call rollup carries the same ones).
  */
-export function mcpToolCallBelongsToOrganization(organizationId: string): SQL {
+export function mcpToolCallBelongsToOrganization(
+  organizationId: string,
+  calls: {
+    ownerType: SQLWrapper;
+    agentId: SQLWrapper;
+    appId: SQLWrapper;
+  } = schema.mcpToolCallsTable,
+): SQL {
   const agentBelongsToOrganization = exists(
     db
       .select({ value: sql`1` })
       .from(schema.agentsTable)
       .where(
         and(
-          eq(schema.agentsTable.id, schema.mcpToolCallsTable.agentId),
+          eq(schema.agentsTable.id, calls.agentId),
           eq(schema.agentsTable.organizationId, organizationId),
         ),
       ),
@@ -84,20 +93,14 @@ export function mcpToolCallBelongsToOrganization(organizationId: string): SQL {
       .from(schema.appsTable)
       .where(
         and(
-          eq(schema.appsTable.id, schema.mcpToolCallsTable.appId),
+          eq(schema.appsTable.id, calls.appId),
           eq(schema.appsTable.organizationId, organizationId),
         ),
       ),
   );
 
   return or(
-    and(
-      eq(schema.mcpToolCallsTable.ownerType, "agent"),
-      agentBelongsToOrganization,
-    ),
-    and(
-      eq(schema.mcpToolCallsTable.ownerType, "app"),
-      appBelongsToOrganization,
-    ),
+    and(eq(calls.ownerType, "agent"), agentBelongsToOrganization),
+    and(eq(calls.ownerType, "app"), appBelongsToOrganization),
   ) as SQL;
 }

@@ -1,16 +1,20 @@
 import {
   DEFAULT_TEXT_SEARCH_LANGUAGE,
   getEmbeddingColumnName,
+  SUPPORTED_EMBEDDING_DIMENSIONS,
+  type SupportedEmbeddingDimension,
   type TextSearchLanguage,
 } from "@archestra/shared";
 import { count, eq, type SQL, sql } from "drizzle-orm";
 import config from "@/config";
-import db, { schema } from "@/database";
-import type {
-  AclEntry,
-  InsertKbChunk,
-  KbChunk,
-  KbDocumentMetadataFilter,
+import db, { schema, withDbTransaction } from "@/database";
+import {
+  type AclEntry,
+  type InsertKbChunk,
+  KB_DOCUMENT_CREATED_TIME_KEYS,
+  KB_DOCUMENT_MODIFIED_TIME_KEYS,
+  type KbChunk,
+  type KbDocumentMetadataFilter,
 } from "@/types";
 import KbDocumentAccessModel from "./kb-document-access";
 import type { GrantPrincipal } from "./resource-permission-subject";
@@ -160,8 +164,7 @@ class KbChunkModel {
     const metadataPredicate = buildMetadataFilterPredicate(metadataFilter);
     const hasMetadataFilter = hasUsableMetadataFilter(metadataFilter);
 
-    const col = sql.raw(getEmbeddingColumnName(dimensions));
-    const vectorCast = sql.raw(`::vector(${dimensions})`);
+    const { col, vectorCast } = embeddingColumnSql(dimensions);
     const rows = await executeWithSearchTimeout(
       sql`
       SELECT
@@ -410,6 +413,48 @@ class KbChunkModel {
   }
 
   /**
+   * The newest documents that match `queryText`, one chunk each (the first
+   * matching one), newest first. For queries that ask for the latest item:
+   * among a long series of near-identical documents (daily meeting notes) the
+   * newest is often not the best text match, so the relevance-ranked lanes can
+   * miss it entirely.
+   *
+   * A document is dated by when the source created it, then when the source
+   * last modified it, then when it was first synced, to the second. The
+   * query service orders the final results more precisely (a date in the
+   * title wins there); this only has to bring the right documents in.
+   *
+   * Matching is AND-only, like the first pass of {@link fullTextSearch}, and
+   * shares its filters verbatim (ACL, soft-deleted connector, environment,
+   * metadata filter).
+   */
+  static async findRecentMatches(params: {
+    connectorIds: string[];
+    queryText: string;
+    languages?: TextSearchLanguage[];
+    userAcl: AclEntry[];
+    grantPrincipals?: GrantPrincipal[] | null;
+    bypassAcl?: boolean;
+    environmentId?: string | null;
+    metadataFilter?: KbDocumentMetadataFilter;
+    limit?: number;
+  }): Promise<VectorSearchResult[]> {
+    const { connectorIds, queryText, userAcl, bypassAcl = false } = params;
+    if (connectorIds.length === 0) return [];
+    if (!bypassAcl && userAcl.length === 0) return [];
+    if (!queryText.trim()) return [];
+
+    return KbChunkModel.runFullTextStatement({
+      ...params,
+      grantPrincipals: bypassAcl
+        ? null
+        : await KbDocumentAccessModel.principalsFor(params),
+      tsQueryText: queryText,
+      order: "recent",
+    });
+  }
+
+  /**
    * Fetch the chunks surrounding a set of search hits, for context expansion.
    *
    * Re-applies the full ACL, environment, and soft-delete filters rather than
@@ -598,22 +643,28 @@ class KbChunkModel {
   ): Promise<void> {
     if (updates.length === 0) return;
 
-    const col = getEmbeddingColumnName(dimensions);
-    const values = updates
-      .map(
-        (u) =>
-          `('${u.chunkId}'::uuid, '[${u.embedding.join(",")}]'::vector(${dimensions}))`,
-      )
-      .join(", ");
+    const { col, vectorCast } = embeddingColumnSql(dimensions);
 
-    await db.execute(
-      sql.raw(`
-        UPDATE kb_chunks AS c
-        SET ${col} = v.embedding
-        FROM (VALUES ${values}) AS v(id, embedding)
-        WHERE c.id = v.id
-      `),
-    );
+    // Ids and vectors go as one bound JSON parameter per statement. Each vector
+    // travels as its JSON text ("[0.1,0.2,…]"), which is also pgvector's input
+    // format. One transaction keeps the write all-or-nothing, and it is retried
+    // as a whole on a transient connection failure.
+    await withDbTransaction(async (tx) => {
+      for (let i = 0; i < updates.length; i += EMBEDDING_ROWS_PER_STATEMENT) {
+        const rows = JSON.stringify(
+          updates.slice(i, i + EMBEDDING_ROWS_PER_STATEMENT).map((u) => ({
+            id: u.chunkId,
+            embedding: JSON.stringify(u.embedding),
+          })),
+        );
+        await tx.execute(sql`
+          UPDATE kb_chunks AS c
+          SET ${col} = v.embedding${vectorCast}
+          FROM jsonb_to_recordset(${rows}::jsonb) AS v(id uuid, embedding text)
+          WHERE c.id = v.id
+        `);
+      }
+    });
   }
 
   private static async runFullTextStatement(params: {
@@ -635,6 +686,12 @@ class KbChunkModel {
     /** Narrows to documents whose metadata satisfies the predicate. */
     metadataFilter?: KbDocumentMetadataFilter;
     limit?: number;
+    /**
+     * `relevance` (the default) ranks the matched set by score. `recent`
+     * returns its newest documents instead, one chunk each (see
+     * {@link findRecentMatches}).
+     */
+    order?: "relevance" | "recent";
   }): Promise<VectorSearchResult[]> {
     const {
       connectorIds,
@@ -646,6 +703,7 @@ class KbChunkModel {
       environmentId,
       metadataFilter,
       limit = 10,
+      order = "relevance",
     } = params;
     const ids = sql.join(
       connectorIds.map((id) => sql`${id}`),
@@ -730,15 +788,18 @@ class KbChunkModel {
         ${bypassAcl ? sql`` : sql`AND ${KbDocumentAccessModel.condition({ userAcl, grantPrincipals: await KbDocumentAccessModel.principalsFor(params), documentId: sql`d.id`, connectorId: sql`d.connector_id`, organizationId: sql`d.organization_id`, acl: sql`c.acl` })}`}
     `;
 
-    const statement = bm25
-      ? KbChunkModel.buildSqlBm25Statement({
-          matchedSet,
-          scoreExpression,
-          lexemeText: params.lexemeText ?? tsQueryText,
-          limit,
-          tuning: bm25,
-        })
-      : sql`
+    const statement =
+      order === "recent"
+        ? KbChunkModel.buildRecentStatement({ matchedSet, limit })
+        : bm25
+          ? KbChunkModel.buildSqlBm25Statement({
+              matchedSet,
+              scoreExpression,
+              lexemeText: params.lexemeText ?? tsQueryText,
+              limit,
+              tuning: bm25,
+            })
+          : sql`
       SELECT
         c.id, c.content, c.chunk_index AS "chunkIndex", c.document_id AS "documentId",
         c.parent_index AS "parentIndex",
@@ -753,6 +814,48 @@ class KbChunkModel {
     const rows = await executeWithSearchTimeout(statement);
 
     return rows.rows as unknown as VectorSearchResult[];
+  }
+
+  /**
+   * The newest documents in a matched set, one chunk each. Dates are compared
+   * as text, to the second (`YYYY-MM-DDTHH:MM:SS`, time-zone offsets
+   * ignored), so a malformed metadata value can never fail the statement the
+   * way a timestamp cast would; values that do not start with a date are
+   * skipped.
+   */
+  private static buildRecentStatement(params: {
+    matchedSet: SQL;
+    limit: number;
+  }): SQL {
+    // Computed in the outer query, once per document rather than once per
+    // matched chunk.
+    const datePrefix = (key: string) =>
+      sql`CASE WHEN metadata->>${key} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN left(metadata->>${key}, 19) END`;
+    const documentDate = sql`COALESCE(${sql.join(
+      [...KB_DOCUMENT_CREATED_TIME_KEYS, ...KB_DOCUMENT_MODIFIED_TIME_KEYS].map(
+        datePrefix,
+      ),
+      sql`, `,
+    )}, to_char(synced_at, 'YYYY-MM-DD"T"HH24:MI:SS'))`;
+
+    return sql`
+      SELECT
+        id, content, "chunkIndex", "documentId", "parentIndex", "sourceId",
+        title, "sourceUrl", metadata, "connectorType", score
+      FROM (
+        SELECT DISTINCT ON (c.document_id)
+          c.id, c.content, c.chunk_index AS "chunkIndex", c.document_id AS "documentId",
+          c.parent_index AS "parentIndex",
+          d.source_id AS "sourceId", d.title, d.source_url AS "sourceUrl", d.metadata,
+          kbc.connector_type AS "connectorType",
+          0::float8 AS score,
+          d.created_at AS synced_at
+        ${params.matchedSet}
+        ORDER BY c.document_id, c.chunk_index
+      ) per_document
+      ORDER BY ${documentDate} DESC, synced_at DESC
+      LIMIT ${params.limit}
+    `;
   }
 
   /**
@@ -1157,6 +1260,31 @@ class KbChunkModel {
 export default KbChunkModel;
 
 // === Internal helpers ===
+
+/**
+ * Rows per embedding write statement. One JSON value for a whole indexing
+ * batch can pass jsonb's size limit at high dimensions; at 3072 dimensions a
+ * slice of this size is roughly 30 MB of JSON.
+ */
+const EMBEDDING_ROWS_PER_STATEMENT = 500;
+
+/**
+ * The vector column for `dimensions` and the cast to its type. Both are built
+ * into the SQL text, so `dimensions` must be a size that has a column.
+ */
+function embeddingColumnSql(dimensions: number): { col: SQL; vectorCast: SQL } {
+  if (
+    !SUPPORTED_EMBEDDING_DIMENSIONS.includes(
+      dimensions as SupportedEmbeddingDimension,
+    )
+  ) {
+    throw new Error(`Unsupported embedding dimensions: ${dimensions}`);
+  }
+  return {
+    col: sql.raw(getEmbeddingColumnName(dimensions)),
+    vectorCast: sql.raw(`::vector(${dimensions})`),
+  };
+}
 
 /**
  * Run a search statement under the KB-specific statement timeout

@@ -3,7 +3,7 @@ import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     src,

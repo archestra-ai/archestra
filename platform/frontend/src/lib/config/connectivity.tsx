@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -69,13 +69,19 @@ export function ConnectivityProvider({ children }: { children: ReactNode }) {
 
   // Count repeated results of the same failure mode. The timestamps re-run
   // this effect when a second poll settles with an unchanged status.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: timestamps re-trigger repeated settled polls
   useEffect(() => {
     const failureKind = isError
       ? "backend-unreachable"
       : isSuccess && data?.database === "disconnected"
         ? "database-unavailable"
         : null;
+
+    // A readiness response is stronger evidence than the browser network hint.
+    // Resume paused queries even when the OS keeps reporting offline.
+    if (isSuccess) {
+      setBrowserOnline(true);
+      onlineManager.setOnline(true);
+    }
 
     if (!failureKind && isSuccess) {
       consecutiveFailuresRef.current = 0;
@@ -101,7 +107,10 @@ export function ConnectivityProvider({ children }: { children: ReactNode }) {
       setBrowserOnline(true);
       void refetch();
     };
-    const handleOffline = () => setBrowserOnline(false);
+    const handleOffline = () => {
+      setBrowserOnline(false);
+      void refetch();
+    };
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
     return () => {

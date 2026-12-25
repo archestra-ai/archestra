@@ -1,13 +1,26 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { z } from "zod";
 import { openappaGithubAppSetup } from "@/services/openappa-github-app-setup";
 import {
   configureAppaGithubSync,
   createAppaGithubRepository,
+  getAppaGithubAppGrants,
+  getAppaGithubAppPermissions,
   getAppaGithubSync,
+  getAppaSelfService,
+  getRepositoryProtection,
   updateAppaGithubSync,
 } from "@/services/openappa-github-sync";
+import {
+  ensureSelfServiceInclude,
+  withServersIncluded,
+  listServerRulesFiles,
+  readServerRulesFile,
+  selfServiceIncludeState,
+} from "@/services/openappa-server-rules";
 import { constructResponseSchema, DeleteObjectResponseSchema } from "@/types";
+import { BatteryPolicySourceSchema } from "@/types/openappa-batteries";
 import {
   AppaGithubAppAccountsSchema,
   AppaGithubAppInstallResultSchema,
@@ -21,10 +34,16 @@ import {
   StartAppaGithubAppSchema,
 } from "@/types/openappa-github-app-setup";
 import {
+  AppaGithubAppGrantsSchema,
+  AppaGithubAppPermissionsSchema,
   AppaGithubSourceSchema,
   AppaGithubSyncActionSchema,
   AppaGithubSyncStatusSchema,
+  AppaRepositoryProtectionQuerySchema,
+  AppaRepositoryProtectionSchema,
+  AppaSelfServiceAvailabilitySchema,
   CreateAppaGithubRepositorySchema,
+  ServerRulesFilesSchema,
 } from "@/types/openappa-github-sync";
 
 const routes: FastifyPluginAsyncZod = async (app) => {
@@ -40,6 +59,116 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     async (request, reply) =>
       reply.send(await getAppaGithubSync(request.organizationId)),
   );
+  app.get(
+    "/api/openappa/github-sync/protection",
+    {
+      schema: {
+        operationId: RouteId.GetAppaRepositoryProtection,
+        tags: ["OpenAPPA"],
+        querystring: AppaRepositoryProtectionQuerySchema,
+        response: constructResponseSchema(AppaRepositoryProtectionSchema),
+      },
+    },
+    async (request, reply) => {
+      const protection = await getRepositoryProtection(request.organizationId, {
+        fresh: request.query.fresh === "true",
+      });
+      return reply.send(
+        protection && {
+          ...protection,
+          include: await selfServiceIncludeState(request.organizationId),
+        },
+      );
+    },
+  );
+  app.get(
+    "/api/openappa/github-sync/app-grants",
+    {
+      schema: {
+        operationId: RouteId.GetAppaGithubAppGrants,
+        description:
+          "The GitHub App's permissions against what self-service needs, with the pages that grant them",
+        tags: ["OpenAPPA"],
+        response: constructResponseSchema(AppaGithubAppGrantsSchema.nullable()),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        (await getAppaGithubAppGrants(request.organizationId)) ?? null,
+      ),
+  );
+  app.get(
+    "/api/openappa/github-sync/app-permissions",
+    {
+      schema: {
+        operationId: RouteId.GetAppaGithubAppPermissions,
+        description:
+          "The GitHub App's permissions against what self-service needs: which its installation holds, and which its settings ask for now",
+        tags: ["OpenAPPA"],
+        response: constructResponseSchema(
+          AppaGithubAppPermissionsSchema.nullable(),
+        ),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        (await getAppaGithubAppPermissions(request.organizationId)) ?? null,
+      ),
+  );
+  app.get(
+    "/api/openappa/github-sync/self-service",
+    {
+      schema: {
+        operationId: RouteId.GetAppaSelfService,
+        description:
+          "Whether MCP server editors change their servers' Guardrails rules themselves, through pull requests on the policy repository",
+        tags: ["OpenAPPA"],
+        response: constructResponseSchema(AppaSelfServiceAvailabilitySchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(await getAppaSelfService(request.organizationId)),
+  );
+  app.get(
+    "/api/openappa/server-rules/files",
+    {
+      schema: {
+        operationId: RouteId.GetOpenappaServerRulesFiles,
+        description:
+          "The MCP servers' Guardrails rules files the caller may open: those of servers they may open in the MCP registry",
+        tags: ["OpenAPPA"],
+        response: constructResponseSchema(ServerRulesFilesSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send({
+        files: await listServerRulesFiles({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+        }),
+      }),
+  );
+  app.get(
+    "/api/openappa/server-rules/source",
+    {
+      schema: {
+        operationId: RouteId.GetOpenappaServerRulesSource,
+        description:
+          "One MCP server's Guardrails rules file, for a caller who may open that server in the MCP registry",
+        tags: ["OpenAPPA"],
+        querystring: z.object({ entry: z.string().min(1).max(512) }),
+        response: constructResponseSchema(BatteryPolicySourceSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await readServerRulesFile({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          path: request.query.entry,
+        }),
+      ),
+  );
   app.put(
     "/api/openappa/github-sync",
     {
@@ -50,14 +179,19 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         response: constructResponseSchema(AppaGithubSyncStatusSchema),
       },
     },
-    async (request, reply) =>
-      reply.send(
-        await configureAppaGithubSync({
-          organizationId: request.organizationId,
-          userId: request.user.id,
-          source: request.body,
-        }),
-      ),
+    async (request, reply) => {
+      const status = await configureAppaGithubSync({
+        organizationId: request.organizationId,
+        userId: request.user.id,
+        source: request.body,
+      });
+      return reply.send(
+        await withServersIncluded(
+          { organizationId: request.organizationId, userId: request.user.id },
+          status,
+        ),
+      );
+    },
   );
   app.post(
     "/api/openappa/github-sync/repository",
@@ -69,14 +203,19 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         response: constructResponseSchema(AppaGithubSyncStatusSchema),
       },
     },
-    async (request, reply) =>
-      reply.send(
-        await createAppaGithubRepository({
-          organizationId: request.organizationId,
-          userId: request.user.id,
-          ...request.body,
-        }),
-      ),
+    async (request, reply) => {
+      const status = await createAppaGithubRepository({
+        organizationId: request.organizationId,
+        userId: request.user.id,
+        ...request.body,
+      });
+      return reply.send(
+        await withServersIncluded(
+          { organizationId: request.organizationId, userId: request.user.id },
+          status,
+        ),
+      );
+    },
   );
   app.post(
     "/api/openappa/github-app/manifest",
@@ -256,6 +395,29 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         request.auditBefore = { syncRequested: false };
         request.auditAfter = { syncRequested: true };
       }
+      if (request.body.action === "include_servers") {
+        await ensureSelfServiceInclude({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+        });
+        // The request opens a pull request and usually leaves the settings as
+        // they were, so the record marks it beside whatever a first pull
+        // changed, read once for the response and the record.
+        const status = await getAppaGithubSync(request.organizationId);
+        request.auditBefore = {
+          ...request.auditBefore,
+          includeServersRequested: false,
+        };
+        request.auditAfter = {
+          ...(status.source
+            ? { ...status.source, hasPolicy: status.hasPolicy }
+            : {}),
+          includeServersRequested: true,
+        };
+        return reply.send(status);
+      }
+      // The switch's dialog opens the pull request that includes the
+      // servers' folder as its own step, with include_servers.
       return reply.send(
         await updateAppaGithubSync({
           organizationId: request.organizationId,

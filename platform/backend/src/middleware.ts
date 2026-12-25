@@ -7,9 +7,12 @@ import { ApiError } from "@/types/api";
 // Pattern to match team external groups routes: /api/teams/:id/external-groups
 const TEAM_EXTERNAL_GROUPS_PATTERN = /^\/api\/teams\/[^/]+\/external-groups/;
 
-// Workload identity federation: federated credentials and the token exchange
+// Workload identity federation: federated credentials, workload identity
+// providers, and the token exchange
 const FEDERATED_CREDENTIALS_PATTERN =
-  /^\/api\/service-accounts\/[^/]+\/federated-credentials(?:[/?]|$)/;
+  /^\/api\/(?:service-accounts|oauth-clients)\/[^/]+\/federated-credentials(?:[/?]|$)/;
+const WORKLOAD_IDENTITY_PROVIDERS_PATTERN =
+  /^\/api\/workload-identity-providers(?:[/?]|$)/;
 const WORKLOAD_IDENTITY_PREFIX = "/api/workload-identity/";
 
 const ENTERPRISE_CONTACT_MESSAGE =
@@ -32,6 +35,7 @@ export function isEnterpriseOnlyRoute(url: string): boolean {
 
   if (
     FEDERATED_CREDENTIALS_PATTERN.test(url) ||
+    WORKLOAD_IDENTITY_PROVIDERS_PATTERN.test(url) ||
     url.startsWith(WORKLOAD_IDENTITY_PREFIX)
   ) {
     return true;

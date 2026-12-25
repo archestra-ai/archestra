@@ -5,9 +5,11 @@ import { openappaDeclarations } from "@/openappa/declarations";
 import {
   type HelperConsultOutcome,
   type HelperDiagnostics,
+  type HelperFailureCause,
   openappaHelperBridge,
 } from "@/openappa/helper-bridge";
 import { openappaEnabled } from "@/openappa/service";
+import { refreshOAuthToken } from "@/routes/oauth";
 import { OPENAPPA_HELPERS_PREFIX } from "@/routes/route-paths";
 import { ApiError, constructResponseSchema } from "@/types";
 import { isLoopbackRequest } from "@/utils/network";
@@ -64,10 +66,13 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request, reply) => {
+      const principal = request.headers["x-appa-principal"];
       const outcome = await openappaHelperBridge.consult({
         installId: request.params.installId,
         externalName: request.params.externalName,
         request: JSON.stringify(request.body),
+        ...(typeof principal === "string" ? { principal } : {}),
+        refreshGrant: refreshOAuthToken,
       });
       // The runtime records this header beside the consult, errors included.
       const diagnostics = diagnosticsOf(outcome);
@@ -78,7 +83,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         case "not_found":
           throw new ApiError(404, "Battery helper not found");
         case "failed":
-          throw new ApiError(502, `Battery helper failed: ${outcome.reason}`);
+          throw new ApiError(
+            failureStatus(outcome.cause),
+            `Battery helper failed: ${outcome.reason}`,
+          );
         case "timed_out":
           throw new ApiError(504, "Battery helper timed out");
         case "busy":
@@ -90,6 +98,26 @@ const routes: FastifyPluginAsyncZod = async (app) => {
 export default routes;
 
 // === Internal ===
+
+/**
+ * The runtime retries a 5xx within the consult and tells the agent to retry
+ * later; any other 4xx than 429 it reports as the deployment's to fix. A
+ * helper's own failure stays a 5xx: it may be its upstream's, and it runs
+ * code the platform cannot judge.
+ */
+function failureStatus(cause: HelperFailureCause): 409 | 502 {
+  switch (cause) {
+    case "credential_unresolvable":
+    case "sandbox_unavailable":
+    case "helper_exited":
+    case "helper_unparsable":
+      return 502;
+    case "credential":
+    case "audience_unsupported":
+    case "audience_refused":
+      return 409;
+  }
+}
 
 function diagnosticsOf(
   outcome: HelperConsultOutcome,

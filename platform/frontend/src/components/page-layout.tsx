@@ -1,17 +1,18 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import Link from "@/components/link";
 import { PageHeaderBannerSlotContext } from "@/components/page-header-banner";
+import { SiteAnnouncementSlot } from "@/components/site-announcement-slot";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePageTitle } from "@/lib/hooks/use-page-title";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 // Helper to determine if a tab's href matches the current URL
@@ -46,6 +47,7 @@ export function PageLayout({
   documentTitle,
   icon,
   backLink,
+  breadcrumb,
   description,
   status,
   children,
@@ -107,6 +109,11 @@ export function PageLayout({
    * of the header without spending a row of its own.
    */
   backLink?: React.ReactNode;
+  /**
+   * The trail to this page, on a row of its own above the title: for a page
+   * that has left its section's menu, so nothing else says where it sits.
+   */
+  breadcrumb?: React.ReactNode;
   /** Omit on pages whose title needs no gloss — nothing is rendered. */
   description?: React.ReactNode;
   /**
@@ -153,16 +160,10 @@ export function PageLayout({
   const headerSpacing = compactHeader ? COMPACT_HEADER_SPACING : HEADER_SPACING;
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const appName = useAppName();
 
   // Keep the browser tab title in sync with the page so screen reader and
   // switcher users can tell client-side navigated pages apart (WCAG 2.4.2).
-  useEffect(() => {
-    const pageTitle = documentTitle ?? (typeof title === "string" ? title : "");
-    if (pageTitle && appName) {
-      document.title = `${pageTitle} - ${appName}`;
-    }
-  }, [title, documentTitle, appName]);
+  usePageTitle(documentTitle ?? (typeof title === "string" ? title : null));
   const currentUrl = searchParams.toString()
     ? `${pathname}?${searchParams.toString()}`
     : pathname;
@@ -183,15 +184,27 @@ export function PageLayout({
     null,
   );
   const [headerHeight, setHeaderHeight] = useState(0);
+  const [scrollContainerHeight, setScrollContainerHeight] = useState<
+    number | null
+  >(null);
   const mobileTabsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!headerElement) return;
-    const measure = () =>
+    // The app's scroll container: the viewport less any notification bars
+    // above it. Absent outside the app shell.
+    const scrollContainer = headerElement.closest<HTMLElement>(
+      "[data-page-scroll-container]",
+    );
+    const measure = () => {
       setHeaderHeight(headerElement.getBoundingClientRect().height);
+      if (scrollContainer)
+        setScrollContainerHeight(scrollContainer.clientHeight);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(headerElement);
+    if (scrollContainer) observer.observe(scrollContainer);
     return () => observer.disconnect();
   }, [headerElement]);
 
@@ -249,6 +262,16 @@ export function PageLayout({
           fillContent ? "min-h-0 flex-1" : "min-h-full",
         )}
       >
+        {/* The site announcement, in the header's column: 24px above it
+            and 16px to the title: the header then starts 12px down, plus the
+            title row's 4px. */}
+        <SiteAnnouncementSlot
+          className={cn(
+            "mx-auto w-full shrink-0 px-4 pt-6 sm:px-6",
+            minWidth,
+            maxWidth,
+          )}
+        />
         <div
           ref={setHeaderElement}
           data-page-header
@@ -263,8 +286,14 @@ export function PageLayout({
               minWidth,
               maxWidth,
               headerSpacing.top,
+              "[[data-site-announcement-slot]:not(:empty)+[data-page-header]_&]:pt-3",
             )}
           >
+            {breadcrumb && (
+              <div data-page-breadcrumb className="mb-2">
+                {breadcrumb}
+              </div>
+            )}
             {/* On phones, the title and actions share a row while the
                 description uses the full width below them. An icon adds a
                 leading column; from `sm` up the title and description stack
@@ -360,11 +389,13 @@ export function PageLayout({
                           // Detail titles name a record and run long; a step
                           // smaller on phones keeps them to a line or two.
                           backLink && "text-xl sm:text-2xl",
+                          // One line with an ellipsis: a wizard's header never
+                          // changes height, and a title cut at a line break
+                          // reads as a finished one.
                           maxWidthKey === "wizard" &&
-                            (stackHeaderOnMobile
-                              ? "sm:max-h-10 sm:overflow-hidden"
-                              : "max-h-10 overflow-hidden"),
+                            (stackHeaderOnMobile ? "sm:truncate" : "truncate"),
                         )}
+                        title={typeof title === "string" ? title : undefined}
                       >
                         <span key={pathname}>{title}</span>
                       </h1>
@@ -430,7 +461,7 @@ export function PageLayout({
                         // Only this copy carries the test id — see the `tabs` prop.
                         data-testid={tab.testId}
                         className={cn(
-                          "relative cursor-pointer pb-3 text-sm font-medium transition-colors hover:text-foreground",
+                          "relative cursor-pointer rounded-sm pb-3 text-sm font-medium outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
                           isSelected
                             ? "text-foreground"
                             : "text-muted-foreground",
@@ -466,7 +497,7 @@ export function PageLayout({
                         aria-current={isSelected ? "page" : undefined}
                         data-tab-selected={isSelected || undefined}
                         className={cn(
-                          "relative cursor-pointer pb-3 text-sm font-medium transition-colors hover:text-foreground",
+                          "relative cursor-pointer rounded-sm pb-3 text-sm font-medium outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
                           isSelected
                             ? "text-foreground"
                             : "text-muted-foreground",
@@ -572,13 +603,21 @@ export function PageLayout({
           data-page-content
           // What a sticky element inside the content must clear: the page
           // header above it, from `md` up, where the header itself sticks.
+          // `--page-scroll-height` is the height of the area the page scrolls
+          // in, so a sticky element can size itself to what stays on screen.
           style={
             {
               "--page-header-height": `${headerHeight}px`,
+              ...(scrollContainerHeight !== null && {
+                "--page-scroll-height": `${scrollContainerHeight}px`,
+              }),
             } as React.CSSProperties
           }
           className={cn(
-            "w-full flex-1",
+            // Its own stacking context: a sticky or raised element inside the
+            // content (an explorer's section header, an overlay) must never
+            // paint over the sticky banner or page header.
+            "isolate w-full flex-1",
             fillContent && "flex min-h-0 flex-col",
             minWidth && "min-w-0",
             minWidth &&
@@ -595,6 +634,8 @@ export function PageLayout({
               maxWidth,
               "px-4 py-4 sm:px-6",
               !denseContent && "sm:py-6",
+              // A filled page reaches down to the viewport's bottom edge.
+              fillContent && "pb-2 sm:pb-2",
             )}
           >
             {children}

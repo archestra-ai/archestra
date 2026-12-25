@@ -6,6 +6,7 @@ import {
 } from "@archestra/shared";
 import { HttpResponse, http } from "msw";
 import { modelsDevClient } from "@/clients/models-dev-client";
+import config from "@/config";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelModel from "@/models/model";
 import OrganizationModel from "@/models/organization";
@@ -22,7 +23,6 @@ import {
 
 // Keep the real client and stub HTTP so imports through the runtime launch
 // path cannot capture a different singleton from a partial module mock.
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper, not a React hook
 const server = useMswServer(
   http.get("https://models.dev/api.json", () => HttpResponse.json({})),
 );
@@ -30,6 +30,198 @@ beforeEach(() => modelsDevClient.clearFetchCache());
 afterEach(() => modelsDevClient.clearFetchCache());
 
 describe("ModelSyncService", () => {
+  test("imports context tiers without writing administrator overrides", () => {
+    const [model] = buildModelsToUpsert({
+      provider: "openai",
+      models: [{ id: "tier-test" }],
+      modelsDevData: {
+        openai: {
+          id: "openai",
+          name: "OpenAI",
+          models: {
+            "tier-test": {
+              id: "tier-test",
+              name: "Tier test",
+              cost: {
+                input: 2,
+                output: 12,
+                tiers: [
+                  {
+                    input: 4,
+                    output: 18,
+                    tier: { type: "context", size: 272000 },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(model.syncedLongContextPricing).toMatchObject({
+      threshold: 272000,
+      pricePerMillionInput: "4",
+      pricePerMillionOutput: "18",
+    });
+    expect(model.longContextThreshold).toBeUndefined();
+    expect(model.customPricePerMillionInput).toBeUndefined();
+  });
+
+  test("does not combine a fetcher tariff with registry context prices", () => {
+    const [model] = buildModelsToUpsert({
+      provider: "openai",
+      models: [
+        { id: "tier-test", capabilities: { promptPricePerToken: "0.000001" } },
+      ],
+      modelsDevData: {
+        openai: {
+          id: "openai",
+          name: "OpenAI",
+          models: {
+            "tier-test": {
+              id: "tier-test",
+              name: "Tier test",
+              cost: {
+                input: 2,
+                output: 12,
+                context_over_200k: { input: 4, output: 18 },
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(model.syncedLongContextPricing).toBeNull();
+  });
+
+  test("does not let metadata-only same-provider capabilities hide a cross-provider context tier", () => {
+    const capabilities = resolveModelCapabilities({
+      provider: "azure",
+      modelId: "synthetic-deployment",
+    });
+    const tier = {
+      threshold: 200000,
+      pricePerMillionInput: "6",
+      pricePerMillionOutput: "30",
+      pricePerMillionCacheRead: null,
+      pricePerMillionCacheWrite: null,
+    };
+    const result = resolveModelCapabilities({
+      provider: "azure",
+      modelId: "synthetic-deployment",
+      capabilities: {
+        ...capabilities,
+        description: "Metadata only",
+        syncedLongContextPricing: null,
+      },
+      crossProviderPrices: {
+        promptPricePerToken: "0.000003",
+        completionPricePerToken: "0.000015",
+        cacheReadPricePerToken: null,
+        cacheWritePricePerToken: null,
+        syncedLongContextPricing: tier,
+      },
+    });
+    expect(result.promptPricePerToken).toBe("0.000003");
+    expect(result.syncedLongContextPricing).toEqual(tier);
+    const conflictingTier = { ...tier, pricePerMillionInput: "99" };
+    for (const cacheReadPricePerToken of [null, "0.0000004"]) {
+      const resolved = resolveModelCapabilities({
+        provider: "azure",
+        modelId: "synthetic-deployment",
+        capabilities: {
+          ...capabilities,
+          syncedLongContextPricing: conflictingTier,
+          cacheReadPricePerToken,
+        },
+        crossProviderPrices: {
+          promptPricePerToken: "0.000003",
+          completionPricePerToken: "0.000015",
+          cacheReadPricePerToken: null,
+          cacheWritePricePerToken: null,
+          syncedLongContextPricing: tier,
+        },
+      });
+      expect(resolved.syncedLongContextPricing).toEqual(
+        cacheReadPricePerToken === null ? tier : null,
+      );
+    }
+  });
+
+  test.each([
+    { cost: undefined, expectedInput: "0.000003", expectedTier: "6" },
+    { cost: {}, expectedInput: "0.000003", expectedTier: "6" },
+    {
+      cost: { context_over_200k: { input: 99, output: 999 } },
+      expectedInput: "0.000003",
+      expectedTier: "6",
+    },
+    {
+      cost: { cache_read: 0.4 },
+      expectedInput: "0.000003",
+      expectedTier: null,
+    },
+    {
+      cost: { cache_read: 0.4, context_over_200k: { input: 99, output: 999 } },
+      expectedInput: "0.000003",
+      expectedTier: null,
+    },
+    {
+      cost: { input: 3.3, output: 16.5 },
+      expectedInput: "0.0000033",
+      expectedTier: null,
+    },
+    { cost: { input: 0, output: 0 }, expectedInput: "0", expectedTier: null },
+  ])(
+    "keeps the context tier with the flat tariff source (cost=$cost)",
+    ({ cost, expectedInput, expectedTier }) => {
+      const modelId = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+      const [model] = buildModelsToUpsert({
+        provider: "bedrock",
+        models: [{ id: modelId }],
+        modelsDevData: {
+          "amazon-bedrock": {
+            id: "amazon-bedrock",
+            name: "Bedrock",
+            models: {
+              [modelId]: {
+                id: modelId,
+                name: "Metadata-only profile",
+                limit: { context: 1000000 },
+                cost,
+              },
+            },
+          },
+          anthropic: {
+            id: "anthropic",
+            name: "Anthropic",
+            models: {
+              "claude-sonnet-4-5": {
+                id: "claude-sonnet-4-5",
+                name: "Canonical model",
+                cost: {
+                  input: 3,
+                  output: 15,
+                  tiers: [
+                    {
+                      input: 6,
+                      output: 30,
+                      tier: { type: "context", size: 200000 },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      });
+      expect(model.promptPricePerToken).toBe(expectedInput);
+      expect(model.syncedLongContextPricing?.pricePerMillionInput ?? null).toBe(
+        expectedTier,
+      );
+    },
+  );
+
   test("keeps custom Jev endpoint prices unknown during model synchronization", async ({
     makeOrganization,
     makeSecret,
@@ -86,6 +278,56 @@ describe("ModelSyncService", () => {
     expect(model.outputLength).toBe(32_768);
     expect(model.embeddingDimensions).toBeNull();
   });
+  test("syncs Nano Banana 3 as an image model with its documented limits", () => {
+    const [model] = buildModelsToUpsert({
+      provider: "gemini",
+      models: [{ id: "gemini-nano-banana-3" }],
+      modelsDevData: {},
+    });
+
+    expect(model.description).toBe("Nano Banana 3");
+    expect(model.inputModalities).toEqual(["text", "image", "video", "pdf"]);
+    expect(model.outputModalities).toEqual(["text", "image"]);
+    expect(model.supportsToolCalling).toBe(false);
+    expect(model.supportsReasoningEffort).toBe(false);
+    expect(model.contextLength).toBe(131_072);
+    expect(model.outputLength).toBe(65_536);
+  });
+  test("syncs Gemini Robotics ER 2 as a text model with its documented limits", () => {
+    const [model] = buildModelsToUpsert({
+      provider: "gemini",
+      models: [{ id: "gemini-robotics-er-2-preview" }],
+      modelsDevData: {},
+    });
+
+    expect(model.inputModalities).toEqual(["text", "image", "audio", "video"]);
+    expect(model.outputModalities).toEqual(["text"]);
+    expect(model.supportsToolCalling).toBe(true);
+    expect(model.supportsReasoningEffort).toBe(false);
+    expect(model.contextLength).toBe(131_072);
+    expect(model.outputLength).toBe(65_536);
+  });
+  test("syncs Gemini Helium as a thinking text model with its documented limits", () => {
+    const [model] = buildModelsToUpsert({
+      provider: "gemini",
+      models: [{ id: "gemini-helium" }],
+      modelsDevData: {},
+    });
+
+    expect(model.description).toBe("Gemini Helium");
+    expect(model.inputModalities).toEqual([
+      "text",
+      "image",
+      "audio",
+      "video",
+      "pdf",
+    ]);
+    expect(model.outputModalities).toEqual(["text"]);
+    expect(model.supportsToolCalling).toBe(true);
+    expect(model.supportsReasoningEffort).toBe(true);
+    expect(model.contextLength).toBe(1_048_576);
+    expect(model.outputLength).toBe(65_536);
+  });
   const originalOpenAiFetcher = modelFetchers.openai;
   const originalAzureFetcher = modelFetchers.azure;
   const originalGeminiFetcher = modelFetchers.gemini;
@@ -98,6 +340,104 @@ describe("ModelSyncService", () => {
     modelFetchers.gemini = originalGeminiFetcher;
     modelFetchers.openrouter = originalOpenrouterFetcher;
     modelFetchers.ollama = originalOllamaFetcher;
+  });
+
+  test("a GitHub Copilot sync reads the extended window and replaces a stored one, keeping the admin's", async ({
+    makeOrganization,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    // Copilot reports only the default context tier unless the request names a
+    // current API version.
+    server.use(
+      http.get("https://api.github.com/copilot_internal/v2/token", () =>
+        HttpResponse.json({
+          token: "copilot-bearer",
+          expires_at: Math.floor(Date.now() / 1000) + 1800,
+        }),
+      ),
+      http.get("https://api.githubcopilot.com/models", ({ request }) => {
+        const extended =
+          request.headers.get("x-github-api-version") === "2026-08-01";
+        return HttpResponse.json({
+          data: ["claude-haiku-5.5", "claude-opus-5.5"].map((id) => ({
+            id,
+            supported_endpoints: ["/chat/completions"],
+            capabilities: {
+              type: "chat",
+              limits: extended
+                ? {
+                    max_context_window_tokens: 1_000_000,
+                    max_prompt_tokens: 936_000,
+                    max_output_tokens: 128_000,
+                  }
+                : {
+                    max_context_window_tokens: 200_000,
+                    max_prompt_tokens: 100_000,
+                    max_output_tokens: 100_000,
+                  },
+            },
+          })),
+        });
+      }),
+      http.post("https://api.githubcopilot.com/chat/completions", () =>
+        HttpResponse.json(
+          { error: { message: "messages must be non-empty", code: "" } },
+          { status: 400 },
+        ),
+      ),
+    );
+    const org = await makeOrganization();
+    const secret = await makeSecret({ secret: { apiKey: "gho_copilot" } });
+    const apiKey = await makeLlmProviderApiKey(org.id, secret.id, {
+      provider: "github-copilot",
+    });
+    // Rows an earlier build stored from the default tier, one with an
+    // administrator's window.
+    await ModelModel.bulkUpsert(
+      ["claude-haiku-5.5", "claude-opus-5.5"].map((modelId) => ({
+        externalId: `github-copilot/${modelId}`,
+        provider: "github-copilot",
+        modelId,
+        contextLength: 200_000,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        lastSyncedAt: new Date(),
+      })),
+    );
+    const opus = await ModelModel.findByProviderAndModelId(
+      "github-copilot",
+      "claude-opus-5.5",
+    );
+    if (!opus) throw new Error("model not stored");
+    await ModelModel.update(opus.id, { customContextLength: 150_000 });
+
+    await modelSyncService.syncModelsForApiKey({
+      apiKeyId: apiKey.id,
+      provider: "github-copilot",
+      apiKeyValue: "gho_copilot",
+    });
+
+    const haiku = await ModelModel.findByProviderAndModelId(
+      "github-copilot",
+      "claude-haiku-5.5",
+    );
+    expect(haiku).toMatchObject({
+      contextLength: 1_000_000,
+      customContextLength: null,
+    });
+    expect(
+      await ModelModel.findByProviderAndModelId(
+        "github-copilot",
+        "claude-opus-5.5",
+      ),
+    ).toMatchObject({ contextLength: 1_000_000, customContextLength: 150_000 });
+    expect(
+      await LlmProviderApiKeyModelLinkModel.resolveOutputLength(
+        haiku,
+        apiKey.id,
+      ),
+    ).toBe(128_000);
   });
 
   test("two Ollama endpoints sharing a tag keep independent agent verdicts", async ({
@@ -490,7 +830,6 @@ describe("ModelSyncService", () => {
     // Set custom pricing and user-edited capabilities
     const model = await ModelModel.findByProviderAndModelId("openai", "gpt-4o");
     expect(model).not.toBeNull();
-    // biome-ignore lint/style/noNonNullAssertion: asserted above
     await ModelModel.update(model!.id, {
       customPricePerMillionInput: "1.00",
       customPricePerMillionOutput: "2.00",
@@ -701,7 +1040,6 @@ describe("ModelSyncService", () => {
     expect(imagePreview?.inputModalities).toEqual(["text", "image"]);
     expect(imagePreview?.outputModalities).toEqual(["image"]);
 
-    // biome-ignore lint/style/noNonNullAssertion: asserted above
     await ModelModel.update(flash!.id, {
       inputModalities: ["text", "image"],
       outputModalities: ["text", "image"],
@@ -734,6 +1072,7 @@ describe("ModelSyncService", () => {
         supportsToolCalling: true,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: null,
         completionPricePerToken: null,
         cacheReadPricePerToken: null,
@@ -773,6 +1112,7 @@ describe("ModelSyncService", () => {
       supportsToolCalling: true,
       supportsReasoningEffort: null,
       supportedEndpoints: null,
+      supportedReasoningEfforts: null,
       promptPricePerToken: null,
       completionPricePerToken: null,
       cacheReadPricePerToken: null,
@@ -812,6 +1152,7 @@ describe("ModelSyncService", () => {
         supportsToolCalling: null,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: null,
         completionPricePerToken: null,
         cacheReadPricePerToken: null,
@@ -836,6 +1177,7 @@ describe("ModelSyncService", () => {
         supportsToolCalling: null,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: null,
         completionPricePerToken: null,
         cacheReadPricePerToken: null,
@@ -988,6 +1330,7 @@ describe("ModelSyncService", () => {
         supportsToolCalling: false,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: null,
         completionPricePerToken: null,
         cacheReadPricePerToken: null,
@@ -1011,6 +1354,7 @@ describe("ModelSyncService", () => {
         supportsToolCalling: false,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: "0.0000002",
         completionPricePerToken: "0.0000008",
         cacheReadPricePerToken: null,
@@ -1250,7 +1594,7 @@ describe("ModelSyncService", () => {
       apiKeyValue: "jev-key",
     });
 
-    expect(count).toBe(1);
+    expect(count).toBe(2);
     const model = await ModelModel.findByProviderAndModelId(
       "jev",
       "jev-1.13.0",
@@ -1496,6 +1840,54 @@ describe("ModelSyncService", () => {
         cacheWritePricePerToken: "0.00000375",
       }),
     );
+  });
+
+  test("Copilot's vision flag and reasoning levels outrank the registry's description of the model", () => {
+    const registryEntry = (modalities: string[]) => ({
+      id: "gpt-6.2",
+      name: "GPT-6.2",
+      reasoning: true,
+      modalities: { input: modalities, output: ["text"] },
+    });
+    const [visionAdded] = buildModelsToUpsert({
+      provider: "github-copilot",
+      models: [
+        {
+          id: "gpt-6.2",
+          capabilities: {
+            supportsVision: true,
+            supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+          },
+        },
+      ],
+      modelsDevData: {
+        "github-copilot": {
+          id: "github-copilot",
+          name: "GitHub Copilot",
+          models: { "gpt-6.2": registryEntry(["text"]) },
+        },
+      },
+    });
+    expect(visionAdded).toEqual(
+      expect.objectContaining({
+        inputModalities: ["text", "image"],
+        supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+      }),
+    );
+
+    const [visionRemoved] = buildModelsToUpsert({
+      provider: "github-copilot",
+      models: [{ id: "gpt-6.2", capabilities: { supportsVision: false } }],
+      modelsDevData: {
+        "github-copilot": {
+          id: "github-copilot",
+          name: "GitHub Copilot",
+          models: { "gpt-6.2": registryEntry(["text", "image", "pdf"]) },
+        },
+      },
+    });
+    // The rest of the registry's list survives.
+    expect(visionRemoved.inputModalities).toEqual(["text", "pdf"]);
   });
 
   test("floors an uncovered GitHub Copilot model to text modalities so the edit dialog stays valid", () => {
@@ -1860,5 +2252,103 @@ describe("withDistinctDisplayNames", () => {
       "GPT-4o",
       "GPT-4o",
     ]);
+  });
+});
+
+describe("Bedrock prices follow the configured region", () => {
+  // The registry carries one rate per id, which is the us-east-1 one for an id
+  // without a geography prefix and for a `global.` id.
+  const modelsDevData = {
+    "amazon-bedrock": {
+      id: "amazon-bedrock",
+      name: "Amazon Bedrock",
+      models: Object.fromEntries(
+        [
+          { id: "openai.gpt-oss-120b-1:0", cost: { input: 0.15, output: 0.6 } },
+          {
+            id: "global.amazon.nova-2-lite-v1:0",
+            cost: { input: 0.3, output: 2.5, cache_read: 0.075 },
+          },
+          {
+            id: "eu.amazon.nova-2-lite-v1:0",
+            cost: { input: 0.374, output: 3.157, cache_read: 0.0935 },
+          },
+          {
+            id: "us.amazon.nova-2-lite-v1:0",
+            cost: { input: 0.33, output: 2.75, cache_read: 0.0825 },
+          },
+          {
+            id: "eu.anthropic.claude-opus-5",
+            cost: { input: 5.5, output: 27.5, cache_read: 0.55 },
+          },
+        ].map((model) => [model.id, { ...model, name: model.id }]),
+      ),
+    },
+  };
+
+  function syncedPrices(modelIds: string[], baseUrl?: string) {
+    return Object.fromEntries(
+      buildModelsToUpsert({
+        provider: "bedrock",
+        models: modelIds.map((id) => ({ id })),
+        modelsDevData,
+        baseUrl,
+      }).map((model) => [
+        model.modelId,
+        [
+          model.promptPricePerToken,
+          model.completionPricePerToken,
+          model.cacheReadPricePerToken,
+        ].map((price) =>
+          price == null ? null : Number((Number(price) * 1e6).toFixed(6)),
+        ),
+      ]),
+    );
+  }
+
+  test("uses the AWS rate of ARCHESTRA_BEDROCK_REGION, keeping the geographic and global rates apart", () => {
+    config.llm.bedrock.region = "eu-central-1";
+
+    expect(
+      syncedPrices([
+        "openai.gpt-oss-120b-1:0",
+        "global.amazon.nova-2-lite-v1:0",
+        "eu.amazon.nova-2-lite-v1:0",
+      ]),
+    ).toEqual({
+      "openai.gpt-oss-120b-1:0": [0.2, 0.79, null],
+      "global.amazon.nova-2-lite-v1:0": [0.39, 3.27, 0.0975],
+      "eu.amazon.nova-2-lite-v1:0": [0.429, 3.597, 0.10725],
+    });
+  });
+
+  test("keeps the registry price for a model AWS does not price in that region", () => {
+    config.llm.bedrock.region = "eu-central-1";
+
+    expect(syncedPrices(["eu.anthropic.claude-opus-5"])).toEqual({
+      "eu.anthropic.claude-opus-5": [5.5, 27.5, 0.55],
+    });
+  });
+
+  test("keeps the registry price in us-east-1", () => {
+    config.llm.bedrock.region = "us-east-1";
+
+    expect(
+      syncedPrices(["openai.gpt-oss-120b-1:0", "us.amazon.nova-2-lite-v1:0"]),
+    ).toEqual({
+      "openai.gpt-oss-120b-1:0": [0.15, 0.6, null],
+      "us.amazon.nova-2-lite-v1:0": [0.33, 2.75, 0.0825],
+    });
+  });
+
+  test("reads the region from the key's own endpoint when none is configured", () => {
+    config.llm.bedrock.region = "";
+
+    expect(
+      syncedPrices(
+        ["openai.gpt-oss-120b-1:0"],
+        "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      ),
+    ).toEqual({ "openai.gpt-oss-120b-1:0": [0.2, 0.79, null] });
   });
 });

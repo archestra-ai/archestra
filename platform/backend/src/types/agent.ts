@@ -293,19 +293,11 @@ function validateIncomingEmailDomain(
   }
 }
 
-/** Internal state written only by AutoRoutingSettingsModel, under the routing-plan lock; never read or written through agent payloads. */
-const AUTO_ROUTING_COLUMNS = {
-  autoRoutingEnabled: true,
-  autoRoutingBudgetUsdPerDay: true,
-  autoRoutingScorerVersionId: true,
-  autoRoutingGeneration: true,
-  autoRoutingPlannedGeneration: true,
-} as const;
-
 const AgentRowSchema = createSelectSchema(
   schema.agentsTable,
   selectExtendedFields,
-).omit(AUTO_ROUTING_COLUMNS);
+  // Deprecated column, superseded by agent_identity_bindings.
+).omit({ entraAgentIdentityId: true });
 
 /**
  * Hot-path agent shape for the MCP gateway: the raw agents row plus labels,
@@ -380,6 +372,13 @@ export const SelectAgentSchema = AgentRowSchema.extend({
    */
   resolvedLlmModelName: z.string().nullable().optional(),
   /**
+   * The runs of this Agent Runtime agent use each person's own subscription
+   * unless that person chooses otherwise: `resolvedLlmProvider` is then the
+   * subscription's provider, and no company connection is named. Set on the
+   * Agents list only.
+   */
+  resolvedLlmPersonalSubscription: z.boolean().optional(),
+  /**
    * Whether the agent's configured provider requires a per-user credential
    * (e.g. GitHub Copilot). Lets the chat/dialog show a read-only model and
    * prompt the viewer to connect their own account instead of silently
@@ -420,6 +419,7 @@ export const ChatAgentRosterSchema = SelectAgentSchema.pick({
   modelId: true,
   llmApiKeyId: true,
   modelPoolId: true,
+  autoRouterId: true,
 }).extend({
   /**
    * Another user's agent whose own policy grants the caller read by name. A
@@ -558,7 +558,8 @@ export const InsertAgentSchemaBase = createInsertSchema(
     latestVersion: true,
     // Stamped by AgentUsageModel when the agent is used; never client-settable.
     lastUsedAt: true,
-    ...AUTO_ROUTING_COLUMNS,
+    // Deprecated column, superseded by agent_identity_bindings.
+    entraAgentIdentityId: true,
     // Set on an existing gateway by the update route, which checks the
     // editor may use the GitHub App it names. A new agent starts without it.
     githubActionsAccess: true,
@@ -628,7 +629,8 @@ export const UpdateAgentSchemaBase = createUpdateSchema(
     latestVersion: true,
     // Stamped by AgentUsageModel when the agent is used; never client-settable.
     lastUsedAt: true,
-    ...AUTO_ROUTING_COLUMNS,
+    // Deprecated column, superseded by agent_identity_bindings.
+    entraAgentIdentityId: true,
   });
 
 // Full schema with validation refinement

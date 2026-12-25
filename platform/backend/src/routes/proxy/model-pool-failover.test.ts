@@ -1,6 +1,8 @@
-import config from "@/config";
+import OpenAI from "openai";
+import { vi } from "vitest";
 import { ModelPoolModel } from "@/models";
-import { beforeEach, describe, expect, test } from "@/test";
+import ModelPoolUsageModel from "@/models/model-pool-usage";
+import { describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { ApiError } from "@/types";
 import {
@@ -14,11 +16,6 @@ import {
   withMemberHealth,
 } from "./model-pool-failover";
 import type { MemberTransport } from "./model-pool-transport";
-
-// Model pools are a beta feature; these tests run with it on.
-beforeEach(() => {
-  config.llmProxy.modelPoolsEnabled = true;
-});
 
 setupTestCacheManager();
 
@@ -88,6 +85,73 @@ describe("orderPoolMembers", () => {
 });
 
 describe("planModelPool", () => {
+  test("pool grants never share personal members, including cached plans and explicit selections", async ({
+    makeOrganization,
+    makeUser,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    const owner = await makeUser();
+    const other = await makeUser();
+    const personal = await makeLlmProviderApiKey(org.id, null, {
+      provider: "github-copilot",
+      userId: owner.id,
+    });
+    const shared = await makeLlmProviderApiKey(org.id, null, {
+      provider: "openai",
+    });
+    const pool = await ModelPoolModel.create({
+      organizationId: org.id,
+      input: {
+        name: "subscription-pool",
+        members: [
+          member(personal.id, "gpt-4.1", 1),
+          member(shared.id, "gpt-4.1", 2),
+        ],
+      },
+    });
+    const plan = (userId?: string) =>
+      planModelPool({
+        organizationId: org.id,
+        name: pool.name,
+        inbound: "openai-chat",
+        caller: {
+          userId,
+          providerApiKeyIds: [shared.id],
+          modelPoolIds: [pool.id],
+        },
+      });
+    expect(
+      (await plan(owner.id))?.members.map((m) => m.providerApiKeyId),
+    ).toEqual([personal.id, shared.id]);
+    expect(
+      (await plan(other.id))?.members.map((m) => m.providerApiKeyId),
+    ).toEqual([shared.id]);
+    expect((await plan())?.members.map((m) => m.providerApiKeyId)).toEqual([
+      shared.id,
+    ]);
+    await ModelPoolModel.update({
+      organizationId: org.id,
+      id: pool.id,
+      input: { name: pool.name, members: [member(personal.id, "gpt-4.1", 1)] },
+    });
+    for (const bypass of [
+      {},
+      { poolId: pool.id },
+      { grantedPoolId: pool.id },
+    ]) {
+      await expect(
+        planModelPool({
+          organizationId: org.id,
+          name: pool.name,
+          inbound: "openai-chat",
+          caller: { providerApiKeyIds: [], modelPoolIds: [pool.id] },
+          ...bypass,
+        }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+    }
+  });
+
   test("plans every member of the pool with that name, across providers", async ({
     makeOrganization,
     makeLlmProviderApiKey,
@@ -119,6 +183,7 @@ describe("planModelPool", () => {
     expect(plan).toEqual({
       poolId: pool.id,
       poolName: "glm-5",
+      routingStrategy: "weighted",
       members: [
         expect.objectContaining({
           providerApiKeyId: zai.id,
@@ -174,15 +239,23 @@ describe("planModelPool", () => {
     expect(plan?.members.map((m) => m.providerApiKeyId).sort()).toEqual(
       [zai.id, bedrock.id].sort(),
     );
-    // Converse reaches only Converse members.
+    const converse = await planModelPool({
+      organizationId: org.id,
+      name: "glm-5",
+      inbound: "bedrock-converse",
+      caller: { providerApiKeyIds: [zai.id] },
+    });
+    expect(converse?.members.map((m) => m.providerApiKeyId).sort()).toEqual(
+      [zai.id, bedrock.id].sort(),
+    );
     await expect(
       planModelPool({
         organizationId: org.id,
         name: "glm-5",
-        inbound: "bedrock-converse",
+        inbound: "openai-responses",
         caller: { providerApiKeyIds: [zai.id] },
       }),
-    ).rejects.toThrow("cannot serve bedrock-converse requests");
+    ).rejects.toThrow("cannot serve openai-responses requests");
   });
 
   test("plans the pool only for callers that may use it", async ({
@@ -392,54 +465,66 @@ describe("a pool's own timeouts and cooldown", () => {
     { cooldownSeconds: 300, retryAfter: "600", seconds: 300 },
     { cooldownSeconds: 10, retryAfter: "45", seconds: 45 },
     { cooldownSeconds: 10, retryAfter: "5", seconds: 10 },
-  ])("cools a member down for $seconds s with cooldown $cooldownSeconds and Retry-After $retryAfter", async ({
-    cooldownSeconds,
-    retryAfter,
-    seconds,
-  }, { makeOrganization, makeLlmProviderApiKey }) => {
-    const org = await makeOrganization();
-    const first = await makeLlmProviderApiKey(org.id, null);
-    const second = await makeLlmProviderApiKey(org.id, null);
-    await ModelPoolModel.create({
-      organizationId: org.id,
-      input: {
+  ])(
+    "cools a member down for $seconds s with cooldown $cooldownSeconds and Retry-After $retryAfter",
+    async (
+      { cooldownSeconds, retryAfter, seconds },
+      { makeOrganization, makeLlmProviderApiKey },
+    ) => {
+      const org = await makeOrganization();
+      const first = await makeLlmProviderApiKey(org.id, null);
+      const second = await makeLlmProviderApiKey(org.id, null);
+      await ModelPoolModel.create({
+        organizationId: org.id,
+        input: {
+          name: "claude-haiku-4-5",
+          members: [
+            member(first.id, "claude-haiku-4-5", 1),
+            member(second.id, "claude-haiku-4-5", 2),
+          ],
+          cooldownSeconds,
+          // One bench to measure: a retry after the Retry-After could hit the
+          // first member again once its cooldown ends.
+          retrySettings: { numRetries: 0 },
+        },
+      });
+      const plan = (await planModelPool({
+        organizationId: org.id,
         name: "claude-haiku-4-5",
-        members: [
-          member(first.id, "claude-haiku-4-5", 1),
-          member(second.id, "claude-haiku-4-5", 2),
-        ],
-        cooldownSeconds,
-      },
-    });
-    const plan = (await planModelPool({
-      organizationId: org.id,
-      name: "claude-haiku-4-5",
-      inbound: "anthropic",
-      caller: { providerApiKeyIds: [first.id] },
-    })) as ModelPoolPlan;
+        inbound: "anthropic",
+        caller: { providerApiKeyIds: [first.id] },
+      })) as ModelPoolPlan;
 
-    const before = Date.now();
-    await openThroughModelPool({
-      plan,
-      attempt: {},
-      transportFor: async (m) => transport(m.providerApiKeyId),
-      open: async (t) => {
-        if ((await t.execute({})) === first.id) {
-          throw httpError(429, retryAfter ? { "retry-after": retryAfter } : {});
-        }
-        return "ok";
-      },
-      isRetryable: () => false,
-      shouldContinue: () => true,
-      prepareFailedAttempt: async () => async () => {},
-    });
+      const before = Date.now();
+      await openThroughModelPool({
+        plan,
+        attempt: {},
+        transportFor: async (m) => transport(m.providerApiKeyId),
+        open: async (t) => {
+          if ((await t.execute({})) === first.id) {
+            throw httpError(
+              429,
+              retryAfter ? { "retry-after": retryAfter } : {},
+            );
+          }
+          return "ok";
+        },
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => async () => {},
+      });
 
-    const [health] = await withMemberHealth(await ModelPoolModel.list(org.id));
-    const benched = health.members.find((m) => m.providerApiKeyId === first.id);
-    const ms = Date.parse(benched?.benchedUntil ?? "") - before;
-    expect(ms).toBeGreaterThanOrEqual(seconds * 1000 - 1000);
-    expect(ms).toBeLessThanOrEqual(seconds * 1000 + 1000);
-  });
+      const [health] = await withMemberHealth(
+        await ModelPoolModel.list(org.id),
+      );
+      const benched = health.members.find(
+        (m) => m.providerApiKeyId === first.id,
+      );
+      const ms = Date.parse(benched?.benchedUntil ?? "") - before;
+      expect(ms).toBeGreaterThanOrEqual(seconds * 1000 - 1000);
+      expect(ms).toBeLessThanOrEqual(seconds * 1000 + 1000);
+    },
+  );
 });
 
 describe("openThroughModelPool", () => {
@@ -454,12 +539,16 @@ describe("openThroughModelPool", () => {
         providerApiKeyId: keyA,
         provider: "zhipuai",
         modelId: "glm-5",
+        priority: 1,
+        weight: 1,
       },
       {
         memberId: "00000000-0000-4000-8000-0000000000b1",
         providerApiKeyId: keyB,
         provider: "bedrock",
         modelId: "zai.glm-5",
+        priority: 2,
+        weight: 1,
       },
     ],
   };
@@ -471,6 +560,258 @@ describe("openThroughModelPool", () => {
       if (error) throw error;
       return `answer from ${key}`;
     },
+  });
+
+  test("least-token mode reselects within the first order without changing weighted affinity", async () => {
+    const sameOrder = {
+      ...plan,
+      routingStrategy: "least-tokens" as const,
+      members: plan.members.map((member) => ({ ...member, priority: 1 })),
+    };
+    await ModelPoolUsageModel.record({
+      poolId: plan.poolId,
+      ...plan.members[0],
+      tokens: 100,
+    });
+    const run = (selected: ModelPoolPlan) =>
+      openThroughModelPool({
+        plan: selected,
+        attempt: {},
+        ...openKey(() => null),
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => async () => {},
+      });
+    expect(await run(sameOrder)).toBe(`answer from ${keyB}`);
+    await ModelPoolUsageModel.record({
+      poolId: plan.poolId,
+      ...plan.members[1],
+      tokens: 200,
+    });
+    expect(await run(sameOrder)).toBe(`answer from ${keyA}`);
+    expect(await run({ ...sameOrder, members: plan.members })).toBe(
+      `answer from ${keyA}`,
+    );
+    expect(await run({ ...sameOrder, routingStrategy: "weighted" })).toBe(
+      `answer from ${keyA}`,
+    );
+  });
+
+  test("configured retry backoff doubles with jitter and caps each wait", async () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const delays: number[] = [];
+    let calls = 0;
+    try {
+      await expect(
+        openThroughModelPool({
+          plan: {
+            ...plan,
+            members: [plan.members[0]],
+            retrySettings: {
+              numRetries: 4,
+              initialDelayMs: 100,
+              maxDelayMs: 250,
+            },
+          },
+          attempt: {},
+          transportFor: async (m) => transport(m.providerApiKeyId),
+          open: async () => {
+            calls++;
+            throw httpError(503);
+          },
+          isRetryable: () => false,
+          shouldContinue: () => true,
+          onRetry: ({ delayMs }) => delays.push(delayMs),
+          prepareFailedAttempt: async () => async () => {},
+        }),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(delays).toEqual([88, 175, 219, 219]);
+      expect(calls).toBe(5);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  test("does not wait after the last eligible member enters cooldown", async () => {
+    // A previous request has already benched the later-order sibling.
+    await expect(
+      openThroughModelPool({
+        plan: {
+          ...plan,
+          members: [plan.members[1]],
+          retrySettings: { numRetries: 0 },
+        },
+        attempt: {},
+        ...openKey(() => httpError(503)),
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => async () => {},
+      }),
+    ).rejects.toMatchObject({ status: 503 });
+
+    const opened: string[] = [];
+    const delays: number[] = [];
+    const recorded: UpstreamAttempt[] = [];
+    const attempt: UpstreamAttempt = {};
+    await expect(
+      openThroughModelPool({
+        plan: {
+          ...plan,
+          retrySettings: { numRetries: 2, initialDelayMs: 100 },
+        },
+        attempt,
+        ...openKey((key) => {
+          opened.push(key);
+          return httpError(503);
+        }),
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        onRetry: ({ delayMs }) => delays.push(delayMs),
+        prepareFailedAttempt: async (failed) => async (outcome) => {
+          recorded.push({ ...failed, attemptOutcome: outcome });
+        },
+      }),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(opened).toEqual([keyA]);
+    expect(delays).toEqual([]);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      providerApiKeyId: keyA,
+      attemptOutcome: "failed",
+    });
+    expect(attempt.interactionRecorded).toBe(true);
+  });
+
+  test("configured retries stop after a disconnect during backoff", async () => {
+    const abort = new AbortController();
+    let dispatched = 0;
+    const recorded: UpstreamAttempt[] = [];
+    const attempt: UpstreamAttempt = {};
+    await expect(
+      openThroughModelPool({
+        plan: {
+          ...plan,
+          retrySettings: {
+            numRetries: 2,
+            initialDelayMs: 8000,
+            maxDelayMs: 60000,
+          },
+        },
+        attempt,
+        transportFor: async (m) => transport(m.providerApiKeyId),
+        open: async () => {
+          dispatched++;
+          throw httpError(429);
+        },
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        signal: abort.signal,
+        onRetry: () => {
+          abort.abort();
+        },
+        prepareFailedAttempt: async (failed) => async (outcome) => {
+          recorded.push({ ...failed, attemptOutcome: outcome });
+        },
+      }),
+    ).rejects.toMatchObject({ status: 429 });
+    expect(dispatched).toBe(1);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].attemptOutcome).toBe("failed");
+    expect(attempt.interactionRecorded).toBe(true);
+  });
+
+  test("hiding a member during configured backoff prevents its next dispatch", async () => {
+    let hidden = false;
+    const opened: string[] = [];
+    const recorded: UpstreamAttempt[] = [];
+    const result = await openThroughModelPool({
+      plan: { ...plan, retrySettings: { numRetries: 2, initialDelayMs: 100 } },
+      attempt: {},
+      prepareAttempt: async (m) => {
+        if (hidden && m.providerApiKeyId === keyA)
+          throw new ApiError(403, "hidden", "model_hidden");
+      },
+      transportFor: async (m) => transport(m.providerApiKeyId),
+      open: async (t) => {
+        const key = (await t.execute({})) as string;
+        opened.push(key);
+        if (key === keyA) throw httpError(503);
+        return "answer";
+      },
+      isRetryable: () => false,
+      shouldContinue: () => true,
+      onRetry: () => {
+        hidden = true;
+      },
+      prepareFailedAttempt: async (failed) => async (outcome) => {
+        recorded.push({ ...failed, attemptOutcome: outcome });
+      },
+    });
+    expect(result).toBe("answer");
+    expect(opened).toEqual([keyA, keyB]);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].attemptOutcome).toBe("failed_over");
+  });
+
+  test("a configured retry rechecks admission after settling its failed attempt", async () => {
+    const events: string[] = [];
+    let dispatched = 0;
+    await expect(
+      openThroughModelPool({
+        plan: {
+          ...plan,
+          retrySettings: { numRetries: 2, initialDelayMs: 100 },
+        },
+        attempt: {},
+        beforeAttempt: async () => {
+          events.push("admit");
+          if (dispatched) throw new ApiError(402, "Budget exhausted");
+        },
+        transportFor: async (m) => transport(m.providerApiKeyId),
+        open: async () => {
+          dispatched++;
+          throw httpError(503);
+        },
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => {
+          events.push("settle");
+          return async () => {};
+        },
+      }),
+    ).rejects.toMatchObject({ statusCode: 402 });
+    expect(dispatched).toBe(1);
+    expect(events).toEqual(["admit", "settle", "admit"]);
+  });
+
+  test("an unpriced member is passed over, and refuses the pool when no member is left", async () => {
+    const opened: string[] = [];
+    const run = (unpricedKeys: string[]) =>
+      openThroughModelPool({
+        plan,
+        attempt: {},
+        prepareAttempt: async (member) => {
+          if (unpricedKeys.includes(member.providerApiKeyId))
+            throw new ApiError(403, "unpriced", "model_unpriced");
+        },
+        transportFor: async (member) => transport(member.providerApiKeyId),
+        open: async (t) => {
+          const key = (await t.execute({})) as string;
+          opened.push(key);
+          return "answer";
+        },
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => async () => {},
+      });
+
+    await expect(run([keyA])).resolves.toBe("answer");
+    expect(opened).toEqual([keyB]);
+    await expect(run([keyA, keyB])).rejects.toMatchObject({
+      statusCode: 403,
+      internalCode: "model_unpriced",
+    });
+    expect(opened).toEqual([keyB]);
   });
 
   test("a hide between selection and dispatch skips the member without recording an outage", async () => {
@@ -620,6 +961,57 @@ describe("openThroughModelPool", () => {
     expect(attempt.providerApiKeyId).toBe(keyB);
   });
 
+  test("a conversation tied to another Copilot connection fails over without benching the member", async () => {
+    const copilotPlan: ModelPoolPlan = {
+      ...plan,
+      members: plan.members.map((m) => ({
+        ...m,
+        provider: "github-copilot" as const,
+      })),
+    };
+    const run = (fail: (key: string) => Error | null) => {
+      const attempt: UpstreamAttempt = {};
+      return openThroughModelPool({
+        plan: copilotPlan,
+        attempt,
+        ...openKey(fail),
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => async () => {},
+      }).then(() => attempt);
+    };
+
+    // The other connection serves the stale conversation...
+    expect(
+      await run((key) => (key === keyA ? copilotItemMismatch() : null)),
+    ).toMatchObject({ providerApiKeyId: keyB, attempt: 2 });
+    // ...and the first member stays first for everyone else.
+    expect(await run(() => null)).toMatchObject({
+      providerApiKeyId: keyA,
+      attempt: 1,
+    });
+  });
+
+  test("a sole Copilot member returns a conversation mismatch and keeps serving", async () => {
+    const solePlan: ModelPoolPlan = {
+      ...plan,
+      members: [{ ...plan.members[0], provider: "github-copilot" }],
+    };
+    const run = (fail: (key: string) => Error | null) =>
+      openThroughModelPool({
+        plan: solePlan,
+        attempt: {},
+        ...openKey(fail),
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => async () => {},
+      });
+    const mismatch = copilotItemMismatch();
+
+    await expect(run(() => mismatch)).rejects.toBe(mismatch);
+    expect(await run(() => null)).toBe(`answer from ${keyA}`);
+  });
+
   test("returns a bad request as is, on the first member", async () => {
     const attempt: UpstreamAttempt = {};
     const opened: string[] = [];
@@ -738,9 +1130,10 @@ describe("openThroughModelPool", () => {
       { providerApiKeyId: keyA, failureReason: "key_unavailable" },
     ]);
     // On the last member there is nowhere to go: its own error is returned.
+    // keyA is cooling down from the call above, so use keyB.
     await expect(
       openThroughModelPool({
-        plan: { ...plan, members: [plan.members[0]] },
+        plan: { ...plan, members: [plan.members[1]] },
         attempt: {},
         transportFor: async () => {
           throw vaultDown;
@@ -753,33 +1146,29 @@ describe("openThroughModelPool", () => {
     ).rejects.toBe(vaultDown);
   });
 
-  test("waits on the last member however slow, and retries only that one", async () => {
+  test("waits on the last member however slow", async () => {
     const attempt: UpstreamAttempt = {};
     const opened: string[] = [];
-    const dropped = Object.assign(new Error("socket hang up"), {
-      code: "ECONNRESET",
-    });
 
     const result = await openThroughModelPool({
-      plan,
+      plan: { ...plan, retrySettings: { initialDelayMs: 100 } },
       attempt,
       ...openKey(() => null),
       open: async (t) => {
         const key = (await t.execute({})) as string;
         opened.push(key);
         if (key === keyA) throw httpError(503);
-        if (opened.filter((k) => k === keyB).length === 1) throw dropped;
         await new Promise((resolve) => setTimeout(resolve, 40));
         return `answer from ${key}`;
       },
       memberTimeoutMs: 20,
-      isRetryable: (error) => error === dropped,
+      isRetryable: () => false,
       shouldContinue: () => true,
       prepareFailedAttempt: async () => async () => {},
     });
 
     expect(result).toBe(`answer from ${keyB}`);
-    expect(opened).toEqual([keyA, keyB, keyB]);
+    expect(opened).toEqual([keyA, keyB]);
   });
 
   test("does not retry a member's dropped connection while a sibling is left", async () => {
@@ -850,11 +1239,25 @@ function httpError(status: number, headers: Record<string, string> = {}) {
   });
 }
 
+/** Copilot's 401 for input items (encrypted reasoning) from another connection. */
+function copilotItemMismatch() {
+  return OpenAI.APIError.generate(
+    401,
+    {
+      error: {
+        message: "input item ID does not belong to this connection",
+        code: "",
+      },
+    },
+    undefined,
+    new Headers(),
+  );
+}
+
 test("an explicitly selected pool excludes disabled members and cannot disappear into direct routing", async ({
   makeOrganization,
   makeLlmProviderApiKey,
 }) => {
-  config.llmProxy.modelPoolsEnabled = true;
   const org = await makeOrganization();
   const gemini = await makeLlmProviderApiKey(org.id, null, {
     provider: "gemini",

@@ -4,9 +4,9 @@ packages:
   - "frontend"
   - "shared"
   - "archestra-rs/napi-loader"
-  - "archestra-rs/sandbox-rs"
   - "archestra-rs/openappa-rs"
   - "archestra-rs/app-runtime-rs"
+  - "archestra-rs/nocturne-rs"
   - "archestra-rs/image-rs"
   - "archestra-rs/router-rs"
   - "e2e-tests"
@@ -16,30 +16,30 @@ catalog:
   ai: ^6.0.193
   # GHSA-965c-763c-88jm and GHSA-r4xp-prcw-77qf require Better Auth 1.7.7.
   # Keep core/OAuth contexts aligned; SSO retains its OAuth-only patch below.
-  better-auth: 1.7.7
-  "@better-auth/core": 1.7.7
-  "@better-auth/oauth-provider": 1.6.22
+  better-auth: 1.7.16
+  "@better-auth/core": 1.7.16
+  "@better-auth/oauth-provider": 1.7.16
   "@better-auth/sso": 1.6.22
-  # TypeScript 7 ships a `tsc` binary but no programmatic API until 7.1.
-  # @hey-api/openapi-ts and next import the compiler as a library, so `typescript`
-  # stays on the 6.x API via a shim whose binary is renamed `tsc6` — two packages
-  # cannot both install a `tsc` bin.
+  # tsrs, the Rust port of the TypeScript 7 compiler, runs `pnpm type-check`
+  # (scripts/type-check.ts). Its version names the TypeScript release it ports.
+  tsrs: 7.1.0-beta.tsrs4
+  # @hey-api/openapi-ts imports the compiler as a library, so `typescript`
+  # stays on the 6.x API via a shim whose binary is named `tsc6`.
   typescript: "npm:@typescript/typescript6@^6.0.0"
-  typescript-7: "npm:typescript@7.0.1-rc"
   zod: ^4.6.6
 overrides:
   # Keep the OAuth-only SSO compatibility patch on Better Auth 1.7's
-  # endpoint context. The older plugin's exact peer otherwise installs a
+  # endpoint context. The older plugin's exact peers otherwise install a
   # second, incompatible better-call/core context.
-  '@better-auth/sso@1.6.22>better-call': 1.4.0
-  '@better-auth/oauth-provider@1.6.22>better-call': 1.4.0
+  '@better-auth/sso@1.6.22>better-call': 1.4.5
+  '@better-auth/sso@1.6.22>@better-auth/utils': 0.5.1
   # CVE-2023-54404: these stable SDK releases still require vulnerable Zod 3.
   # Run their validators on patched Zod 4; the package patches below adapt
   # their record/function/error APIs while preserving current SDK interfaces.
   # Remove these selectors and patches when the SDKs adopt patched Zod 4.
-  '@microsoft/agents-activity@1.9.1>zod': '>=4.6.6 <5'
-  '@microsoft/agents-hosting@1.9.1>zod': '>=4.6.6 <5'
-  'confluence.js@2.1.0>zod': '>=4.6.6 <5'
+  '@microsoft/agents-activity@1.10.1>zod': '>=4.6.6 <5'
+  '@microsoft/agents-hosting@1.10.1>zod': '>=4.6.6 <5'
+  'confluence.js@2.1.1>zod': '>=4.6.6 <5'
   # iconv-lite 0.6.x publishes a .idea/ folder, which sandboxed agents can't
   # write, so installs fail there. 0.7 keeps the same API and ships without it.
   iconv-lite@<0.7: ^0.7.2
@@ -61,27 +61,32 @@ overrides:
   # GHSA-j3f2-48v5-ccww (infinite loop in .proto option parsing) in 8.6.6.
   protobufjs: '>=8.6.6'
   '@protobufjs/utf8': '>=1.1.1'
-  # CVE-2026-112942 (HIGH, command injection) affects >=7.0.0 <=7.3.6 and is
-  # fixed in 7.3.7. Transitive-only (vitest, @vitest/mocker and
-  # vite-tsconfig-paths resolve it), so the override is the only way to lift
-  # every resolution past the vulnerable range.
-  vite: 7.3.7
+  # One Vite for every workspace: the frontend's, and the one vitest,
+  # @vitest/mocker and vite-tsconfig-paths resolve. CVE-2026-112942 (HIGH,
+  # command injection) affects >=7.0.0 <=7.3.6, so nothing may resolve there.
+  vite: 8.3.8
   # GHSA-395f-4hp3-45gv (HIGH): quadratic-complexity DoS in shell-quote's
   # parse(), fixed in 1.9.0. GHSA-pqg4-j6r4-53mv (CVE-2026-102422, CRITICAL):
   # command injection in quote() via a line terminator after a { comment }
   # token, vulnerable >=1.8.4 <1.11.0 — the floor must be >=1.11.0.
   shell-quote: '>=1.11.0'
-  ws@>=8: '>=8.21.0'
+  # CVE-2026-140009 (HIGH, uncontrolled resource consumption) fixed in 8.23.0.
+  ws@>=8: '>=8.23.0'
   # botframework-streaming pins ws 8.20.1, which the range selector above doesn't
   # catch; force that edge to the CVE-2026-48779 fix too.
-  botframework-streaming>ws: '>=8.21.0'
+  botframework-streaming>ws: '>=8.23.0'
   # CVE-2026-54466 (GHSA-xv26-6w52-cph6, message corruption via protocol
   # length-header abuse) fixed in 0.7.5, the package's latest release.
-  websocket-driver: '>=0.7.5'
-  # GHSA-vcvr-r3jv-pc5j (CRITICAL) fixed in 16.3.6; CVE-2026-94483 (HIGH, SSRF)
-  # fixed in 16.3.8; GHSA-673q-mjm6-r5xr and GHSA-2464-fhr4-w9xw (CRITICAL)
-  # fixed in 16.4.1.
-  next: 16.4.1
+  # CVE-2026-140001 to CVE-2026-140005 (HIGH, uncontrolled resource
+  # consumption) are fixed by 0.8.1. CVE-2026-140000 (GHSA-j7r2-xppq-m353,
+  # HIGH, fragment slices pinning TCP reads in memory) is fixed by 0.8.2.
+  # CVE-2026-144302 (GHSA-pgmr-8h6h-x8vv, data after Close) and CVE-2026-144303
+  # (GHSA-mxfr-rg9v-vp3c, data in the headers' TCP chunk) are fixed by 0.8.3.
+  websocket-driver: '>=0.8.3 <1'
+  # Nothing here uses Next.js. better-auth names it as an optional peer, and
+  # pnpm would install it for that alone: about 300 MB with its compiler
+  # binary. `-` leaves it out of the dependency graph.
+  next: '-'
   # form-data 3.0.5 / 4.0.6 fix CVE-2026-12143 (HIGH). Floors rather than exact
   # pins, and bounded per major so a <4 consumer is not jumped onto 4.x.
   form-data@>=4: '>=4.0.6'
@@ -94,17 +99,22 @@ overrides:
   body-parser: '>=2.4.0 <3'
   # GHSA-cmwh-pvxp-8882 (fixed 3.4.11), GHSA-c2j3-45gr-mqc4 (fixed 3.4.12),
   # GHSA-p98j-92pf-mc4p and GHSA-6688-9rhm-gjv2 (IN_PLACE XSS, fixed 3.4.16),
-  # GHSA-cg2g-xh64-v4q7 and GHSA-mrv2-3pqr-j5jr (fixed 3.4.17).
+  # GHSA-cg2g-xh64-v4q7 and GHSA-mrv2-3pqr-j5jr (fixed 3.4.17),
+  # CVE-2026-144292 / GHSA-hrxw-jjj6-2g2j (SAFE_FOR_TEMPLATES bypass, fixed 3.5.0).
   # One range for every consumer keeps dompurify deduped to one version.
-  dompurify: '>=3.4.17 <4'
+  dompurify: '>=3.5.0 <4'
   glob: 11.1.0
   # GHSA-gv7w-rqvm-qjhr (esbuild "Untrusted Search Path", HIGH) fixed in 0.28.1.
   esbuild: '>=0.28.1'
   # CVE-2026-77301 (HIGH, excessive memory allocation) fixed in 0.6.1.
   adm-zip: 0.6.1
   # CVE-2026-116689: preserve cross-realm sensitiveHeaders on redirects.
-  # Pin the reviewed security patch while it is inside the 7-day window.
-  follow-redirects: 1.16.2
+  # Fixed in 1.16.2.
+  follow-redirects: '>=1.16.2 <2'
+  # CVE-2026-137199 (CRITICAL) and GHSA-w3gc-668g-rf8f: command injection
+  # through batch files on Windows. Linux images never take that path, but
+  # the release scan fails on the unfixed version. Fixed in 7.1.2.
+  cross-spawn: '>=7.1.2 <8'
   mdast-util-to-hast: 13.2.1
   express: 5.2.0
   express-rate-limit: 8.3.1
@@ -136,7 +146,12 @@ overrides:
   ajv: 8.18.0
   # CVE-2026-101898, CVE-2026-101901, CVE-2026-101903, CVE-2026-101905,
   # CVE-2026-101906, CVE-2026-101907, CVE-2026-101909 (HIGH) fixed in 1.20.0.
-  axios: '>=1.20.0 <2'
+  axios: '>=1.21.0 <2'
+  # cheerio 1.2.0 and Crawlee's own cheerio still ask for domutils 3, and the fix
+  # is only in 4.x. It is ES modules only, which Node.js 24 can require(), and it
+  # no longer exports isTag: the css-select and cheerio-select patches below
+  # supply it. Remove all three once cheerio moves to domutils 4.
+  domutils: '>=4.1.0 <5'
   minimatch: '>=10.2.3'
   rollup: '>=4.59.0'
   # CVE-2026-9697 (HIGH, improper certificate validation) fixed in 7.28.0, then
@@ -159,6 +174,10 @@ overrides:
   '@xmldom/xmldom': 0.9.12
   mammoth>@xmldom/xmldom: 0.8.15
   samlify>@xmldom/xmldom: 0.8.15
+  # samlify verifies signatures through xml-crypto, which calls
+  # parseFromString without a mimeType; 0.9 throws on that, failing every
+  # SAML login with "Invalid SAML response".
+  xml-crypto>@xmldom/xmldom: 0.8.15
   path-to-regexp: '>=8.4.0'
   picomatch@>=4: '>=4.0.4'
   picomatch@<4: '>=2.3.2'
@@ -223,8 +242,9 @@ overrides:
   # 0.4 line posthog-js uses; the 0.8 line is unaffected.
   fflate@<0.5: '>=0.4.9 <0.5'
   # GHSA-866g-f22w-33x8 (uncontrolled resource consumption) fixed in 4.0.33.
-  # The @ai-sdk/* providers pin exact 4.0.x patch releases.
-  '@ai-sdk/provider-utils@^4': '>=4.0.33 <5'
+  # The @ai-sdk/* providers pin exact 4.0.x patch releases; @ai-sdk/google
+  # 3.0.146 and @ai-sdk/xai 3.0.152 import exports first shipped in 4.0.66.
+  '@ai-sdk/provider-utils@^4': '>=4.0.66 <5'
   # GHSA-396q-4vc8-28x9 (bearer token and cookie leak on cross-origin
   # redirect) fixed in 1.0.0-preview.102. Transitive via kiota-bundle. The
   # abstractions floor keeps the Kiota packages on one shared abstractions copy.
@@ -262,10 +282,6 @@ packageExtensions:
       zod: ^4.6.6
 
 patchedDependencies:
-  # Preserve function-call IDs across SDK responses and request history.
-  # OpenAPPA uses these IDs to match released calls to returned results.
-  # Remove when the provider preserves both functionCall.id and functionResponse.id.
-  '@ai-sdk/google@3.0.43': patches/@ai-sdk__google@3.0.43.patch
   # Grok can think, start its answer, and think again in one response. The chat
   # model named every reasoning run `reasoning-<completion id>` and sent the
   # second run's deltas to the part it had already closed, so chat stopped with
@@ -273,7 +289,7 @@ patchedDependencies:
   # part for each run of reasoning or text. Pinned by
   # backend/src/clients/xai-interleaved-reasoning.unit.test.ts; drop it after an
   # upgrade passes that test unpatched.
-  '@ai-sdk/xai@3.0.67': patches/@ai-sdk__xai@3.0.67.patch
+  '@ai-sdk/xai@3.0.152': patches/@ai-sdk__xai@3.0.152.patch
   # OAuth-only SSO (GitHub) has userinfo but no JWKS/discovery document.
   # Skip runtime discovery only with explicit non-OIDC scopes and complete
   # OAuth endpoints; retain OIDC discovery and URL/SSRF validation.
@@ -288,7 +304,7 @@ patchedDependencies:
   # re-run backend/src/auth/github-sso.ee.test.ts and real GitHub sign-in.
   '@better-auth/sso@1.6.22': patches/ee/@better-auth__sso@1.6.22.patch
   # Keep the SDK's string-keyed semantic-action records under Zod 4.
-  '@microsoft/agents-activity@1.9.1': patches/@microsoft__agents-activity@1.9.1.patch
+  '@microsoft/agents-activity@1.10.1': patches/@microsoft__agents-activity@1.10.1.patch
   # Compile fixed redaction paths once and skip nested traversal for primitives.
   # Keep all credential rules; remove after an upstream upgrade passes logging
   # redaction coverage without parsing paths on every record.
@@ -296,9 +312,12 @@ patchedDependencies:
   # Settle reconnect failures and cancellation; do not reopen after disconnect.
   # Remove after an upstream upgrade passes the real Socket Mode lifecycle tests.
   '@slack/socket-mode@2.0.5': patches/@slack__socket-mode@2.0.5.patch
-  better-auth@1.7.7: patches/better-auth@1.7.7.patch
+  # Take isTag from domhandler, because domutils 4 (see its override) no longer
+  # exports it and every selector needs it.
+  cheerio-select@2.1.0: patches/cheerio-select@2.1.0.patch
+  css-select@5.2.2: patches/css-select@5.2.2.patch
   # Preserve v2 client URL, middleware and declaration contracts under Zod 4.
-  confluence.js@2.1.0: patches/confluence.js@2.1.0.patch
+  confluence.js@2.1.1: patches/confluence.js@2.1.1.patch
   # Native Ollama /api/chat sends `"content": ""` on every thinking-phase chunk,
   # and the package opened the text part on `content != null` and processed text
   # before thinking — so the UI text part was created before the reasoning part
@@ -323,16 +342,6 @@ verifyDepsBeforeRun: false
 # 10080 minutes = 7 days.
 # https://daniakash.com/posts/simplest-supply-chain-defense/
 minimumReleaseAge: 10080
-# CVE-2026-106445 / CVE-2026-106446: urgent Handlebars security fix.
-# Published 2026-10-05; remove after 2026-10-12 22:38 UTC (7-day window).
-minimumReleaseAgeExclude:
-  # CVE-2026-116689: exact urgent fix published 2026-10-25 21:32:26 UTC.
-  # Remove after 2026-11-01 21:32:26 UTC when the 7-day window clears.
-  - follow-redirects@1.16.2
-  - handlebars@4.7.10
-  # CVE-2026-111181: exact urgent fix published 2026-10-22 11:39:38 UTC.
-  # Remove after 2026-10-29 11:39:38 UTC when the 7-day window clears.
-  - body-parser@2.4.0
 # OpenTelemetry instrumentation requires these packages hoisted to root.
 # @hookform/resolvers/zod statically imports `zod/v4/core` but does not declare
 # zod as a peer dependency, so hoist zod to the root node_modules.

@@ -1,7 +1,7 @@
 "use client";
 
 import type { SupportedProvider } from "@archestra/shared";
-import Image from "next/image";
+import Image from "@/components/image";
 import { providerLogoUrl } from "@/lib/provider-logos";
 import { cn } from "@/lib/utils/tailwind";
 

@@ -224,9 +224,13 @@ export class OneDriveConnector extends BaseConnector {
 
     const client = this.getGraphClient(params.credentials, parsed);
 
+    // Every run walks the whole tree, so once it finishes, everything
+    // modified before it began has been read. Commit that time, not the
+    // newest modification seen: a file edited mid-run after its folder was
+    // read would fall behind a later file's newer time and never re-sync.
     const progress = {
-      maxLastModified: checkpoint.lastSyncedAt as string | undefined,
-      safeLastSyncedAt: checkpoint.lastSyncedAt as string | undefined,
+      passStartedAt: new Date().toISOString(),
+      lastSyncedAt: checkpoint.lastSyncedAt as string | undefined,
     };
 
     this.log.debug(
@@ -575,8 +579,8 @@ export class OneDriveConnector extends BaseConnector {
     userId: string;
     config: OneDriveConfig;
     progress: {
-      maxLastModified: string | undefined;
-      safeLastSyncedAt: string | undefined;
+      passStartedAt: string;
+      lastSyncedAt: string | undefined;
     };
     syncFrom: string | undefined;
     batchSize: number;
@@ -640,8 +644,8 @@ export class OneDriveConnector extends BaseConnector {
     userId: string;
     folderId: string;
     progress: {
-      maxLastModified: string | undefined;
-      safeLastSyncedAt: string | undefined;
+      passStartedAt: string;
+      lastSyncedAt: string | undefined;
     };
     syncFrom: string | undefined;
     batchSize: number;
@@ -731,16 +735,6 @@ export class OneDriveConnector extends BaseConnector {
       hasMorePages = !!nextLink;
       if (nextLink) url = nextLink;
 
-      const lastResult = result.value[result.value.length - 1];
-      const lastModified = lastResult?.lastModifiedDateTime;
-
-      if (
-        lastModified &&
-        (!progress.maxLastModified || lastModified > progress.maxLastModified)
-      ) {
-        progress.maxLastModified = lastModified;
-      }
-
       const hasMore = hasMorePages || hasMoreFolders;
 
       batchIndex++;
@@ -757,8 +751,8 @@ export class OneDriveConnector extends BaseConnector {
       );
 
       const checkpointAt = hasMore
-        ? progress.safeLastSyncedAt
-        : progress.maxLastModified;
+        ? progress.lastSyncedAt
+        : progress.passStartedAt;
 
       yield {
         documents,

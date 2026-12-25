@@ -1,6 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentRunLiveness } from "@/components/agent-run-liveness";
+import {
+  AgentRunLiveness,
+  AgentRunLivenessSummary,
+} from "@/components/agent-run-liveness";
 import type { AgentRun } from "@/lib/agent-runtime.query";
 
 describe("AgentRunLiveness", () => {
@@ -18,7 +21,6 @@ describe("AgentRunLiveness", () => {
       />,
     );
 
-    expect(screen.getByRole("status")).toHaveTextContent("Waiting for input");
     expect(screen.getByRole("status")).toHaveTextContent(
       "Hard deadline unavailable",
     );
@@ -84,7 +86,7 @@ describe("AgentRunLiveness", () => {
     );
   });
 
-  it("prioritizes an explicit input-required state", () => {
+  it("stays calm while the run waits for input: the header already says so", () => {
     vi.useFakeTimers();
     vi.setSystemTime("2026-09-03T12:00:00.000Z");
 
@@ -97,9 +99,81 @@ describe("AgentRunLiveness", () => {
       />,
     );
 
+    const status = screen.getByRole("status");
+    // No second "Waiting for input", and a quiet model is no alert here.
+    expect(status).not.toHaveTextContent("Waiting for input");
+    expect(status).not.toHaveTextContent("No model activity");
+    expect(status).toHaveTextContent("Model active 2h ago");
+    expect(status).toHaveTextContent("Hard stop in");
+  });
+
+  it("describes input-required runs as waiting in the summary", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-09-03T12:00:00.000Z");
+
+    render(
+      <AgentRunLivenessSummary
+        run={activeRun({ state: "TASK_STATE_INPUT_REQUIRED" })}
+      />,
+    );
+
+    expect(screen.getByText("Waiting for input")).toBeVisible();
+    expect(
+      screen.getByText("The run is waiting for your response."),
+    ).toBeVisible();
+    expect(screen.queryByText(/Model active/)).toBeNull();
+  });
+
+  it("shows only attention or near-deadline notices in urgent-only mode", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-09-03T12:00:00.000Z");
+
+    const { rerender } = render(
+      <AgentRunLiveness urgentOnly run={activeRun()} />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+
+    rerender(
+      <AgentRunLiveness
+        urgentOnly
+        run={activeRun({ state: "TASK_STATE_INPUT_REQUIRED" })}
+      />,
+    );
     expect(screen.getByRole("status")).toHaveTextContent("Waiting for input");
+
+    rerender(
+      <AgentRunLiveness
+        urgentOnly
+        run={activeRun({
+          state: "TASK_STATE_INPUT_REQUIRED",
+          attentionState: "auth_required",
+        })}
+      />,
+    );
     expect(screen.getByRole("status")).toHaveTextContent(
-      "The agent reported that it needs a response to continue.",
+      "Authentication required",
+    );
+
+    rerender(
+      <AgentRunLiveness
+        urgentOnly
+        run={activeRun({ hardDeadlineAt: "2026-09-03T12:10:00.000Z" })}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Hard stop in 10m");
+
+    rerender(
+      <AgentRunLiveness
+        urgentOnly
+        run={activeRun({
+          state: "TASK_STATE_INPUT_REQUIRED",
+          hardDeadlineAt: "2026-09-03T11:45:00.000Z",
+        })}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Cleanup pending");
+    expect(screen.getByRole("status")).not.toHaveTextContent(
+      "Waiting for input",
     );
   });
 
@@ -124,6 +198,7 @@ function activeRun(
   overrides: Partial<
     Pick<
       AgentRun,
+      | "attentionState"
       | "endedAt"
       | "hardDeadlineAt"
       | "lastModelActivityAt"

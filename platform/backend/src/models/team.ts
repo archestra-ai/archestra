@@ -1,4 +1,4 @@
-import { ADMIN_ROLE_NAME, MEMBER_ROLE_NAME } from "@archestra/shared";
+import type { PermissionSubject } from "@archestra/shared";
 import {
   and,
   count,
@@ -30,10 +30,11 @@ import type {
   UpdateTeam,
 } from "@/types";
 import { ApiError } from "@/types";
-import type { TeamMemberRole } from "@/types/team-role";
 import { escapeLikePattern } from "@/utils/sql-search";
 import AgentLabelModel from "./agent-label";
 import CreatedByModel from "./created-by";
+import ResourcePermissionPolicyModel from "./resource-permission-policy";
+import ResourcePermissionSubjectModel from "./resource-permission-subject";
 import TeamLabelModel from "./team-label";
 
 class TeamModel {
@@ -58,7 +59,10 @@ class TeamModel {
     return rows.map(({ id }) => id);
   }
 
-  /** Fresh team authority, expanded downwards without granting an org-wide role. */
+  /**
+   * The teams the caller manages, expanded downwards without granting an
+   * org-wide role: those they hold `update` on, and every team below them.
+   */
   static async getAdministeredTeamIds(
     userId: string,
     organizationId: string,
@@ -75,7 +79,7 @@ class TeamModel {
       )
       .limit(1);
     if (!member) return [];
-    const roots = await TeamModel.getUserAdminTeamIds(userId, organizationId);
+    const roots = await TeamModel.getManagedTeamIds(userId, organizationId);
     if (!roots.length) return [];
     const hierarchy = await db
       .select({
@@ -85,8 +89,8 @@ class TeamModel {
       })
       .from(schema.teamsTable)
       .where(eq(schema.teamsTable.organizationId, organizationId));
-    // Direct administration never removes authority inherited from another
-    // administered ancestor. Writable allocations are their strict descendants.
+    // Managing a team directly never removes authority inherited from another
+    // managed ancestor. Writable allocations are their strict descendants.
     const result = new Set(descendantsOnly ? [] : roots);
     for (const root of roots) {
       for (const team of TeamModel.findDescendants(hierarchy, root))
@@ -134,8 +138,8 @@ class TeamModel {
     const now = new Date();
     const { labels } = input;
 
-    // Insert the team row, its creator's membership, and its labels atomically
-    // so a failed sync cannot leave a labelless or memberless team behind.
+    // Insert the team row, its creator's membership, its access policy and its
+    // labels atomically, so a failure cannot leave a team nobody can manage.
     const { team, creatorMembership } = await withDbTransaction(async (tx) => {
       const [createdTeam] = await tx
         .insert(schema.teamsTable)
@@ -160,9 +164,8 @@ class TeamModel {
 
       // `created_by` alone confers nothing: every team-scoped check reads
       // `team_member`, so without this row the creator cannot see their own
-      // team under "my teams", cannot manage its members, and cannot assign
-      // team-scoped resources to it. Admin, because whoever creates a team is
-      // the one expected to fill it. `syncedFromSso` stays false so SSO team
+      // team under "my teams" and cannot assign
+      // team-scoped resources to it. `syncedFromSso` stays false so SSO team
       // sync treats this as a manual membership and never removes it.
       const [createdMembership] = createdTeam.createdBy
         ? await tx
@@ -171,11 +174,25 @@ class TeamModel {
               id: crypto.randomUUID(),
               teamId,
               userId: createdTeam.createdBy,
-              role: ADMIN_ROLE_NAME,
               createdAt: now,
             })
             .returning()
         : [];
+
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      // Who may edit and delete the team is a grant on it. Its creator starts
+      // with Full access, as the creator of any other object does; the roles
+      // that reach every team hold their grant at `*`.
+      await ResourcePermissionPolicyModel.createInitial({
+        tx,
+        organizationId: createdTeam.organizationId,
+        resource: "team",
+        scope: createdTeam.id,
+        authorId: CreatedByModel.id(createdTeam, createdTeam.createdBy) ?? null,
+      });
+      // SPDX-SnippetEnd
 
       if (labels && labels.length > 0) {
         await TeamLabelModel.syncTeamLabels(teamId, labels, tx);
@@ -250,8 +267,19 @@ class TeamModel {
     labels?: Record<string, string[]>;
     includeRelations?: boolean;
     includeMembers?: boolean;
+    /**
+     * Keeps only the teams this caller may see: the ones they belong to and
+     * the ones they hold `read` on. Omitted for a caller who sees every team.
+     */
+    readableBy?: { userId: string; subjects: PermissionSubject[] };
+    /**
+     * Keeps only the teams this caller holds `update` on, through a grant on
+     * the team or on every team. Membership plays no part.
+     */
+    managedBy?: { subjects: PermissionSubject[] };
   }): Promise<{ data: TeamListItem[]; total: number }> {
-    const { organizationId, limit, offset, name, labels } = params;
+    const { organizationId, limit, offset, name, labels, readableBy } = params;
+    const { managedBy } = params;
     logger.debug(
       { organizationId, limit, offset, name, labels },
       "TeamModel.findByOrganizationPaginated: fetching teams",
@@ -270,6 +298,20 @@ class TeamModel {
         : []),
       ...(labelFilteredIds
         ? [inArray(schema.teamsTable.id, labelFilteredIds)]
+        : []),
+      ...(readableBy
+        ? [TeamModel.readableCondition({ organizationId, ...readableBy })]
+        : []),
+      ...(managedBy
+        ? [
+            ResourcePermissionPolicyModel.grantCondition({
+              organizationId,
+              subjects: managedBy.subjects,
+              resource: "team",
+              scopeColumn: schema.teamsTable.id,
+              action: "update",
+            }),
+          ]
         : []),
     ];
 
@@ -459,11 +501,21 @@ class TeamModel {
    */
   static async delete(id: string): Promise<boolean> {
     logger.debug({ id }, "TeamModel.delete: deleting team");
-    const rows = await db
-      .delete(schema.teamsTable)
-      .where(eq(schema.teamsTable.id, id))
-      .returning({ id: schema.teamsTable.id });
-    const deleted = rows.length > 0;
+    const deleted = await withDbTransaction(async (tx) => {
+      const rows = await tx
+        .delete(schema.teamsTable)
+        .where(eq(schema.teamsTable.id, id))
+        .returning({ id: schema.teamsTable.id });
+      if (rows.length === 0) return false;
+      // A policy left behind would reach nothing, and would still count as a
+      // grant its recipients hold.
+      await ResourcePermissionPolicyModel.deleteForTarget({
+        tx,
+        resources: ["team"],
+        scope: id,
+      });
+      return true;
+    });
     logger.debug({ id, deleted }, "TeamModel.delete: completed");
     return deleted;
   }
@@ -525,9 +577,8 @@ class TeamModel {
     offset: number;
     search?: string;
     userIds?: string[];
-    role?: TeamMemberRole;
   }): Promise<{ data: TeamMemberListItem[]; total: number }> {
-    const { teamId, limit, offset, search, userIds, role } = params;
+    const { teamId, limit, offset, search, userIds } = params;
     const searchFilter = buildTokenizedSearchFilter({
       query: search,
       columns: [schema.usersTable.name, schema.usersTable.email],
@@ -535,7 +586,6 @@ class TeamModel {
     const filters = and(
       eq(schema.teamMembersTable.teamId, teamId),
       ...(userIds ? [inArray(schema.teamMembersTable.userId, userIds)] : []),
-      ...(role ? [eq(schema.teamMembersTable.role, role)] : []),
       ...(searchFilter ? [searchFilter] : []),
     );
 
@@ -567,38 +617,6 @@ class TeamModel {
     ]);
 
     return { data, total: totalResult[0]?.count ?? 0 };
-  }
-
-  /** The user's role in the team, or null when they are not a member. */
-  static async getMemberRole(
-    teamId: string,
-    userId: string,
-  ): Promise<TeamMemberRole | null> {
-    const [membership] = await db
-      .select({ role: schema.teamMembersTable.role })
-      .from(schema.teamMembersTable)
-      .where(
-        and(
-          eq(schema.teamMembersTable.teamId, teamId),
-          eq(schema.teamMembersTable.userId, userId),
-        ),
-      )
-      .limit(1);
-    return membership?.role ?? null;
-  }
-
-  /** How many admins the team has, counted without loading its members. */
-  static async countAdmins(teamId: string): Promise<number> {
-    const [result] = await db
-      .select({ count: count() })
-      .from(schema.teamMembersTable)
-      .where(
-        and(
-          eq(schema.teamMembersTable.teamId, teamId),
-          eq(schema.teamMembersTable.role, ADMIN_ROLE_NAME),
-        ),
-      );
-    return result?.count ?? 0;
   }
 
   /**
@@ -633,11 +651,14 @@ class TeamModel {
   static async addMember(
     teamId: string,
     userId: string,
-    role: TeamMemberRole = MEMBER_ROLE_NAME,
-    syncedFromSso = false,
+    options: {
+      /** Team Sync added this member, and removes them when their group goes. */
+      syncedFromSso?: boolean;
+    } = {},
   ): Promise<TeamMember> {
+    const syncedFromSso = options.syncedFromSso === true;
     logger.debug(
-      { teamId, userId, role, syncedFromSso },
+      { teamId, userId, syncedFromSso },
       "TeamModel.addMember: adding member",
     );
     const memberId = crypto.randomUUID();
@@ -649,9 +670,7 @@ class TeamModel {
         id: memberId,
         teamId,
         userId,
-        role,
         syncedFromSso,
-        roleSyncedFromSso: syncedFromSso,
         createdAt: now,
       })
       .returning();
@@ -661,37 +680,6 @@ class TeamModel {
       "TeamModel.addMember: completed",
     );
     return member;
-  }
-
-  static async updateMemberRole(params: {
-    teamId: string;
-    userId: string;
-    role: TeamMemberRole;
-    /** Team Sync chose this role; a manual change leaves it unset. */
-    fromSync?: boolean;
-  }): Promise<TeamMember | null> {
-    const { teamId, userId, role } = params;
-    logger.debug(
-      { teamId, userId, role },
-      "TeamModel.updateMemberRole: updating member role",
-    );
-
-    const [member] = await db
-      .update(schema.teamMembersTable)
-      .set({ role, roleSyncedFromSso: params.fromSync ?? false })
-      .where(
-        and(
-          eq(schema.teamMembersTable.teamId, teamId),
-          eq(schema.teamMembersTable.userId, userId),
-        ),
-      )
-      .returning();
-
-    logger.debug(
-      { teamId, userId, updated: !!member },
-      "TeamModel.updateMemberRole: completed",
-    );
-    return member ?? null;
   }
 
   /**
@@ -780,7 +768,6 @@ class TeamModel {
       db
         .select({
           ...getTableColumns(schema.teamsTable),
-          myRole: schema.teamMembersTable.role,
           memberCount: teamMemberCountSql(),
         })
         .from(schema.teamMembersTable)
@@ -843,34 +830,6 @@ class TeamModel {
       "TeamModel.isUserInTeam: completed",
     );
     return isMember;
-  }
-
-  static async isUserTeamAdmin(
-    teamId: string,
-    userId: string,
-  ): Promise<boolean> {
-    logger.debug(
-      { teamId, userId },
-      "TeamModel.isUserTeamAdmin: checking admin role",
-    );
-    const [membership] = await db
-      .select({ id: schema.teamMembersTable.id })
-      .from(schema.teamMembersTable)
-      .where(
-        and(
-          eq(schema.teamMembersTable.teamId, teamId),
-          eq(schema.teamMembersTable.userId, userId),
-          eq(schema.teamMembersTable.role, ADMIN_ROLE_NAME),
-        ),
-      )
-      .limit(1);
-
-    const isAdmin = !!membership;
-    logger.debug(
-      { teamId, userId, isAdmin },
-      "TeamModel.isUserTeamAdmin: completed",
-    );
-    return isAdmin;
   }
 
   /**
@@ -1019,8 +978,18 @@ class TeamModel {
   /**
    * Get all team IDs a user can access through direct membership. Membership
    * in a child team inherits resource access from every ancestor team.
+   *
+   * Access checks call this once per resource they look at, so a read
+   * request's scope reads it once (see `requestScope`).
    */
   static async getUserTeamIds(userId: string): Promise<string[]> {
+    const teamIds = await requestScope.memo(`team-ids\0${userId}`, () =>
+      TeamModel.loadUserTeamIds(userId),
+    );
+    return [...teamIds];
+  }
+
+  private static async loadUserTeamIds(userId: string): Promise<string[]> {
     logger.debug({ userId }, "TeamModel.getUserTeamIds: fetching team IDs");
     const teamMemberships = await db
       .select({
@@ -1061,43 +1030,83 @@ class TeamModel {
     return teamIds;
   }
 
-  static async getUserAdminTeamIds(
-    userId: string,
-    organizationId?: string,
-  ): Promise<string[]> {
-    logger.debug(
-      { userId },
-      "TeamModel.getUserAdminTeamIds: fetching admin team IDs",
+  /** A team the user belongs to, or holds `read` on through a grant. */
+  private static readableCondition(params: {
+    organizationId: string;
+    userId: string;
+    subjects: PermissionSubject[];
+  }) {
+    return or(
+      sql<boolean>`EXISTS (
+        SELECT 1 FROM team_member own_membership
+        WHERE own_membership.team_id = ${schema.teamsTable.id}
+          AND own_membership.user_id = ${params.userId}
+      )`,
+      ResourcePermissionPolicyModel.grantCondition({
+        organizationId: params.organizationId,
+        subjects: params.subjects,
+        resource: "team",
+        scopeColumn: schema.teamsTable.id,
+        action: "read",
+      }),
     );
-    const teamMemberships = await db
-      .select({ teamId: schema.teamMembersTable.teamId })
-      .from(schema.teamMembersTable)
+  }
+
+  /**
+   * The organization's teams the caller may see without managing every team:
+   * the ones they belong to and the ones they hold `read` on.
+   */
+  static async getReadableTeamIds(
+    userId: string,
+    organizationId: string,
+  ): Promise<string[]> {
+    const principal = await ResourcePermissionSubjectModel.resolvePrincipal({
+      userId,
+      organizationId,
+    });
+    const teams = await db
+      .select({ id: schema.teamsTable.id })
+      .from(schema.teamsTable)
       .where(
         and(
-          eq(schema.teamMembersTable.userId, userId),
-          eq(schema.teamMembersTable.role, ADMIN_ROLE_NAME),
-          ...(organizationId
-            ? [
-                inArray(
-                  schema.teamMembersTable.teamId,
-                  db
-                    .select({ id: schema.teamsTable.id })
-                    .from(schema.teamsTable)
-                    .where(
-                      eq(schema.teamsTable.organizationId, organizationId),
-                    ),
-                ),
-              ]
-            : []),
+          eq(schema.teamsTable.organizationId, organizationId),
+          TeamModel.readableCondition({
+            organizationId,
+            userId,
+            subjects: principal.subjects,
+          }),
         ),
       );
+    return teams.map((team) => team.id);
+  }
 
-    const teamIds = teamMemberships.map((membership) => membership.teamId);
-    logger.debug(
-      { userId, count: teamIds.length },
-      "TeamModel.getUserAdminTeamIds: completed",
-    );
-    return teamIds;
+  /**
+   * The organization's teams the caller holds `update` on, through a grant on
+   * the team or on every team.
+   */
+  static async getManagedTeamIds(
+    userId: string,
+    organizationId: string,
+  ): Promise<string[]> {
+    const principal = await ResourcePermissionSubjectModel.resolvePrincipal({
+      userId,
+      organizationId,
+    });
+    const teams = await db
+      .select({ id: schema.teamsTable.id })
+      .from(schema.teamsTable)
+      .where(
+        and(
+          eq(schema.teamsTable.organizationId, organizationId),
+          ResourcePermissionPolicyModel.grantCondition({
+            ...principal,
+            resource: "team",
+            scopeColumn: schema.teamsTable.id,
+            action: "update",
+          }),
+        ),
+      );
+    return teams.map((team) => team.id);
   }
 
   /**
@@ -1188,6 +1197,8 @@ class TeamModel {
         ),
       )
       .where(inArray(schema.teamMembersTable.teamId, subtree))
+      // Digested as a list by the audience source, like the member roster.
+      .orderBy(schema.usersTable.email)
       .limit(params.limit);
     return { kind: "found", emails: rows.map((row) => row.email) };
   }
@@ -1243,16 +1254,10 @@ class TeamModel {
     teamId: string;
     groupIdentifier: string;
     identityProviderId?: string | null;
-    role?: TeamMemberRole;
   }): Promise<TeamExternalGroup> {
-    const {
-      teamId,
-      groupIdentifier,
-      identityProviderId = null,
-      role = MEMBER_ROLE_NAME,
-    } = params;
+    const { teamId, groupIdentifier, identityProviderId = null } = params;
     logger.debug(
-      { teamId, groupIdentifier, identityProviderId, role },
+      { teamId, groupIdentifier, identityProviderId },
       "TeamModel.addExternalGroup: adding external group",
     );
     const id = crypto.randomUUID();
@@ -1264,7 +1269,6 @@ class TeamModel {
         teamId,
         groupIdentifier,
         identityProviderId,
-        role,
       })
       .returning();
 
@@ -1377,15 +1381,14 @@ class TeamModel {
 
   /**
    * Find the teams in an organization mapped to any of the given external
-   * groups, with the team role each mapping grants. Mappings scoped to another
-   * identity provider are skipped; unscoped mappings match any provider.
+   * groups. Mappings scoped to another identity provider are skipped; unscoped mappings match any provider.
    * Used during SSO login to find which teams a user should be in.
    */
   static async findTeamsByExternalGroups(params: {
     organizationId: string;
     groupIdentifiers: string[];
     identityProviderId?: string;
-  }): Promise<Map<string, Array<{ team: Team; role: TeamMemberRole }>>> {
+  }): Promise<Map<string, Team[]>> {
     const { organizationId, groupIdentifiers, identityProviderId } = params;
     logger.debug(
       {
@@ -1411,7 +1414,6 @@ class TeamModel {
       .select({
         team: schema.teamsTable,
         groupIdentifier: schema.teamExternalGroupsTable.groupIdentifier,
-        role: schema.teamExternalGroupsTable.role,
       })
       .from(schema.teamExternalGroupsTable)
       .innerJoin(
@@ -1431,16 +1433,10 @@ class TeamModel {
         ),
       );
 
-    const groupToTeams = new Map<
-      string,
-      Array<{ team: Team; role: TeamMemberRole }>
-    >();
+    const groupToTeams = new Map<string, Team[]>();
     for (const result of results) {
       const existing = groupToTeams.get(result.groupIdentifier) ?? [];
-      existing.push({
-        team: { ...result.team, members: [] },
-        role: result.role,
-      });
+      existing.push({ ...result.team, members: [] });
       groupToTeams.set(result.groupIdentifier, existing);
     }
 
@@ -1492,14 +1488,11 @@ class TeamModel {
 
   /**
    * Synchronize a user's team memberships based on their SSO groups.
-   * - Adds user to teams mapped to their groups, with the mapping's team role
-   *   (Admin when any matching mapping grants Admin)
-   * - Promotes SSO-synced members an Admin link covers, and demotes only an
-   *   Admin that sync promoted; a role changed by hand is left alone
+   * - Adds user to teams mapped to their groups
    * - Removes user from teams they were previously synced to but no longer have groups for
    * - Does NOT touch manually added memberships (syncedFromSso = false)
    *
-   * @returns Object containing added, re-roled, and removed team IDs
+   * @returns Object containing added and removed team IDs
    */
   static async syncUserTeams(params: {
     userId: string;
@@ -1509,7 +1502,6 @@ class TeamModel {
     identityProviderId?: string;
   }): Promise<{
     added: string[];
-    roleChanged: string[];
     removed: string[];
     matchedExternalGroupCount: number;
     matchedTeamCount: number;
@@ -1521,7 +1513,6 @@ class TeamModel {
       "TeamModel.syncUserTeams: starting sync",
     );
     const added: string[] = [];
-    const roleChanged: string[] = [];
     const removed: string[] = [];
 
     // Get all teams in this organization the user should be in based on SSO groups
@@ -1531,20 +1522,14 @@ class TeamModel {
       identityProviderId,
     });
 
-    // The role per team: Admin wins when several matching mappings disagree.
-    const desiredRoles = new Map<string, TeamMemberRole>();
-    for (const mappings of groupToTeams.values()) {
-      for (const { team, role } of mappings) {
-        if (desiredRoles.get(team.id) !== ADMIN_ROLE_NAME) {
-          desiredRoles.set(team.id, role);
-        }
-      }
-    }
+    const desiredTeamIds = new Set(
+      [...groupToTeams.values()].flatMap((teams) => teams.map(({ id }) => id)),
+    );
     const distinctGroups = new Set(
       ssoGroups.map((group) => group.toLowerCase()),
     );
     const matchedExternalGroupCount = groupToTeams.size;
-    const matchedTeamCount = desiredRoles.size;
+    const matchedTeamCount = desiredTeamIds.size;
     const unmappedGroupCount = distinctGroups.size - matchedExternalGroupCount;
 
     // Get user's current SSO-synced team memberships in this organization
@@ -1552,39 +1537,25 @@ class TeamModel {
       userId,
       organizationId,
     );
-    const syncedByTeamId = new Map(
-      currentSyncedMemberships.map((membership) => [
-        membership.teamMember.teamId,
-        membership.teamMember,
-      ]),
+    const syncedTeamIds = new Set(
+      currentSyncedMemberships.map(
+        (membership) => membership.teamMember.teamId,
+      ),
     );
 
-    for (const [teamId, role] of desiredRoles) {
-      const synced = syncedByTeamId.get(teamId);
-      if (synced) {
-        // Sync always grants Admin, but demotes only an Admin it made: a
-        // role someone set by hand is theirs to change.
-        if (
-          synced.role !== role &&
-          (role === ADMIN_ROLE_NAME || synced.roleSyncedFromSso)
-        ) {
-          await TeamModel.updateMemberRole({
-            teamId,
-            userId,
-            role,
-            fromSync: true,
-          });
-          roleChanged.push(teamId);
-        }
-      } else if (!(await TeamModel.isUserInTeam(teamId, userId))) {
-        await TeamModel.addMember(teamId, userId, role, true);
+    for (const teamId of desiredTeamIds) {
+      if (
+        !syncedTeamIds.has(teamId) &&
+        !(await TeamModel.isUserInTeam(teamId, userId))
+      ) {
+        await TeamModel.addMember(teamId, userId, { syncedFromSso: true });
         added.push(teamId);
       }
     }
 
     // Remove user from teams they were synced to but should no longer be in
     for (const membership of currentSyncedMemberships) {
-      if (!desiredRoles.has(membership.teamMember.teamId)) {
+      if (!desiredTeamIds.has(membership.teamMember.teamId)) {
         await TeamModel.removeMember(membership.teamMember.teamId, userId);
         removed.push(membership.teamMember.teamId);
       }
@@ -1595,7 +1566,6 @@ class TeamModel {
         userId,
         organizationId,
         added: added.length,
-        roleChanged: roleChanged.length,
         removed: removed.length,
         matchedExternalGroupCount,
         matchedTeamCount,
@@ -1605,7 +1575,6 @@ class TeamModel {
     );
     return {
       added,
-      roleChanged,
       removed,
       matchedExternalGroupCount,
       matchedTeamCount,
@@ -1670,12 +1639,11 @@ class TeamModel {
       roles: team.roles,
       organizationId: team.organizationId,
       parentId: team.parentId,
-      // Include role so a member role change (not just add/remove) diffs.
-      members: members.map((m) => `${m.name} (${m.email}) [${m.role}]`).sort(),
+      members: members.map((m) => `${m.name} (${m.email})`).sort(),
       externalGroups: externalGroups
         .map(
           (g) =>
-            `${g.groupIdentifier} [${g.role}${g.identityProviderId ? ` via ${g.identityProviderId}` : ""}]`,
+            `${g.groupIdentifier}${g.identityProviderId ? ` [via ${g.identityProviderId}]` : ""}`,
         )
         .sort(),
       labels: labels.map((l) => `${l.key}:${l.value}`).sort(),

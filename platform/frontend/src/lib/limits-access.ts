@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { useMyTeams } from "@/lib/teams/team.query";
+import { useManagedTeams } from "@/lib/teams/team.query";
 
 /**
  * Team admins open their teams' limits and their teams' costs, never the
@@ -12,7 +12,9 @@ export function useTeamLimitAccess() {
   const create = useHasPermissions({ llmLimit: ["create"] });
   const update = useHasPermissions({ llmLimit: ["update"] });
   const remove = useHasPermissions({ llmLimit: ["delete"] });
-  const membership = useMyTeams({
+  // The teams the user can edit, member or not: the backend scopes limits
+  // and costs by the same grants.
+  const managed = useManagedTeams({
     enabled: !!session?.data?.user,
     includeDescendants: true,
   });
@@ -20,9 +22,7 @@ export function useTeamLimitAccess() {
   const globalUpdate = !!update?.data;
   const globalDelete = !!remove?.data;
   return useMemo(() => {
-    const roots = (membership?.data ?? []).filter(
-      (team) => team.myRole === "admin",
-    );
+    const roots = managed?.data ?? [];
     const descendants = roots.flatMap((team) =>
       (team.descendantTeams ?? []).map((child) => ({
         ...child,
@@ -48,9 +48,9 @@ export function useTeamLimitAccess() {
       canRead,
       globalCreate,
       globalRead: !!read?.data,
-      isPending: read?.isPending || (!read?.data && membership?.isPending),
+      isPending: read?.isPending || (!read?.data && managed?.isPending),
       /** Whether {@link isTeamAdmin} is still unknown. */
-      isTeamAdminPending: !!membership?.isPending,
+      isTeamAdminPending: !!managed?.isPending,
       allows(action: "create" | "update" | "delete", target?: LimitTarget) {
         const global = {
           create: globalCreate,
@@ -67,8 +67,8 @@ export function useTeamLimitAccess() {
       },
     };
   }, [
-    membership?.data,
-    membership?.isPending,
+    managed?.data,
+    managed?.isPending,
     read?.data,
     read?.isPending,
     globalCreate,

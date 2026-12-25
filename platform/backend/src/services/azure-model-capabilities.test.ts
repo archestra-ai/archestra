@@ -2,6 +2,7 @@ import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import { createLLMModelForAgent } from "@/clients/llm-client";
 import { modelsDevClient } from "@/clients/models-dev-client";
+import config from "@/config";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelModel from "@/models/model";
@@ -9,6 +10,7 @@ import { getAvailableLlmModels } from "@/routes/llm-provider-models";
 import { beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import {
+  classifyAzureModelCapabilities,
   resolveAzureModelCapabilities,
   validateAzureModelOperation,
 } from "./azure-model-capabilities";
@@ -17,7 +19,6 @@ import { modelSyncService } from "./model-sync";
 const baseUrl = "https://scope5.openai.azure.com/openai";
 const secondUrl = "https://scope5-b.openai.azure.com/openai";
 let backing: string | undefined = "gpt-image-1";
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper
 const server = useMswServer(
   http.get("https://models.dev/api.json", () => HttpResponse.json({})),
   http.get(`${baseUrl}/deployments`, () =>
@@ -68,34 +69,36 @@ describe("Azure resource capability evidence", () => {
       parameters: { quality: "xhigh" },
       valid: true,
     },
-  ])("validates image fields against backing evidence: %j", async (example, {
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    backing = example.backing;
-    const org = await makeOrganization();
-    const secret = await makeSecret({ secret: { apiKey: "synthetic-key" } });
-    const key = await makeLlmProviderApiKey(org.id, secret.id, {
-      provider: "azure",
-      baseUrl,
-    });
-    await modelSyncService.syncModelsForApiKey({
-      apiKeyId: key.id,
-      provider: "azure",
-      apiKeyValue: "synthetic-key",
-      baseUrl,
-    });
-    const result = validateAzureModelOperation({
-      providerApiKeyId: key.id,
-      modelId: "production",
-      operation: "image-generation",
-      parameters: example.parameters,
-    });
-    if (example.valid)
-      expect(await result).toMatchObject({ status: "known", kind: "image" });
-    else await expect(result).rejects.toMatchObject({ statusCode: 400 });
-  });
+  ])(
+    "validates image fields against backing evidence: %j",
+    async (
+      example,
+      { makeOrganization, makeSecret, makeLlmProviderApiKey },
+    ) => {
+      backing = example.backing;
+      const org = await makeOrganization();
+      const secret = await makeSecret({ secret: { apiKey: "synthetic-key" } });
+      const key = await makeLlmProviderApiKey(org.id, secret.id, {
+        provider: "azure",
+        baseUrl,
+      });
+      await modelSyncService.syncModelsForApiKey({
+        apiKeyId: key.id,
+        provider: "azure",
+        apiKeyValue: "synthetic-key",
+        baseUrl,
+      });
+      const result = validateAzureModelOperation({
+        providerApiKeyId: key.id,
+        modelId: "production",
+        operation: "image-generation",
+        parameters: example.parameters,
+      });
+      if (example.valid)
+        expect(await result).toMatchObject({ status: "known", kind: "image" });
+      else await expect(result).rejects.toMatchObject({ statusCode: 400 });
+    },
+  );
   test.for([
     { mime_type: "image/png", bytes: 1024, width: 16, height: 16, valid: true },
     {
@@ -126,43 +129,94 @@ describe("Azure resource capability evidence", () => {
       height: undefined,
       valid: false,
     },
-  ])("DALL-E 2 edit constraints use validated file metadata: %j", async (image, {
+  ])(
+    "DALL-E 2 edit constraints use validated file metadata: %j",
+    async (image, { makeOrganization, makeSecret, makeLlmProviderApiKey }) => {
+      backing = "dall-e-2";
+      const org = await makeOrganization();
+      const secret = await makeSecret({ secret: { apiKey: "synthetic-key" } });
+      const key = await makeLlmProviderApiKey(org.id, secret.id, {
+        provider: "azure",
+        baseUrl,
+      });
+      await modelSyncService.syncModelsForApiKey({
+        apiKeyId: key.id,
+        provider: "azure",
+        apiKeyValue: "synthetic-key",
+        baseUrl,
+      });
+      const validate = (images: unknown[]) =>
+        validateAzureModelOperation({
+          providerApiKeyId: key.id,
+          modelId: "production",
+          operation: "image-edit",
+          parameters: { input_files: { images } },
+        });
+      if (image.valid)
+        expect(await validate([image])).toMatchObject({
+          status: "known",
+          kind: "image",
+        });
+      else
+        await expect(validate([image])).rejects.toMatchObject({
+          statusCode: 400,
+        });
+      await expect(validate([image, image])).rejects.toMatchObject({
+        statusCode: 400,
+      });
+    },
+  );
+
+  test("a Claude deployment is rejected on Chat with guidance and allowed on Responses", async ({
     makeOrganization,
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    backing = "dall-e-2";
     const org = await makeOrganization();
     const secret = await makeSecret({ secret: { apiKey: "synthetic-key" } });
     const key = await makeLlmProviderApiKey(org.id, secret.id, {
       provider: "azure",
       baseUrl,
     });
+    // The alias says nothing about Claude; the backing model does.
+    server.use(
+      http.get(`${baseUrl}/deployments`, () =>
+        HttpResponse.json({
+          data: [{ id: "team-assistant", model: "claude-haiku-5-5" }],
+        }),
+      ),
+    );
     await modelSyncService.syncModelsForApiKey({
       apiKeyId: key.id,
       provider: "azure",
       apiKeyValue: "synthetic-key",
       baseUrl,
     });
-    const validate = (images: unknown[]) =>
-      validateAzureModelOperation({
-        providerApiKeyId: key.id,
-        modelId: "production",
-        operation: "image-edit",
-        parameters: { input_files: { images } },
-      });
-    if (image.valid)
-      expect(await validate([image])).toMatchObject({
-        status: "known",
-        kind: "image",
-      });
-    else
-      await expect(validate([image])).rejects.toMatchObject({
-        statusCode: 400,
-      });
-    await expect(validate([image, image])).rejects.toMatchObject({
-      statusCode: 400,
+
+    const chat = validateAzureModelOperation({
+      providerApiKeyId: key.id,
+      modelId: "team-assistant",
+      operation: "chat",
     });
+    await expect(chat).rejects.toMatchObject({ statusCode: 400 });
+    const message = await chat.catch((error: Error) => error.message);
+    expect(message).toContain('"team-assistant" runs claude-haiku-5-5');
+    expect(message).toContain("POST /v1/model-router/responses");
+    // The resource's own Anthropic URL, ready to paste.
+    expect(message).toContain(
+      "base URL https://scope5.services.ai.azure.com/anthropic,",
+    );
+    expect(message).toContain('call "anthropic:team-assistant"');
+    expect(message).toContain(
+      "/llm-proxy/providers/anthropic#anthropic-on-microsoft-foundry",
+    );
+    expect(
+      await validateAzureModelOperation({
+        providerApiKeyId: key.id,
+        modelId: "team-assistant",
+        operation: "responses",
+      }),
+    ).toMatchObject({ status: "known", operations: ["responses"] });
   });
 
   test("explicit deployment flags classify missing backing names without trusting aliases", async ({
@@ -432,63 +486,138 @@ describe("Azure resource capability evidence", () => {
   });
 
   test.for([
-    true,
-    false,
-  ])("an in-flight refresh cannot overwrite evidence after a connection change (nonempty: %s)", async (nonempty, {
+    { nonempty: true, change: { baseUrl: secondUrl } },
+    { nonempty: false, change: { baseUrl: secondUrl } },
+    {
+      nonempty: true,
+      change: { extraHeaders: { Authorization: "Bearer rotated-header" } },
+    },
+    {
+      nonempty: false,
+      change: { extraHeaders: { Authorization: "Bearer rotated-header" } },
+    },
+  ])(
+    "an in-flight refresh cannot overwrite evidence after a connection change: %j",
+    async (
+      { nonempty, change },
+      { makeOrganization, makeSecret, makeLlmProviderApiKey },
+    ) => {
+      const org = await makeOrganization();
+      const secret = await makeSecret({ secret: { apiKey: "synthetic-key" } });
+      const key = await makeLlmProviderApiKey(org.id, secret.id, {
+        provider: "azure",
+        baseUrl,
+      });
+      const sync = () =>
+        modelSyncService.syncModelsForApiKey({
+          apiKeyId: key.id,
+          provider: "azure",
+          apiKeyValue: "synthetic-key",
+          baseUrl,
+        });
+      await sync();
+      let release = () => {};
+      let started = () => {};
+      const began = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const barrier = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      server.use(
+        http.get(`${baseUrl}/deployments`, async () => {
+          started();
+          await barrier;
+          return HttpResponse.json({
+            data: nonempty ? [{ id: "production", model: "gpt-audio" }] : [],
+          });
+        }),
+      );
+      const pending = sync();
+      await began;
+      try {
+        await LlmProviderApiKeyModel.update(key.id, change);
+      } finally {
+        release();
+      }
+      await pending;
+      const [link] =
+        await LlmProviderApiKeyModelLinkModel.findCapabilitiesForApiKeyModels([
+          key.id,
+        ]);
+      expect(link.evidence?.kind).toBe("image");
+      expect(
+        await resolveAzureModelCapabilities({
+          providerApiKeyId: key.id,
+          modelId: "production",
+        }),
+      ).toMatchObject({ status: "stale" });
+    },
+  );
+
+  test("header and deployment-key rotation invalidate evidence without exposing credentials in model metadata", async ({
     makeOrganization,
+    makeUser,
+    makeMember,
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
     const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
     const secret = await makeSecret({ secret: { apiKey: "synthetic-key" } });
+    const headers = { Authorization: "Bearer synthetic-sensitive-header" };
     const key = await makeLlmProviderApiKey(org.id, secret.id, {
       provider: "azure",
       baseUrl,
     });
-    const sync = () =>
+    await LlmProviderApiKeyModel.update(key.id, { extraHeaders: headers });
+    const sync = (extraHeaders = headers) =>
       modelSyncService.syncModelsForApiKey({
         apiKeyId: key.id,
         provider: "azure",
         apiKeyValue: "synthetic-key",
         baseUrl,
+        extraHeaders,
+      });
+    const resolve = () =>
+      resolveAzureModelCapabilities({
+        providerApiKeyId: key.id,
+        modelId: "production",
       });
     await sync();
-    let release = () => {};
-    let started = () => {};
-    const began = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    const barrier = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    server.use(
-      http.get(`${baseUrl}/deployments`, async () => {
-        started();
-        await barrier;
-        return HttpResponse.json({
-          data: nonempty ? [{ id: "production", model: "gpt-audio" }] : [],
-        });
-      }),
-    );
-    const pending = sync();
-    await began;
-    try {
-      await LlmProviderApiKeyModel.update(key.id, { baseUrl: secondUrl });
-    } finally {
-      release();
-    }
-    await pending;
-    const [link] =
+    expect(await resolve()).toMatchObject({ status: "known" });
+    const [row] =
       await LlmProviderApiKeyModelLinkModel.findCapabilitiesForApiKeyModels([
         key.id,
       ]);
-    expect(link.evidence?.kind).toBe("image");
+    if (!row.evidence) throw new Error("Missing synced evidence");
+    expect(row.evidence.configurationHash).toMatch(/^hmac-sha256-v1:/);
     expect(
-      await resolveAzureModelCapabilities({
-        providerApiKeyId: key.id,
-        modelId: "production",
+      classifyAzureModelCapabilities({
+        ...row,
+        evidence: { ...row.evidence, configurationHash: "0".repeat(64) },
       }),
     ).toMatchObject({ status: "stale" });
+    const serialized = JSON.stringify(
+      await getAvailableLlmModels({
+        userId: user.id,
+        organizationId: org.id,
+        query: { provider: "azure", apiKeyId: key.id },
+      }),
+    );
+    expect(serialized).not.toContain(headers.Authorization);
+    expect(serialized).not.toContain("configurationHash");
+    expect(serialized).not.toContain("hmac-sha256-v1:");
+    const rotated = { Authorization: "Bearer rotated-sensitive-header" };
+    await LlmProviderApiKeyModel.update(key.id, { extraHeaders: rotated });
+    expect(await resolve()).toMatchObject({ status: "stale" });
+    await sync(rotated);
+    expect(await resolve()).toMatchObject({ status: "known" });
+    config.auth.secret = "synthetic-rotated-deployment-key";
+    expect(await resolve()).toMatchObject({ status: "stale" });
+    await sync(rotated);
+    expect(await resolve()).toMatchObject({ status: "known" });
   });
 
   test("a regional model catalog does not attest a deployment on this resource", async ({

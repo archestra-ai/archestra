@@ -2,7 +2,7 @@
 
 import { type ReactNode, useEffect, useId } from "react";
 import type { UseFormReturn } from "react-hook-form";
-import { SettingsLink } from "@/components/settings-link";
+import { SettingsLink } from "@/components/kit/settings-link";
 import {
   FormControl,
   FormDescription,
@@ -23,7 +23,7 @@ import { useRuntimeCredentials } from "@/lib/runtime-credentials.query";
 import { GithubRepositorySettings } from "./github-repository-settings";
 
 interface GithubConfigFieldsProps {
-  // biome-ignore lint/suspicious/noExplicitAny: form type is generic across different form schemas
+  // oxlint-disable-next-line typescript/no-explicit-any -- form type is generic across different form schemas
   form: UseFormReturn<any>;
   prefix?: string;
   hideUrl?: boolean;

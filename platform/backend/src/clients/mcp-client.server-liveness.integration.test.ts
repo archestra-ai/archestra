@@ -90,36 +90,32 @@ describe("background tool calls check that the MCP server still answers", () => 
     expect(upstream.activity.pings).toBeGreaterThan(0);
   });
 
-  test("a call queued behind a silent server's call does not hang", async ({
+  test("a call queued behind a silent server's calls does not hang", async ({
     makeUser,
   }) => {
     upstream = await startUpstream();
     const install = await installServer({ makeUser, url: upstream.url });
 
-    // An elicitation-capable call runs one at a time per connection, the same
-    // limit a stdio server gets, so the second call queues behind the first.
-    const elicitationHandler = async () => ({ action: "decline" as const });
-    const stuck = callTool({ ...install, tool: "hang", elicitationHandler });
-    const queued = callTool({
-      ...install,
-      tool: "slow",
-      ms: 10,
-      elicitationHandler,
-    });
+    // A connection runs a few calls at a time, so these fill it and the last
+    // call queues behind them.
+    const stuck = Array.from({ length: HTTP_CONCURRENCY_LIMIT }, () =>
+      callTool({ ...install, tool: "hang" }),
+    );
+    const queued = callTool({ ...install, tool: "slow", ms: 10 });
 
-    const [stuckOutcome, queuedOutcome] = await Promise.allSettled([
-      stuck,
-      queued,
-    ]);
-    expect(stuckOutcome).toMatchObject({
-      status: "rejected",
-      reason: expect.objectContaining({
-        message: expect.stringContaining("stopped answering"),
-      }),
-    });
-    expect(queuedOutcome).toMatchObject({
-      status: "fulfilled",
-      value: { isError: false, content: [{ type: "text", text: "slow done" }] },
+    const stuckOutcomes = await Promise.allSettled(stuck);
+    for (const outcome of stuckOutcomes) {
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        reason: expect.objectContaining({
+          message: expect.stringContaining("stopped answering"),
+        }),
+      });
+    }
+    // The dead client was dropped, so the queued call opens a new session.
+    expect(await queued).toMatchObject({
+      isError: false,
+      content: [{ type: "text", text: "slow done" }],
     });
   });
 
@@ -129,11 +125,12 @@ describe("background tool calls check that the MCP server still answers", () => 
     upstream = await startUpstream({ wedgeWholeServer: true });
     const install = await installServer({ makeUser, url: upstream.url });
 
-    const elicitationHandler = async () => ({ action: "decline" as const });
     const startedAt = performance.now();
     const outcomes = await Promise.allSettled([
-      callTool({ ...install, tool: "hang", elicitationHandler }),
-      callTool({ ...install, tool: "slow", ms: 10, elicitationHandler }),
+      ...Array.from({ length: HTTP_CONCURRENCY_LIMIT }, () =>
+        callTool({ ...install, tool: "hang" }),
+      ),
+      callTool({ ...install, tool: "slow", ms: 10 }),
     ]);
 
     for (const outcome of outcomes) {
@@ -144,17 +141,18 @@ describe("background tool calls check that the MCP server still answers", () => 
         }),
       });
     }
-    // The stuck call's check plus one unanswered handshake, not the TTL.
+    // The stuck calls' check plus one unanswered handshake, not the TTL.
     expect(performance.now() - startedAt).toBeLessThan(8_000);
   });
 
   test("a closed connection fails a call inline with a result, and a background call with a throw", async ({
     makeUser,
   }) => {
-    // Longer than the other tests' timeout, so the early call can reach the
-    // server and be closed well inside it even on a loaded test machine.
+    // Longer than the other tests' timeout, so even on a loaded test machine
+    // the early call is closed well inside it, and the late call well inside
+    // its held ping's own timeout (half of this).
     config.mcpGateway.toolCallTimeoutMs = CLOSE_TEST_SYNC_TIMEOUT_MS;
-    upstream = await startUpstream();
+    upstream = await startUpstream({ holdPings: true });
     const { activity } = upstream;
     const install = await installServer({ makeUser, url: upstream.url });
 
@@ -175,12 +173,13 @@ describe("background tool calls check that the MCP server still answers", () => 
       ],
     });
 
-    // Closed after it: by then the call runs as a background task. The client
-    // decides by how long the call has run, so twice the sync timeout after
-    // the server received it is safely past that bound.
+    // Closed after it: by then the call runs as a background task. The first
+    // liveness ping goes out at the sync timeout and the server holds it, so
+    // the connection closes past that bound and under an unanswered ping,
+    // which must not read as a server that stopped answering.
     const late = callTool({ ...install, tool: "slow", ms: 15_000 });
     await waitUntil(() => activity.slowCalls === 2);
-    await sleep(CLOSE_TEST_SYNC_TIMEOUT_MS * 2);
+    await waitUntil(() => activity.pings === 1);
     await mcpClient.disconnectAll();
     await expect(late).rejects.toThrow(
       "The connection to the MCP server closed",
@@ -193,7 +192,9 @@ describe("background tool calls check that the MCP server still answers", () => 
 // =============================================================================
 
 const SYNC_TIMEOUT_MS = 400;
-const CLOSE_TEST_SYNC_TIMEOUT_MS = 2_000;
+/** How many calls one HTTP connection runs at a time. */
+const HTTP_CONCURRENCY_LIMIT = 4;
+const CLOSE_TEST_SYNC_TIMEOUT_MS = 4_000;
 const TASK_TTL_MS = 30 * 60 * 1000;
 
 async function installServer(params: {
@@ -234,7 +235,6 @@ function callTool(params: {
   userId: string;
   tool: "hang" | "slow";
   ms?: number;
-  elicitationHandler?: () => Promise<{ action: "decline" }>;
 }) {
   return mcpClient.executeToolCallForOwner(
     {
@@ -252,9 +252,6 @@ function callTool(params: {
     {
       // What a call that detached into a background task carries.
       upstreamTimeoutMs: TASK_TTL_MS,
-      ...(params.elicitationHandler
-        ? { elicitationHandler: params.elicitationHandler }
-        : {}),
     },
   );
 }
@@ -264,9 +261,14 @@ function callTool(params: {
  * on the server holds every request on that session open unanswered, pings
  * included — a wedged server. Other sessions are still served, unless
  * `wedgeWholeServer` holds every later request, new sessions included.
+ * `holdPings` leaves every ping unanswered while other requests are served.
  */
 async function startUpstream(
-  options: { wedgeWholeServer?: boolean; rejectPings?: boolean } = {},
+  options: {
+    wedgeWholeServer?: boolean;
+    rejectPings?: boolean;
+    holdPings?: boolean;
+  } = {},
 ) {
   const sessions = new Map<string, StreamableHTTPServerTransport>();
   const wedgedSessions = new Set<string>();
@@ -285,6 +287,7 @@ async function startUpstream(
         return;
       }
       if (parsed?.method === "ping") activity.pings += 1;
+      if (parsed?.method === "ping" && options.holdPings) return;
       if (parsed?.method === "ping" && options.rejectPings) {
         res.writeHead(200, { "content-type": "application/json" }).end(
           JSON.stringify({

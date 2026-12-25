@@ -22,12 +22,10 @@ import {
 } from "node:crypto";
 import { sql } from "drizzle-orm";
 import config from "@/config";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import { runContentEncryptionBackfill } from "@/content-encryption/backfill.ee";
-import {
-  _resetContentKeys,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
-} from "@/content-encryption/index.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
+import { _resetContentKeys } from "@/content-encryption/index.ee";
 import db from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
@@ -124,15 +122,15 @@ describe("encrypted chat routes", () => {
   }
 
   describe("POST /api/chat/conversations (encrypted chat)", () => {
-    test.each([
-      "deployment switch",
-      "feature flag",
-    ])("allows encrypted chat creation when the Guardrails %s is off", async (off) => {
-      config.openappa.enabled = off !== "feature flag";
-      await GuardrailsDeploymentModel.setEnabled(off !== "deployment switch");
-      const id = await createEncryptedChatConversation();
-      expect((await readEncryptedChatRow(id)).encrypted_chat).toBe(true);
-    });
+    test.each(["deployment switch", "feature flag"])(
+      "allows encrypted chat creation when the Guardrails %s is off",
+      async (off) => {
+        config.openappa.enabled = off !== "feature flag";
+        await GuardrailsDeploymentModel.setEnabled(off !== "deployment switch");
+        const id = await createEncryptedChatConversation();
+        expect((await readEncryptedChatRow(id)).encrypted_chat).toBe(true);
+      },
+    );
 
     test("creates an encrypted chat while Guardrails enforcement remains active", async () => {
       config.openappa.enabled = true;
@@ -261,72 +259,74 @@ describe("encrypted chat routes", () => {
           config.encryptedChat.escrowPublicKey = undefined;
         },
       ],
-    ] as const)("an existing chat is still readable after %s", async ([
-      ,
-      disable,
-    ]) => {
-      // Both settings gate CREATION. Neither may orphan a chat already made:
-      // the browser key is what opens the content, and the row keeps its own
-      // escrow copy no matter what the current configuration says.
-      const id = await createEncryptedChatConversation();
-      await MessageModel.create(
-        {
-          conversationId: id,
-          role: "user",
-          content: {
-            id: "msg-1",
+    ] as const)(
+      "an existing chat is still readable after %s",
+      async ([, disable]) => {
+        // Both settings gate CREATION. Neither may orphan a chat already made:
+        // the browser key is what opens the content, and the row keeps its own
+        // escrow copy no matter what the current configuration says.
+        const id = await createEncryptedChatConversation();
+        await MessageModel.create(
+          {
+            conversationId: id,
             role: "user",
-            parts: [{ type: "text", text: "still readable" }],
+            content: {
+              id: "msg-1",
+              role: "user",
+              parts: [{ type: "text", text: "still readable" }],
+            },
           },
-        },
-        { dek, conversationId: id },
-      );
+          { dek, conversationId: id },
+        );
 
-      disable();
+        disable();
 
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/chat/conversations/${id}`,
-        headers: dekHeader(),
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.json().contentLocked).toBeUndefined();
-      expect(response.json().messages[0].parts[0].text).toBe("still readable");
-    });
+        const response = await app.inject({
+          method: "GET",
+          url: `/api/chat/conversations/${id}`,
+          headers: dekHeader(),
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json().contentLocked).toBeUndefined();
+        expect(response.json().messages[0].parts[0].text).toBe(
+          "still readable",
+        );
+      },
+    );
 
-    test.each([
-      "x-archestra-locked-chat-key",
-      "x-archestra-incognito-key",
-    ])("still accepts the key under the pre-rename header %s", async (legacyHeader) => {
-      // A tab loaded before the rename keeps sending the old header, and its
-      // key is the only copy outside escrow — so dropping it would show the
-      // user a tombstone for their own chat.
-      const id = await createEncryptedChatConversation();
-      await MessageModel.create(
-        {
-          conversationId: id,
-          role: "user",
-          content: {
-            id: "msg-1",
+    test.each(["x-archestra-locked-chat-key", "x-archestra-incognito-key"])(
+      "still accepts the key under the pre-rename header %s",
+      async (legacyHeader) => {
+        // A tab loaded before the rename keeps sending the old header, and its
+        // key is the only copy outside escrow — so dropping it would show the
+        // user a tombstone for their own chat.
+        const id = await createEncryptedChatConversation();
+        await MessageModel.create(
+          {
+            conversationId: id,
             role: "user",
-            parts: [{ type: "text", text: "sent by an old tab" }],
+            content: {
+              id: "msg-1",
+              role: "user",
+              parts: [{ type: "text", text: "sent by an old tab" }],
+            },
           },
-        },
-        { dek, conversationId: id },
-      );
+          { dek, conversationId: id },
+        );
 
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/chat/conversations/${id}`,
-        headers: { [legacyHeader]: dek.toString("base64url") },
-      });
+        const response = await app.inject({
+          method: "GET",
+          url: `/api/chat/conversations/${id}`,
+          headers: { [legacyHeader]: dek.toString("base64url") },
+        });
 
-      expect(response.statusCode).toBe(200);
-      expect(response.json().contentLocked).toBeUndefined();
-      expect(response.json().messages[0].parts[0].text).toBe(
-        "sent by an old tab",
-      );
-    });
+        expect(response.statusCode).toBe(200);
+        expect(response.json().contentLocked).toBeUndefined();
+        expect(response.json().messages[0].parts[0].text).toBe(
+          "sent by an old tab",
+        );
+      },
+    );
 
     test("decrypts with the key; locked without it; 409 on a wrong key", async () => {
       // Orthogonality pin: this full roundtrip runs on a FREE instance — no

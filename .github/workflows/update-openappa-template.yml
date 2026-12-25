@@ -28,9 +28,12 @@ jobs:
     env:
       BRANCH: automation/openappa-template
       TEMPLATE_FILE: platform/backend/src/openappa/template.generated.ts
+    permissions:
+      contents: read
+      id-token: write # Mints the GitHub App token through workload federation.
     steps:
       - name: Checkout trusted main branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           ref: main
           fetch-depth: 0
@@ -40,12 +43,11 @@ jobs:
         uses: $/.github/actions/setup-env
 
       # The App token makes pushes and the new PR trigger ordinary CI.
-      - name: Generate releaser token
+      - name: Generate automation token
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@3a014e2fa0a740f1ec68f6379b602470a418cd6e # v1.13.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
 

@@ -25,7 +25,7 @@ function TestDialog({
   const [activeSection, setActiveSection] =
     useState<IdentityProviderDialogSection>("general");
   const form = useForm<IdentityProviderFormValues>({
-    // biome-ignore lint/suspicious/noExplicitAny: test setup
+    // oxlint-disable-next-line typescript/no-explicit-any -- test setup
     resolver: zodResolver(IdentityProviderFormSchema as any),
     defaultValues: {
       providerId: "test-idp",

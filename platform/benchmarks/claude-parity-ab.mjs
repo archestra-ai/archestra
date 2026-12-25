@@ -14,8 +14,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createClaudeIngress } from "./claude-parity-ingress.mjs";
-import { withDeployment } from "./live-ab.mjs";
 import { SCENARIOS, sessionId } from "./live-ab-scenarios.mjs";
+import { withDeployment } from "./live-ab.mjs";
 import { buildClientLaunch } from "./native-client.mjs";
 
 export function parityPlan(suite = "full") {

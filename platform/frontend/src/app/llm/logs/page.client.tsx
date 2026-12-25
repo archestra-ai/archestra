@@ -3,7 +3,6 @@
 import type { ClientFilter, InteractionSource } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import { MessagesSquare } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useMemo } from "react";
 import { useLogsHeaderAction } from "@/app/_parts/logs-section-layout";
 import { AgentSelector } from "@/components/agent-selector";
@@ -29,12 +28,14 @@ import {
   useInteractionSessions,
 } from "@/lib/interactions/interaction.query";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
+import { useRouter } from "@/lib/navigation";
 import { ErrorBoundary } from "../../_parts/error-boundary";
 import { AgentCell } from "./_parts/agent-cell";
 import type { LogSession } from "./_parts/logs-table-format";
 import { ModelCell, makerLogoCount } from "./_parts/model-cell";
 import { OriginFilter } from "./_parts/origin-filter";
 import { SessionCell } from "./_parts/session-cell";
+import { StatusCell } from "./_parts/status-cell";
 import { TimeCell } from "./_parts/time-cell";
 import { UsageCell } from "./_parts/usage-cell";
 
@@ -66,12 +67,13 @@ function SessionsTable() {
   const sourceFilter = sourceFromUrl || "all";
   const clientFilter = clientFromUrl || "all";
 
-  // The logs search box only filters by session ID (free-text content search
-  // was removed). Translate the typed term into a sessionId filter when it is a
-  // valid session ID; otherwise it filters nothing and we surface a hint.
-  const sessionIdFromSearch =
+  // The logs search box finds a session by its own ID or by the ID of a run
+  // in it (an A2A task ID or messageId); the server resolves which one it
+  // is. Free-text content search was removed, so any other term filters
+  // nothing and we surface a hint.
+  const idFromSearch =
     searchFromUrl && isSessionId(searchFromUrl) ? searchFromUrl : undefined;
-  const searchIsNotSessionId = !!searchFromUrl && !sessionIdFromSearch;
+  const searchIsNotId = !!searchFromUrl && !idFromSearch;
 
   // Date time range picker hook
   const dateTimePicker = useDateTimeRangePicker({
@@ -160,7 +162,7 @@ function SessionsTable() {
     client: clientFilter !== "all" ? (clientFilter as ClientFilter) : undefined,
     startDate: dateTimePicker.startDateParam,
     endDate: dateTimePicker.endDateParam,
-    sessionId: sessionIdFromSearch,
+    sessionOrRunId: idFromSearch,
     toastOnError: false,
   });
 
@@ -211,6 +213,13 @@ function SessionsTable() {
         size: 340,
         minSize: 280,
         cell: ({ row }) => <SessionCell session={row.original} />,
+      },
+      {
+        id: "status",
+        header: "Status",
+        size: 132,
+        minSize: 112,
+        cell: ({ row }) => <StatusCell session={row.original} />,
       },
       {
         id: "agent",
@@ -278,16 +287,15 @@ function SessionsTable() {
             <div className={filterSearchClass}>
               <SearchInput
                 isLoading={isFetching}
-                objectNamePlural="logs"
-                searchFields={["session ID"]}
+                placeholder="Search logs by session or run ID"
                 paramName="search"
                 className="relative w-full"
                 paginationMode="cursor"
               />
               {/* Keep validation below search without moving the table. */}
-              {searchIsNotSessionId && (
+              {searchIsNotId && (
                 <output className="absolute left-0 top-full z-20 mt-1 w-full rounded-md border bg-popover px-2 py-1 text-xs text-muted-foreground shadow-md">
-                  Enter a valid session ID
+                  Enter a valid session or run ID
                 </output>
               )}
             </div>

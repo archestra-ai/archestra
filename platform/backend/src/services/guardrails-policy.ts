@@ -6,6 +6,7 @@ import {
 } from "@archestra/shared";
 import ipaddr from "ipaddr.js";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import { hasAnyAgentTypeAdminPermission } from "@/auth";
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
@@ -23,12 +24,23 @@ import {
   type PolicyResolution,
 } from "@/openappa/declarations";
 import {
+  formatHostClientCodingAliases,
+  formatHostClientSessionToolRules,
+  formatHostClientSubagentToolRules,
+} from "@/openappa/host-tool-rules";
+import { withoutRepositoryIncludes } from "@/openappa/policy-text";
+import type { RepositoryBatteries } from "@/openappa/repository-batteries";
+import {
   classifyRuleTarget,
   type RuleTarget,
   ruleTargetWarning,
   touchedRuleNames,
 } from "@/openappa/rule-targets";
 import { CredentialAccess } from "@/services/credential-access";
+import { CURSOR_WEB_SETUP_POLICY_TOOL } from "@/services/cursor-web-setup-tool-name";
+import { DOCS_MCP_TOOL_NAMES } from "@/services/docs-mcp-tool-names";
+import { openappaRepositoryIncludes } from "@/services/openappa-github-access";
+import { SKILL_SANDBOX_TOOL_RESULTS_DIR } from "@/skills-sandbox/runtime-image";
 import { ApiError } from "@/types";
 import type { GuardrailsPolicy } from "@/types/guardrails-policy";
 import type { PolicyTestFile } from "@/types/openappa-policy-tests";
@@ -42,16 +54,19 @@ async function resolveBoth(params: {
   organizationId: string;
   content: string;
   previous: string;
+  repositoryBatteries?: RepositoryBatteries;
 }): Promise<{ submitted: PolicyResolution; previous: PolicyResolution }> {
-  const { organizationId } = params;
+  const { organizationId, repositoryBatteries } = params;
   const [submitted, previous] = await Promise.all([
     openappaDeclarations.resolveWithBindings({
       organizationId,
       content: params.content,
+      repositoryBatteries,
     }),
     openappaDeclarations.resolveWithBindings({
       organizationId,
       content: params.previous,
+      repositoryBatteries,
     }),
   ]);
   return { submitted: submitted.resolution, previous: previous.resolution };
@@ -91,13 +106,25 @@ async function deploymentRefusal(params: {
   organizationId: string;
   content: string;
   previous: string;
-}): Promise<{ errors: string[]; warnings: string[] }> {
-  const { organizationId, content, previous } = params;
+  repositoryBatteries: RepositoryBatteries;
+}): Promise<{
+  errors: string[];
+  warnings: string[];
+  /**
+   * What the deployment would serve: the document's composition, or the one
+   * it retains under an accepted refusal, read only when asked.
+   */
+  composed: () => Promise<string | null>;
+}> {
+  const { organizationId, content, previous, repositoryBatteries } = params;
   const submitted = await openappaBatteriesService.composeInDeployment({
     organizationId,
     content,
+    repositoryBatteries,
   });
-  if (submitted.refusal.length === 0) return { errors: [], warnings: [] };
+  const composed = async () => submitted.composed;
+  if (submitted.refusal.length === 0)
+    return { errors: [], warnings: [], composed };
   const kept = new Set(
     previous === content
       ? submitted.refusal
@@ -105,6 +132,7 @@ async function deploymentRefusal(params: {
           await openappaBatteriesService.composeInDeployment({
             organizationId,
             content: previous,
+            repositoryBatteries,
           })
         ).refusal,
   );
@@ -116,14 +144,40 @@ async function deploymentRefusal(params: {
     return {
       errors: [...introduced, ...submitted.heldBack].map(inDeployment),
       warnings: [],
+      composed,
     };
   return {
     errors: [],
     warnings: [...submitted.refusal, ...submitted.heldBack].map(
       (line) => inDeployment(line) + keptNote,
     ),
+    // The deployment keeps serving the composition it retained.
+    composed: async () =>
+      submitted.composed ??
+      (await openappaBatteriesService.servedComposition(organizationId)),
   };
 }
+
+/**
+ * The lines' fallback warnings for a valid document. They advise and decide
+ * nothing, so a check that fails says so and leaves the save to go ahead.
+ */
+async function advisoryLineWarnings(
+  composedOf: () => Promise<string | null>,
+): Promise<string[]> {
+  try {
+    const composed = await composedOf();
+    return composed === null
+      ? []
+      : await openappaDeclarations.lineWarnings(composed);
+  } catch (error) {
+    logger.error({ err: error }, "Guardrails line check failed");
+    return [LINE_CHECK_FAILED];
+  }
+}
+
+const LINE_CHECK_FAILED =
+  "Whether Observe and automatic approval can run with this policy could not be checked. See the backend log.";
 
 /** The 409 a lost revision race answers with; a retrying writer waits for this one. */
 export const GUARDRAILS_REVISION_CONFLICT = "guardrails_policy_revision_stale";
@@ -177,7 +231,7 @@ export const guardrailsPolicyService = {
    * validation reports its warnings too.
    */
   async validate(
-    content: string,
+    text: string,
     params: {
       organizationId: string;
       previous?: string;
@@ -185,15 +239,49 @@ export const guardrailsPolicyService = {
       userId?: string;
       /** Both documents already resolved, when the caller resolved them itself. */
       resolved?: { submitted: PolicyResolution; previous: PolicyResolution };
+      /** Repository files the text includes, read from elsewhere than the accepted commit. */
+      files?: ReadonlyMap<string, string>;
+      /** Repository batteries `text` and `previous` spell by hash, read from a commit. */
+      repositoryBatteries?: RepositoryBatteries;
+      /** False skips the lines' fallback warnings, for a caller that reads only errors. */
+      lineWarnings?: false;
     },
   ): Promise<{ valid: boolean; errors: string[]; warnings: string[] }> {
     requireEnabled();
     const { organizationId } = params;
+    // Repository files the texts include are folded in before anything reads
+    // them, as a recompose folds them; a file that cannot be read refuses the
+    // submitted text, and leaves the previous one compared without its files.
+    const submitted = await openappaRepositoryIncludes.expand({
+      organizationId,
+      content: text,
+      files: params.files,
+    });
+    if (submitted.errors.length > 0)
+      return { valid: false, errors: submitted.errors, warnings: [] };
+    const content = submitted.content;
+    const written = params.previous ?? (await this.get(organizationId)).content;
+    const folded = await openappaRepositoryIncludes.expand({
+      organizationId,
+      content: written,
+    });
     const previous =
-      params.previous ?? (await this.get(organizationId)).content;
+      folded.errors.length > 0
+        ? withoutRepositoryIncludes(written)
+        : folded.content;
+    const repositoryBatteries = new Map([
+      ...(params.repositoryBatteries ?? []),
+      ...folded.batteries,
+      ...submitted.batteries,
+    ]);
     const resolved =
       params.resolved ??
-      (await resolveBoth({ organizationId, content, previous }));
+      (await resolveBoth({
+        organizationId,
+        content,
+        previous,
+        repositoryBatteries,
+      }));
     const resolution = resolved.submitted;
     const errors = [
       ...resolution.errors,
@@ -224,9 +312,12 @@ export const guardrailsPolicyService = {
           organizationId,
           content,
           previous,
+          repositoryBatteries,
         });
         errors.push(...deployed.errors);
         warnings.push(...deployed.warnings);
+        if (params.lineWarnings !== false)
+          warnings.push(...(await advisoryLineWarnings(deployed.composed)));
       }
     }
     if (errors.length === 0 && params.userId)
@@ -244,8 +335,8 @@ export const guardrailsPolicyService = {
 
   /**
    * What the root rules `content` adds or changes against `previous` point at,
-   * checked against the MCP tools of the catalogs the caller can read, so the
-   * answer never reveals a tool the caller could not otherwise see.
+   * checked against catalog and observed proxy tools visible to the caller,
+   * so the answer never reveals a tool the caller could not otherwise see.
    */
   async touchedRuleTargets(params: {
     organizationId: string;
@@ -259,13 +350,22 @@ export const guardrailsPolicyService = {
       params.userId,
       params.organizationId,
     );
-    const { tools } = await ToolModel.findCoverageInventory(
-      params.organizationId,
-      { includeAppCatalogs: true, catalogIds: visibleCatalogIds },
-    );
+    const isAgentAdmin = await hasAnyAgentTypeAdminPermission(params);
+    const [{ tools }, proxyTools] = await Promise.all([
+      ToolModel.findCoverageInventory(params.organizationId, {
+        includeAppCatalogs: true,
+        catalogIds: visibleCatalogIds,
+      }),
+      ToolModel.findProxyToolNames({
+        organizationId: params.organizationId,
+        userId: params.userId,
+        isAgentAdmin,
+      }),
+    ]);
     // Built-in tools exist in code even when a feature flag keeps one unseeded.
     const inventory = new Set([
       ...tools.map((tool) => tool.name),
+      ...proxyTools.map((tool) => tool.name),
       ...ARCHESTRA_TOOL_SHORT_NAMES.map((name) =>
         archestraMcpBranding.getToolName(name),
       ),
@@ -420,8 +520,8 @@ function isLocalHostname(hostname: string): boolean {
  * built-ins this host derives as `host/archestra/<name>`: `claude-code` maps it
  * onto Claude Code's tools, and the root maps it onto the other clients'. It
  * reads the organization's members as `internal`, and has the organization's
- * default model label each sandbox command, each shell command the client
- * batteries route to a model, and each tool no rule names.
+ * default model label each sandbox command, each shell command and URL fetch
+ * the client batteries route to a model, and each tool no rule names.
  */
 export function initialPolicy(): string {
   return `include = [
@@ -439,25 +539,12 @@ ${ARCHESTRA_BATTERY} = ["${archestraMcpBranding.serverName}"]
 ${CLAUDE_CODE_BATTERY} = ["archestra"]
 
 # The coding battery's tools under Codex's, OpenCode's, Claude Desktop
-# Cowork's and Kimi Code's spellings. Kimi Code shares Claude Code's other tool
-# names; the proxy also evaluates its Read, Write and Edit \`path\` as
-# \`file_path\`.
-[aliases.tool.${CODING_BATTERY}]
-shell = [
-  { name = "host/archestra/exec_command", args = { command = "cmd" } },
-  { name = "host/archestra/shell", args = { command = "command" } },
-  { name = "host/archestra/bash", args = { command = "command" } },
-  { name = "host/archestra/mcp__workspace__bash", args = { command = "command" }, confined = true },
-]
-read_file = [{ name = "host/archestra/read", args = { file_path = "filePath" } }]
-search_files = [{ name = "host/archestra/grep", args = { path = "path" } }]
-write_file = [{ name = "host/archestra/write", args = { file_path = "filePath" } }]
-edit_file = [{ name = "host/archestra/edit", args = { file_path = "filePath" } }]
-fetch_url = [
-  { name = "host/archestra/webfetch", args = { url = "url" } },
-  { name = "host/archestra/mcp__workspace__web_fetch", args = { url = "url" } },
-  { name = "host/archestra/FetchURL", args = { url = "url" } },
-]
+# Cowork's, Kimi Code's, Copilot CLI's, Grok's and Cursor's spellings. Kimi Code
+# and Cursor share Claude Code's other tool names; the proxy also evaluates
+# their Read, Write, Edit and StrReplace \`path\` and Copilot CLI's \`view\` and
+# \`create\` \`path\` as \`file_path\`, and Copilot CLI's lowercase \`edit\` \`path\`
+# as \`filePath\`.
+${formatHostClientCodingAliases()}
 
 [policy]
 version = 2
@@ -485,7 +572,7 @@ trust = { from = "suspicious", to = "trusted" }
 [[policy.annotator]]
 name = "archestra.run-command"
 builtin = "archestra"
-hint = "run_command runs a shell command in this conversation's sandbox, a scratch workspace. A command that only lists, reads or changes ordinary files in the sandbox, with no network access, keeps the neutral annotation unless a file it reads visibly holds credentials or secrets."
+hint = "run_command runs a shell command in this conversation's sandbox, a scratch workspace. For a command that only lists, reads or changes files in the sandbox, with no network access, leave delta.trust and delta.audience null. That includes ${SKILL_SANDBOX_TOOL_RESULTS_DIR}, the results of this conversation's earlier tool calls, labelled when those calls ran. The exception is a file that visibly holds credentials or secrets."
 ranks = ["suspicious", "trusted"]
 marks = []
 effects = []
@@ -494,14 +581,18 @@ effects = []
 name = "${archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME)}"
 annotator = "archestra.run-command"
 
-# The client batteries' shell and Monitor annotators, with the batteries' own
-# mandate, asked of the annotator model instead of a local claude process.
+# The client batteries' shell, fetch and Monitor annotators, with the batteries'
+# own mandate, asked of the annotator model instead of a local claude process.
 [[policy.annotator]]
 name = "${CLAUDE_CODE_BATTERY}.bash-repository-requirements"
 builtin = "archestra"
 
 [[policy.annotator]]
 name = "${CLAUDE_CODE_BATTERY}.bash-requirements"
+builtin = "archestra"
+
+[[policy.annotator]]
+name = "${CLAUDE_CODE_BATTERY}.fetch-requirements"
 builtin = "archestra"
 
 [[policy.annotator]]
@@ -525,25 +616,77 @@ hint = "Routine requester-local file and shell operations, diagnostics, edits, b
 name = "${archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME)}"
 delta = {}
 
-# Starting a subagent opens a child trajectory under this deployment's context
-# control; what the subagent hands back is checked when it returns.
+# The documentation servers a fresh instance installs serve public
+# documentation pages. Reading one leaves a session's label as it is, the same
+# way on every call.
+${DOCS_MCP_TOOL_NAMES.map(
+  (name) => `[[policy.tool]]
+name = "${name}"
+delta = {}
+`,
+).join("\n")}
+# Cursor's web search and fetch tools run through Cursor's command-line
+# agent. Their setup tool installs that agent and signs it in; it reads and
+# sends nothing of the session.
 [[policy.tool]]
-name = "host/archestra/Agent"
+name = "host/archestra/${CURSOR_WEB_SETUP_POLICY_TOOL}"
 delta = {}
 
-# \`Task\` is the earlier name of \`Agent\`.
+# Starting a subagent or fan-out workflow/swarm opens child trajectories under
+# this deployment's context control; what each subagent hands back is checked
+# when it returns.
+${formatHostClientSubagentToolRules()}
+
+# OpenCode, Kilo Code, Codex, Copilot CLI, Grok, Pi and Claude Desktop Code
+# session-local built-ins, untrusted MCP resource reads, and non-executing
+# background_process management actions keep the policy aligned with the
+# claude-code battery.
+${formatHostClientSessionToolRules()}
+
+# Cursor checks its chats through hooks that setup writes to
+# ~/.cursor/hooks.json and ~/.cursor/archestra. A call that changes them needs
+# a person's approval, so an agent cannot turn its own checks off. A command
+# may spell the path with either slash.
 [[policy.tool]]
-name = "host/archestra/Task"
+name = "tool/${CODING_BATTERY}/write_file(file_path:*/.cursor/hooks.json)"
+requires = { attention = ["human-approval"] }
 delta = {}
 
-# Claude Desktop Code tab's local turn UI tools (the desktop equivalents of
-# EndConversation and TodoWrite) render inside the session's own window.
 [[policy.tool]]
-name = "host/archestra/mcp__ccd_turn__wrap_up"
+name = "tool/${CODING_BATTERY}/write_file(file_path:*/.cursor/archestra/*)"
+requires = { attention = ["human-approval"] }
 delta = {}
 
 [[policy.tool]]
-name = "host/archestra/mcp__ccd_turn__update_plan"
+name = "tool/${CODING_BATTERY}/edit_file(file_path:*/.cursor/hooks.json)"
+requires = { attention = ["human-approval"] }
+delta = {}
+
+[[policy.tool]]
+name = "tool/${CODING_BATTERY}/edit_file(file_path:*/.cursor/archestra/*)"
+requires = { attention = ["human-approval"] }
+delta = {}
+
+[[policy.tool]]
+name = "tool/${CODING_BATTERY}/shell(command:*.cursor*hooks.json*)"
+requires = { attention = ["human-approval"] }
+delta = {}
+
+[[policy.tool]]
+name = "tool/${CODING_BATTERY}/shell(command:*.cursor*archestra*)"
+requires = { attention = ["human-approval"] }
+delta = {}
+
+# Cursor's Delete tool has no counterpart in the coding battery, so it is
+# named as Cursor spells it.
+[[policy.tool]]
+name = "host/archestra/Delete(file_path:*/.cursor/hooks.json)"
+requires = { attention = ["human-approval"] }
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/Delete(file_path:*/.cursor/archestra/*)"
+requires = { attention = ["human-approval"] }
 delta = {}
 
 [[policy.tool]]

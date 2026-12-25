@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   ChatCompletionRequestSchema,
   ChatCompletionResponseSchema,
+  ResponsesCompactRequestSchema,
   ResponsesRequestSchema,
 } from "./api";
 
@@ -24,16 +25,19 @@ describe("ChatCompletionRequestSchema", () => {
         },
       },
     },
-  ])("preserves response_format $type through chat validation", (responseFormat) => {
-    const parsed = ChatCompletionRequestSchema.parse({
-      model: "structured-model",
-      messages: [{ role: "user", content: "Reply OK." }],
-      response_format: responseFormat,
-      arbitrary_field: "must still be stripped",
-    });
-    expect(parsed).toMatchObject({ response_format: responseFormat });
-    expect(parsed).not.toHaveProperty("arbitrary_field");
-  });
+  ])(
+    "preserves response_format $type through chat validation",
+    (responseFormat) => {
+      const parsed = ChatCompletionRequestSchema.parse({
+        model: "structured-model",
+        messages: [{ role: "user", content: "Reply OK." }],
+        response_format: responseFormat,
+        arbitrary_field: "must still be stripped",
+      });
+      expect(parsed).toMatchObject({ response_format: responseFormat });
+      expect(parsed).not.toHaveProperty("arbitrary_field");
+    },
+  );
 
   test.each([
     { type: "unsupported" },
@@ -51,26 +55,26 @@ describe("ChatCompletionRequestSchema", () => {
     ).toBe(false);
   });
 
-  test.each([
-    "none",
-    "max",
-  ])("keeps reasoning_effort %s and max_completion_tokens through validation", (effort) => {
-    // Fastify's zod validator replaces the body with the parsed value, so a
-    // stripped field never reaches the adapter. These two carried the dual
-    // LLM guardrail's reasoning-off knob and its output cap on reasoning
-    // models — both were silently dropped before this pin.
-    const result = ChatCompletionRequestSchema.safeParse({
-      model: "gpt-5.2",
-      messages: [{ role: "user", content: "hi" }],
-      reasoning_effort: effort,
-      max_completion_tokens: 2048,
-    });
-    expect(result.success).toBe(true);
-    expect(result.data).toMatchObject({
-      reasoning_effort: effort,
-      max_completion_tokens: 2048,
-    });
-  });
+  test.each(["none", "max"])(
+    "keeps reasoning_effort %s and max_completion_tokens through validation",
+    (effort) => {
+      // Fastify's zod validator replaces the body with the parsed value, so a
+      // stripped field never reaches the adapter. These two carried the dual
+      // LLM guardrail's reasoning-off knob and its output cap on reasoning
+      // models — both were silently dropped before this pin.
+      const result = ChatCompletionRequestSchema.safeParse({
+        model: "gpt-5.2",
+        messages: [{ role: "user", content: "hi" }],
+        reasoning_effort: effort,
+        max_completion_tokens: 2048,
+      });
+      expect(result.success).toBe(true);
+      expect(result.data).toMatchObject({
+        reasoning_effort: effort,
+        max_completion_tokens: 2048,
+      });
+    },
+  );
 
   test("keeps user and stream_options through validation (Cursor session grouping)", () => {
     // Cursor stamps a stable `user` id on every BYOK request; session
@@ -203,6 +207,47 @@ describe("ChatCompletionResponseSchema", () => {
 });
 
 describe("ResponsesRequestSchema", () => {
+  test.each(["function_call_output", "custom_tool_call_output"])(
+    "rejects %s without a usable call_id",
+    (type) => {
+      for (const callId of [undefined, null, 42, ""]) {
+        for (const schema of [
+          ResponsesRequestSchema,
+          ResponsesCompactRequestSchema,
+        ]) {
+          const result = schema.safeParse({
+            model: "gpt-5.5",
+            input: [{ type, call_id: callId, output: "Synthetic tool output" }],
+          });
+          expect(result.success).toBe(false);
+          if (!result.success) {
+            expect(result.error.issues).toContainEqual(
+              expect.objectContaining({ path: ["input", 0, "call_id"] }),
+            );
+          }
+        }
+      }
+    },
+  );
+
+  test.each(["function_call_output", "custom_tool_call_output"])(
+    "preserves %s with a valid call_id and structured output",
+    (type) => {
+      const request = {
+        model: "gpt-5.5",
+        input: [
+          {
+            type,
+            call_id: "call_synthetic",
+            output: [{ type: "input_text", text: "Synthetic tool output" }],
+          },
+        ],
+      };
+      expect(ResponsesRequestSchema.parse(request)).toEqual(request);
+      expect(ResponsesCompactRequestSchema.parse(request)).toEqual(request);
+    },
+  );
+
   test("accepts easy-input message items that omit a top-level type", () => {
     const result = ResponsesRequestSchema.safeParse({
       model: "gpt-5.5-pro",

@@ -14,7 +14,6 @@ import {
   Server,
   Sparkles,
 } from "lucide-react";
-import Image from "next/image";
 import {
   getBuiltInServiceIconPath,
   getCatalogAgentId,
@@ -23,6 +22,7 @@ import {
 import { AppaKeeperIcon } from "@/components/appa-keeper-icon";
 import { ClientMarkTile } from "@/components/client-mark-tile";
 import { CATALOG_AGENT_MARKS } from "@/components/client-marks";
+import Image from "@/components/image";
 import { OpenAppaSolidIcon } from "@/components/openappa-icon";
 import { imageToneClassName, useImageTone } from "@/lib/hooks/use-image-tone";
 import { cn } from "@/lib/utils/tailwind";

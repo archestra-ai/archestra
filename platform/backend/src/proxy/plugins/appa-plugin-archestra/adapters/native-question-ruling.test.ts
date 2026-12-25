@@ -18,7 +18,7 @@ const SHORT_QUESTION = "Approve the send_report call?";
  */
 function review(note: string): AskUserArguments {
   return {
-    question: `[OpenAPPA] Approve this call?\nsend_report {"note":"${note}"}`,
+    question: `Approve this call?\nsend_report {"note":"${note}"}`,
     shortQuestion: SHORT_QUESTION,
     callPreview: `**send\\_report call**\n\n\`\`\`yaml\nnote: ${note}\n\`\`\``,
     header: "Approval",
@@ -60,30 +60,34 @@ function openCodeAnswer(question: string, answer: string): string {
 describe("Claude Code approval questions", () => {
   const native = new AppaClaudeCodeAdapter().nativeQuestion;
 
-  test.each([
-    1999, 2000, 2001,
-  ])("never truncates a %i-character preview to fit the client limit", (length) => {
-    const asked = { ...review("exact call"), callPreview: "x".repeat(length) };
-    const question = native.fromAskUser(asked).questions[0];
-    expect(question.question).toBe(
-      length <= 2000 ? asked.shortQuestion : asked.question,
-    );
-    for (const option of question.options) {
-      if (length <= 2000) expect(option.preview).toBe(asked.callPreview);
-      else expect(option).not.toHaveProperty("preview");
-    }
-    expect(
-      native.rulingFromResult(
-        {
-          content: claudeCodeAnswer({
-            question: question.question,
-            label: "Approve",
-          }),
-        },
-        asked,
-      ),
-    ).toBe("approve");
-  });
+  test.each([1999, 2000, 2001])(
+    "never truncates a %i-character preview to fit the client limit",
+    (length) => {
+      const asked = {
+        ...review("exact call"),
+        callPreview: "x".repeat(length),
+      };
+      const question = native.fromAskUser(asked).questions[0];
+      expect(question.question).toBe(
+        length <= 2000 ? asked.shortQuestion : asked.question,
+      );
+      for (const option of question.options) {
+        if (length <= 2000) expect(option.preview).toBe(asked.callPreview);
+        else expect(option).not.toHaveProperty("preview");
+      }
+      expect(
+        native.rulingFromResult(
+          {
+            content: claudeCodeAnswer({
+              question: question.question,
+              label: "Approve",
+            }),
+          },
+          asked,
+        ),
+      ).toBe("approve");
+    },
+  );
 
   test("asks one line and previews the call in full in each option", () => {
     const asked = review("send the Q3 report");
@@ -132,6 +136,81 @@ describe("Claude Code approval questions", () => {
     expect(question.question).toBe(asked.question);
     expect(question.options.some((option) => "preview" in option)).toBe(false);
   });
+
+  test("omits option.preview and matches answers against the full question when Claude Code v2.1.340 AskUserQuestion forbids previews", () => {
+    const asked = review("approve $480 credit");
+    const v21340RequestBody = {
+      tools: [
+        {
+          name: "AskUserQuestion",
+          input_schema: {
+            type: "object",
+            properties: {
+              questions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    question: { type: "string" },
+                    header: { type: "string" },
+                    multiSelect: { type: "boolean" },
+                    options: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["label", "description"],
+                        properties: {
+                          label: { type: "string" },
+                          description: { type: "string" },
+                        },
+                        additionalProperties: false,
+                      },
+                    },
+                  },
+                  additionalProperties: false,
+                },
+              },
+            },
+          },
+        },
+      ],
+    };
+
+    const [question] = native.fromAskUser(asked, {
+      headers: { "user-agent": "claude-cli/2.1.340 (external, cli)" },
+      requestBody: v21340RequestBody,
+    }).questions as Array<{
+      question: string;
+      options: Array<Record<string, unknown>>;
+    }>;
+    expect(question.question).toBe(asked.question);
+    expect(question.options).toEqual([
+      { label: "Approve", description: "Approve" },
+      { label: "Deny", description: "Deny" },
+    ]);
+    expect(
+      native.rulingFromResult(
+        {
+          content: claudeCodeAnswer({
+            question: question.question,
+            label: "Approve",
+          }),
+        },
+        asked,
+      ),
+    ).toBe("approve");
+    expect(
+      native.rulingFromResult(
+        {
+          content: claudeCodeAnswer({
+            question: question.question,
+            label: "Deny",
+          }),
+        },
+        asked,
+      ),
+    ).toBe("deny");
+  });
 });
 
 describe("Claude Code approval answers", () => {
@@ -140,17 +219,17 @@ describe("Claude Code approval answers", () => {
   test.each([
     { label: "Approve", expected: "approve" },
     { label: "Deny", expected: "deny" },
-  ])("reads $label from the answer to the one-line question", ({
-    label,
-    expected,
-  }) => {
-    expect(
-      ruling(
-        { content: claudeCodeAnswer({ question: SHORT_QUESTION, label }) },
-        review(APPROVAL_LIKE),
-      ),
-    ).toBe(expected);
-  });
+  ])(
+    "reads $label from the answer to the one-line question",
+    ({ label, expected }) => {
+      expect(
+        ruling(
+          { content: claudeCodeAnswer({ question: SHORT_QUESTION, label }) },
+          review(APPROVAL_LIKE),
+        ),
+      ).toBe(expected);
+    },
+  );
 
   test("reads the answer when it carries an option preview", () => {
     expect(
@@ -242,12 +321,17 @@ describe("Claude Code approval answers", () => {
       `The user answered: "${SHORT_QUESTION}"="[User dismissed \u2014 do not proceed, wait for next instruction]". Read the answers carefully \u2014 they may request clarification, changes, or that you not proceed \u2014 and follow what they actually say.`,
       "declined",
     ],
-  ] as const)("closes %s as %s, not a ruling or an unreadable answer", (content, expected) => {
-    expect(ruling({ content }, review(APPROVAL_LIKE))).toBe(expected);
-    expect(ruling({ content }, review(APPROVAL_LIKE))).not.toBe("unrecognized");
-    expect(ruling({ content }, review(APPROVAL_LIKE))).not.toBe("approve");
-    expect(ruling({ content }, review(APPROVAL_LIKE))).not.toBe("deny");
-  });
+  ] as const)(
+    "closes %s as %s, not a ruling or an unreadable answer",
+    (content, expected) => {
+      expect(ruling({ content }, review(APPROVAL_LIKE))).toBe(expected);
+      expect(ruling({ content }, review(APPROVAL_LIKE))).not.toBe(
+        "unrecognized",
+      );
+      expect(ruling({ content }, review(APPROVAL_LIKE))).not.toBe("approve");
+      expect(ruling({ content }, review(APPROVAL_LIKE))).not.toBe("deny");
+    },
+  );
 
   test("Claude Desktop asks the full review question without option previews and reads its answer", () => {
     const desktop = new AppaClaudeDesktopAdapter().nativeQuestion;

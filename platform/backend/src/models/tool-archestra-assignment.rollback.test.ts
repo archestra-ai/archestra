@@ -497,6 +497,41 @@ describe("Archestra Tools Dynamic Assignment", () => {
     }
   });
 
+  test("backfills required OpenAPPA tools to every agent across pages", async ({
+    makeAgent,
+  }) => {
+    const openappaConfig = config.openappa as {
+      enabled: boolean;
+      yellEnabled: boolean;
+    };
+    const originalEnabled = openappaConfig.enabled;
+    const originalYell = openappaConfig.yellEnabled;
+    try {
+      openappaConfig.enabled = false;
+      const first = await makeAgent({ name: "First Existing Agent" });
+      const second = await makeAgent({
+        name: "Second Existing Agent",
+        organizationId: first.organizationId,
+      });
+      openappaConfig.enabled = true;
+      openappaConfig.yellEnabled = true;
+      await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+
+      await ToolModel.backfillOpenAppaToolsToAllAgents({ pageSize: 1 });
+
+      for (const agent of [first, second]) {
+        expect(await assignedToolNames(agent.id)).toEqual(
+          expect.arrayContaining(
+            REQUIRED_OPENAPPA_TOOL_SHORT_NAMES.map(getArchestraToolFullName),
+          ),
+        );
+      }
+    } finally {
+      openappaConfig.enabled = originalEnabled;
+      openappaConfig.yellEnabled = originalYell;
+    }
+  });
+
   test("backfills required OpenAPPA tools once after the feature is enabled", async ({
     makeAgent,
   }) => {

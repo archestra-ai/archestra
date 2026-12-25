@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import { createFastifyInstance } from "@/fastify-instance";
-import { ModelModel } from "@/models";
+import { InteractionModel, ModelModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
 import { bedrockAdapterFactory } from "../adapters/bedrock";
@@ -114,6 +114,101 @@ describe("/v1/bedrock/openai/chat/completions — non-streaming", () => {
     // Bedrock client was called with a Converse-shape body (translation happened)
     expect(captured).toHaveLength(1);
     expect(captured[0].modelId).toBe("zai.glm-4.7");
+    expect(captured[0].system).toEqual([{ text: "be brief" }]);
+    expect(captured[0].messages).toEqual([
+      { role: "user", content: [{ text: "hi" }] },
+    ]);
+  });
+  test("carries Nova reasoning across the real request and response routes", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const novaModelId = "us.amazon.nova-2-lite-v1:0";
+    await ModelModel.create({
+      externalId: `bedrock/${novaModelId}`,
+      provider: "bedrock",
+      modelId: novaModelId,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+    });
+
+    const captured: Record<string, unknown>[] = [];
+    vi.spyOn(bedrockAdapterFactory, "createClient").mockImplementation(
+      () =>
+        ({
+          converse: async (modelId: string, req: Record<string, unknown>) => {
+            captured.push({ modelId, ...req });
+            return {
+              $metadata: { requestId: "req_1" },
+              output: {
+                message: {
+                  role: "assistant",
+                  content: [
+                    {
+                      reasoningContent: {
+                        reasoningText: { text: "[REDACTED]" },
+                      },
+                    },
+                    { text: "Hello from Bedrock" },
+                  ],
+                },
+              },
+              stopReason: "end_turn",
+              usage: { inputTokens: 12, outputTokens: 3 },
+            };
+          },
+          converseStream: async () => asyncIterable([]),
+        }) as never,
+    );
+
+    const app = createFastifyApp();
+    await app.register(bedrockOpenaiProxyRoutes);
+    const agent = await makeAgent({ name: "bedrock-openai-agent" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+    const passthroughKey = await makePassthroughCredential({
+      organizationId: agent.organizationId,
+      ownerId: owner.id,
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/v1/bedrock/openai/${agent.id}/chat/completions`,
+      headers: { ...HEADERS, "x-archestra-virtual-key": passthroughKey },
+      payload: {
+        model: novaModelId,
+        reasoning_effort: "medium",
+        messages: [
+          { role: "system", content: "be brief" },
+          { role: "user", content: "hi" },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+
+    // OpenAI-shape response
+    expect(body.object).toBe("chat.completion");
+    expect(body.model).toBe(novaModelId);
+    expect(body.choices).toHaveLength(1);
+    expect(body.choices[0].finish_reason).toBe("stop");
+    expect(body.choices[0].message.role).toBe("assistant");
+    expect(body.choices[0].message.content).toBe("Hello from Bedrock");
+    expect(body.choices[0].message.reasoning_content).toBe("[REDACTED]");
+    expect(body.usage).toEqual({
+      prompt_tokens: 12,
+      completion_tokens: 3,
+      total_tokens: 15,
+    });
+
+    // Bedrock client was called with a Converse-shape body (translation happened)
+    expect(captured).toHaveLength(1);
+    expect(captured[0].modelId).toBe(novaModelId);
+    expect(captured[0].additionalModelRequestFields).toEqual({
+      reasoningConfig: { type: "enabled", maxReasoningEffort: "medium" },
+    });
     expect(captured[0].system).toEqual([{ text: "be brief" }]);
     expect(captured[0].messages).toEqual([
       { role: "user", content: [{ text: "hi" }] },
@@ -437,24 +532,24 @@ describe("/v1/bedrock/openai/chat/completions — streaming", () => {
     const events = parseSseChunks(response.body);
 
     // First chunk: role delta
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((events[0] as any).choices[0].delta).toEqual({ role: "assistant" });
 
     // content deltas (two of them)
     const contents = events
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       .filter((e: any) => e?.choices?.[0]?.delta?.content)
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       .map((e: any) => e.choices[0].delta.content);
     expect(contents).toEqual(["Hello", " world"]);
 
     // last real chunk carries finish_reason
     const finishIdx = events.findIndex(
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       (e: any) => e?.choices?.[0]?.finish_reason != null,
     );
     expect(finishIdx).toBeGreaterThanOrEqual(0);
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((events[finishIdx] as any).choices[0].finish_reason).toBe("stop");
 
     // Terminator
@@ -533,12 +628,12 @@ describe("/v1/bedrock/openai/chat/completions — streaming", () => {
 
     // tool-call opening: has id, name, empty args
     const open = events.find(
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       (e: any) =>
         e?.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name === "do_thing",
     );
     expect(open).toBeDefined();
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((open as any).choices[0].delta.tool_calls[0]).toMatchObject({
       index: 0,
       id: "t_1",
@@ -548,12 +643,12 @@ describe("/v1/bedrock/openai/chat/completions — streaming", () => {
 
     // arg delta carries partial JSON
     const argsDelta = events.find(
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       (e: any) =>
         e?.choices?.[0]?.delta?.tool_calls?.[0]?.function?.arguments?.length >
         0,
     );
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((argsDelta as any).choices[0].delta.tool_calls[0]).toMatchObject({
       index: 0,
       function: { arguments: '{"a":1}' },
@@ -561,13 +656,183 @@ describe("/v1/bedrock/openai/chat/completions — streaming", () => {
 
     // finish_reason tool_calls
     const finish = events.find(
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       (e: any) => e?.choices?.[0]?.finish_reason != null,
     );
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((finish as any).choices[0].finish_reason).toBe("tool_calls");
 
     expect(events[events.length - 1]).toBe("[DONE]");
+  });
+});
+
+describe("/v1/bedrock/openai/chat/completions — streamed usage", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const usage = {
+    inputTokens: 12,
+    outputTokens: 3,
+    totalTokens: 9015,
+    cacheReadInputTokens: 8000,
+    cacheWriteInputTokens: 1000,
+  };
+
+  function mockToolCallStream() {
+    vi.spyOn(bedrockAdapterFactory, "createClient").mockImplementation(
+      () =>
+        ({
+          converse: async () => ({}) as never,
+          converseStream: async () =>
+            asyncIterable([
+              { messageStart: { role: "assistant" } },
+              {
+                contentBlockDelta: {
+                  contentBlockIndex: 0,
+                  delta: { text: "Calling it." },
+                },
+              },
+              { contentBlockStop: { contentBlockIndex: 0 } },
+              {
+                contentBlockStart: {
+                  contentBlockIndex: 1,
+                  start: { toolUse: { toolUseId: "t_1", name: "do_thing" } },
+                },
+              },
+              {
+                contentBlockDelta: {
+                  contentBlockIndex: 1,
+                  delta: { toolUse: { input: '{"a":1}' } },
+                },
+              },
+              { contentBlockStop: { contentBlockIndex: 1 } },
+              { messageStop: { stopReason: "tool_use" } },
+              { metadata: { usage, metrics: { latencyMs: 10 } } },
+            ]),
+        }) as never,
+    );
+  }
+
+  async function streamTurn(
+    fixtures: {
+      // oxlint-disable-next-line typescript/no-explicit-any -- test fixtures
+      makeAgent: any;
+      // oxlint-disable-next-line typescript/no-explicit-any -- test fixtures
+      makeMember: any;
+      // oxlint-disable-next-line typescript/no-explicit-any -- test fixtures
+      makeUser: any;
+    },
+    streamOptions?: { include_usage: boolean },
+  ) {
+    mockToolCallStream();
+    const app = createFastifyApp();
+    await app.register(bedrockOpenaiProxyRoutes);
+    const agent = await fixtures.makeAgent({ name: "bedrock-openai-usage" });
+    const owner = await fixtures.makeUser();
+    await fixtures.makeMember(owner.id, agent.organizationId);
+    const passthroughKey = await makePassthroughCredential({
+      organizationId: agent.organizationId,
+      ownerId: owner.id,
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: `/v1/bedrock/openai/${agent.id}/chat/completions`,
+      headers: { ...HEADERS, "x-archestra-virtual-key": passthroughKey },
+      payload: {
+        model: "zai.glm-4.7",
+        messages: [{ role: "user", content: "do the thing" }],
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "do_thing",
+              parameters: { type: "object", properties: {} },
+            },
+          },
+        ],
+        stream: true,
+        ...(streamOptions ? { stream_options: streamOptions } : {}),
+      },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return parseSseChunks(response.body) as Array<
+      Record<string, unknown> | "[DONE]"
+    >;
+  }
+
+  async function expectRecordedUsage() {
+    const logged = await InteractionModel.findAllPaginated({
+      limit: 1,
+      offset: 0,
+    });
+    expect(logged.data[0]).toMatchObject({
+      type: "bedrock:converse",
+      inputTokens: 12,
+      outputTokens: 3,
+      cacheReadTokens: 8000,
+      cacheWriteTokens: 1000,
+    });
+  }
+
+  test("include_usage sends usage as the last chunk, after the tool calls and finish reason", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const events = await streamTurn(
+      { makeAgent, makeMember, makeUser },
+      { include_usage: true },
+    );
+
+    expect(events.at(-1)).toBe("[DONE]");
+    expect(events.at(-2)).toMatchObject({
+      object: "chat.completion.chunk",
+      model: "zai.glm-4.7",
+      choices: [],
+      usage: {
+        prompt_tokens: 9012,
+        completion_tokens: 3,
+        total_tokens: 9015,
+        prompt_tokens_details: {
+          cached_tokens: 8000,
+          cache_write_tokens: 1000,
+        },
+      },
+    });
+    expect(events.at(-3)).toMatchObject({
+      choices: [{ delta: {}, finish_reason: "tool_calls" }],
+    });
+    // Only the final chunk carries usage, and the tool call reaches the client.
+    expect(
+      events.filter((e) => typeof e === "object" && "usage" in e),
+    ).toHaveLength(1);
+    expect(
+      events.some(
+        (e) =>
+          typeof e === "object" &&
+          // oxlint-disable-next-line typescript/no-explicit-any -- inspection
+          (e as any).choices?.[0]?.delta?.tool_calls?.[0]?.id === "t_1",
+      ),
+    ).toBe(true);
+
+    await expectRecordedUsage();
+  });
+
+  test("without include_usage the client gets no usage, and the turn's usage is still recorded", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const events = await streamTurn({ makeAgent, makeMember, makeUser });
+
+    expect(events.at(-1)).toBe("[DONE]");
+    expect(events.at(-2)).toMatchObject({
+      choices: [{ finish_reason: "tool_calls" }],
+    });
+    expect(
+      events.filter((e) => typeof e === "object" && "usage" in e),
+    ).toHaveLength(0);
+
+    await expectRecordedUsage();
   });
 });
 
@@ -602,5 +867,111 @@ describe("/v1/bedrock/openai/chat/completions — auth gate", () => {
     expect(response.body).toMatch(/Authentication required/i);
     // Crucially, we never reached the Bedrock adapter — no SigV4-time failure.
     expect(createClientSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("/v1/bedrock/openai/chat/completions — default reasoning effort", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const GPT_OSS = "openai.gpt-oss-120b-1:0";
+
+  async function sendChat(params: {
+    fixtures: {
+      makeAgent: (o: { name: string }) => Promise<{
+        id: string;
+        organizationId: string;
+      }>;
+      makeMember: (userId: string, organizationId: string) => Promise<unknown>;
+      makeUser: () => Promise<{ id: string }>;
+    };
+    defaultEffort: "low" | "high";
+    body: Record<string, unknown>;
+  }) {
+    const model = await ModelModel.create({
+      externalId: `bedrock/${GPT_OSS}`,
+      provider: "bedrock",
+      modelId: GPT_OSS,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+    });
+    await ModelModel.update(model.id, {
+      configuredParameters: { reasoning_effort: params.defaultEffort },
+    });
+
+    const captured: Record<string, unknown>[] = [];
+    vi.spyOn(bedrockAdapterFactory, "createClient").mockImplementation(
+      () =>
+        ({
+          converse: async (_modelId: string, req: Record<string, unknown>) => {
+            captured.push(req);
+            return {
+              output: {
+                message: { role: "assistant", content: [{ text: "ok" }] },
+              },
+              stopReason: "end_turn",
+              usage: { inputTokens: 3, outputTokens: 1 },
+            };
+          },
+        }) as never,
+    );
+
+    const app = createFastifyApp();
+    await app.register(bedrockOpenaiProxyRoutes);
+    const { makeAgent, makeMember, makeUser } = params.fixtures;
+    const agent = await makeAgent({ name: "bedrock-default-effort-agent" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+    const passthroughKey = await makePassthroughCredential({
+      organizationId: agent.organizationId,
+      ownerId: owner.id,
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/v1/bedrock/openai/${agent.id}/chat/completions`,
+      headers: { ...HEADERS, "x-archestra-virtual-key": passthroughKey },
+      payload: {
+        model: GPT_OSS,
+        messages: [{ role: "user", content: "hi" }],
+        ...params.body,
+      },
+    });
+    await app.close();
+    return { response, captured };
+  }
+
+  test("sends the model's default when the client sets none", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const { response, captured } = await sendChat({
+      fixtures: { makeAgent, makeMember, makeUser },
+      defaultEffort: "high",
+      body: {},
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(captured).toHaveLength(1);
+    expect(captured[0].additionalModelRequestFields).toEqual({
+      reasoning_effort: "high",
+    });
+  });
+
+  test("keeps the client's reasoning_effort", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const { response, captured } = await sendChat({
+      fixtures: { makeAgent, makeMember, makeUser },
+      defaultEffort: "high",
+      body: { reasoning_effort: "low" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(captured[0].additionalModelRequestFields).toEqual({
+      reasoning_effort: "low",
+    });
   });
 });

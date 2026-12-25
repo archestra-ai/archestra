@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "ES2017",
+    "target": "ES2022",
     "lib": [
       "dom",
       "dom.iterable",
@@ -21,11 +21,6 @@
       "vitest/globals",
       "@testing-library/jest-dom/vitest"
     ],
-    "plugins": [
-      {
-        "name": "next"
-      }
-    ],
     "paths": {
       "@/*": [
         "./src/*"
@@ -33,31 +28,12 @@
     }
   },
   "include": [
-    "next-env.d.ts",
     "**/*.ts",
-    "**/*.tsx",
-    ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts",
-    ".next-pw/types/**/*.ts",
-    ".next-pw/dev/types/**/*.ts",
-    ".next-pw/dev/dev/types/**/*.ts",
-    ".next-demo/types/**/*.ts",
-    ".next-demo/dev/types/**/*.ts",
-    ".next-sllp/types/**/*.ts",
-    ".next-sllp/dev/types/**/*.ts",
-    ".next-pw-shard-1/types/**/*.ts",
-    ".next-pw-shard-1/dev/types/**/*.ts",
-    ".next-pw-shard-2/types/**/*.ts",
-    ".next-pw-shard-2/dev/types/**/*.ts",
-    ".next-pw-shard-3/types/**/*.ts",
-    ".next-pw-shard-3/dev/types/**/*.ts",
-    ".next-pw-shard-4/types/**/*.ts",
-    ".next-pw-shard-4/dev/types/**/*.ts"
+    "**/*.tsx"
   ],
   "exclude": [
     "node_modules",
-    ".next",
-    ".next-pw",
+    "dist",
     ".turbo"
   ]
 }

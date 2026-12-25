@@ -39,7 +39,7 @@ function ascii(data: Buffer, start: number, end: number): string {
 function wavDuration(data: Buffer): number | undefined {
   if (ascii(data, 8, 12) !== "WAVE") return;
   let format: { sampleRate: number; frameBytes: number } | undefined;
-  for (let offset = 12; offset + 8 <= data.length; ) {
+  for (let offset = 12; offset + 8 <= data.length;) {
     const id = ascii(data, offset, offset + 4);
     const size = data.readUInt32LE(offset + 4);
     if (id === "fmt " && size >= 16) format = wavFormat(data, offset + 8);
@@ -265,7 +265,7 @@ function mp4Box(
   end: number,
   type: string,
 ): { body: number; end: number } | undefined {
-  for (let offset = start; offset + 8 <= end; ) {
+  for (let offset = start; offset + 8 <= end;) {
     let size = data.readUInt32BE(offset);
     let header = 8;
     if (size === 1) {

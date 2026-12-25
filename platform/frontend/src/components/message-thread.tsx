@@ -16,6 +16,7 @@ import {
   FileVideo2,
   FileX,
   ImageOff,
+  Loader2,
   Paperclip,
   RefreshCcwIcon,
   TriangleAlert,
@@ -26,7 +27,6 @@ import {
   ConversationContent,
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import { Loader } from "@/components/ai-elements/loader";
 import { Message, MessageContent } from "@/components/ai-elements/message";
 import {
   Reasoning,
@@ -59,12 +59,12 @@ import {
 } from "@/components/chat/knowledge-graph-citations";
 import { MessageActions } from "@/components/chat/message-actions";
 import { UserMessageText } from "@/components/chat/user-message-text";
-import Divider from "@/components/divider";
 import {
   type EmbeddingPartData,
   EmbeddingVectors,
 } from "@/components/embedding-vectors";
 import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
 import { useOrganization } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -128,7 +128,7 @@ const MessageThread = ({
         <Conversation className="h-full">
           <ConversationContent>
             {topPart}
-            {!hideDivider && <Divider className="my-4" />}
+            {!hideDivider && <Separator className="my-4" />}
             <div className="max-w-4xl mx-auto">
               {timelineItems.map((item) => {
                 if (item.kind === "chat-error") {
@@ -604,7 +604,9 @@ const MessageThread = ({
                   </div>
                 );
               })}
-              {status === "submitted" && <Loader />}
+              {status === "submitted" && (
+                <Loader2 className="size-4 animate-spin" />
+              )}
             </div>
           </ConversationContent>
           <ConversationScrollButton />

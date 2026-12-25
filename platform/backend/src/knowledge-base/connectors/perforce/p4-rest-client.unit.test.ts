@@ -80,7 +80,7 @@ const log = {
   info: vi.fn(),
   warn: vi.fn(),
   error: vi.fn(),
-  // biome-ignore lint/suspicious/noExplicitAny: minimal pino stub for tests
+  // oxlint-disable-next-line typescript/no-explicit-any -- minimal pino stub for tests
 } as any;
 
 describe("P4RestClient", () => {

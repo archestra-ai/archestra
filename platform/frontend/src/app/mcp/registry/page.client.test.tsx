@@ -22,32 +22,19 @@ describe("registry route early requests", () => {
     window.history.pushState(null, "", "/");
   });
 
-  afterEach(() => {
-    document.body.innerHTML = "";
-  });
-
-  it("start the page and the index on a full page load the server did not render", async () => {
-    await import("./page.client");
-
-    expect(startEarlyMock).toHaveBeenCalledWith(
-      expect.objectContaining({ index: true }),
-    );
-  });
-
-  it("start only the page when the server rendered the page but not its rows", async () => {
-    document.body.innerHTML =
-      '<div hidden data-mcp-registry-seeded="index"></div>';
+  it("start the page's requests on a full page load", async () => {
+    window.history.pushState(null, "", "/mcp/registry?search=git");
 
     await import("./page.client");
 
-    expect(startEarlyMock).toHaveBeenCalledWith(
-      expect.objectContaining({ index: false }),
-    );
+    expect(startEarlyMock).toHaveBeenCalledTimes(1);
+    expect(startEarlyMock.mock.calls[0][0].page).toMatchObject({
+      search: "git",
+    });
   });
 
-  it("start nothing when the server rendered the first page", async () => {
-    document.body.innerHTML =
-      '<div hidden data-mcp-registry-seeded="page"></div>';
+  it("stay off when the module loads for another page", async () => {
+    window.history.pushState(null, "", "/agents");
 
     await import("./page.client");
 

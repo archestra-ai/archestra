@@ -1,29 +1,29 @@
 "use client";
 
 import {
+  type AgentCatalogId,
+  agentCatalogIdForCommand,
   buildCustomAgentRuntime,
   findAgentRuntimeTier,
   getAgentRuntimeAllowedProtocols,
-  isClaudeCodeRuntimeCommand,
-  resolveAgentCatalogId,
+  maintainedImageTagConflict,
+  runtimeSupportsClaudeSubscription,
   summarizeAgentRuntimeTier,
   TOOL_TRANSFER_CREDENTIAL_SHORT_NAME,
 } from "@archestra/shared";
-import Link from "next/link";
+import { LockKeyhole } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ContainerDeploymentFields } from "@/components/container-deployment-fields";
 import { DeploymentEnvironmentVariablesEditor } from "@/components/deployment-environment-variables-editor";
-import type {
-  CredentialBindingOption,
-  EnvVarDraft,
-} from "@/components/environment-variable-dialog";
-import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
-import { useCredentialsPageHref } from "@/components/settings-link";
+import type { EnvVarDraft } from "@/components/environment-variable-dialog";
+import { useCredentialsPageHref } from "@/components/kit/settings-link";
+import Link from "@/components/link";
 import {
   SettingsSection,
   SettingsSectionGroup,
 } from "@/components/settings-section";
 import { FieldDescription } from "@/components/ui/field-description";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import {
   InputGroup,
@@ -40,15 +40,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useCredentialBindings } from "@/components/use-credential-bindings";
 import { useFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useAgentRuntimeTiers } from "@/lib/organization.query";
-import {
-  type RuntimeCredentialDefinition,
-  useCanAttachCredential,
-  useRuntimeCredentials,
-} from "@/lib/runtime-credentials.query";
 
 /** A tier name, as the organization's administrators chose it. */
 export type AgentRuntimeTier = string;
@@ -80,6 +75,16 @@ export type AgentRuntimeConfig = {
     authentication: "provider" | "subscription";
     model?: string;
   };
+  /**
+   * The model set for each company connection the agent leaves to each
+   * person, by connection id.
+   */
+  connectionModels?: Record<string, string>;
+  /**
+   * The one account every person's runs use: each person's subscription, or
+   * the agent's own key and model. Null leaves each person the choice.
+   */
+  accountLock?: "subscription" | "key" | null;
   ttlHours: number | null;
   maxCostUsd: number | null;
   idleTimeoutMinutes: number | null;
@@ -89,12 +94,22 @@ export function defaultAgentRuntime(): AgentRuntimeConfig {
   return buildCustomAgentRuntime({ image: "" });
 }
 
+/**
+ * Whether people can run this runtime on their own Claude subscription: what
+ * the runtime supports (the shared rule the backend applies), or a custom
+ * image on the Anthropic protocol, which declares Claude Code settings once
+ * someone chooses the subscription for it.
+ */
 export function supportsClaudeCodeSubscription(
-  runtime: Pick<AgentRuntimeConfig, "command"> | null | undefined,
+  runtime:
+    | Pick<AgentRuntimeConfig, "command" | "claudeCode" | "inferenceProtocol">
+    | null
+    | undefined,
 ): boolean {
-  return isClaudeCodeRuntimeCommand(runtime?.command?.[0]);
+  return isClaudeCodeRuntimeConfig(runtime);
 }
 
+/** Whether a runtime runs Claude Code, or is a custom image that may declare it. */
 export function isClaudeCodeRuntimeConfig(
   runtime:
     | Pick<AgentRuntimeConfig, "command" | "claudeCode" | "inferenceProtocol">
@@ -102,20 +117,28 @@ export function isClaudeCodeRuntimeConfig(
     | undefined,
 ): boolean {
   if (!runtime) return false;
-  const catalogId = resolveAgentCatalogId(runtime);
-  if (catalogId === "claude-code") return true;
-  if (catalogId !== null) return false;
+  if (runtimeSupportsClaudeSubscription(runtime)) return true;
   return (
-    Boolean(runtime.claudeCode) || runtime.inferenceProtocol === "anthropic"
+    !agentCatalogIdForCommand(runtime.command?.[0]) &&
+    runtime.inferenceProtocol === "anthropic"
   );
 }
 
 export function AgentRuntimeFields({
   value,
   onChange,
+  locked = false,
+  keepsRuntime = false,
 }: {
   value: AgentRuntimeConfig | null;
   onChange: (value: AgentRuntimeConfig | null) => void;
+  /** Its Agent Runtime sets the container and limits: shown read-only. */
+  locked?: boolean;
+  /**
+   * The agent was saved with a dedicated runtime and keeps it: the switch
+   * cannot turn it into a regular chat agent.
+   */
+  keepsRuntime?: boolean;
 }) {
   const enabledId = useId();
   const credentialsHref = useCredentialsPageHref();
@@ -135,7 +158,10 @@ export function AgentRuntimeFields({
               aria-label="Dedicated Agent runtime"
               className="mt-0.5 shrink-0"
               checked={value !== null}
-              disabled={runtimeEnabled !== true && value === null}
+              disabled={
+                (runtimeEnabled !== true && value === null) ||
+                (keepsRuntime && value !== null)
+              }
               onCheckedChange={(checked) =>
                 onChange(checked ? defaultAgentRuntime() : null)
               }
@@ -147,9 +173,13 @@ export function AgentRuntimeFields({
               <FieldDescription>
                 {runtimeEnabled === false
                   ? value === null
-                    ? "Unavailable: this cluster does not have the Agent Sandbox controller installed."
-                    : "Agent Runtime is off on this deployment, so runs fail. Turn this off to answer in regular conversations instead."
-                  : "Selecting this agent in Chat starts a run in the container instead of a foreground conversation."}
+                    ? "Unavailable: Agent Runtime has no Kubernetes cluster to run on."
+                    : keepsRuntime
+                      ? "Agent Runtime is off on this deployment, so runs fail until it is on again."
+                      : "Agent Runtime is off on this deployment, so runs fail. Turn this off to answer in regular conversations instead."
+                  : keepsRuntime && value !== null
+                    ? "Selecting this agent in Chat starts a run in its container. It keeps its runtime: to answer in regular conversations, create another agent."
+                    : "Selecting this agent in Chat starts a run in the container instead of a foreground conversation."}
               </FieldDescription>
             </div>
           </div>
@@ -160,20 +190,22 @@ export function AgentRuntimeFields({
               title="Container"
               description="The image and client each run starts. It inherits this agent's network egress policy and image pull settings."
             >
-              <AgentRuntimeImageFields value={config} onChange={onChange} />
-              <div className="grid gap-4 sm:grid-cols-2">
-                <AgentRuntimeProtocolField
-                  value={config}
-                  onChange={onChange}
-                  constrainToHarness
-                  compact
-                />
-                <AgentRuntimeSteeringField
-                  value={config}
-                  onChange={onChange}
-                  compact
-                />
-              </div>
+              <fieldset disabled={locked} className="space-y-4">
+                <AgentRuntimeImageFields value={config} onChange={onChange} />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <AgentRuntimeProtocolField
+                    value={config}
+                    onChange={onChange}
+                    constrainToHarness
+                    compact
+                  />
+                  <AgentRuntimeSteeringField
+                    value={config}
+                    onChange={onChange}
+                    compact
+                  />
+                </div>
+              </fieldset>
             </SettingsSection>
             <SettingsSection
               title="Environment"
@@ -202,8 +234,9 @@ export function AgentRuntimeFields({
               title="Limits"
               description="Run lifetime, spend and container size. Blank fields use installation defaults."
             >
-              <AgentRuntimeRunLimits value={config} onChange={onChange} />
-              <AgentRuntimeTierFields value={config} onChange={onChange} />
+              <fieldset disabled={locked}>
+                <AgentRuntimeLimitFields value={config} onChange={onChange} />
+              </fieldset>
             </SettingsSection>
             <SettingsSection
               title="Access"
@@ -218,10 +251,69 @@ export function AgentRuntimeFields({
   );
 }
 
+/**
+ * Says which Agent Runtime sets the settings shown read-only: the reader may
+ * use it but not configure it.
+ */
+export function RuntimeSettingsNotice({
+  name,
+  accountsLeftToAgent = false,
+  fixes = null,
+}: {
+  name: string;
+  /**
+   * The runtime names no account, so the agent's accounts are its own to
+   * choose and need no `configure` on the runtime.
+   */
+  accountsLeftToAgent?: boolean;
+  /** What the runtime fixes of the agent's company account, if anything. */
+  fixes?: "connection" | "connection-and-model" | null;
+}) {
+  // Only what this runtime sets is named as its to change.
+  const set = [
+    "launch command",
+    "protocol",
+    "follow-up delivery",
+    "limits",
+    "tiers",
+    ...(accountsLeftToAgent ? [] : ["accounts"]),
+    ...(fixes ? ["connection"] : []),
+    ...(fixes === "connection-and-model" ? ["model"] : []),
+  ];
+  const own = [
+    "Environment",
+    "credentials",
+    "ports",
+    ...(accountsLeftToAgent ? ["accounts"] : []),
+  ];
+  return (
+    <InlineNotice variant="info">
+      <LockKeyhole />
+      <span className="font-medium">Set by the {name} runtime</span>
+      <InlineNoticeText>
+        <span>{`Changing its ${listed(set, "or")} needs `}</span>
+        <code>agentRuntime:configure</code>
+        <span>{` on it. ${listed(own, "and")} stay this agent's own.`}</span>
+      </InlineNoticeText>
+    </InlineNotice>
+  );
+}
+
+/** "a, b and c", with the last two joined by `word`. */
+function listed(items: string[], word: "and" | "or"): string {
+  return `${items.slice(0, -1).join(", ")} ${word} ${items.at(-1)}`;
+}
+
 type RuntimeSectionProps = {
   value: AgentRuntimeConfig;
   onChange: (value: AgentRuntimeConfig) => void;
 };
+
+/** Section descriptions shared by the agent form and the runtime dialog. */
+export const agentRuntimeSectionDescriptions = (appName: string) => ({
+  inference: `How the coding agent calls models, always through the ${appName} LLM proxy.`,
+  followUps: "How a message you send while the coding agent works reaches it.",
+});
 
 export const AGENT_RUNTIME_PROTOCOL_LABELS = {
   openai_responses: "OpenAI Responses",
@@ -238,6 +330,19 @@ export function AgentRuntimeImageFields({
     onChange({ ...config, ...patch });
   const command = config.command?.[0] ?? "";
   const argumentsValue = (config.command ?? []).slice(1).join("\n");
+  const catalogImages = useFeature("agentRuntimeCatalogImages") as
+    | Record<AgentCatalogId, string>
+    | undefined;
+  // Another tag of a maintained image runs as this deployment's release.
+  // Say which image runs; saving a newly typed tag is refused with the same
+  // words, while an agent saved on an older release keeps saving.
+  const imageConflict =
+    catalogImages && config.image.trim()
+      ? maintainedImageTagConflict({
+          image: config.image.trim(),
+          catalogImages,
+        })
+      : null;
   return (
     <ContainerDeploymentFields
       ids={{
@@ -256,7 +361,10 @@ export function AgentRuntimeImageFields({
           command: toCommand(next.command, next.arguments),
         })
       }
-      image={{ placeholder: "registry.example.com/my-agent:latest" }}
+      image={{
+        placeholder: "registry.example.com/my-agent:latest",
+        description: imageConflict ?? undefined,
+      }}
       command={{
         placeholder: "my-agent",
         description: "The executable that starts your Agent client.",
@@ -280,51 +388,15 @@ export function AgentRuntimeEnvironmentFields({
   const update = (patch: Partial<AgentRuntimeConfig>) =>
     onChange({ ...config, ...patch });
   const runtimeEnabled = useFeature("agentRuntime");
-  const runtimeCredentials = useRuntimeCredentials(runtimeEnabled === true);
-  const canAttach = useCanAttachCredential();
-  const { data: canCreateCredential } = useHasPermissions({
-    credential: ["create"],
+  const credentials = useCredentialBindings({
+    enabled: runtimeEnabled === true,
   });
-  // A credential being created from the variable dialog's source picker: the
-  // prefill it opens with, and how to hand the result back to that dialog.
-  const [creating, setCreating] = useState<{
-    key: string;
-    description: string;
-    resolve: (option: CredentialBindingOption | null) => void;
-  } | null>(null);
   return (
     <div className="space-y-4">
-      {creating && (
-        <RuntimeCredentialDefinitionDialog
-          definition={null}
-          initialKind="secret"
-          initialValues={{
-            name: creating.key,
-            description: creating.description,
-            icon: null,
-          }}
-          backLabel="Back to the variable"
-          onClose={() => {
-            creating.resolve(null);
-            setCreating(null);
-          }}
-          onCreated={async (id) => {
-            const { data } = await runtimeCredentials.refetch();
-            const created = data?.find((definition) => definition.id === id);
-            creating.resolve(
-              created ? toCredentialBindingOption(created) : null,
-            );
-            setCreating(null);
-          }}
-        />
-      )}
       <DeploymentEnvironmentVariablesEditor
-        onCreateCredential={
-          canCreateCredential
-            ? (prefill) =>
-                new Promise((resolve) => setCreating({ ...prefill, resolve }))
-            : undefined
-        }
+        createCredential={credentials.createCredential}
+        connectCredential={credentials.connectCredential}
+        connectGitHub={credentials.connectGitHub}
         hideHeading={hideLabel}
         value={toEnvironmentDrafts(config)}
         onChange={(drafts) => update(fromEnvironmentDrafts(config, drafts))}
@@ -355,43 +427,12 @@ export function AgentRuntimeEnvironmentFields({
         installationOnlyForSecrets
         allowRequiredStaticSecret
         normalizeKey={uppercase}
-        credentialBindingOptions={(runtimeCredentials.data ?? []).map(
-          (definition) => ({
-            ...toCredentialBindingOption(definition),
-            canAttach: canAttach(definition.id),
-          }),
-        )}
+        credentialBindingOptions={credentials.options}
       />
 
       <RuntimeClientCredentialsField value={config} onChange={onChange} />
     </div>
   );
-}
-
-function toCredentialBindingOption(
-  definition: RuntimeCredentialDefinition,
-): CredentialBindingOption {
-  return {
-    id: definition.key,
-    label: definition.name,
-    icon:
-      definition.icon ??
-      (definition.kind === "github_app_user" || definition.kind === "github_app"
-        ? "logo:github"
-        : null),
-    sourceLabel:
-      definition.kind === "github_app_user"
-        ? "GitHub connection"
-        : definition.kind === "github_app"
-          ? "GitHub App connection"
-          : undefined,
-    defaultKey: defaultCredentialEnvironmentKey(definition.key),
-    description: definition.description,
-    allowedScopes: [
-      ...(definition.allowPersonal ? (["installation"] as const) : []),
-      ...(definition.allowOrganization ? (["static"] as const) : []),
-    ],
-  };
 }
 
 function RuntimeClientCredentialsField({
@@ -450,7 +491,7 @@ export function AgentRuntimeProtocolField({
       >
         Inference API
       </Label>
-      {!compact && (
+      {!compact && !hideLabel && (
         <FieldDescription>
           Choose the API protocol the container&apos;s Agent client expects.
           Every option stays behind the {appName} LLM proxy.
@@ -480,7 +521,11 @@ export function AgentRuntimeProtocolField({
         </SelectTrigger>
         <SelectContent>
           {allowedProtocols.map((protocol) => (
-            <SelectItem key={protocol} value={protocol}>
+            <SelectItem
+              key={protocol}
+              value={protocol}
+              description={PROTOCOL_DESCRIPTIONS[protocol]}
+            >
               {AGENT_RUNTIME_PROTOCOL_LABELS[protocol]}
             </SelectItem>
           ))}
@@ -489,8 +534,8 @@ export function AgentRuntimeProtocolField({
       {compact && (
         <FieldDescription>
           {allowedProtocols.length === 1 && constrainToHarness
-            ? "Fixed by the client in this image."
-            : `What the client speaks to the ${appName} LLM proxy.`}
+            ? "Fixed by the coding agent in this image."
+            : `What the coding agent speaks to the ${appName} LLM proxy.`}
         </FieldDescription>
       )}
     </div>
@@ -514,12 +559,6 @@ export function AgentRuntimeSteeringField({
       >
         Steering
       </Label>
-      {!compact && (
-        <FieldDescription>
-          Turn boundary delivers follow-up instructions between Agent turns.
-          Terminal input types directly into an interactive CLI.
-        </FieldDescription>
-      )}
       <Select
         value={config.steerMode}
         onValueChange={(steerMode: "pipe" | "tmux_keys") =>
@@ -530,14 +569,24 @@ export function AgentRuntimeSteeringField({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="pipe">Turn boundary</SelectItem>
-          <SelectItem value="tmux_keys">Terminal input</SelectItem>
+          <SelectItem
+            value="pipe"
+            description="Delivers follow-up instructions between Agent turns."
+          >
+            Turn boundary
+          </SelectItem>
+          <SelectItem
+            value="tmux_keys"
+            description="Types follow-ups directly into an interactive CLI."
+          >
+            Terminal input
+          </SelectItem>
         </SelectContent>
       </Select>
       {compact && (
         <FieldDescription>
           {config.steerMode === "tmux_keys"
-            ? "Follow-ups are typed into the client's terminal."
+            ? "Follow-ups are typed into the coding agent's terminal."
             : "Follow-ups are delivered between turns."}
         </FieldDescription>
       )}
@@ -545,8 +594,8 @@ export function AgentRuntimeSteeringField({
   );
 }
 
-/** Limits, tiers and access, for surfaces with no section of their own. */
-export function AgentRuntimeRunControls({
+/** Limits and tiers: what an Agent Runtime's settings set for its runs. */
+export function AgentRuntimeLimitFields({
   value,
   onChange,
 }: RuntimeSectionProps) {
@@ -554,7 +603,6 @@ export function AgentRuntimeRunControls({
     <div className="space-y-5">
       <AgentRuntimeRunLimits value={value} onChange={onChange} />
       <AgentRuntimeTierFields value={value} onChange={onChange} />
-      <AgentRuntimeAccessFields value={value} onChange={onChange} />
     </div>
   );
 }
@@ -690,7 +738,10 @@ function AgentRuntimeTierFields({ value, onChange }: RuntimeSectionProps) {
 }
 
 /** The ports people can open on a run, and host access. */
-function AgentRuntimeAccessFields({ value, onChange }: RuntimeSectionProps) {
+export function AgentRuntimeAccessFields({
+  value,
+  onChange,
+}: RuntimeSectionProps) {
   const update = (patch: Partial<AgentRuntimeConfig>) =>
     onChange({ ...value, ...patch });
   return (
@@ -790,27 +841,23 @@ function toCommand(commandValue: string, argumentsValue: string) {
 
 function toEnvironmentDrafts(config: AgentRuntimeConfig): EnvVarDraft[] {
   return [
-    ...(config.environment ?? []).map(
-      ({ key, value }): EnvVarDraft => ({
-        key,
-        type: "plain_text",
-        scope: "static",
-        required: false,
-        description: "",
-        value,
-      }),
-    ),
-    ...(config.credentials ?? []).map(
-      (credential): EnvVarDraft => ({
-        key: credential.key,
-        type: "secret",
-        scope: credential.scope === "per_user" ? "installation" : "static",
-        required: credential.required,
-        description: credential.description ?? "",
-        value: "",
-        credentialId: credential.credentialId,
-      }),
-    ),
+    ...(config.environment ?? []).map(({ key, value }): EnvVarDraft => ({
+      key,
+      type: "plain_text",
+      scope: "static",
+      required: false,
+      description: "",
+      value,
+    })),
+    ...(config.credentials ?? []).map((credential): EnvVarDraft => ({
+      key: credential.key,
+      type: "secret",
+      scope: credential.scope === "per_user" ? "installation" : "static",
+      required: credential.required,
+      description: credential.description ?? "",
+      value: "",
+      credentialId: credential.credentialId,
+    })),
   ];
 }
 
@@ -840,11 +887,6 @@ function fromEnvironmentDrafts(
     environment: environment.length > 0 ? environment : null,
     credentials: credentials.length > 0 ? credentials : null,
   };
-}
-
-function defaultCredentialEnvironmentKey(key: string): string {
-  if (key === "github") return "GITHUB_TOKEN";
-  return uppercase(key.replace(/[.-]+/g, "_"));
 }
 
 function humanizeEnvironmentKey(key: string): string {
@@ -926,3 +968,9 @@ function installationDefaultPlaceholder(
 ): string {
   return value === undefined ? "Loading default…" : `${value} (default)`;
 }
+
+const PROTOCOL_DESCRIPTIONS = {
+  openai_responses: "/v1/responses, used by Codex and OpenCode.",
+  openai_chat: "/v1/chat/completions, used by most OpenAI-compatible clients.",
+  anthropic: "/v1/messages, used by Claude Code.",
+};

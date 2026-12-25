@@ -1,6 +1,7 @@
+import { and, eq } from "drizzle-orm";
+import db, { schema } from "@/database";
 import { createFastifyInstance } from "@/fastify-instance";
 import MemberModel from "@/models/member";
-import TeamModel from "@/models/team";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { expect, test } from "@/test";
@@ -25,7 +26,7 @@ test("a lead manages eligible team keys and caps without gaining personal, sibli
   const parent = await makeTeam(org.id, lead.id);
   const child = await makeTeam(org.id, lead.id, { parentId: parent.id });
   const sibling = await makeTeam(org.id, lead.id);
-  await makeTeamMember(parent.id, lead.id, { role: "admin" });
+  await makeTeamMember(parent.id, lead.id, { manages: true });
   await makeTeamMember(child.id, owner.id);
   const personal = await makeVirtualApiKey(org.id, {
     authorId: owner.id,
@@ -155,11 +156,16 @@ test("a lead manages eligible team keys and caps without gaining personal, sibli
     expect((await update(personal.id)).statusCode).toBe(403);
     expect((await create()).statusCode).toBe(403);
     expect((await create(sibling.id)).statusCode).toBe(403);
-    await TeamModel.updateMemberRole({
-      teamId: parent.id,
-      userId: lead.id,
-      role: "member",
-    });
+    // The lead loses edit access to the team and stays a member of it.
+    await db
+      .update(schema.resourcePermissionPoliciesTable)
+      .set({ grants: [] })
+      .where(
+        and(
+          eq(schema.resourcePermissionPoliciesTable.resource, "team"),
+          eq(schema.resourcePermissionPoliciesTable.scope, parent.id),
+        ),
+      );
     expect((await update(key.id)).statusCode).toBe(403);
     expect((await reveal()).statusCode).toBe(404);
     expect(
@@ -194,7 +200,7 @@ test("a lead edits a cap while retaining an owner's personal provider mapping, w
   await makeMember(owner.id, org.id);
   const parent = await makeTeam(org.id, lead.id);
   const child = await makeTeam(org.id, lead.id, { parentId: parent.id });
-  await makeTeamMember(parent.id, lead.id, { role: "admin" });
+  await makeTeamMember(parent.id, lead.id, { manages: true });
   await makeTeamMember(child.id, owner.id);
   const personalProvider = await makeLlmProviderApiKey(
     org.id,

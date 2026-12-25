@@ -31,6 +31,7 @@ export const TOOL_GET_AGENT_SHORT_NAME = "get_agent";
 export const TOOL_LIST_AGENTS_SHORT_NAME = "list_agents";
 export const TOOL_LIST_LLM_MODELS_SHORT_NAME = "list_llm_models";
 export const TOOL_EDIT_AGENT_SHORT_NAME = "edit_agent";
+export const TOOL_DELETE_AGENT_SHORT_NAME = "delete_agent";
 export const TOOL_GET_AGENT_SKILL_POLICY_SHORT_NAME = "get_agent_skill_policy";
 export const TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME =
   "patch_agent_skill_policy";
@@ -49,6 +50,9 @@ export const TOOL_EDIT_MCP_DESCRIPTION_SHORT_NAME = "edit_mcp_description";
 export const TOOL_EDIT_MCP_CONFIG_SHORT_NAME = "edit_mcp_config";
 export const TOOL_CREATE_MCP_SERVER_SHORT_NAME = "create_mcp_server";
 export const TOOL_DEPLOY_MCP_SERVER_SHORT_NAME = "deploy_mcp_server";
+export const TOOL_UNINSTALL_MCP_SERVER_SHORT_NAME = "uninstall_mcp_server";
+export const TOOL_DELETE_MCP_REGISTRY_ENTRY_SHORT_NAME =
+  "delete_mcp_registry_entry";
 export const TOOL_LIST_MCP_SERVER_DEPLOYMENTS_SHORT_NAME =
   "list_mcp_server_deployments";
 export const TOOL_GET_MCP_SERVER_LOGS_SHORT_NAME = "get_mcp_server_logs";
@@ -61,8 +65,6 @@ export const TOOL_EDIT_TEAM_SHORT_NAME = "edit_team";
 export const TOOL_DELETE_TEAM_SHORT_NAME = "delete_team";
 export const TOOL_LIST_TEAM_MEMBERS_SHORT_NAME = "list_team_members";
 export const TOOL_ADD_TEAM_MEMBER_SHORT_NAME = "add_team_member";
-export const TOOL_UPDATE_TEAM_MEMBER_ROLE_SHORT_NAME =
-  "update_team_member_role";
 export const TOOL_REMOVE_TEAM_MEMBER_SHORT_NAME = "remove_team_member";
 export const TOOL_LIST_TEAM_EXTERNAL_GROUPS_SHORT_NAME =
   "list_team_external_groups";
@@ -70,6 +72,67 @@ export const TOOL_ADD_TEAM_EXTERNAL_GROUP_SHORT_NAME =
   "add_team_external_group";
 export const TOOL_REMOVE_TEAM_EXTERNAL_GROUP_SHORT_NAME =
   "remove_team_external_group";
+export const TOOL_GET_RESOURCE_PERMISSIONS_SHORT_NAME =
+  "get_resource_permissions";
+export const TOOL_UPDATE_RESOURCE_PERMISSIONS_SHORT_NAME =
+  "update_resource_permissions";
+export const TOOL_TRANSFER_OWNERSHIP_SHORT_NAME = "transfer_ownership";
+export const TOOL_GET_ORGANIZATION_SETTINGS_SHORT_NAME =
+  "get_organization_settings";
+export const TOOL_UPDATE_SKILLS_SETTINGS_SHORT_NAME = "update_skills_settings";
+export const TOOL_UPDATE_CONNECTION_SETTINGS_SHORT_NAME =
+  "update_connection_settings";
+export const TOOL_UPDATE_KNOWLEDGE_SETTINGS_SHORT_NAME =
+  "update_knowledge_settings";
+export const TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME = "update_mcp_settings";
+export const TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME = "update_agent_settings";
+export const TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME =
+  "update_integration_settings";
+export const TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME =
+  "update_default_environment";
+export const TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME =
+  "update_security_settings";
+export const TOOL_UPDATE_AUTH_SETTINGS_SHORT_NAME = "update_auth_settings";
+export const TOOL_LIST_IDENTITY_PROVIDERS_SHORT_NAME =
+  "list_identity_providers";
+export const TOOL_GET_IDENTITY_PROVIDER_SHORT_NAME = "get_identity_provider";
+export const TOOL_LIST_OAUTH_CLIENTS_SHORT_NAME = "list_oauth_clients";
+export const TOOL_GET_OAUTH_CLIENT_SHORT_NAME = "get_oauth_client";
+export const TOOL_UPDATE_OAUTH_CLIENT_SHORT_NAME = "update_oauth_client";
+export const TOOL_DELETE_OAUTH_CLIENT_SHORT_NAME = "delete_oauth_client";
+export const TOOL_LIST_WORKLOAD_IDENTITY_PROVIDERS_SHORT_NAME =
+  "list_workload_identity_providers";
+export const TOOL_CREATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME =
+  "create_workload_identity_provider";
+export const TOOL_UPDATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME =
+  "update_workload_identity_provider";
+export const TOOL_DELETE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME =
+  "delete_workload_identity_provider";
+export const TOOL_LIST_FEDERATED_CREDENTIALS_SHORT_NAME =
+  "list_federated_credentials";
+export const TOOL_CREATE_FEDERATED_CREDENTIAL_SHORT_NAME =
+  "create_federated_credential";
+export const TOOL_UPDATE_FEDERATED_CREDENTIAL_SHORT_NAME =
+  "update_federated_credential";
+export const TOOL_DELETE_FEDERATED_CREDENTIAL_SHORT_NAME =
+  "delete_federated_credential";
+export const TOOL_LIST_WORKLOAD_AGENTS_SHORT_NAME = "list_workload_agents";
+export const TOOL_REMOVE_WORKLOAD_AGENT_SHORT_NAME = "remove_workload_agent";
+export const TOOL_LIST_MEMBERS_SHORT_NAME = "list_members";
+export const TOOL_GET_MEMBER_SHORT_NAME = "get_member";
+export const TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME =
+  "get_member_owned_resources";
+export const TOOL_REMOVE_MEMBERS_SHORT_NAME = "remove_members";
+export const TOOL_LIST_ROLES_SHORT_NAME = "list_roles";
+export const TOOL_GET_ROLE_SHORT_NAME = "get_role";
+export const TOOL_CREATE_ROLE_SHORT_NAME = "create_role";
+export const TOOL_UPDATE_ROLE_SHORT_NAME = "update_role";
+export const TOOL_DELETE_ROLE_SHORT_NAME = "delete_role";
+export const TOOL_LIST_SERVICE_ACCOUNTS_SHORT_NAME = "list_service_accounts";
+export const TOOL_GET_SERVICE_ACCOUNT_SHORT_NAME = "get_service_account";
+export const TOOL_CREATE_SERVICE_ACCOUNT_SHORT_NAME = "create_service_account";
+export const TOOL_UPDATE_SERVICE_ACCOUNT_SHORT_NAME = "update_service_account";
+export const TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME = "delete_service_account";
 export const TOOL_CREATE_LIMIT_SHORT_NAME = "create_limit";
 export const TOOL_GET_LIMITS_SHORT_NAME = "get_limits";
 export const TOOL_UPDATE_LIMIT_SHORT_NAME = "update_limit";
@@ -77,9 +140,56 @@ export const TOOL_DELETE_LIMIT_SHORT_NAME = "delete_limit";
 export const TOOL_GET_AGENT_TOKEN_USAGE_SHORT_NAME = "get_agent_token_usage";
 export const TOOL_GET_LLM_PROXY_TOKEN_USAGE_SHORT_NAME =
   "get_llm_proxy_token_usage";
+export const TOOL_UPDATE_LLM_MODEL_SHORT_NAME = "update_llm_model";
+export const TOOL_DELETE_LLM_MODEL_SHORT_NAME = "delete_llm_model";
+export const TOOL_LIST_LLM_PROVIDER_KEYS_SHORT_NAME = "list_llm_provider_keys";
+export const TOOL_GET_LLM_PROVIDER_KEY_SHORT_NAME = "get_llm_provider_key";
+export const TOOL_UPDATE_LLM_PROVIDER_KEY_SHORT_NAME =
+  "update_llm_provider_key";
+export const TOOL_DELETE_LLM_PROVIDER_KEY_SHORT_NAME =
+  "delete_llm_provider_key";
+export const TOOL_LIST_VIRTUAL_KEYS_SHORT_NAME = "list_virtual_keys";
+export const TOOL_GET_VIRTUAL_KEY_SHORT_NAME = "get_virtual_key";
+export const TOOL_CREATE_VIRTUAL_KEY_SHORT_NAME = "create_virtual_key";
+export const TOOL_UPDATE_VIRTUAL_KEY_SHORT_NAME = "update_virtual_key";
+export const TOOL_DELETE_VIRTUAL_KEY_SHORT_NAME = "delete_virtual_key";
+export const TOOL_LIST_MODEL_POOLS_SHORT_NAME = "list_model_pools";
+export const TOOL_CREATE_MODEL_POOL_SHORT_NAME = "create_model_pool";
+export const TOOL_UPDATE_MODEL_POOL_SHORT_NAME = "update_model_pool";
+export const TOOL_DELETE_MODEL_POOL_SHORT_NAME = "delete_model_pool";
+export const TOOL_LIST_ENVIRONMENTS_SHORT_NAME = "list_environments";
+export const TOOL_GET_ENVIRONMENT_SHORT_NAME = "get_environment";
+export const TOOL_CREATE_ENVIRONMENT_SHORT_NAME = "create_environment";
+export const TOOL_UPDATE_ENVIRONMENT_SHORT_NAME = "update_environment";
+export const TOOL_DELETE_ENVIRONMENT_SHORT_NAME = "delete_environment";
+export const TOOL_LIST_AUDIT_LOGS_SHORT_NAME = "list_audit_logs";
+export const TOOL_GET_AUDIT_LOG_SHORT_NAME = "get_audit_log";
 export const TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME = "list_llm_interactions";
 export const TOOL_GET_LLM_INTERACTION_SHORT_NAME = "get_llm_interaction";
 export const TOOL_LIST_LLM_SESSIONS_SHORT_NAME = "list_llm_sessions";
+export const TOOL_GET_TEAM_STATISTICS_SHORT_NAME = "get_team_statistics";
+export const TOOL_GET_LLM_USAGE_SHORT_NAME = "get_llm_usage";
+export const TOOL_GET_LLM_PROXY_STATISTICS_SHORT_NAME =
+  "get_llm_proxy_statistics";
+export const TOOL_GET_AGENT_STATISTICS_SHORT_NAME = "get_agent_statistics";
+export const TOOL_GET_MODEL_STATISTICS_SHORT_NAME = "get_model_statistics";
+export const TOOL_GET_USER_STATISTICS_SHORT_NAME = "get_user_statistics";
+export const TOOL_GET_MY_STATISTICS_SHORT_NAME = "get_my_statistics";
+export const TOOL_GET_MY_USAGE_BREAKDOWN_SHORT_NAME = "get_my_usage_breakdown";
+export const TOOL_GET_APP_STATISTICS_SHORT_NAME = "get_app_statistics";
+export const TOOL_GET_SKILL_STATISTICS_SHORT_NAME = "get_skill_statistics";
+export const TOOL_GET_OVERVIEW_STATISTICS_SHORT_NAME =
+  "get_overview_statistics";
+export const TOOL_GET_COST_STATISTICS_SHORT_NAME = "get_cost_statistics";
+export const TOOL_GET_COST_SAVINGS_STATISTICS_SHORT_NAME =
+  "get_cost_savings_statistics";
+export const TOOL_GET_MCP_TOOL_CALL_USAGE_SHORT_NAME =
+  "get_mcp_tool_call_usage";
+export const TOOL_GET_AGENT_USAGE_SHORT_NAME = "get_agent_usage";
+export const TOOL_GET_APP_USAGE_SHORT_NAME = "get_app_usage";
+export const TOOL_GET_SKILL_USAGE_SHORT_NAME = "get_skill_usage";
+export const TOOL_GET_MODEL_USAGE_SHORT_NAME = "get_model_usage";
+export const TOOL_GET_MY_MODEL_USAGE_SHORT_NAME = "get_my_model_usage";
 export const TOOL_GET_LLM_SESSION_LOGS_SHORT_NAME = "get_llm_session_logs";
 export const TOOL_BULK_ASSIGN_TOOLS_TO_AGENTS_SHORT_NAME =
   "bulk_assign_tools_to_agents";
@@ -161,15 +271,27 @@ export const TOOL_DISABLE_SCHEDULE_TRIGGER_SHORT_NAME =
   "disable_schedule_trigger";
 export const TOOL_RUN_SCHEDULE_TRIGGER_NOW_SHORT_NAME =
   "run_schedule_trigger_now";
+// Webhook triggers — signed URLs that start an agent run per verified event.
+export const TOOL_LIST_WEBHOOK_TRIGGERS_SHORT_NAME = "list_webhook_triggers";
+export const TOOL_GET_WEBHOOK_TRIGGER_SHORT_NAME = "get_webhook_trigger";
+export const TOOL_CREATE_WEBHOOK_TRIGGER_SHORT_NAME = "create_webhook_trigger";
+export const TOOL_UPDATE_WEBHOOK_TRIGGER_SHORT_NAME = "update_webhook_trigger";
+export const TOOL_DELETE_WEBHOOK_TRIGGER_SHORT_NAME = "delete_webhook_trigger";
+export const TOOL_ENABLE_WEBHOOK_TRIGGER_SHORT_NAME = "enable_webhook_trigger";
+export const TOOL_DISABLE_WEBHOOK_TRIGGER_SHORT_NAME =
+  "disable_webhook_trigger";
+export const TOOL_LIST_WEBHOOK_TRIGGER_DELIVERIES_SHORT_NAME =
+  "list_webhook_trigger_deliveries";
 export const TOOL_SEARCH_TOOLS_SHORT_NAME = "search_tools";
 export const TOOL_RUN_TOOL_SHORT_NAME = "run_tool";
 export const TOOL_LIST_SKILLS_SHORT_NAME = "list_skills";
 export const TOOL_LOAD_SKILL_SHORT_NAME = "load_skill";
 export const TOOL_CREATE_SKILL_SHORT_NAME = "create_skill";
 export const TOOL_UPDATE_SKILL_SHORT_NAME = "update_skill";
+export const TOOL_DELETE_SKILL_SHORT_NAME = "delete_skill";
 export const TOOL_EDIT_SKILL_SHORT_NAME = "edit_skill";
 // Plugins — client-native hook/skill bundles delivered to developer machines.
-// Executable opaque bytes, so only list is readable without plugin:admin.
+// Access to one plugin is a grant on it; creating one takes plugin:create.
 export const TOOL_LIST_PLUGINS_SHORT_NAME = "list_plugins";
 export const TOOL_GET_PLUGIN_SHORT_NAME = "get_plugin";
 export const TOOL_CREATE_PLUGIN_SHORT_NAME = "create_plugin";
@@ -191,6 +313,8 @@ export const TOOL_STEER_AGENT_RUN_SHORT_NAME = "steer_agent_run";
 export const TOOL_CANCEL_AGENT_RUN_SHORT_NAME = "cancel_agent_run";
 export const TOOL_POST_AGENT_RUN_FILE_SHORT_NAME = "post_agent_run_file";
 export const TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME = "post_agent_run_message";
+export const TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME = "post_channel_message";
+export const TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME = "read_channel_messages";
 export const TOOL_READ_WORKSPACE_FILE_SHORT_NAME = "read_workspace_file";
 export const TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME = "write_workspace_file";
 export const TOOL_DELETE_WORKSPACE_SHORT_NAME = "delete_workspace";
@@ -232,13 +356,6 @@ export const TOOL_SET_APP_LOCK_SHORT_NAME = "set_app_lock";
 export const TOOL_VALIDATE_APP_SHORT_NAME = "validate_app";
 export const TOOL_PUBLISH_APP_SHORT_NAME = "publish_app";
 export const TOOL_YELL_SHORT_NAME = "yell";
-/**
- * What a yell tells the agent when break the glass turned OpenAPPA off. The
- * chat composer reads it in the yell's result to show that guardrails no
- * longer apply to the chat, so the wording is shared, not copied.
- */
-export const YELL_RESULT_GUARDRAILS_OFF =
-  "Guardrails are now off for this session: its label is reset, and its calls are no longer checked.";
 export const TOOL_DELETE_APP_SHORT_NAME = "delete_app";
 export const TOOL_PREVIEW_APP_TOOL_SHORT_NAME = "preview_app_tool";
 export const TOOL_GET_APP_DIAGNOSTICS_SHORT_NAME = "get_app_diagnostics";
@@ -281,11 +398,16 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   "create_guardrails_repository",
   "connect_guardrails_repository",
   "sync_guardrails_repository",
+  "get_guardrails_server_rules",
+  "preview_guardrails_server_rules_change",
+  "propose_guardrails_server_rules_change",
+  "get_guardrails_server_rules_change_status",
   TOOL_CREATE_AGENT_SHORT_NAME,
   TOOL_GET_AGENT_SHORT_NAME,
   TOOL_LIST_AGENTS_SHORT_NAME,
   TOOL_LIST_LLM_MODELS_SHORT_NAME,
   TOOL_EDIT_AGENT_SHORT_NAME,
+  TOOL_DELETE_AGENT_SHORT_NAME,
   TOOL_GET_AGENT_SKILL_POLICY_SHORT_NAME,
   TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME,
   TOOL_LIST_HOOKS_SHORT_NAME,
@@ -301,6 +423,8 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_EDIT_MCP_DESCRIPTION_SHORT_NAME,
   TOOL_EDIT_MCP_CONFIG_SHORT_NAME,
   TOOL_CREATE_MCP_SERVER_SHORT_NAME,
+  TOOL_UNINSTALL_MCP_SERVER_SHORT_NAME,
+  TOOL_DELETE_MCP_REGISTRY_ENTRY_SHORT_NAME,
   TOOL_DEPLOY_MCP_SERVER_SHORT_NAME,
   TOOL_LIST_MCP_SERVER_DEPLOYMENTS_SHORT_NAME,
   TOOL_GET_MCP_SERVER_LOGS_SHORT_NAME,
@@ -312,20 +436,103 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_DELETE_TEAM_SHORT_NAME,
   TOOL_LIST_TEAM_MEMBERS_SHORT_NAME,
   TOOL_ADD_TEAM_MEMBER_SHORT_NAME,
-  TOOL_UPDATE_TEAM_MEMBER_ROLE_SHORT_NAME,
   TOOL_REMOVE_TEAM_MEMBER_SHORT_NAME,
   TOOL_LIST_TEAM_EXTERNAL_GROUPS_SHORT_NAME,
   TOOL_ADD_TEAM_EXTERNAL_GROUP_SHORT_NAME,
   TOOL_REMOVE_TEAM_EXTERNAL_GROUP_SHORT_NAME,
+  TOOL_GET_RESOURCE_PERMISSIONS_SHORT_NAME,
+  TOOL_UPDATE_RESOURCE_PERMISSIONS_SHORT_NAME,
+  TOOL_TRANSFER_OWNERSHIP_SHORT_NAME,
+  TOOL_GET_ORGANIZATION_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_SKILLS_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_CONNECTION_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_KNOWLEDGE_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME,
+  TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_AUTH_SETTINGS_SHORT_NAME,
+  TOOL_LIST_IDENTITY_PROVIDERS_SHORT_NAME,
+  TOOL_GET_IDENTITY_PROVIDER_SHORT_NAME,
+  TOOL_LIST_OAUTH_CLIENTS_SHORT_NAME,
+  TOOL_GET_OAUTH_CLIENT_SHORT_NAME,
+  TOOL_UPDATE_OAUTH_CLIENT_SHORT_NAME,
+  TOOL_DELETE_OAUTH_CLIENT_SHORT_NAME,
+  TOOL_LIST_WORKLOAD_IDENTITY_PROVIDERS_SHORT_NAME,
+  TOOL_CREATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME,
+  TOOL_UPDATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME,
+  TOOL_DELETE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME,
+  TOOL_LIST_FEDERATED_CREDENTIALS_SHORT_NAME,
+  TOOL_CREATE_FEDERATED_CREDENTIAL_SHORT_NAME,
+  TOOL_UPDATE_FEDERATED_CREDENTIAL_SHORT_NAME,
+  TOOL_DELETE_FEDERATED_CREDENTIAL_SHORT_NAME,
+  TOOL_LIST_WORKLOAD_AGENTS_SHORT_NAME,
+  TOOL_REMOVE_WORKLOAD_AGENT_SHORT_NAME,
+  TOOL_LIST_MEMBERS_SHORT_NAME,
+  TOOL_GET_MEMBER_SHORT_NAME,
+  TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME,
+  TOOL_REMOVE_MEMBERS_SHORT_NAME,
+  TOOL_LIST_ROLES_SHORT_NAME,
+  TOOL_GET_ROLE_SHORT_NAME,
+  TOOL_CREATE_ROLE_SHORT_NAME,
+  TOOL_UPDATE_ROLE_SHORT_NAME,
+  TOOL_DELETE_ROLE_SHORT_NAME,
+  TOOL_LIST_SERVICE_ACCOUNTS_SHORT_NAME,
+  TOOL_GET_SERVICE_ACCOUNT_SHORT_NAME,
+  TOOL_CREATE_SERVICE_ACCOUNT_SHORT_NAME,
+  TOOL_UPDATE_SERVICE_ACCOUNT_SHORT_NAME,
+  TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME,
   TOOL_CREATE_LIMIT_SHORT_NAME,
   TOOL_GET_LIMITS_SHORT_NAME,
   TOOL_UPDATE_LIMIT_SHORT_NAME,
   TOOL_DELETE_LIMIT_SHORT_NAME,
   TOOL_GET_AGENT_TOKEN_USAGE_SHORT_NAME,
   TOOL_GET_LLM_PROXY_TOKEN_USAGE_SHORT_NAME,
+  TOOL_UPDATE_LLM_MODEL_SHORT_NAME,
+  TOOL_DELETE_LLM_MODEL_SHORT_NAME,
+  TOOL_LIST_LLM_PROVIDER_KEYS_SHORT_NAME,
+  TOOL_GET_LLM_PROVIDER_KEY_SHORT_NAME,
+  TOOL_UPDATE_LLM_PROVIDER_KEY_SHORT_NAME,
+  TOOL_DELETE_LLM_PROVIDER_KEY_SHORT_NAME,
+  TOOL_LIST_VIRTUAL_KEYS_SHORT_NAME,
+  TOOL_GET_VIRTUAL_KEY_SHORT_NAME,
+  TOOL_CREATE_VIRTUAL_KEY_SHORT_NAME,
+  TOOL_UPDATE_VIRTUAL_KEY_SHORT_NAME,
+  TOOL_DELETE_VIRTUAL_KEY_SHORT_NAME,
+  TOOL_LIST_MODEL_POOLS_SHORT_NAME,
+  TOOL_CREATE_MODEL_POOL_SHORT_NAME,
+  TOOL_UPDATE_MODEL_POOL_SHORT_NAME,
+  TOOL_DELETE_MODEL_POOL_SHORT_NAME,
+  TOOL_LIST_ENVIRONMENTS_SHORT_NAME,
+  TOOL_GET_ENVIRONMENT_SHORT_NAME,
+  TOOL_CREATE_ENVIRONMENT_SHORT_NAME,
+  TOOL_UPDATE_ENVIRONMENT_SHORT_NAME,
+  TOOL_DELETE_ENVIRONMENT_SHORT_NAME,
+  TOOL_LIST_AUDIT_LOGS_SHORT_NAME,
+  TOOL_GET_AUDIT_LOG_SHORT_NAME,
   TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME,
   TOOL_GET_LLM_INTERACTION_SHORT_NAME,
   TOOL_LIST_LLM_SESSIONS_SHORT_NAME,
+  TOOL_GET_TEAM_STATISTICS_SHORT_NAME,
+  TOOL_GET_LLM_USAGE_SHORT_NAME,
+  TOOL_GET_LLM_PROXY_STATISTICS_SHORT_NAME,
+  TOOL_GET_AGENT_STATISTICS_SHORT_NAME,
+  TOOL_GET_MODEL_STATISTICS_SHORT_NAME,
+  TOOL_GET_USER_STATISTICS_SHORT_NAME,
+  TOOL_GET_MY_STATISTICS_SHORT_NAME,
+  TOOL_GET_MY_USAGE_BREAKDOWN_SHORT_NAME,
+  TOOL_GET_APP_STATISTICS_SHORT_NAME,
+  TOOL_GET_SKILL_STATISTICS_SHORT_NAME,
+  TOOL_GET_OVERVIEW_STATISTICS_SHORT_NAME,
+  TOOL_GET_COST_STATISTICS_SHORT_NAME,
+  TOOL_GET_COST_SAVINGS_STATISTICS_SHORT_NAME,
+  TOOL_GET_MCP_TOOL_CALL_USAGE_SHORT_NAME,
+  TOOL_GET_AGENT_USAGE_SHORT_NAME,
+  TOOL_GET_APP_USAGE_SHORT_NAME,
+  TOOL_GET_SKILL_USAGE_SHORT_NAME,
+  TOOL_GET_MODEL_USAGE_SHORT_NAME,
+  TOOL_GET_MY_MODEL_USAGE_SHORT_NAME,
   TOOL_GET_LLM_SESSION_LOGS_SHORT_NAME,
   TOOL_BULK_ASSIGN_TOOLS_TO_AGENTS_SHORT_NAME,
   TOOL_BULK_REMOVE_TOOLS_FROM_AGENTS_SHORT_NAME,
@@ -365,11 +572,20 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_ENABLE_SCHEDULE_TRIGGER_SHORT_NAME,
   TOOL_DISABLE_SCHEDULE_TRIGGER_SHORT_NAME,
   TOOL_RUN_SCHEDULE_TRIGGER_NOW_SHORT_NAME,
+  TOOL_LIST_WEBHOOK_TRIGGERS_SHORT_NAME,
+  TOOL_GET_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_CREATE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_UPDATE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_DELETE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_ENABLE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_DISABLE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_LIST_WEBHOOK_TRIGGER_DELIVERIES_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
   TOOL_LIST_SKILLS_SHORT_NAME,
   TOOL_LOAD_SKILL_SHORT_NAME,
   TOOL_CREATE_SKILL_SHORT_NAME,
+  TOOL_DELETE_SKILL_SHORT_NAME,
   TOOL_UPDATE_SKILL_SHORT_NAME,
   TOOL_EDIT_SKILL_SHORT_NAME,
   TOOL_LIST_PLUGINS_SHORT_NAME,
@@ -386,6 +602,8 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_CANCEL_AGENT_RUN_SHORT_NAME,
   TOOL_POST_AGENT_RUN_FILE_SHORT_NAME,
   TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME,
+  TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME,
+  TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME,
   TOOL_READ_WORKSPACE_FILE_SHORT_NAME,
   TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
   TOOL_DELETE_WORKSPACE_SHORT_NAME,
@@ -444,8 +662,13 @@ export const ARCHESTRA_TOOL_GROUPS = [
   { id: "mcp_gateways", label: "MCP Gateways" },
   { id: "mcp_servers", label: "MCP Servers" },
   { id: "teams", label: "Teams" },
+  { id: "permissions", label: "Permissions" },
+  { id: "organization", label: "Organization" },
+  { id: "llm", label: "LLM Configuration" },
   { id: "limits", label: "Limits" },
   { id: "logs", label: "Logs" },
+  // Aggregated usage and cost reports, apart from the per-request logs.
+  { id: "usage", label: "Usage" },
   { id: "tool_assignment", label: "Tool Assignment" },
   { id: "knowledge_management", label: "Knowledge Management" },
   { id: "chat", label: "Chat" },
@@ -502,6 +725,10 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   create_guardrails_repository: "openappa",
   connect_guardrails_repository: "openappa",
   sync_guardrails_repository: "openappa",
+  get_guardrails_server_rules: "openappa",
+  preview_guardrails_server_rules_change: "openappa",
+  propose_guardrails_server_rules_change: "openappa",
+  get_guardrails_server_rules_change_status: "openappa",
   list_runtime_credentials: "openappa",
   get_runtime_credential: "openappa",
   create_runtime_credential: "openappa",
@@ -515,6 +742,7 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   list_agents: "agents",
   list_llm_models: "agents",
   edit_agent: "agents",
+  delete_agent: "agents",
   get_agent_skill_policy: "agents",
   patch_agent_skill_policy: "agents",
   list_hooks: "agents",
@@ -533,6 +761,8 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   edit_mcp_config: "mcp_servers",
   create_mcp_server: "mcp_servers",
   deploy_mcp_server: "mcp_servers",
+  uninstall_mcp_server: "mcp_servers",
+  delete_mcp_registry_entry: "mcp_servers",
   list_mcp_server_deployments: "mcp_servers",
   get_mcp_server_logs: "mcp_servers",
   reload_mcp_server_tools: "mcp_servers",
@@ -544,21 +774,104 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   delete_team: "teams",
   list_team_members: "teams",
   add_team_member: "teams",
-  update_team_member_role: "teams",
   remove_team_member: "teams",
   list_team_external_groups: "teams",
   add_team_external_group: "teams",
   remove_team_external_group: "teams",
 
+  get_resource_permissions: "permissions",
+  update_resource_permissions: "permissions",
+  transfer_ownership: "permissions",
+  get_organization_settings: "organization",
+  update_skills_settings: "organization",
+  update_connection_settings: "organization",
+  update_knowledge_settings: "organization",
+  update_mcp_settings: "organization",
+  update_agent_settings: "organization",
+  update_integration_settings: "organization",
+  update_default_environment: "organization",
+  update_security_settings: "organization",
+  update_auth_settings: "organization",
+  list_identity_providers: "organization",
+  get_identity_provider: "organization",
+  list_oauth_clients: "organization",
+  get_oauth_client: "organization",
+  update_oauth_client: "organization",
+  delete_oauth_client: "organization",
+  list_workload_identity_providers: "organization",
+  create_workload_identity_provider: "organization",
+  update_workload_identity_provider: "organization",
+  delete_workload_identity_provider: "organization",
+  list_federated_credentials: "organization",
+  create_federated_credential: "organization",
+  update_federated_credential: "organization",
+  delete_federated_credential: "organization",
+  list_workload_agents: "organization",
+  remove_workload_agent: "organization",
+  list_members: "organization",
+  get_member: "organization",
+  get_member_owned_resources: "organization",
+  remove_members: "organization",
+  list_roles: "permissions",
+  get_role: "permissions",
+  create_role: "permissions",
+  update_role: "permissions",
+  delete_role: "permissions",
+  list_service_accounts: "permissions",
+  get_service_account: "permissions",
+  create_service_account: "permissions",
+  update_service_account: "permissions",
+  delete_service_account: "permissions",
   create_limit: "limits",
   get_limits: "limits",
   update_limit: "limits",
   delete_limit: "limits",
   get_agent_token_usage: "limits",
   get_llm_proxy_token_usage: "limits",
+  update_llm_model: "llm",
+  delete_llm_model: "llm",
+  list_llm_provider_keys: "llm",
+  get_llm_provider_key: "llm",
+  update_llm_provider_key: "llm",
+  delete_llm_provider_key: "llm",
+  list_virtual_keys: "llm",
+  get_virtual_key: "llm",
+  create_virtual_key: "llm",
+  update_virtual_key: "llm",
+  delete_virtual_key: "llm",
+  list_model_pools: "llm",
+  create_model_pool: "llm",
+  update_model_pool: "llm",
+  delete_model_pool: "llm",
+  list_environments: "organization",
+  get_environment: "organization",
+  create_environment: "organization",
+  update_environment: "organization",
+  delete_environment: "organization",
+  list_audit_logs: "logs",
+  get_audit_log: "logs",
   list_llm_interactions: "logs",
   get_llm_interaction: "logs",
   list_llm_sessions: "logs",
+  get_team_statistics: "usage",
+  get_llm_usage: "usage",
+  get_llm_proxy_statistics: "usage",
+  get_agent_statistics: "usage",
+  get_model_statistics: "usage",
+  get_user_statistics: "usage",
+  get_my_statistics: "usage",
+  get_my_usage_breakdown: "usage",
+  get_app_statistics: "usage",
+  get_skill_statistics: "usage",
+  get_overview_statistics: "usage",
+  get_cost_statistics: "usage",
+  get_cost_savings_statistics: "usage",
+  get_mcp_tool_call_usage: "usage",
+  get_agent_usage: "usage",
+  get_app_usage: "usage",
+  get_skill_usage: "usage",
+  get_model_usage: "usage",
+  get_my_model_usage: "usage",
   get_llm_session_logs: "logs",
 
   bulk_assign_tools_to_agents: "tool_assignment",
@@ -604,6 +917,15 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   enable_schedule_trigger: "projects",
   disable_schedule_trigger: "projects",
   run_schedule_trigger_now: "projects",
+  // Webhook triggers are configured on an agent, so they group with Agents.
+  list_webhook_triggers: "agents",
+  get_webhook_trigger: "agents",
+  create_webhook_trigger: "agents",
+  update_webhook_trigger: "agents",
+  delete_webhook_trigger: "agents",
+  enable_webhook_trigger: "agents",
+  disable_webhook_trigger: "agents",
+  list_webhook_trigger_deliveries: "agents",
 
   search_tools: "meta",
   run_tool: "meta",
@@ -612,6 +934,7 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   load_skill: "skills",
   create_skill: "skills",
   update_skill: "skills",
+  delete_skill: "skills",
   edit_skill: "skills",
 
   list_plugins: "plugins",
@@ -629,6 +952,8 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   cancel_agent_run: "tasks",
   post_agent_run_file: "tasks",
   post_agent_run_message: "tasks",
+  post_channel_message: "tasks",
+  read_channel_messages: "tasks",
   read_workspace_file: "tasks",
   write_workspace_file: "tasks",
   transfer_workspace_file: "tasks",
@@ -860,8 +1185,8 @@ export const REQUIRED_OPENAPPA_TOOL_SHORT_NAMES = [
 ] as const satisfies readonly ArchestraToolShortName[];
 
 /**
- * The OpenAPPA feedback tool. With break the glass on, a yell also turns
- * OpenAPPA off for the session that sends it.
+ * The OpenAPPA feedback tool: it reports to the Guardrails log and leaves how
+ * the session's calls are checked unchanged.
  */
 export const YELL_TOOL_SHORT_NAMES = [
   "yell",
@@ -907,6 +1232,23 @@ export const OPENAPPA_POLICY_CHANGE_TOOL_SHORT_NAMES = [
   "preview_guardrails_validation_change",
   "update_guardrails_validation",
 ] as const satisfies readonly ArchestraToolShortName[];
+
+/**
+ * The tools that preview or propose a change to one MCP server's own rules
+ * file. A chat shows their result as a diff, like the policy's.
+ */
+export const OPENAPPA_SERVER_RULES_CHANGE_TOOL_SHORT_NAMES = [
+  "preview_guardrails_server_rules_change",
+  "propose_guardrails_server_rules_change",
+] as const satisfies readonly ArchestraToolShortName[];
+
+/**
+ * The call that opens a pull request on the policy repository in a member's
+ * name. A chat asks the person to approve it before it runs, every time:
+ * nothing reaches the repository on the model's word alone.
+ */
+export const OPENAPPA_SERVER_RULES_PROPOSE_TOOL_SHORT_NAME =
+  "propose_guardrails_server_rules_change" as const satisfies ArchestraToolShortName;
 
 export function isImplicitOpenAppaReadToolShortName(
   shortName: string | null | undefined,
@@ -991,7 +1333,7 @@ export const APP_ARCHESTRA_TOOL_SHORT_NAMES = [
 /**
  * Code-execution runtime tools. Gated by `agent:read` and only seeded when
  * the skills-sandbox runtime is on (`config.skillsSandbox.enabled`). They
- * materialize a Dagger container, so they genuinely need the runtime, and they
+ * run in a sandbox pod, so they genuinely need the runtime, and they
  * participate in the `search_tools`/`run_tool` dynamic tool access relaxation
  * (see `dynamic-tools.ts`) so a user with `agent:read` can reach them
  * without a manual assignment.
@@ -1004,7 +1346,7 @@ export const SANDBOX_RUNTIME_ARCHESTRA_TOOL_SHORT_NAMES = [
 
 /**
  * Persistent-files ("My Files" / Projects) tools. Also gated by `agent:read`,
- * but they operate purely on persistent file storage and never touch the Dagger
+ * but they operate purely on persistent file storage and never touch the code
  * runtime, so they are available whether or not the code runtime is on.
  */
 export const PROJECTS_FILE_ARCHESTRA_TOOL_SHORT_NAMES = [
@@ -1080,7 +1422,7 @@ const SANDBOX_RUNTIME_ARCHESTRA_TOOL_SHORT_NAME_SET: ReadonlySet<string> =
   new Set(SANDBOX_RUNTIME_ARCHESTRA_TOOL_SHORT_NAMES);
 
 /**
- * Whether a built-in materializes a Dagger container, so it exists only while
+ * Whether a built-in runs in a sandbox pod, so it exists only while
  * the code runtime is on (`config.skillsSandbox.enabled`).
  */
 export function isCodeRuntimeArchestraToolShortName(

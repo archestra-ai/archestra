@@ -322,7 +322,7 @@ function NumberedLines({ lines }: { lines: string[] }) {
         className="py-1.5 font-mono text-xs leading-5"
       >
         {visible.map((line, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a line's position is its identity in this static text
+          // oxlint-disable-next-line react/no-array-index-key -- a line's position is its identity in this static text
           <li key={index} className="flex">
             <span
               aria-hidden="true"

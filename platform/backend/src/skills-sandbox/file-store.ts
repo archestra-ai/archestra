@@ -4,7 +4,6 @@ import {
   PROJECT_INSTRUCTIONS_FILENAME,
 } from "@archestra/shared";
 import { serviceAccountIdFromUserId } from "@/auth/service-account-user-id";
-import config from "@/config";
 import type { Transaction } from "@/database";
 import logger from "@/logging";
 import {
@@ -20,8 +19,16 @@ import type {
   SandboxArtifactRow,
   SandboxFileListItem,
 } from "@/types";
+import type { BlobProviderObjectStore } from "./blob-provider-object-store";
 import { UnsafePathError } from "./file-path";
-import { deleteRowBytes, getObjectStore, readRowBytes } from "./file-storage";
+import {
+  activeFileStore,
+  blobProviderIdOf,
+  deleteRowBytes,
+  type ExternalBytes,
+  prepareBytesRemoval,
+  readRowBytes,
+} from "./file-storage";
 import { mimeFromExtension, resolveArtifactMime } from "./mime-sniff";
 import {
   FileBytesMissingError,
@@ -130,20 +137,28 @@ class FileStore {
     sizeBytes: number;
     data: Buffer;
   }): Promise<PersistedFile> {
-    const store = getObjectStore();
-    let storageProvider: PersistedFile["storageProvider"] = "db";
-    let objectKey: string | null = null;
+    const active = await activeFileStore(params.organizationId);
+    let bytes: ExternalBytes = {
+      organizationId: params.organizationId,
+      storageProvider: "db",
+      objectKey: null,
+      blobProviderId: null,
+    };
     let dbData: Buffer | null = params.data;
-    if (store) {
+    if (active) {
       const scope = await this.resolveScope(params);
       try {
-        const { key } = await store.write({
+        const { key } = await active.store.write({
           scope,
           name: params.filename,
           data: params.data,
         });
-        storageProvider = config.fileStorage.provider;
-        objectKey = key;
+        bytes = {
+          organizationId: params.organizationId,
+          storageProvider: "blob_provider",
+          objectKey: key,
+          blobProviderId: active.blobProviderId,
+        };
         dbData = null;
       } catch (error) {
         if (error instanceof FilePathConflictError) {
@@ -163,14 +178,13 @@ class FileStore {
         filename: params.filename,
         mimeType: params.mimeType,
         sizeBytes: params.sizeBytes,
-        storageProvider,
+        storageProvider: bytes.storageProvider ?? "db",
         data: dbData,
-        objectKey,
+        objectKey: bytes.objectKey ?? null,
+        blobProviderId: bytes.blobProviderId ?? null,
       });
     } catch (error) {
-      await deleteRowBytes({ provider: storageProvider, objectKey }).catch(
-        () => {},
-      );
+      await deleteRowBytes(bytes).catch(() => {});
       throw error;
     }
   }
@@ -188,10 +202,10 @@ class FileStore {
   }): Promise<ResolvedFile | null> {
     const parsed = parseObjectRef(params.ref);
     if (parsed) {
-      const store = getObjectStore();
-      if (!store) return null;
+      const active = await activeFileStore(params.organizationId);
+      if (!active) return null;
       if (!(await this.canAccessScope(parsed.scope, params))) return null;
-      return this.readObjectResolved(parsed, store);
+      return this.readObjectResolved(parsed, active.store);
     }
     const file = await this.authorizedFile(params);
     return file ? this.rowToResolved(file) : null;
@@ -211,18 +225,34 @@ class FileStore {
     const parsed = parseObjectRef(params.ref);
     if (parsed) {
       if (parsed.scope.kind !== "project") return null;
-      const store = getObjectStore();
-      if (!store) return null;
+      const active = await activeFileStore(params.organizationId);
+      if (!active) return null;
       if (!(await this.projectInOrg(parsed.scope.projectId, params))) {
         return null;
       }
-      return this.readObjectResolved(parsed, store);
+      return this.readObjectResolved(parsed, active.store);
     }
     if (!UUID_RE.test(params.ref)) return null;
     const file = await FileModel.findById(params.ref);
     if (!file || file.organizationId !== params.organizationId) return null;
     if (!file.projectId) return null; // never expose personal files
     if (!(await this.projectInOrg(file.projectId, params))) return null;
+    return this.rowToResolved(file);
+  }
+
+  /**
+   * Bytes of a file an A2A task delivered, without the owner/share check. The
+   * caller MUST already have authorized the read through the task (it may read
+   * the task, and the task produced this file); the org check here only keeps a
+   * row from another organization out.
+   */
+  async getDeliveredByA2ATask(params: {
+    fileId: string;
+    organizationId: string;
+  }): Promise<ResolvedFile | null> {
+    if (!UUID_RE.test(params.fileId)) return null;
+    const file = await FileModel.findById(params.fileId);
+    if (!file || file.organizationId !== params.organizationId) return null;
     return this.rowToResolved(file);
   }
 
@@ -239,7 +269,7 @@ class FileStore {
     const parsed = parseObjectRef(params.ref);
     if (parsed) {
       if (parsed.scope.kind !== "project") return false;
-      const store = getObjectStore();
+      const store = (await activeFileStore(params.organizationId))?.store;
       if (!store) return false;
       if (!(await this.projectInOrg(parsed.scope.projectId, params))) {
         return false;
@@ -263,10 +293,7 @@ class FileStore {
       throw new FileNotDeletableError(file.filename);
     }
     await FileModel.deleteById(file.id);
-    await deleteRowBytes({
-      provider: file.storageProvider,
-      objectKey: file.objectKey,
-    }).catch(() => {});
+    await deleteRowBytes(file).catch(() => {});
     return true;
   }
 
@@ -278,7 +305,7 @@ class FileStore {
   }): Promise<boolean> {
     const parsed = parseObjectRef(params.ref);
     if (parsed) {
-      const store = getObjectStore();
+      const store = (await activeFileStore(params.organizationId))?.store;
       if (!store) return false;
       if (!(await this.canAccessScope(parsed.scope, params))) return false;
       // The instructions file is never deletable — including via an object ref
@@ -305,10 +332,7 @@ class FileStore {
       throw new FileNotDeletableError(file.filename);
     }
     await FileModel.deleteById(file.id);
-    await deleteRowBytes({
-      provider: file.storageProvider,
-      objectKey: file.objectKey,
-    }).catch(() => {});
+    await deleteRowBytes(file).catch(() => {});
     return true;
   }
 
@@ -354,8 +378,8 @@ class FileStore {
       await Promise.all(
         rows.map((row) =>
           deleteRowBytes({
-            provider: row.storageProvider,
-            objectKey: row.objectKey,
+            ...row,
+            organizationId: params.organizationId,
           }).catch(() => {}),
         ),
       );
@@ -398,26 +422,31 @@ class FileStore {
     executor: Transaction,
   ): Promise<() => Promise<number>> {
     const rows = await FileModel.listByProject(params, executor);
+    const blobs: ExternalBytes[] = rows.map((row) => ({
+      organizationId: params.organizationId,
+      storageProvider: row.storageProvider,
+      objectKey: row.objectKey,
+      blobProviderId: row.blobProviderId,
+    }));
+    // The stores are found now, through the caller's transaction: the closure
+    // runs while it is still open and must not wait on a second connection.
+    const removeBytes = await prepareBytesRemoval(blobs, executor);
 
     return async () => {
       let orphaned = 0;
       // Chunked rather than one `Promise.all` over the whole set: a project
       // with thousands of files would otherwise open thousands of concurrent
       // requests to the object store at once.
-      for (let i = 0; i < rows.length; i += PROJECT_BYTE_PURGE_CHUNK) {
+      for (let i = 0; i < blobs.length; i += PROJECT_BYTE_PURGE_CHUNK) {
         await Promise.all(
-          rows.slice(i, i + PROJECT_BYTE_PURGE_CHUNK).map((row) => {
-            // Named so the failure path can report exactly which object stayed
-            // behind, not merely that one did.
-            const blob = {
-              provider: row.storageProvider,
-              objectKey: row.objectKey,
-            };
-            return deleteRowBytes(blob).catch((err) => {
+          blobs.slice(i, i + PROJECT_BYTE_PURGE_CHUNK).map((blob) =>
+            // The failure path reports exactly which object stayed behind,
+            // not merely that one did.
+            removeBytes(blob).catch((err) => {
               orphaned += 1;
               logOrphan(err, params, blob);
-            });
-          }),
+            }),
+          ),
         );
       }
       return orphaned;
@@ -452,17 +481,26 @@ class FileStore {
     // Hand-placed (rowless) objects are only surfaced for project scopes; the
     // personal/no-project untracked path was dropped when no-project files
     // became conversation-scoped (it would otherwise span conversations).
-    const store = getObjectStore();
-    if (store && scope.kind === "project") {
+    const active =
+      scope.kind === "project"
+        ? await activeFileStore(params.organizationId)
+        : null;
+    if (active && scope.kind === "project") {
       const ownerScope = await this.projectScope(scope.projectId);
       if (ownerScope) {
         const refScope: RefScope = {
           kind: "project",
           projectId: scope.projectId,
         };
+        // Only rows in the listed provider name one of its objects; the same
+        // key in another provider is a different file.
         const known = new Set<string>();
-        for (const r of rows) if (r.objectKey) known.add(r.objectKey);
-        for (const obj of await store.enumerate(ownerScope)) {
+        for (const r of rows) {
+          if (r.objectKey && r.blobProviderId === active.blobProviderId) {
+            known.add(r.objectKey);
+          }
+        }
+        for (const obj of await active.store.enumerate(ownerScope)) {
           if (known.has(obj.key)) continue;
           if (query && !obj.name.toLowerCase().includes(query)) continue;
           items.push({
@@ -537,6 +575,7 @@ class FileStore {
     if (params.id && parseObjectRef(params.id)) {
       if (params.scope.kind !== "project") return { error: "not_found" };
       return this.resolveUntrackedByRef({
+        organizationId: params.organizationId,
         projectId: params.scope.projectId,
         ref: params.id,
       });
@@ -546,6 +585,7 @@ class FileStore {
       // no matching row — for a project, try a hand-placed object by filename.
       if (params.scope.kind !== "project") return { error: "not_found" };
       return this.resolveUntrackedByName({
+        organizationId: params.organizationId,
         projectId: params.scope.projectId,
         filename: params.filename ?? "",
       });
@@ -591,6 +631,7 @@ class FileStore {
       if (params.scope.kind !== "project") return { error: "not_found" };
       return (
         (await this.findUntrackedObject({
+          organizationId: params.organizationId,
           projectId: params.scope.projectId,
           matches: (o) => o.key === parsed.key,
         })) ?? { error: "not_found" }
@@ -601,6 +642,7 @@ class FileStore {
       if (params.scope.kind !== "project") return { error: "not_found" };
       return (
         (await this.findUntrackedObject({
+          organizationId: params.organizationId,
           projectId: params.scope.projectId,
           matches: (o) => o.name === params.filename,
         })) ?? { error: "not_found" }
@@ -682,15 +724,15 @@ class FileStore {
     data: Buffer;
   }): Promise<PersistedFile | null> {
     const { file } = params;
-    const store = getObjectStore();
-    if (store) {
+    const active = await activeFileStore(file.organizationId);
+    if (active) {
       const scope = await this.resolveScope({
         userId: file.userId,
         projectId: file.projectId,
         conversationId: file.conversationId,
         appId: file.appId,
       });
-      const { key } = await store.write({
+      const { key } = await active.store.write({
         scope,
         name: file.filename,
         data: params.data,
@@ -699,37 +741,38 @@ class FileStore {
       const updated = await FileModel.updateContent({
         id: file.id,
         organizationId: file.organizationId,
-        storageProvider: config.fileStorage.provider,
+        storageProvider: "blob_provider",
         objectKey: key,
+        blobProviderId: active.blobProviderId,
         data: null,
         mimeType: params.mimeType,
         sizeBytes: params.sizeBytes,
       });
       if (!updated) return null;
-      // drop old external bytes only if they lived at a different key/provider.
+      // Drop the old external bytes unless the new ones replaced them in
+      // place: same key in the same provider.
       if (
-        file.storageProvider !== "db" &&
-        file.objectKey &&
-        (file.objectKey !== key ||
-          file.storageProvider !== config.fileStorage.provider)
+        file.objectKey !== key ||
+        (await blobProviderIdOf(file)) !== active.blobProviderId
       ) {
-        await deleteRowBytes({
-          provider: file.storageProvider,
-          objectKey: file.objectKey,
-        }).catch(() => {});
+        await deleteRowBytes(file).catch(() => {});
       }
       return updated;
     }
-    // inline db: bytes live in the row.
-    return FileModel.updateContent({
+    // inline db: bytes live in the row. Bytes the file had in a blob provider
+    // are removed once the row no longer names them.
+    const updated = await FileModel.updateContent({
       id: file.id,
       organizationId: file.organizationId,
       storageProvider: "db",
       objectKey: null,
+      blobProviderId: null,
       data: params.data,
       mimeType: params.mimeType,
       sizeBytes: params.sizeBytes,
     });
+    if (updated) await deleteRowBytes(file).catch(() => {});
+    return updated;
   }
 
   /**
@@ -916,12 +959,13 @@ class FileStore {
    * cross-scope read.
    */
   private async resolveUntrackedByRef(params: {
+    organizationId: string;
     projectId: string;
     ref: string;
   }): Promise<ResolvedMyFile | MyFileResolutionError> {
     const parsed = parseObjectRef(params.ref);
     if (!parsed) return { error: "not_found" };
-    const store = getObjectStore();
+    const store = (await activeFileStore(params.organizationId))?.store;
     if (!store) return { error: "not_found" };
     const ownerScope = await this.projectScope(params.projectId);
     if (!ownerScope) return { error: "not_found" };
@@ -964,7 +1008,7 @@ class FileStore {
     data: Buffer;
   }): Promise<boolean> {
     const parsed = parseObjectRef(params.ref);
-    const store = getObjectStore();
+    const store = (await activeFileStore(params.organizationId))?.store;
     if (!parsed || parsed.scope.kind !== "project" || !store) return false;
     if (!(await this.canAccessScope(parsed.scope, params))) return false;
     if (!(await this.objectRefOwned(parsed, store))) return false;
@@ -982,10 +1026,11 @@ class FileStore {
 
   /** A project's hand-placed object (no row), addressed by a fresh `obj_` ref. */
   private async findUntrackedObject(params: {
+    organizationId: string;
     projectId: string;
     matches: (object: { key: string; name: string }) => boolean;
   }): Promise<Extract<MyFileTarget, { kind: "object" }> | null> {
-    const store = getObjectStore();
+    const store = (await activeFileStore(params.organizationId))?.store;
     if (!store) return null;
     const ownerScope = await this.projectScope(params.projectId);
     if (!ownerScope) return null;
@@ -1006,10 +1051,11 @@ class FileStore {
 
   /** An untracked object matched by filename within a project upload scope. */
   private async resolveUntrackedByName(params: {
+    organizationId: string;
     projectId: string;
     filename: string;
   }): Promise<ResolvedMyFile | MyFileResolutionError> {
-    const store = getObjectStore();
+    const store = (await activeFileStore(params.organizationId))?.store;
     if (!store) return { error: "not_found" };
     const ownerScope = await this.projectScope(params.projectId);
     if (!ownerScope) return { error: "not_found" };
@@ -1049,7 +1095,7 @@ class FileStore {
    */
   private async objectRefOwned(
     parsed: { scope: RefScope; key: string },
-    store: NonNullable<ReturnType<typeof getObjectStore>>,
+    store: BlobProviderObjectStore,
   ): Promise<boolean> {
     const ownerScope =
       parsed.scope.kind === "user"
@@ -1117,7 +1163,7 @@ class FileStore {
   /** Read + build a ResolvedFile for an untracked object (after authorization). */
   private async readObjectResolved(
     parsed: { scope: RefScope; key: string },
-    store: NonNullable<ReturnType<typeof getObjectStore>>,
+    store: BlobProviderObjectStore,
   ): Promise<ResolvedFile | null> {
     if (!(await this.objectRefOwned(parsed, store))) return null;
     let data: Buffer;
@@ -1278,14 +1324,20 @@ const PROJECT_BYTE_PURGE_CHUNK = 25;
 function logOrphan(
   err: unknown,
   target: { organizationId: string; projectId: string },
-  blob: { provider: string; objectKey: string | null },
+  blob: ExternalBytes,
 ): void {
   logger.warn(
-    { err, ...target, ...blob },
+    {
+      err,
+      ...target,
+      provider: blob.storageProvider,
+      blobProviderId: blob.blobProviderId,
+      objectKey: blob.objectKey,
+    },
     "Failed to delete stored file contents for a permanently deleted project; the object is now orphaned",
   );
   metrics.fileStorage.reportOrphanedObject({
-    provider: blob.provider,
+    provider: blob.storageProvider ?? "db",
     scope: "project",
   });
 }

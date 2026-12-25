@@ -9,10 +9,14 @@ import {
   type ResourcePermissionGrant,
   ResourcePermissionGrantSchema,
   resolveAgentCatalogId,
+  StoredSubagentLoadBalancingConfigSchema,
+  type SubagentLoadBalancingConfig,
+  SubagentLoadBalancingConfigSchema,
   TOOL_LIST_AGENTS_SHORT_NAME,
   TOOL_LIST_LLM_MODELS_SHORT_NAME,
   TOOL_LOAD_SKILL_SHORT_NAME,
   TOOL_TRANSFER_CREDENTIAL_SHORT_NAME,
+  withAgentRuntimeDefaults,
 } from "@archestra/shared";
 import { z } from "zod";
 import { slackAppFactory } from "@/agents/chatops/slack-app-factory";
@@ -21,6 +25,7 @@ import {
   isAgentTypeAdmin,
   requireAgentModifyPermission,
 } from "@/auth/agent-type-permissions";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { getSkillPermissionChecker } from "@/auth/skill-permissions";
 import config from "@/config";
 import { knowledgeSourceAccessControlService } from "@/knowledge-base/source-access-control";
@@ -31,7 +36,9 @@ import {
   KnowledgeBaseModel,
   OrganizationModel,
 } from "@/models";
+import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { initializeObservabilityMetrics } from "@/observability";
 import { getAgentActivationSkills } from "@/services/agent-activation-skills";
 import {
   agentNetworkRuntimeChanged,
@@ -39,12 +46,21 @@ import {
   syncAgentNetworkRuntimes,
 } from "@/services/agent-network-policy";
 import {
+  agentPairToCheck,
+  assertAgentConnectionModels,
   assertAgentModelSelectionAvailable,
   assertAgentRuntimeModelCompatibility,
   assertAgentRuntimeTiersExist,
   assertCanBindRuntimeCredentials,
+  assertCanEmailOrganizationCredentials,
   requireAgentRuntimePermission,
 } from "@/services/agent-runtime/agent-config-validation";
+import {
+  applyAgentAccountWrite,
+  applyAgentRuntimeAccess,
+  assertAccountLockWrite,
+  withStoredAccountLock,
+} from "@/services/agent-runtime/agent-runtime-access";
 import { resolveDefaultEnvironmentForNewResource } from "@/services/environments/environment";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { SKILL_CATALOG_UNTRUSTED_NOTE } from "@/skills/skill-catalog-prompt";
@@ -81,6 +97,7 @@ import {
   successResult,
   type ToolAssignmentInput,
 } from "./helpers";
+import { NO_CALLER_MESSAGE } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Shared schemas ===
@@ -154,6 +171,17 @@ export const CreateBaseToolArgsSchema = z
       .describe(
         "Allow dynamic subagent delegation: the agent may delegate to any internal agent the calling user can access, beyond explicitly-configured delegation targets (minus subagent exclusions). Defaults to false.",
       ),
+    progressiveSubagentLoading: z
+      .boolean()
+      .optional()
+      .describe(
+        "Progressive subagent loading for explicitly-configured delegation targets: when true they are not listed as agent__ tools and are found with search_tools and run with run_tool instead. Defaults to false. Has no effect while accessAllSubagents is true, which always loads subagents this way.",
+      ),
+    subagentLoadBalancing: SubagentLoadBalancingConfigSchema.nullable()
+      .optional()
+      .describe(
+        "Optional subagent load-balancing and automatic failover policy across assigned runtime subagents.",
+      ),
   })
   .strict();
 
@@ -165,6 +193,7 @@ export const CreateBaseToolArgsSchema = z
 export const AgentRuntimeToolInputSchema = z
   .union([
     AgentRuntimeSchema.omit({
+      accountLock: true,
       image: true,
       command: true,
       inferenceProtocol: true,
@@ -178,7 +207,8 @@ export const AgentRuntimeToolInputSchema = z
           ),
       })
       .strict(),
-    AgentRuntimeSchema.partial()
+    AgentRuntimeSchema.omit({ accountLock: true })
+      .partial()
       .required({ image: true })
       .strict()
       .describe(
@@ -188,7 +218,8 @@ export const AgentRuntimeToolInputSchema = z
   .describe(
     "Run this agent in its own container (Agent Runtime) instead of the built-in chat harness. " +
       "Pass { template } for a maintained CLI, or { image } for a custom image. Other fields override the defaults: " +
-      "claudeCode.authentication is 'subscription' (each user signs in with their own Claude account, the default) or 'provider' (bill through llmApiKeyId/modelId); " +
+      "claudeCode.authentication is 'subscription' (each user signs in with their own Claude account, the default for the claude-code template) or 'provider' (bill through llmApiKeyId/modelId); " +
+      "a custom image that runs Claude Code may set claudeCode too, and uses provider billing without it; " +
       "credentials declares environment variables a run needs (users supply values later, or use " +
       `${TOOL_TRANSFER_CREDENTIAL_SHORT_NAME}); ttlHours, idleTimeoutMinutes, and maxCostUsd bound each run; privileged requires an agent administrator.`,
   );
@@ -197,7 +228,7 @@ type AgentRuntimeToolInput = z.infer<typeof AgentRuntimeToolInputSchema>;
 
 export const AgentModelToolInputSchemas = {
   llmApiKeyId: UuidIdSchema.describe(
-    `Provider API key the agent uses. Set together with modelId. Use ${TOOL_LIST_LLM_MODELS_SHORT_NAME} to find both.`,
+    `Provider API key the agent uses. Set together with modelId; an Agent Runtime agent may set it alone, and each person who runs it then picks the model. Use ${TOOL_LIST_LLM_MODELS_SHORT_NAME} to find both.`,
   ),
   modelId: UuidIdSchema.describe(
     `Model the agent uses: the model's id from ${TOOL_LIST_LLM_MODELS_SHORT_NAME}, not its provider name. Set together with llmApiKeyId.`,
@@ -257,6 +288,16 @@ const ResourceDetailOutputSchema = z.object({
     .boolean()
     .describe(
       "Whether the agent may delegate to every internal agent the calling user can access.",
+    ),
+  progressiveSubagentLoading: z
+    .boolean()
+    .describe(
+      "Whether explicitly-configured delegation targets are found with search_tools instead of listed as agent__ tools.",
+    ),
+  subagentLoadBalancing: StoredSubagentLoadBalancingConfigSchema.nullable()
+    .optional()
+    .describe(
+      "Configured subagent load-balancing and failover policy across assigned runtime subagents, or null when unconfigured.",
     ),
   agentType: z
     .enum(["agent", "llm_proxy", "mcp_gateway", "profile"])
@@ -345,6 +386,14 @@ function buildEditLink(agentType: "agent" | "mcp_gateway", id: string): string {
   return `${config.frontendBaseUrl}${EDIT_PATH_BUILDERS[agentType](id)}`;
 }
 
+/** The edit-tool arguments a built-in agent accepts, as PUT /api/agents/:id. */
+const BUILT_IN_AGENT_EDITABLE_ARGS = new Set([
+  "id",
+  "systemPrompt",
+  "llmApiKeyId",
+  "modelId",
+]);
+
 export async function handleCreateResource<
   TArgs extends {
     name: string;
@@ -361,6 +410,8 @@ export async function handleCreateResource<
     toolExposureMode?: ToolExposureMode;
     accessAllTools?: boolean;
     accessAllSubagents?: boolean;
+    progressiveSubagentLoading?: boolean;
+    subagentLoadBalancing?: SubagentLoadBalancingConfig | null;
     runtime?: AgentRuntimeToolInput;
     networkPolicy?: NetworkPolicyInput;
     llmApiKeyId?: string;
@@ -377,13 +428,19 @@ export async function handleCreateResource<
   logger.info(
     {
       agentId: context.agent.id,
-      createArgs: args,
+      argumentKeys: Object.keys(args),
+      argumentsSize: JSON.stringify(args).length,
       agentType: targetAgentType,
     },
     `create_${targetAgentType} tool called`,
   );
 
   try {
+    // The checks below read the caller's permissions; a credential with no
+    // user would skip them, so it is refused, as the routes refuse it.
+    if (!context.userId || !context.organizationId) {
+      return errorResult(NO_CALLER_MESSAGE);
+    }
     const labels = args.labels ? deduplicateLabels(args.labels) : undefined;
 
     if (!args.name || args.name.trim() === "") {
@@ -410,7 +467,12 @@ export async function handleCreateResource<
       existing: null,
     });
 
+    // Initial grants are checked against the id the agent is created with.
+    const resourceId = crypto.randomUUID();
     const createParams: Parameters<typeof AgentModel.create>[0] = {
+      id: resourceId,
+      // Without it the model falls back to the first organization.
+      organizationId: context.organizationId,
       name: args.name,
       // The retired visibility column is NOT NULL; nothing reads it. Who can
       // reach the agent is its initial grants alone.
@@ -430,6 +492,12 @@ export async function handleCreateResource<
     }
     if (args.accessAllSubagents !== undefined) {
       createParams.accessAllSubagents = args.accessAllSubagents;
+    }
+    if (args.progressiveSubagentLoading !== undefined) {
+      createParams.progressiveSubagentLoading = args.progressiveSubagentLoading;
+    }
+    if (args.subagentLoadBalancing !== undefined) {
+      createParams.subagentLoadBalancing = args.subagentLoadBalancing;
     }
     Object.assign(createParams, runtimeAndModel);
     if (args.networkPolicy !== undefined) {
@@ -498,7 +566,7 @@ export async function handleCreateResource<
         resource: targetAgentType === "mcp_gateway" ? "mcpGateway" : "agent",
         grants: args.initialGrants,
         target: {
-          id: crypto.randomUUID(),
+          id: resourceId,
           name: args.name,
           authorId: context.userId,
         },
@@ -508,6 +576,8 @@ export async function handleCreateResource<
     const created = await AgentModel.create(createParams, context.userId, {
       initialPermissionGrants: args.initialGrants ?? [],
     });
+    // As on POST /api/agents: new label keys reach metrics only on re-init.
+    await initializeObservabilityMetrics();
     if (created.networkPolicy) {
       syncAgentNetworkRuntimes({
         agentId: created.id,
@@ -517,12 +587,22 @@ export async function handleCreateResource<
 
     const toolAssignmentResults =
       targetAgentType === "agent" && (args.toolAssignments?.length ?? 0) > 0
-        ? await assignToolAssignments(created.id, args.toolAssignments ?? [])
+        ? await assignToolAssignments({
+            agentId: created.id,
+            assignments: args.toolAssignments ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
     const subAgentResults =
       (targetAgentType === "agent" || targetAgentType === "mcp_gateway") &&
       (args.subAgentIds?.length ?? 0) > 0
-        ? await assignSubAgentDelegations(created.id, args.subAgentIds ?? [])
+        ? await assignSubAgentDelegations({
+            agentId: created.id,
+            subAgentIds: args.subAgentIds ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
 
     const editLink = buildEditLink(targetAgentType, created.id);
@@ -539,7 +619,7 @@ export async function handleCreateResource<
     ];
     formatAssignmentSummary(lines, subAgentResults, toolAssignmentResults);
 
-    return successResult(lines.join("\n"));
+    return structuredSuccessResult({ id: created.id }, lines.join("\n"));
   } catch (error) {
     if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, `creating ${toolLabel}`);
@@ -567,6 +647,11 @@ export async function handleGetResource<
   );
 
   try {
+    // The checks below read the caller's permissions; a credential with no
+    // user would skip them, so it is refused, as the routes refuse it.
+    if (!context.userId || !context.organizationId) {
+      return errorResult(NO_CALLER_MESSAGE);
+    }
     if (!args.id && !args.name) {
       return errorResult("either id or name parameter is required");
     }
@@ -668,24 +753,37 @@ export async function handleGetResource<
       return errorResult(`${getLabel} not found.${steer}`);
     }
 
+    // Read access is checked on the record's own type before anything about it
+    // is revealed: an unreadable record, or one of a type these tools do not
+    // read, is reported as not found.
+    if (record.agentType === "llm_proxy") {
+      return errorResult(`${getLabel} not found.`);
+    }
+    if (context.userId && context.organizationId) {
+      try {
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        await ResourcePermissions.require({
+          organizationId: context.organizationId,
+          userId: context.userId,
+          resource: record.agentType === "agent" ? "agent" : "mcpGateway",
+          scope: record.id,
+          action: "read",
+        });
+        // SPDX-SnippetEnd
+      } catch (error) {
+        if (error instanceof ApiError) {
+          return errorResult(`${getLabel} not found.`);
+        }
+        throw error;
+      }
+    }
+
     if (record.agentType !== expectedType) {
       return errorResult(
         `The requested entity is a ${record.agentType}, not a ${expectedType}.`,
       );
-    }
-
-    if (context.userId && context.organizationId) {
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.require({
-        organizationId: context.organizationId,
-        userId: context.userId,
-        resource: expectedType === "agent" ? "agent" : "mcpGateway",
-        scope: record.id,
-        action: "read",
-      });
-      // SPDX-SnippetEnd
     }
     const canReadSkills =
       expectedType === "agent" && context.organizationId && context.userId
@@ -744,6 +842,8 @@ export async function handleEditResource<
     toolExposureMode?: ToolExposureMode;
     accessAllTools?: boolean;
     accessAllSubagents?: boolean;
+    progressiveSubagentLoading?: boolean;
+    subagentLoadBalancing?: SubagentLoadBalancingConfig | null;
     runtime?: AgentRuntimeToolInput | null;
     networkPolicy?: NetworkPolicyInput | null;
     llmApiKeyId?: string | null;
@@ -758,21 +858,57 @@ export async function handleEditResource<
   const toolLabel = expectedType.replace("_", " ");
 
   logger.info(
-    { agentId: context.agent.id, editArgs: args, agentType: expectedType },
+    {
+      agentId: context.agent.id,
+      requestedId: args.id,
+      argumentKeys: Object.keys(args),
+      argumentsSize: JSON.stringify(args).length,
+      agentType: expectedType,
+    },
     `edit_${expectedType} tool called`,
   );
 
   try {
+    // The checks below read the caller's permissions; a credential with no
+    // user would skip them, so it is refused, as the routes refuse it.
     if (!context.userId || !context.organizationId) {
-      return errorResult("user/organization context not available.");
+      return errorResult(NO_CALLER_MESSAGE);
     }
 
-    const existingAgent = await AgentModel.findById(args.id);
+    // As on PUT /api/agents/:id: looked up as the caller, fenced to the
+    // caller's organization, and refused as not found when the caller cannot
+    // read it, so a refused edit never reveals the agent or its type.
+    const existingAgent = await AgentModel.findById(
+      args.id,
+      context.userId,
+      true,
+    );
     if (
       !existingAgent ||
       existingAgent.organizationId !== context.organizationId
     ) {
       return errorResult(`${toolLabel} not found.`);
+    }
+
+    const checker = await getAgentTypePermissionChecker({
+      userId: context.userId,
+      organizationId: context.organizationId,
+    });
+    try {
+      checker.require(existingAgent.agentType, {
+        action: "update",
+        scope: existingAgent.id,
+      });
+    } catch (error) {
+      try {
+        checker.require(existingAgent.agentType, {
+          action: "read",
+          scope: existingAgent.id,
+        });
+      } catch {
+        return errorResult(`${toolLabel} not found.`);
+      }
+      throw error;
     }
 
     if (existingAgent.agentType !== expectedType) {
@@ -781,14 +917,20 @@ export async function handleEditResource<
       );
     }
 
-    const checker = await getAgentTypePermissionChecker({
-      userId: context.userId,
-      organizationId: context.organizationId,
-    });
-    checker.require(existingAgent.agentType, {
-      action: "update",
-      scope: existingAgent.id,
-    });
+    // As on the route, a built-in agent takes only its prompt and model.
+    if (existingAgent.builtInAgentConfig) {
+      const notEditable = Object.entries(args)
+        .filter(
+          ([field, value]) =>
+            value !== undefined && !BUILT_IN_AGENT_EDITABLE_ARGS.has(field),
+        )
+        .map(([field]) => field);
+      if (notEditable.length > 0) {
+        return errorResult(
+          `Built-in agents only accept changes to ${[...BUILT_IN_AGENT_EDITABLE_ARGS].filter((field) => field !== "id").join(", ")}. Not editable here: ${notEditable.join(", ")}.`,
+        );
+      }
+    }
 
     // Who can reach the record is not editable here: access lives in its
     // permission policy, which the resource permissions API writes on its own.
@@ -797,6 +939,11 @@ export async function handleEditResource<
       action: "update",
       checker,
       agentType: existingAgent.agentType,
+    });
+    await assertNotManaged({
+      organizationId: existingAgent.organizationId,
+      kind: "agent",
+      ids: [existingAgent.id],
     });
 
     const runtimeAndModel = await resolveRuntimeAndModelForWrite({
@@ -822,6 +969,12 @@ export async function handleEditResource<
     }
     if (args.accessAllSubagents !== undefined) {
       updateData.accessAllSubagents = args.accessAllSubagents;
+    }
+    if (args.progressiveSubagentLoading !== undefined) {
+      updateData.progressiveSubagentLoading = args.progressiveSubagentLoading;
+    }
+    if (args.subagentLoadBalancing !== undefined) {
+      updateData.subagentLoadBalancing = args.subagentLoadBalancing;
     }
     if (args.labels !== undefined) {
       updateData.labels = deduplicateLabels(args.labels);
@@ -868,6 +1021,10 @@ export async function handleEditResource<
     if (!updated) {
       return errorResult(`failed to update ${toolLabel}.`);
     }
+    // As on PUT /api/agents/:id: only labels can bring a new metric label key.
+    if (args.labels !== undefined) {
+      await initializeObservabilityMetrics();
+    }
     // A Slack bot of this agent follows its name and icon (best effort).
     void slackAppFactory.syncAgentIdentity(args.id);
     if (agentNetworkRuntimeChanged({ before: existingAgent, after: updated })) {
@@ -880,12 +1037,22 @@ export async function handleEditResource<
 
     const toolAssignmentResults =
       expectedType === "agent" && (args.toolAssignments?.length ?? 0) > 0
-        ? await assignToolAssignments(args.id, args.toolAssignments ?? [])
+        ? await assignToolAssignments({
+            agentId: args.id,
+            assignments: args.toolAssignments ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
     const subAgentResults =
       (expectedType === "agent" || expectedType === "mcp_gateway") &&
       (args.subAgentIds?.length ?? 0) > 0
-        ? await assignSubAgentDelegations(args.id, args.subAgentIds ?? [])
+        ? await assignSubAgentDelegations({
+            agentId: args.id,
+            subAgentIds: args.subAgentIds ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
 
     const editLink = buildEditLink(expectedType, updated.id);
@@ -980,11 +1147,23 @@ async function resolveRuntimeAndModelForWrite(params: {
   runtimeInput: AgentRuntimeToolInput | null | undefined;
   llmApiKeyId: string | null | undefined;
   modelId: string | null | undefined;
-  existing: Pick<Agent, AgentModelField> | null;
-}): Promise<Partial<Pick<Agent, AgentModelField>>> {
-  const { context, runtimeInput, llmApiKeyId, modelId, existing } = params;
-  const touchesModel = llmApiKeyId !== undefined || modelId !== undefined;
-  if (runtimeInput === undefined && !touchesModel) return {};
+  existing: Pick<
+    Agent,
+    | AgentModelField
+    | "modelPoolId"
+    | "builtInAgentConfig"
+    | "incomingEmailEnabled"
+    | "incomingEmailSecurityMode"
+    | "incomingEmailAllowedDomain"
+  > | null;
+}): Promise<Partial<Pick<Agent, AgentModelField | AgentAccountField>>> {
+  const { context, runtimeInput, existing } = params;
+  if (
+    runtimeInput === undefined &&
+    params.llmApiKeyId === undefined &&
+    params.modelId === undefined
+  )
+    return {};
   if (params.agentType !== "agent") {
     throw new ApiError(
       400,
@@ -995,20 +1174,27 @@ async function resolveRuntimeAndModelForWrite(params: {
     throw new ApiError(400, "user/organization context not available.");
   }
 
-  const runtime =
-    runtimeInput == null
-      ? runtimeInput
-      : await resolveAgentRuntimeToolInput({
-          input: runtimeInput,
-          organizationId: context.organizationId,
-        });
+  // The tools take no account lock: a rebuilt runtime keeps the stored one.
+  const runtime = await applyAgentRuntimeAccess({
+    organizationId: context.organizationId,
+    userId: context.userId,
+    previous: existing?.runtime,
+    runtime: withStoredAccountLock({
+      runtime:
+        runtimeInput == null
+          ? runtimeInput
+          : await resolveAgentRuntimeToolInput({
+              input: runtimeInput,
+              organizationId: context.organizationId,
+              existing: existing?.runtime ?? null,
+            }),
+      previous: existing?.runtime,
+    }),
+  });
   await requireAgentRuntimePermission({
     agentType: params.agentType,
     runtime,
     isAdmin: params.isAgentAdmin,
-    userId: context.userId,
-    organizationId: context.organizationId,
-    previous: existing?.runtime,
   });
   await assertAgentRuntimeTiersExist({
     runtime,
@@ -1019,6 +1205,39 @@ async function resolveRuntimeAndModelForWrite(params: {
     userId: context.userId,
     previous: existing?.runtime,
     next: runtime,
+  });
+  await assertCanEmailOrganizationCredentials({
+    organizationId: context.organizationId,
+    userId: context.userId,
+    previous: existing,
+    change: { runtime },
+  });
+
+  // The same account an agent saved through the REST routes ends with: a
+  // picked model leaves an auto router and a pool, as an Agent Runtime agent
+  // leaves the router. The tools pick neither a router nor a pool themselves.
+  const account: {
+    [Field in AgentAccountField | "llmApiKeyId" | "modelId"]?: string | null;
+  } = { llmApiKeyId: params.llmApiKeyId, modelId: params.modelId };
+  const { runtimeConnection } = await applyAgentAccountWrite({
+    organizationId: context.organizationId,
+    userId: context.userId,
+    previous: existing,
+    runtime,
+    builtIn: existing?.builtInAgentConfig != null,
+    account,
+  });
+  const { llmApiKeyId, modelId } = account;
+  const touchesModel = llmApiKeyId !== undefined || modelId !== undefined;
+
+  // The whole account the write settles, a pool it leaves included, as the
+  // REST routes pass it: a locked agent's account is not theirs to change.
+  await assertAccountLockWrite({
+    organizationId: context.organizationId,
+    userId: context.userId,
+    previous: existing,
+    runtime,
+    account,
   });
 
   const merged = {
@@ -1031,27 +1250,53 @@ async function resolveRuntimeAndModelForWrite(params: {
     organizationId: context.organizationId,
     userId: context.userId,
   };
+  const checked = agentPairToCheck({
+    sent: account,
+    stored: existing,
+    runtimeConnection,
+  });
   // Stricter than the REST routes on purpose: a model is checked against the
   // caller's keys even for a chat agent, so the tool never stores a pairing
   // the caller could not have picked in the UI.
   if (touchesModel) {
-    await assertAgentModelSelectionAvailable({ ...scope, agent: merged });
+    await assertAgentModelSelectionAvailable({
+      ...scope,
+      agent: checked,
+      runtime: merged.runtime,
+      runtimeConnection,
+    });
   }
   await assertAgentRuntimeModelCompatibility({
     ...scope,
     runtime: merged.runtime,
-    agent: merged,
+    agent: checked,
     selectsModel: touchesModel,
+    runtimeConnection,
+  });
+  await assertAgentConnectionModels({
+    ...scope,
+    runtime: merged.runtime,
+    previous: existing?.runtime,
+    agent: merged,
+    runtimeConnection,
   });
 
   return {
     ...(runtime !== undefined && { runtime }),
     ...(llmApiKeyId !== undefined && { llmApiKeyId }),
     ...(modelId !== undefined && { modelId }),
+    ...(account.modelPoolId !== undefined && {
+      modelPoolId: account.modelPoolId,
+    }),
+    ...(account.autoRouterId !== undefined && {
+      autoRouterId: account.autoRouterId,
+    }),
   };
 }
 
 type AgentModelField = "runtime" | "llmApiKeyId" | "modelId";
+/** What a model write also settles, though the tools never pick them. */
+type AgentAccountField = "modelPoolId" | "autoRouterId";
 
 function describeRuntime(runtime: AgentRuntime | null): string {
   if (!runtime) return "built-in chat harness";
@@ -1064,11 +1309,15 @@ function describeRuntime(runtime: AgentRuntime | null): string {
 /**
  * Expand a runtime tool argument into the stored runtime the create and edit
  * pages would save: a template's image and launch settings, or a custom
- * image's starting values, under any fields the caller set.
+ * image's starting values, under any fields the caller set. An agent already
+ * on the template keeps its own Claude account unless the caller names one:
+ * the template's is only what a new agent starts on.
  */
 async function resolveAgentRuntimeToolInput(params: {
   input: AgentRuntimeToolInput;
   organizationId: string;
+  /** The agent's saved runtime, when it has one. */
+  existing: AgentRuntime | null;
 }): Promise<AgentRuntime> {
   const { input } = params;
   if (!("template" in input)) {
@@ -1093,74 +1342,77 @@ async function resolveAgentRuntimeToolInput(params: {
       "claudeCode settings apply only to the claude-code template.",
     );
   }
-  return AgentRuntimeSchema.parse({
-    ...buildAgentCatalogRuntime({
+  const { builtIns } = await AgentRuntimeTemplateModel.getSettings(
+    params.organizationId,
+  );
+  const started = withAgentRuntimeDefaults({
+    runtime: buildAgentCatalogRuntime({
       id: template,
       image: config.agentRuntime.catalogImages[template],
     }),
-    ...overrides,
+    defaults: builtIns[template]?.settings,
   });
+  const sameRuntime =
+    !!params.existing && params.existing.command?.[0] === started.command?.[0];
+  const own = {
+    ...(sameRuntime &&
+      params.existing?.claudeCode &&
+      started.claudeCode && { claudeCode: params.existing.claudeCode }),
+    // The tools set no model per connection: a rebuilt runtime keeps them.
+    ...(sameRuntime &&
+      params.existing?.connectionModels && {
+        connectionModels: params.existing.connectionModels,
+      }),
+  };
+  return AgentRuntimeSchema.parse({ ...started, ...own, ...overrides });
 }
 
+/**
+ * As PUT /api/agents/:id: each knowledge base and connector must be in the
+ * caller's organization and readable by the caller.
+ */
 async function validateKnowledgeAssignments(params: {
-  userId?: string;
-  organizationId?: string;
+  userId: string;
+  organizationId: string;
   knowledgeBaseIds?: string[];
   connectorIds?: string[];
 }) {
-  const { organizationId, knowledgeBaseIds, connectorIds } = params;
+  const { userId, organizationId, knowledgeBaseIds, connectorIds } = params;
+  if (!knowledgeBaseIds?.length && !connectorIds?.length) return;
+  const access =
+    await knowledgeSourceAccessControlService.buildAccessControlContext({
+      userId,
+      organizationId,
+    });
 
-  if (!organizationId) {
-    throw new Error(
-      "organization context not available for knowledge validation",
-    );
-  }
-
-  if (knowledgeBaseIds) {
-    const access = params.userId
-      ? await knowledgeSourceAccessControlService.buildAccessControlContext({
-          userId: params.userId,
-          organizationId,
-        })
-      : null;
-    for (const kbId of knowledgeBaseIds) {
-      const knowledgeBase = await KnowledgeBaseModel.findById(kbId);
-      if (
-        !knowledgeBase ||
-        knowledgeBase.organizationId !== organizationId ||
-        !(access
-          ? knowledgeSourceAccessControlService.canAccessKnowledgeBase(
-              access,
-              knowledgeBase,
-            )
-          : (
-              await knowledgeSourceAccessControlService.filterPublishedToOrganization(
-                {
-                  organizationId,
-                  resource: "knowledgeBase",
-                  sources: [knowledgeBase],
-                  action: "read",
-                },
-              )
-            ).length > 0)
-      ) {
-        throw createValidationError(
-          ["knowledgeBaseIds"],
-          `Knowledge base not found for this organization: ${kbId}`,
-        );
-      }
+  for (const kbId of knowledgeBaseIds ?? []) {
+    const knowledgeBase = await KnowledgeBaseModel.findById(kbId);
+    if (
+      !knowledgeBase ||
+      knowledgeBase.organizationId !== organizationId ||
+      !knowledgeSourceAccessControlService.canAccessKnowledgeBase(
+        access,
+        knowledgeBase,
+      )
+    ) {
+      throw createValidationError(
+        ["knowledgeBaseIds"],
+        `Knowledge base not found for this organization: ${kbId}`,
+      );
     }
   }
 
-  if (connectorIds) {
-    for (const connectorId of connectorIds) {
-      const connector = await KnowledgeBaseConnectorModel.findById(connectorId);
-      if (!connector || connector.organizationId !== organizationId) {
-        throw createValidationError(
-          ["connectorIds"],
-          `Knowledge connector not found for this organization: ${connectorId}`,
-        );
-      }
+  for (const connectorId of connectorIds ?? []) {
+    const connector = await KnowledgeBaseConnectorModel.findById(connectorId);
+    if (
+      !connector ||
+      connector.organizationId !== organizationId ||
+      !knowledgeSourceAccessControlService.canAccessConnector(access, connector)
+    ) {
+      throw createValidationError(
+        ["connectorIds"],
+        `Knowledge connector not found for this organization: ${connectorId}`,
+      );
     }
   }
 }

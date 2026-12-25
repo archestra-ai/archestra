@@ -137,9 +137,8 @@ describe("GitHub App setup channels", () => {
 
     notifyGithubAppSetup("installed", COPILOT_SETUP_CHANNEL);
     await vi.waitFor(() => expect(copilot).toHaveBeenCalledWith("installed"));
-    const { notifyGithubAppSetup: notifyGuardrails } = await import(
-      "@/app/openappa/_parts/github-app-channel"
-    );
+    const { notifyGithubAppSetup: notifyGuardrails } =
+      await import("@/app/openappa/_parts/github-app-channel");
     notifyGuardrails("created");
     await vi.waitFor(() => expect(guardrails).toHaveBeenCalledWith("created"));
     // Let any stray message arrive before checking it didn't.

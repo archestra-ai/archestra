@@ -37,9 +37,8 @@ describe("knowledge file routes", () => {
       ).organizationId = orgId;
       (request as typeof request & { user: User }).user = actor;
     });
-    const { default: knowledgeFileRoutes } = await import(
-      "./knowledge-file.routes"
-    );
+    const { default: knowledgeFileRoutes } =
+      await import("./knowledge-file.routes");
     await app.register(knowledgeFileRoutes);
   }
 
@@ -290,6 +289,46 @@ describe("knowledge file routes", () => {
         url: "/api/knowledge-files",
       });
       expect(listed.json().data[0].teamIds).toEqual([team.id]);
+    });
+  });
+
+  describe("editing labels alone", () => {
+    test("changes the labels and leaves the name and folder as they were", async () => {
+      const fileId = (await upload({ filename: "handbook.txt" })).json().id;
+
+      // The body sets no column of the file: labels live in their own table.
+      const labelled = await app.inject({
+        method: "PATCH",
+        url: `/api/knowledge-files/${fileId}`,
+        payload: { labels: [{ key: "region", value: "eu" }] },
+      });
+      expect(labelled.statusCode).toBe(200);
+      expect(labelled.json().filename).toBe("handbook.txt");
+      const listed = await app.inject({
+        method: "GET",
+        url: "/api/knowledge-files",
+      });
+      expect(listed.json().data[0].labels).toEqual([
+        expect.objectContaining({ key: "region", value: "eu" }),
+      ]);
+
+      // Nothing to change at all is not an error either.
+      const unchanged = await app.inject({
+        method: "PATCH",
+        url: `/api/knowledge-files/${fileId}`,
+        payload: {},
+      });
+      expect(unchanged.statusCode).toBe(200);
+      expect(unchanged.json().filename).toBe("handbook.txt");
+    });
+
+    test("answers 404 for a file that does not exist", async () => {
+      const response = await app.inject({
+        method: "PATCH",
+        url: `/api/knowledge-files/${crypto.randomUUID()}`,
+        payload: { labels: [] },
+      });
+      expect(response.statusCode).toBe(404);
     });
   });
 
@@ -679,12 +718,10 @@ describe("knowledge file routes", () => {
         payload: { fileIds: [fileId], newKnowledgeBaseName: "Ops" },
       });
 
-      const { ResourcePermissions } = await import(
-        "@/services/resource-permissions"
-      );
-      const { default: ResourcePermissionPolicyModel } = await import(
-        "@/models/resource-permission-policy"
-      );
+      const { ResourcePermissions } =
+        await import("@/services/resource-permissions");
+      const { default: ResourcePermissionPolicyModel } =
+        await import("@/models/resource-permission-policy");
       const policy = await ResourcePermissionPolicyModel.find({
         organizationId,
         resource: "knowledgeFile",
@@ -936,9 +973,8 @@ describe("knowledge file audit records", () => {
       (request as typeof request & { user: User }).user = actor;
     });
     registerAuditLogHook(app);
-    const { default: knowledgeFileRoutes } = await import(
-      "./knowledge-file.routes"
-    );
+    const { default: knowledgeFileRoutes } =
+      await import("./knowledge-file.routes");
     await app.register(knowledgeFileRoutes);
   });
 

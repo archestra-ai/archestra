@@ -5,6 +5,14 @@ import type {
   ImagePullPolicy,
   ImagePullSecretConfig,
 } from "@archestra/shared";
+import {
+  argumentsFromText,
+  argumentsToText,
+} from "@/components/container-deployment-fields.utils";
+import {
+  desktopMcpTargetOf,
+  desktopMcpTargetToApi,
+} from "@/lib/mcp/desktop-mcp";
 import { parseDockerArgsToLocalConfig } from "./docker-args-parser";
 import type { McpCatalogFormValues } from "./mcp-catalog-form.types";
 
@@ -52,7 +60,7 @@ export function transformFormToApiData(
   values: McpCatalogFormValues,
   originalAuthFields?: McpCatalogApiData["authFields"],
 ): McpCatalogApiData {
-  const data: McpCatalogApiData = {
+  const common = {
     ...(values.initialGrants !== undefined && {
       initialGrants: values.initialGrants.map(({ subject, actions }) => ({
         subject,
@@ -61,10 +69,39 @@ export function transformFormToApiData(
     }),
     name: values.name,
     description: values.description || null,
+    icon: values.icon ?? null,
+    // The setup instructions a catalog entry brought along. A form that never
+    // held them sends nothing, so stored instructions stay as they are.
+    ...(values.instructions !== undefined && {
+      instructions: values.instructions || null,
+    }),
+  };
+
+  // A desktop MCP server runs on each user's own computer, so it has no server
+  // URL, no deployment and no authentication to send, whatever the form still
+  // holds from another hosting choice. It sends what each computer needs: the
+  // command or the URL.
+  if (values.serverType === "desktop_mcp") {
+    return {
+      ...common,
+      serverType: "desktop_mcp",
+      labels: values.labels ?? [],
+      environmentId: values.environmentId ?? null,
+      // Only a self-hosted or remote server can be shared, so a server that
+      // becomes a desktop one stops being shared.
+      sharedEnvironmentIds: [],
+      desktopConfig: desktopMcpTargetToApi({
+        kind: values.desktopConfig?.kind ?? "command",
+        value: values.desktopConfig?.value ?? "",
+      }),
+    };
+  }
+
+  const data: McpCatalogApiData = {
+    ...common,
     serverType: values.serverType,
     multitenant:
       values.serverType === "local" ? Boolean(values.multitenant) : false,
-    icon: values.icon ?? null,
     ...(values.requiresAuth !== undefined && {
       requiresAuth: values.requiresAuth,
     }),
@@ -98,12 +135,7 @@ export function transformFormToApiData(
   // Handle local configuration
   if (values.serverType === "local" && values.localConfig) {
     // Parse arguments string into array
-    const argumentsArray = values.localConfig.arguments
-      ? values.localConfig.arguments
-          .split("\n")
-          .map((arg) => arg.trim())
-          .filter((arg) => arg.length > 0)
-      : [];
+    const argumentsArray = argumentsFromText(values.localConfig.arguments);
 
     data.localConfig = {
       command: values.localConfig.command || undefined,
@@ -120,6 +152,7 @@ export function transformFormToApiData(
       httpPath: values.localConfig.httpPath || undefined,
       serviceAccount: values.localConfig.serviceAccount || undefined,
       imagePullPolicy: values.localConfig.imagePullPolicy || undefined,
+      runtimeTier: values.localConfig.runtimeTier,
       imagePullSecrets:
         values.localConfig.imagePullSecrets?.filter((s) => {
           if (s.source === "existing") return s.name.trim().length > 0;
@@ -173,6 +206,9 @@ export function transformFormToApiData(
         values.oauthConfig.resourceMetadataUrl || undefined,
       token_endpoint: values.oauthConfig.tokenEndpoint || undefined,
       client_id: isClientCredentials ? "" : values.oauthConfig.client_id || "",
+      requires_client_credentials: isClientCredentials
+        ? undefined
+        : values.oauthConfig.requires_client_credentials,
       client_secret: isClientCredentials
         ? undefined
         : values.oauthConfig.client_secret || undefined,
@@ -257,6 +293,13 @@ export function transformFormToApiData(
           headerName: values.enterpriseManagedConfig.headerName,
         }
       : null;
+  } else if (
+    (values.authMethod === "aws_iam" && values.awsIamConfig) ||
+    values.authMethod === "workload_grant"
+  ) {
+    data.userConfig = buildStaticHeaderUserConfig(values);
+    data.oauthConfig = null;
+    data.enterpriseManagedConfig = null;
   } else if (values.authMethod === "bearer") {
     data.userConfig = buildStaticHeaderUserConfig(values, {
       authFieldName: values.includeBearerPrefix
@@ -273,6 +316,23 @@ export function transformFormToApiData(
     data.oauthConfig = null;
     data.enterpriseManagedConfig = null;
   }
+  data.awsIamConfig =
+    values.serverType === "remote" &&
+    values.authMethod === "aws_iam" &&
+    values.awsIamConfig
+      ? {
+          roleArn: values.awsIamConfig.roleArn.trim(),
+          region: values.awsIamConfig.region.trim(),
+          service: values.awsIamConfig.service.trim(),
+          ...(values.awsIamConfig.audience?.trim() && {
+            audience: values.awsIamConfig.audience.trim(),
+          }),
+        }
+      : null;
+  data.workloadGrantConfig =
+    values.serverType === "remote" && values.authMethod === "workload_grant"
+      ? workloadGrantFormToApi(values.workloadGrantConfig)
+      : null;
 
   // Handle labels
   if (values.labels && values.labels.length > 0) {
@@ -283,6 +343,11 @@ export function transformFormToApiData(
 
   // Deployment environment assignment (null = the default environment)
   data.environmentId = values.environmentId ?? null;
+  // A server is always available in its own environment, so that one is
+  // never among the ones it is shared with.
+  data.sharedEnvironmentIds = (values.sharedEnvironmentIds ?? []).filter(
+    (environmentId) => environmentId !== values.environmentId,
+  );
 
   return data;
 }
@@ -323,7 +388,14 @@ export function transformCatalogItemToFormValues(
   // Determine auth method
   let authMethod: McpCatalogFormValues["authMethod"] = "none";
   let includeBearerPrefix = true;
-  if (item.enterpriseManagedConfig) {
+  if (item.serverType === "desktop_mcp") {
+    // A desktop MCP server has no authentication, whatever its name suggests.
+    authMethod = "none";
+  } else if (item.awsIamConfig) {
+    authMethod = "aws_iam";
+  } else if (item.workloadGrantConfig) {
+    authMethod = "workload_grant";
+  } else if (item.enterpriseManagedConfig) {
     authMethod =
       item.enterpriseManagedConfig.assertionMode === "passthrough"
         ? "idp_jwt"
@@ -369,6 +441,7 @@ export function transformCatalogItemToFormValues(
     | {
         client_id: string;
         client_secret: string;
+        requires_client_credentials?: boolean;
         audience: string;
         resource: string;
         redirect_uris: string;
@@ -388,6 +461,7 @@ export function transformCatalogItemToFormValues(
     oauthConfig = {
       client_id: item.oauthConfig.client_id || "",
       client_secret: item.oauthConfig.client_secret || "",
+      requires_client_credentials: item.oauthConfig.requires_client_credentials,
       audience:
         typeof item.userConfig?.audience?.default === "string"
           ? item.userConfig.audience.default
@@ -442,11 +516,12 @@ export function transformCatalogItemToFormValues(
         serviceAccount?: string;
         imagePullSecrets?: ImagePullSecretConfig[];
         imagePullPolicy?: ImagePullPolicy;
+        runtimeTier?: string;
       }
     | undefined;
   if (item.localConfig) {
     // Convert arguments array back to string
-    const argumentsString = item.localConfig.arguments?.join("\n") || "";
+    const argumentsString = argumentsToText(item.localConfig.arguments);
 
     const config = item.localConfig;
 
@@ -476,6 +551,7 @@ export function transformCatalogItemToFormValues(
       httpPath: config.httpPath || undefined,
       serviceAccount: config.serviceAccount || undefined,
       imagePullPolicy: config.imagePullPolicy || undefined,
+      runtimeTier: config.runtimeTier,
       // Normalize imagePullSecrets: legacy { name } → { source: "existing", name }
       imagePullSecrets: (item.localConfig.imagePullSecrets || []).map(
         (s: ImagePullSecretConfig | { name: string }) => {
@@ -514,8 +590,9 @@ export function transformCatalogItemToFormValues(
   return {
     name: item.name,
     description: item.description || "",
+    instructions: item.instructions ?? undefined,
     icon: item.icon ?? null,
-    serverType: item.serverType as "remote" | "local",
+    serverType: item.serverType as McpCatalogFormValues["serverType"],
     multitenant: item.serverType === "local" && Boolean(item.multitenant),
     serverUrl: item.serverUrl || "",
     requiresAuth: item.requiresAuth,
@@ -529,8 +606,30 @@ export function transformCatalogItemToFormValues(
         : "",
     additionalHeaders,
     enterpriseManagedConfig: item.enterpriseManagedConfig ?? null,
+    awsIamConfig: item.awsIamConfig ?? null,
+    workloadGrantConfig: item.workloadGrantConfig
+      ? {
+          scopes: (item.workloadGrantConfig.scopes ?? []).join(" "),
+          accessTokenScopes: (
+            item.workloadGrantConfig.accessTokenScopes ?? []
+          ).join(" "),
+          authorizationServer:
+            item.workloadGrantConfig.authorizationServer ?? "",
+          audience: item.workloadGrantConfig.audience ?? "",
+          providerTokenEndpoint:
+            item.workloadGrantConfig.workloadIdentityProvider?.tokenEndpoint ??
+            "",
+          subjectTokenAudience:
+            item.workloadGrantConfig.workloadIdentityProvider
+              ?.subjectTokenAudience ?? "",
+        }
+      : null,
     oauthConfig,
     localConfig,
+    desktopConfig:
+      item.serverType === "desktop_mcp"
+        ? desktopMcpTargetOf(item.desktopConfig ?? {})
+        : undefined,
     // Top-level deploymentSpecYaml from API (generated by backend if not saved)
     deploymentSpecYaml: item.deploymentSpecYaml || undefined,
     // Store original to detect user modifications
@@ -544,6 +643,7 @@ export function transformCatalogItemToFormValues(
     teams: item.teams?.map((t) => ({ id: t.id, level: t.level })) ?? [],
     // Deployment environment (null = the default environment)
     environmentId: item.environmentId ?? null,
+    sharedEnvironmentIds: item.sharedEnvironmentIds ?? [],
   } as McpCatalogFormValues;
 }
 
@@ -621,6 +721,12 @@ export function transformExternalCatalogToFormValues(
     oauthConfig = {
       client_id: server.oauth_config.client_id || "",
       client_secret: server.oauth_config.client_secret || "",
+      // The hosted catalog and its generated client can deploy independently.
+      requires_client_credentials:
+        "requires_client_credentials" in server.oauth_config &&
+        typeof server.oauth_config.requires_client_credentials === "boolean"
+          ? server.oauth_config.requires_client_credentials
+          : undefined,
       audience: "",
       resource:
         getOptionalStringProperty(server.oauth_config, "resource") || "",
@@ -682,9 +788,12 @@ export function transformExternalCatalogToFormValues(
                 ]
                   .filter(Boolean)
                   .join(": "),
-                default: Array.isArray(userConfigEntry.default)
-                  ? undefined
-                  : userConfigEntry.default,
+                // A secret has no default.
+                default:
+                  userConfigEntry.sensitive ||
+                  Array.isArray(userConfigEntry.default)
+                    ? undefined
+                    : userConfigEntry.default,
                 mounted: (
                   userConfigEntry as typeof userConfigEntry & {
                     mounted?: boolean;
@@ -718,7 +827,10 @@ export function transformExternalCatalogToFormValues(
             description: [config.title, config.description]
               .filter(Boolean)
               .join(": "),
-            default: Array.isArray(config.default) ? undefined : config.default,
+            default:
+              config.sensitive || Array.isArray(config.default)
+                ? undefined
+                : config.default,
             mounted: (config as typeof config & { mounted?: boolean }).mounted,
           }))
       : [];
@@ -776,7 +888,20 @@ export function transformExternalCatalogToFormValues(
     description: server.description || "",
     instructions: server.instructions ?? undefined,
     icon: server.icon ?? null,
-    serverType: server.server.type as "remote" | "local",
+    serverType:
+      server.server.type === "desktop"
+        ? "desktop_mcp"
+        : (server.server.type as "remote" | "local"),
+    desktopConfig:
+      server.server.type === "desktop"
+        ? {
+            kind: "command",
+            value: desktopCommandLine(
+              server.server.command,
+              server.server.args,
+            ),
+          }
+        : undefined,
     multitenant: server.server.type === "local" && authMethod !== "none",
     serverUrl: server.server.type === "remote" ? server.server.url : "",
     authMethod,
@@ -985,6 +1110,32 @@ function isDefaultAuthorizationHeader(headerName: string): boolean {
   return headerName.toLowerCase() === "authorization";
 }
 
+/** The API's Workload Authorization Grant settings, with empty ones left out. */
+function workloadGrantFormToApi(
+  form: McpCatalogFormValues["workloadGrantConfig"],
+): NonNullable<McpCatalogApiData["workloadGrantConfig"]> {
+  const scopeList = (value: string | undefined) =>
+    (value ?? "").split(/[\s,]+/).filter(Boolean);
+  const scopes = scopeList(form?.scopes);
+  const accessTokenScopes = scopeList(form?.accessTokenScopes);
+  const authorizationServer = form?.authorizationServer?.trim();
+  const audience = form?.audience?.trim();
+  const tokenEndpoint = form?.providerTokenEndpoint?.trim();
+  const subjectTokenAudience = form?.subjectTokenAudience?.trim();
+  return {
+    ...(scopes.length > 0 && { scopes }),
+    ...(accessTokenScopes.length > 0 && { accessTokenScopes }),
+    ...(authorizationServer && { authorizationServer }),
+    ...(audience && { audience }),
+    ...(tokenEndpoint && {
+      workloadIdentityProvider: {
+        tokenEndpoint,
+        ...(subjectTokenAudience && { subjectTokenAudience }),
+      },
+    }),
+  };
+}
+
 function getOptionalStringProperty(
   value: unknown,
   key: string,
@@ -1038,4 +1189,20 @@ export function stripEnvVarQuotes(value: string): string {
   }
 
   return value;
+}
+
+/**
+ * One command line from a catalog entry's command and arguments, in the form
+ * the MCP bridge splits again: an argument with a space or a quote goes in
+ * double quotes, with `"` written as `\"`. Backslashes stay as they are,
+ * since the bridge on Windows keeps them as normal characters.
+ */
+function desktopCommandLine(command: string, args: string[] = []): string {
+  return [command, ...args]
+    .map((part) =>
+      part !== "" && /^[^\s"']+$/.test(part)
+        ? part
+        : `"${part.replaceAll('"', '\\"')}"`,
+    )
+    .join(" ");
 }

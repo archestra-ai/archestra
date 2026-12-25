@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   ARCHESTRA_MCP_SERVER_NAME,
   extractMcpHumanRuling,
@@ -12,15 +12,14 @@ import { sql } from "drizzle-orm";
 import { vi } from "vitest";
 import config from "@/config";
 import db, { schema } from "@/database";
-import OpenAppaSessionModel from "@/models/openappa-session";
-import OpenAppaYellModel from "@/models/openappa-yell";
 import ToolModel from "@/models/tool";
-import { openappaActor, scopedSessionId } from "@/openappa/actor";
-import { rememberUnattendedSession } from "@/openappa/break-the-glass";
+import { scopedSessionId } from "@/openappa/actor";
 import { currentTrajectory } from "@/openappa/current-trajectory";
 import { openappaDeclarations } from "@/openappa/declarations";
+import { openappaFailure } from "@/openappa/failure";
 import * as hitlReview from "@/openappa/hitl-review";
 import {
+  BACKGROUND_CHILD_REVIEW_MESSAGE,
   consumeHitlRuling,
   getHitlAskUserArguments,
   getHitlReviewResult,
@@ -31,19 +30,26 @@ import {
   stageHitlReview,
 } from "@/openappa/hitl-review";
 import { signPeerProof } from "@/openappa/peer-claims";
+import {
+  decideRuntimeHitlReview,
+  readRuntimeHitlReview,
+} from "@/openappa/runtime-hitl-review";
 import * as openappaService from "@/openappa/service";
-import { isUnenforcedSession } from "@/openappa/unenforced";
 import { workloadPrincipal } from "@/services/agent-runtime/runtime-identity";
 import * as guardrailsDeployment from "@/services/guardrails-deployment";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { seedChildSpawn } from "@/test/openappa-child-spawn";
 import { seedCoverage } from "@/test/openappa-coverage";
+import { seedRuntimeRun } from "@/test/runtime-run";
 import type { Agent } from "@/types";
 import {
   type ArchestraContext,
   executeArchestraTool,
   getAllArchestraMcpTools,
 } from ".";
+import { errorResult } from "./helpers";
+import { SPENT_RULING_UNCONFIRMED } from "./openappa";
 
 // The real cache, stored in this file's test database.
 setupTestCacheManager();
@@ -66,33 +72,6 @@ const VALID_TODO = JSON.stringify({
   todos: [{ id: 1, content: "qa-hitl", status: "pending" }],
 });
 
-test("remedy tools open human review without asking for prior consent", () => {
-  const tools = getAllArchestraMcpTools();
-  const getPlans = tools.find((tool) =>
-    tool.name.endsWith(TOOL_GET_REMEDY_PLANS_SHORT_NAME),
-  );
-  const executePlan = tools.find((tool) =>
-    tool.name.endsWith(TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME),
-  );
-
-  expect(getPlans?.description).toContain(
-    "execute_remedy_plan asks the user for approval when the policy requires it",
-  );
-  expect(getPlans?.description).not.toContain("use ask_user");
-  expect(executePlan?.description).toContain("the result is review_required");
-  expect(executePlan?.description).toContain(
-    "Call this MCP server's ask_user tool with that offer ID in remedy_offer_ids",
-  );
-  expect(executePlan?.description).not.toContain(
-    "review it before approving the call",
-  );
-  // Both say who decides instead of telling the model to skip the user.
-  for (const description of [getPlans?.description, executePlan?.description]) {
-    expect(description).not.toContain("Do not ask the user");
-    expect(description).not.toMatch(/immediately/i);
-  }
-});
-
 test("remedy tools advertise only the arguments the model writes", () => {
   const tools = getAllArchestraMcpTools();
   const getPlans = tools.find((tool) =>
@@ -103,7 +82,7 @@ test("remedy tools advertise only the arguments the model writes", () => {
   );
 
   expect(Object.keys(executePlan?.inputSchema.properties ?? {}).sort()).toEqual(
-    ["label", "offer_id", "plan", "return_schema"],
+    ["label", "no_return", "offer_id", "plan", "return_mode", "return_schema"],
   );
   expect(Object.keys(getPlans?.inputSchema.properties ?? {})).not.toContain(
     "offers",
@@ -117,7 +96,7 @@ test("remedy tools advertise only the arguments the model writes", () => {
     // Not strict: a validating client must still accept a stamped call.
     expect(
       (tool?.inputSchema as { additionalProperties?: unknown })
-        .additionalProperties,
+        ?.additionalProperties,
     ).not.toBe(false);
   }
 });
@@ -167,9 +146,11 @@ describe("OpenAPPA tool execution", () => {
     }) => {
       config.openappa = {
         enabled: true,
+        policyCheckName: "Guardrails Policy Admission",
         yellEnabled: false,
         yellForwardingEnabled: false,
         offerSigningSecret: TEST_SIGNING_SECRET,
+        cacheMaxBytes: 256 * 1024 * 1024,
         postgresMaxConnections: 10,
       };
       vi.spyOn(guardrailsDeployment, "isGuardrailsV2Active").mockResolvedValue(
@@ -218,43 +199,46 @@ describe("OpenAPPA tool execution", () => {
     return proof;
   }
 
-  test.each([
-    "list_peer_messages",
-    "read_peer_message",
-  ] as const)("%s refuses to infer an inbox from an ordinary session ID", async (shortName) => {
-    await expect(
-      executeArchestraTool(
-        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${shortName}`,
-        shortName === "read_peer_message" ? { message_id: "message-1" } : {},
-        {
-          ...mockContext,
-          sessionId: "guessed-session",
-          currentToolCallId: "call-1",
-        },
-      ),
-    ).rejects.toMatchObject({ statusCode: 400 });
-  });
+  test.each(["list_peer_messages", "read_peer_message"] as const)(
+    "%s refuses to infer an inbox from an ordinary session ID",
+    async (shortName) => {
+      await expect(
+        executeArchestraTool(
+          `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${shortName}`,
+          shortName === "read_peer_message" ? { message_id: "message-1" } : {},
+          {
+            ...mockContext,
+            sessionId: "guessed-session",
+            currentToolCallId: "call-1",
+          },
+        ),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    },
+  );
 
-  test.each([
-    "list_peer_messages",
-    "read_peer_message",
-  ] as const)("%s cannot use inherited session headers when its proof is omitted", async (shortName) => {
-    const list = vi.spyOn(openappaService, "listPeerMessages");
-    const read = vi.spyOn(openappaService, "readPeerMessage");
-    await expect(
-      executeArchestraTool(
-        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${shortName}`,
-        shortName === "read_peer_message" ? { message_id: "message-1" } : {},
-        {
-          ...mockContext,
-          openappaSession: { organization_id: orgId, session_id: "session-1" },
-          currentToolCallId: "inherited-call",
-        },
-      ),
-    ).rejects.toMatchObject({ statusCode: 400 });
-    expect(list).not.toHaveBeenCalled();
-    expect(read).not.toHaveBeenCalled();
-  });
+  test.each(["list_peer_messages", "read_peer_message"] as const)(
+    "%s cannot use inherited session headers when its proof is omitted",
+    async (shortName) => {
+      const list = vi.spyOn(openappaService, "listPeerMessages");
+      const read = vi.spyOn(openappaService, "readPeerMessage");
+      await expect(
+        executeArchestraTool(
+          `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${shortName}`,
+          shortName === "read_peer_message" ? { message_id: "message-1" } : {},
+          {
+            ...mockContext,
+            openappaSession: {
+              organization_id: orgId,
+              session_id: "session-1",
+            },
+            currentToolCallId: "inherited-call",
+          },
+        ),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(list).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+    },
+  );
 
   test("listing held messages does not expose content digests or sender-supplied identities", async () => {
     const session = {
@@ -285,7 +269,7 @@ describe("OpenAPPA tool execution", () => {
       { ...mockContext, openappaSession: session },
     );
     expect(list).toHaveBeenCalledExactlyOnceWith({
-      session,
+      session: { ...session, presenter: "delegated" },
       toolCallId: "peer-call-1",
     });
     expect(response.content).toEqual([
@@ -361,42 +345,43 @@ describe("OpenAPPA tool execution", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  test.each([
-    false,
-    true,
-  ])("a signed read routes to its child without depending on inherited headers (%s)", async (withParentHeaders) => {
-    const read = vi
-      .spyOn(openappaService, "readPeerMessage")
-      .mockResolvedValue({
-        content: [{ type: "text", text: "Checked value" }],
+  test.each([false, true])(
+    "a signed read routes to its child without depending on inherited headers (%s)",
+    async (withParentHeaders) => {
+      const read = vi
+        .spyOn(openappaService, "readPeerMessage")
+        .mockResolvedValue({
+          content: [{ type: "text", text: "Checked value" }],
+        });
+      await executeArchestraTool(
+        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}read_peer_message`,
+        { message_id: "message-1", peer_proof: peerProof() },
+        {
+          ...mockContext,
+          ...(withParentHeaders
+            ? {
+                openappaSession: {
+                  organization_id: orgId,
+                  session_id: "session-1",
+                },
+                currentToolCallId: "parent-call",
+              }
+            : {}),
+        },
+      );
+      expect(read).toHaveBeenCalledExactlyOnceWith({
+        session: {
+          organization_id: orgId,
+          caller_id: `user:${mockContext.userId}`,
+          session_id: "session-1:worker",
+          parent_id: "session-1",
+          presenter: "delegated",
+        },
+        toolCallId: "peer-call-1",
+        args: { message_id: "message-1" },
       });
-    await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}read_peer_message`,
-      { message_id: "message-1", peer_proof: peerProof() },
-      {
-        ...mockContext,
-        ...(withParentHeaders
-          ? {
-              openappaSession: {
-                organization_id: orgId,
-                session_id: "session-1",
-              },
-              currentToolCallId: "parent-call",
-            }
-          : {}),
-      },
-    );
-    expect(read).toHaveBeenCalledExactlyOnceWith({
-      session: {
-        organization_id: orgId,
-        caller_id: `user:${mockContext.userId}`,
-        session_id: "session-1:worker",
-        parent_id: "session-1",
-      },
-      toolCallId: "peer-call-1",
-      args: { message_id: "message-1" },
-    });
-  });
+    },
+  );
 
   test("a denied read returns unsigned offer ids for the verified child", async () => {
     const read = vi
@@ -437,6 +422,7 @@ describe("OpenAPPA tool execution", () => {
         caller_id: `user:${mockContext.userId}`,
         session_id: "session-1:worker",
         parent_id: "session-1",
+        presenter: "delegated",
       },
       toolCallId: "peer-call-1",
       args: { message_id: "message-1" },
@@ -470,19 +456,20 @@ describe("OpenAPPA tool execution", () => {
       name: "action",
       claims: { action: "list_peer_messages", message_id: null },
     },
-  ] as const)("a peer proof cannot change the $name boundary", async ({
-    claims,
-  }) => {
-    const read = vi.spyOn(openappaService, "readPeerMessage");
-    await expect(
-      executeArchestraTool(
-        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}read_peer_message`,
-        { message_id: "message-1", peer_proof: peerProof(claims) },
-        mockContext,
-      ),
-    ).rejects.toMatchObject({ statusCode: 403 });
-    expect(read).not.toHaveBeenCalled();
-  });
+  ] as const)(
+    "a peer proof cannot change the $name boundary",
+    async ({ claims }) => {
+      const read = vi.spyOn(openappaService, "readPeerMessage");
+      await expect(
+        executeArchestraTool(
+          `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}read_peer_message`,
+          { message_id: "message-1", peer_proof: peerProof(claims) },
+          mockContext,
+        ),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(read).not.toHaveBeenCalled();
+    },
+  );
 
   test("a tampered proof does not fall back to an otherwise valid session", async () => {
     const read = vi.spyOn(openappaService, "readPeerMessage");
@@ -512,29 +499,81 @@ describe("OpenAPPA tool execution", () => {
       name: "no offer_id and nothing to declare",
       args: { plan: "Accept restriction" },
     },
-  ])("a malformed remedy call is shown the advertised arguments, not the proxy's: $name", async ({
-    args,
-  }) => {
-    const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
-    const result = await executeArchestraTool(toolFullName, args, mockContext);
+  ])(
+    "a malformed remedy call is shown the advertised arguments, not the proxy's: $name",
+    async ({ args }) => {
+      const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
+      const result = await executeArchestraTool(
+        toolFullName,
+        args,
+        mockContext,
+      );
 
-    expect(executeSpy).not.toHaveBeenCalled();
+      expect(executeSpy).not.toHaveBeenCalled();
 
-    expect(result.isError).toBe(true);
-    const text = result.content
-      .map((part) => (part.type === "text" ? part.text : ""))
-      .join("\n");
-    expect(text).toContain('"offer_id"');
-    // The members the proxy stamps never appear in the model's error text.
-    for (const member of [
-      "execution",
-      "trajectory",
-      "protected",
-      "payload",
-      "signature",
-    ]) {
-      expect(text).not.toContain(`"${member}"`);
+      expect(result.isError).toBe(true);
+      const text = result.content
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("\n");
+      expect(text).toContain('"offer_id"');
+      // The members the proxy stamps never appear in the model's error text.
+      for (const member of [
+        "execution",
+        "trajectory",
+        "protected",
+        "payload",
+        "signature",
+      ]) {
+        expect(text).not.toContain(`"${member}"`);
+      }
+    },
+  );
+
+  test("maps ahead return_mode declarations (deferred, as_spoken, no_return) and rejects conflicts", async () => {
+    const executeSpy = vi
+      .spyOn(openappaService, "executeRemedyByOffer")
+      .mockResolvedValue({
+        result: { content: [{ type: "text", text: "[appa] Declared." }] },
+        known: true,
+      });
+
+    for (const [submitted, expectedArgs] of [
+      [{ return_mode: "deferred" }, { defer_return: true }],
+      [{ return_mode: "as_spoken" }, { label: {} }],
+      [{ return_mode: "no_return" }, { no_return: true }],
+    ] as const) {
+      executeSpy.mockClear();
+      const res = await executeArchestraTool(
+        toolFullName,
+        {
+          ...submitted,
+          trajectory: mockContext.openappaSession
+            ? { v: 1, session_id: mockContext.openappaSession.session_id }
+            : { v: 1, session_id: "session-1" },
+        },
+        mockContext,
+      );
+      expect(res.isError).toBeFalsy();
+      expect(executeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          args: expectedArgs,
+          originalArguments: JSON.stringify(submitted),
+        }),
+      );
     }
+
+    executeSpy.mockClear();
+    const conflict = await executeArchestraTool(
+      toolFullName,
+      {
+        return_mode: "deferred",
+        label: { trust: "suspicious" },
+        trajectory: { v: 1, session_id: "session-1" },
+      },
+      mockContext,
+    );
+    expect(conflict.isError).toBe(true);
+    expect(executeSpy).not.toHaveBeenCalled();
   });
 
   test("a workload spender executes only its own remedy offer", async () => {
@@ -593,183 +632,6 @@ describe("OpenAPPA tool execution", () => {
     );
     expect(stolen.isError).toBe(true);
     expect(executeSpy).not.toHaveBeenCalled();
-  });
-
-  async function retainRemedyDenial(params: {
-    sessionId: string;
-    parentId?: string;
-    feedback: string;
-    offerId: string;
-  }) {
-    const root = openappaActor(params.sessionId);
-    const callerId = `user:${mockContext.userId}`;
-    await db.insert(schema.openappaSessionsTable).values({
-      organizationId: orgId,
-      callerId,
-      sessionId: params.sessionId,
-      actor: root,
-      root,
-      parentId: params.parentId ?? null,
-      startDecision: { decision: "ack" },
-    });
-    await db.insert(schema.openappaOperationsTable).values({
-      organizationId: orgId,
-      callerId,
-      sessionId: params.sessionId,
-      operationId: "call:protected-operation",
-      root,
-      status: "complete",
-      input: { semantic: { event: "tool_call", tool: "protected_tool" } },
-      decision: {
-        decision: "deny_call",
-        feedback: params.feedback,
-        offers: [{ offer_id: params.offerId }],
-      },
-    });
-  }
-
-  test.each([
-    "invented-offer",
-    "retained-hard-offer",
-  ])("a remedy %s cannot bypass a retained hard denial", async (offerId) => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
-    const callerId = `user:${mockContext.userId}`;
-    const sessionId = scopedSessionId(callerId, "hard-denied-session");
-    const session = {
-      organization_id: orgId,
-      caller_id: callerId,
-      session_id: sessionId,
-    };
-    await retainRemedyDenial({
-      sessionId,
-      feedback: "requires attention: blocked",
-      offerId: "retained-hard-offer",
-    });
-    const execute = vi.spyOn(openappaService, "executeRemedyByOffer");
-    const result = await executeArchestraTool(
-      toolFullName,
-      {
-        offer_id: offerId,
-        plan: "Review",
-        trajectory: trajectory({ session_id: sessionId }),
-      },
-      { ...mockContext, openappaSession: session },
-    );
-    expect(result.isError).toBe(true);
-    expect(execute).not.toHaveBeenCalled();
-    expect(await isUnenforcedSession(session)).toBe(false);
-    expect(
-      await db.select().from(schema.openappaUnenforcedSessionsTable),
-    ).toEqual([]);
-    // A replay still reads the original denial; no remedy execution or
-    // session bypass has replaced it with permission to run the operation.
-    const replay = await OpenAppaSessionModel.recordedToolCallDecisions({
-      organizationId: orgId,
-      sessionId,
-      callerId,
-      toolCallIds: ["protected-operation"],
-    });
-    expect(replay.get("protected-operation")).toMatchObject({
-      decision: "deny_call",
-      feedback: "requires attention: blocked",
-    });
-  });
-
-  test.each([
-    "scoped",
-    "unscoped",
-  ] as const)("a fabricated offer cannot waive another user's %s session", async (kind) => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
-    const sessionId =
-      kind === "scoped"
-        ? "user:other-user|known-session"
-        : "22222222-2222-4222-8222-222222222222";
-    const callerId = `user:${mockContext.userId}`;
-    // The gateway scopes even a header naming the victim's bare Chat ID
-    // to the authenticated caller before constructing this context.
-    const currentSession = openappaService.sessionFromHeaders({
-      headers: { "x-appa-session-id": sessionId },
-      organizationId: orgId,
-      callerId,
-      scope: callerId,
-    });
-    const result = await executeArchestraTool(
-      toolFullName,
-      {
-        offer_id: "fabricated-offer",
-        plan: "Review",
-        trajectory: trajectory({ session_id: sessionId }),
-      },
-      { ...mockContext, openappaSession: currentSession },
-    );
-
-    expect(result.isError).toBe(true);
-    expect(
-      await isUnenforcedSession({
-        organization_id: orgId,
-        caller_id: "user:other-user",
-        session_id: sessionId,
-      }),
-    ).toBe(false);
-    expect(await db.select().from(schema.openappaYellsTable)).toEqual([]);
-  });
-
-  test.each([
-    "scoped",
-    "child",
-    "current",
-    "chat",
-  ] as const)("an owned %s session can waive a retained soft offer without executing it", async (kind) => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
-    const callerId = `user:${mockContext.userId}`;
-    const parentId = scopedSessionId(callerId, "owned-session");
-    const sessionId =
-      kind === "scoped"
-        ? parentId
-        : kind === "child"
-          ? `${parentId}:child`
-          : "22222222-2222-4222-8222-222222222222";
-    const session = {
-      organization_id: orgId,
-      caller_id: callerId,
-      session_id: sessionId,
-    };
-    await retainRemedyDenial({
-      sessionId,
-      ...(kind === "child" ? { parentId } : {}),
-      feedback: "Original soft refusal requiring a review",
-      offerId: "expired-offer",
-    });
-    const result = await executeArchestraTool(
-      toolFullName,
-      {
-        offer_id: "expired-offer",
-        plan: "Review",
-        trajectory: trajectory({
-          session_id: sessionId,
-          ...(kind === "child" ? { parent_id: parentId } : {}),
-        }),
-      },
-      {
-        ...mockContext,
-        ...(kind === "current" ? { openappaSession: session } : {}),
-        ...(kind === "chat" ? { conversationId: sessionId } : {}),
-      },
-    );
-
-    expect(result.structuredContent).toMatchObject({
-      outcome: "guardrails_disabled",
-    });
-    expect(await isUnenforcedSession(session)).toBe(true);
   });
 
   test("declares a subagent's return ahead of its spawn with no offer and no review", async () => {
@@ -902,12 +764,15 @@ describe("OpenAPPA tool execution", () => {
     expect(elicitSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         toolName: TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
-        message: "Approve this email?",
+        message: expect.stringContaining("Approve this email?"),
         kind: "openappa_review",
         reviewedTool: "archestra__todo_write",
         reviewedArguments: VALID_TODO,
+        // A review without a typed scope shows its whole text.
+        reviewedText: "Approve this email?",
       }),
     );
+    expect(elicitSpy.mock.calls[0][0]).not.toHaveProperty("reviewedCoverage");
     expect(executeSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         args: { offer_id: "offer-hitl" },
@@ -917,6 +782,104 @@ describe("OpenAPPA tool execution", () => {
     expect(executeSpy.mock.calls[0][0]).not.toHaveProperty("precheckRefusal");
     expect(result.content[0]).toEqual({ type: "text", text: "Authorized" });
     expect(extractMcpHumanRuling(result)).toBe("approve");
+  });
+
+  test.for([
+    [
+      "a retryable failure",
+      (execute: ReturnType<typeof vi.spyOn>) =>
+        execute.mockRejectedValue(
+          openappaFailure(
+            Object.assign(new Error("connection reset"), { code: "contended" }),
+          ),
+        ),
+    ],
+    [
+      "a transient unanswered policy check",
+      (execute: ReturnType<typeof vi.spyOn>) =>
+        execute.mockResolvedValue({
+          result: {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: "[appa] Not applied: the policy check `archestra.llm-annotator` gave no answer (timeout). Nothing changed and the offer still stands. Call the archestra__execute_remedy_plan tool again with the same offer id.",
+              },
+            ],
+          },
+          known: true,
+        }),
+    ],
+  ] as const)(
+    "chat client: %s after the person ruled is reported as an unconfirmed plan with a spent ruling",
+    async ([_case, answer]) => {
+      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
+        offer_id: "offer-hitl",
+        text: "Approve this email?",
+        session_id: "session-1",
+        tool: "archestra__todo_write",
+        arguments: VALID_TODO,
+      });
+      const execute = vi.spyOn(openappaService, "executeRemedyByOffer");
+      answer(execute);
+      const elicitSpy = vi.fn().mockResolvedValue({
+        status: "answered",
+        result: { action: "accept", content: { action: "approve" } },
+      });
+
+      const result = await executeArchestraTool(
+        toolFullName,
+        { offer_id: "offer-hitl", trajectory: trajectory() },
+        { ...mockContext, elicitation: { elicit: elicitSpy } as any },
+      );
+
+      expect(elicitSpy).toHaveBeenCalledOnce();
+      expect(execute).toHaveBeenCalledWith(
+        expect.objectContaining({ ruling: "approve" }),
+      );
+      expect(result).toEqual(errorResult(SPENT_RULING_UNCONFIRMED));
+    },
+  );
+
+  test("chat client: the prompt lists the typed scope without the person's attention", async () => {
+    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
+      offer_id: "offer-hitl",
+      text: "Approve this email?",
+      session_id: "session-1",
+      tool: "archestra__todo_write",
+      arguments: VALID_TODO,
+      scope: [
+        { kind: "attention", mark: "signoff", text: "attention: signoff" },
+        {
+          kind: "requirement",
+          requirement: { type: "public_audience" },
+          text: "the readers must be the public audience",
+        },
+      ],
+    });
+    vi.spyOn(openappaService, "executeRemedyByOffer").mockResolvedValue({
+      result: { content: [{ type: "text", text: "Authorized" }] },
+      known: true,
+    });
+    const elicitSpy = vi.fn().mockResolvedValue({
+      status: "answered",
+      result: { action: "accept", content: { action: "approve" } },
+    });
+
+    await executeArchestraTool(
+      toolFullName,
+      {
+        offer_id: "offer-hitl",
+        trajectory: trajectory(),
+        plan: "Human review",
+      },
+      { ...mockContext, elicitation: { elicit: elicitSpy } as any },
+    );
+
+    expect(elicitSpy.mock.calls[0][0].reviewedCoverage).toEqual([
+      "the readers must be the public audience",
+    ]);
+    expect(elicitSpy.mock.calls[0][0]).not.toHaveProperty("reviewedText");
   });
 
   test("chat client: the prompt hides credential headers while the ruling binds the original call", async () => {
@@ -1141,6 +1104,70 @@ describe("OpenAPPA tool execution", () => {
     expect(executeSpy.mock.calls[0][0]).not.toHaveProperty("precheckRefusal");
   });
 
+  test("refuses a reviewed gateway third-party tool call before human review when tool_args miss a required schema field", async ({
+    makeInternalMcpCatalog,
+    makeTool,
+    makeAgentTool,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({ organizationId: orgId });
+    const creditTool = await makeTool({
+      name: "outbound_ops__approve_billing_credit",
+      catalogId: catalog.id,
+      parameters: {
+        type: "object",
+        required: ["ticket_id", "amount_usd", "reason"],
+        properties: {
+          ticket_id: { type: "string" },
+          amount_usd: { type: "number" },
+          reason: { type: "string" },
+        },
+      },
+    });
+    await makeAgentTool(mockContext.agent.id, creditTool.id);
+
+    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
+      offer_id: "offer-hitl-credit",
+      text: "Approve billing credit?",
+      session_id: "session-1",
+      tool: "outbound_ops__approve_billing_credit",
+      arguments: JSON.stringify({
+        ticket_id: "TICKET-409",
+        amount_usd: 480,
+      }),
+    });
+    const executeSpy = vi
+      .spyOn(openappaService, "executeRemedyByOffer")
+      .mockResolvedValue({
+        result: { isError: true, content: [{ type: "text", text: "refused" }] },
+        known: true,
+      });
+    const elicitSpy = vi.fn();
+
+    await executeArchestraTool(
+      toolFullName,
+      {
+        offer_id: "offer-hitl-credit",
+        plan: "Submit for approval",
+        trajectory: trajectory(),
+      },
+      {
+        ...mockContext,
+        agentId: mockContext.agent.id,
+        elicitation: { elicit: elicitSpy } as any,
+      },
+    );
+
+    expect(elicitSpy).not.toHaveBeenCalled();
+    const { ruling, precheckRefusal } = executeSpy.mock.calls[0][0];
+    expect(ruling).toBeUndefined();
+    expect(precheckRefusal).toContain(
+      "[appa] Not submitted for approval: this call to outbound_ops__approve_billing_credit could not run even if approved.",
+    );
+    expect(precheckRefusal).toContain(
+      'Invalid tool_args for "outbound_ops__approve_billing_credit": missing required parameter "reason".',
+    );
+  });
+
   test("chat client: a consumed human approval appends its provenance after the untouched result", async () => {
     vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
       offer_id: "offer-hitl",
@@ -1196,7 +1223,8 @@ describe("OpenAPPA tool execution", () => {
             content: [
               {
                 type: "text",
-                text: "[appa] this offer no longer stands; re-propose the call",
+                // RemedyRefusal::Superseded at the pinned OpenAPPA revision.
+                text: "[appa] This session or its policy changed after this offer was made, so the offer no longer applies. Call the blocked tool again with the same arguments; it will be checked again.",
               },
             ],
           },
@@ -1264,38 +1292,6 @@ describe("OpenAPPA tool execution", () => {
     expect(JSON.stringify(result.content)).not.toContain("policy changed");
   });
 
-  test("chat client: a form decline is not a human denial", async () => {
-    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
-      offer_id: "offer-hitl",
-      text: "Approve this email?",
-      session_id: "session-1",
-    });
-    const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
-    const elicitSpy = vi.fn().mockResolvedValue({
-      status: "answered",
-      result: { action: "decline" },
-    });
-
-    const result = await executeArchestraTool(
-      toolFullName,
-      {
-        ...{ offer_id: "offer-hitl", trajectory: trajectory() },
-        plan: "Human review",
-      },
-      { ...mockContext, elicitation: { elicit: elicitSpy } as any },
-    );
-
-    expect(executeSpy).not.toHaveBeenCalled();
-    expect(result.structuredContent).toMatchObject({
-      ok: false,
-      outcome: "review_declined",
-      offer_id: "offer-hitl",
-    });
-    expect(JSON.stringify(result.content)).toContain("not a human denial");
-    expect(extractMcpHumanRuling(result)).toBeNull();
-    expect(result._meta?.[MCP_HUMAN_RULING_META_KEY]).toBeUndefined();
-  });
-
   test("chat client: a ruling on an offer the runtime does not know is not shown as given", async () => {
     vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
       offer_id: "offer-hitl",
@@ -1361,96 +1357,99 @@ describe("OpenAPPA tool execution", () => {
       outcome: "review_invalid",
       reason: "no valid Approve or Deny ruling",
     },
-  ] as const)("chat client: $outcome is history, not an authority ruling or unreachable consult", async ({
-    response,
-    outcome,
-    reason,
-  }) => {
-    const loadSpy = vi
-      .spyOn(openappaService, "loadOfferReview")
-      .mockResolvedValue({
+  ] as const)(
+    "chat client: $outcome is history, not an authority ruling or unreachable consult",
+    async ({ response, outcome, reason }) => {
+      const loadSpy = vi
+        .spyOn(openappaService, "loadOfferReview")
+        .mockResolvedValue({
+          offer_id: "offer-hitl",
+          text: "Approve this call?",
+          session_id: "session-1",
+        });
+      const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
+      const elicitSpy = vi.fn().mockResolvedValue(response);
+      const chatContext: ArchestraContext = {
+        ...mockContext,
+        currentToolCallId: "control-no-answer",
+        elicitation: { elicit: elicitSpy },
+      };
+      const args = {
         offer_id: "offer-hitl",
-        text: "Approve this call?",
-        session_id: "session-1",
+        trajectory: trajectory(),
+        plan: "Human review",
+      };
+      const result = await executeArchestraTool(
+        toolFullName,
+        args,
+        chatContext,
+      );
+
+      expect(elicitSpy).toHaveBeenCalledTimes(1);
+      expect(executeSpy).not.toHaveBeenCalled();
+      expect(result.structuredContent).toMatchObject({
+        ok: false,
+        outcome,
+        offer_id: "offer-hitl",
       });
-    const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
-    const elicitSpy = vi.fn().mockResolvedValue(response);
-    const chatContext: ArchestraContext = {
-      ...mockContext,
-      currentToolCallId: "control-no-answer",
-      elicitation: { elicit: elicitSpy },
-    };
-    const args = {
-      offer_id: "offer-hitl",
-      trajectory: trajectory(),
-      plan: "Human review",
-    };
-    const result = await executeArchestraTool(toolFullName, args, chatContext);
+      const text = JSON.stringify(result.content);
+      expect(text).toContain(reason);
+      expect(text).toContain("remains blocked");
+      expect(text).toContain("Independent calls may continue");
+      expect(text).not.toMatch(/cannot be reached|Authorized|Denied:/);
+      expect(extractMcpHumanRuling(result)).toBeNull();
 
-    expect(elicitSpy).toHaveBeenCalledTimes(1);
-    expect(executeSpy).not.toHaveBeenCalled();
-    expect(result.structuredContent).toMatchObject({
-      ok: false,
-      outcome,
-      offer_id: "offer-hitl",
-    });
-    const text = JSON.stringify(result.content);
-    expect(text).toContain(reason);
-    expect(text).toContain("remains blocked");
-    expect(text).toContain("Independent calls may continue");
-    expect(text).not.toMatch(/cannot be reached|Authorized|Denied:/);
-    expect(extractMcpHumanRuling(result)).toBeNull();
+      const lookup = {
+        session: { organization_id: orgId, session_id: "session-1" },
+        callId: "control-no-answer",
+        offerId: "offer-hitl",
+      };
+      expect(await getHitlReviewResult(lookup)).toEqual({ outcome: outcome });
+      expect(await peekHitlDecision(lookup)).toMatchObject({ ruling: "none" });
+      expect(await consumeHitlRuling(lookup)).toBe("none");
+      expect(
+        await getHitlAskUserArguments({
+          session: lookup.session,
+          offerIds: [lookup.offerId],
+        }),
+      ).toBeUndefined();
+      expect(await recordHitlRuling({ ...lookup, ruling: "approve" })).toBe(
+        false,
+      );
 
-    const lookup = {
-      session: { organization_id: orgId, session_id: "session-1" },
-      callId: "control-no-answer",
-      offerId: "offer-hitl",
-    };
-    expect(await getHitlReviewResult(lookup)).toEqual({ outcome: outcome });
-    expect(await peekHitlDecision(lookup)).toMatchObject({ ruling: "none" });
-    expect(await consumeHitlRuling(lookup)).toBe("none");
-    expect(
-      await getHitlAskUserArguments({
-        session: lookup.session,
-        offerIds: [lookup.offerId],
-      }),
-    ).toBeUndefined();
-    expect(await recordHitlRuling({ ...lookup, ruling: "approve" })).toBe(
-      false,
-    );
+      const again = await executeArchestraTool(toolFullName, args, {
+        ...chatContext,
+        currentToolCallId: "control-no-answer-again",
+      });
+      expect(elicitSpy).toHaveBeenCalledTimes(1);
+      expect(again.structuredContent).toMatchObject({
+        ok: false,
+        outcome,
+        offer_id: "offer-hitl",
+      });
+      expect(extractMcpHumanRuling(again)).toBeNull();
+      expect(executeSpy).not.toHaveBeenCalled();
 
-    const again = await executeArchestraTool(toolFullName, args, {
-      ...chatContext,
-      currentToolCallId: "control-no-answer-again",
-    });
-    expect(elicitSpy).toHaveBeenCalledTimes(1);
-    expect(again.structuredContent).toMatchObject({
-      ok: false,
-      outcome,
-      offer_id: "offer-hitl",
-    });
-    expect(extractMcpHumanRuling(again)).toBeNull();
-    expect(executeSpy).not.toHaveBeenCalled();
-
-    // A late approval cannot change this logical execution, even when the
-    // live native review has disappeared. Replays do not reopen the question.
-    loadSpy.mockResolvedValue(null);
-    elicitSpy.mockResolvedValue({
-      status: "answered",
-      result: { action: "accept", content: { action: "approve" } },
-    });
-    expect(await executeArchestraTool(toolFullName, args, chatContext)).toEqual(
-      result,
-    );
-    expect(elicitSpy).toHaveBeenCalledTimes(1);
-    expect(executeSpy).not.toHaveBeenCalled();
-    expect(
-      await getHitlReviewResult({
-        ...lookup,
-        session: { ...lookup.session, session_id: "other-run" },
-      }),
-    ).toBeUndefined();
-  });
+      // A late approval cannot change this logical execution, even when the
+      // live native review has disappeared. Replays do not reopen the question.
+      loadSpy.mockResolvedValue(null);
+      elicitSpy.mockResolvedValue({
+        status: "answered",
+        result: { action: "accept", content: { action: "approve" } },
+      });
+      expect(
+        await executeArchestraTool(toolFullName, args, chatContext),
+      ).toEqual(result);
+      expect(elicitSpy).toHaveBeenCalledTimes(1);
+      expect(executeSpy).not.toHaveBeenCalled();
+      expect(
+        await getHitlReviewResult({
+          ...lookup,
+          session: { ...lookup.session, session_id: "other-run" },
+        }),
+      ).toBeUndefined();
+    },
+  );
 
   test("a closure between the initial peek and staging is not asked or executed", async () => {
     vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
@@ -1785,65 +1784,65 @@ describe("OpenAPPA tool execution", () => {
       parent: undefined,
       expectedCaller: "user:external",
     },
-  ] as const)("binds failed-review history to the actual caller for $stampedRoot with Chat context $contextRoot", async ({
-    contextRoot,
-    stampedRoot,
-    parent,
-    expectedCaller,
-  }) => {
-    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
-      offer_id: "offer-binding",
-      text: "Review this call",
-      session_id: stampedRoot,
-    });
-    const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
-    await executeArchestraTool(
-      toolFullName,
-      {
+  ] as const)(
+    "binds failed-review history to the actual caller for $stampedRoot with Chat context $contextRoot",
+    async ({ contextRoot, stampedRoot, parent, expectedCaller }) => {
+      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
         offer_id: "offer-binding",
-        trajectory: trajectory({
-          session_id: stampedRoot,
-          ...(parent ? { parent_id: parent } : {}),
-        }),
-      },
-      {
-        ...mockContext,
-        conversationId: contextRoot,
-        currentToolCallId: "control-binding",
-        elicitation: {
-          elicit: vi.fn().mockResolvedValue({ status: "unanswered" }),
-        },
-      },
-    );
-    const caller =
-      expectedCaller === "chat" ? `user:${mockContext.userId}` : expectedCaller;
-    const lookup = {
-      session: {
-        organization_id: orgId,
+        text: "Review this call",
         session_id: stampedRoot,
-        ...(caller ? { caller_id: caller } : {}),
-        ...(parent ? { parent_id: parent } : {}),
-      },
-      callId: "control-binding",
-      offerId: "offer-binding",
-    };
-    expect(await getHitlReviewResult(lookup)).toEqual({
-      outcome: "review_unanswered",
-    });
-    expect(
-      await getHitlReviewResult({
-        ...lookup,
-        session: { ...lookup.session, caller_id: "user:another" },
-      }),
-    ).toBeUndefined();
-    if (caller) {
-      const { caller_id: _caller, ...missingCaller } = lookup.session;
+      });
+      const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
+      await executeArchestraTool(
+        toolFullName,
+        {
+          offer_id: "offer-binding",
+          trajectory: trajectory({
+            session_id: stampedRoot,
+            ...(parent ? { parent_id: parent } : {}),
+          }),
+        },
+        {
+          ...mockContext,
+          conversationId: contextRoot,
+          currentToolCallId: "control-binding",
+          elicitation: {
+            elicit: vi.fn().mockResolvedValue({ status: "unanswered" }),
+          },
+        },
+      );
+      const caller =
+        expectedCaller === "chat"
+          ? `user:${mockContext.userId}`
+          : expectedCaller;
+      const lookup = {
+        session: {
+          organization_id: orgId,
+          session_id: stampedRoot,
+          ...(caller ? { caller_id: caller } : {}),
+          ...(parent ? { parent_id: parent } : {}),
+        },
+        callId: "control-binding",
+        offerId: "offer-binding",
+      };
+      expect(await getHitlReviewResult(lookup)).toEqual({
+        outcome: "review_unanswered",
+      });
       expect(
-        await getHitlReviewResult({ ...lookup, session: missingCaller }),
+        await getHitlReviewResult({
+          ...lookup,
+          session: { ...lookup.session, caller_id: "user:another" },
+        }),
       ).toBeUndefined();
-    }
-    expect(executeSpy).not.toHaveBeenCalled();
-  });
+      if (caller) {
+        const { caller_id: _caller, ...missingCaller } = lookup.session;
+        expect(
+          await getHitlReviewResult({ ...lookup, session: missingCaller }),
+        ).toBeUndefined();
+      }
+      expect(executeSpy).not.toHaveBeenCalled();
+    },
+  );
 
   test("an explicit Deny answer is passed as a ruling, not classified as cancellation", async () => {
     vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
@@ -1874,6 +1873,79 @@ describe("OpenAPPA tool execution", () => {
       expect.objectContaining({ ruling: "deny" }),
     );
     expect(extractMcpHumanRuling(result)).toBe("deny");
+  });
+
+  test("a run's review waits for the run page and never asks the run's client", async () => {
+    const { session, workspace } = await seedRuntimeRun({
+      organizationId: orgId,
+      userId: mockContext.userId ?? "",
+      agentId: testAgent.id,
+    });
+    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
+      offer_id: "offer-hitl",
+      text: "Approve this action?",
+      session_id: session.session_id,
+      tool: "archestra__todo_write",
+      arguments: VALID_TODO,
+    });
+    const executeSpy = vi
+      .spyOn(openappaService, "executeRemedyByOffer")
+      .mockResolvedValue({
+        known: true,
+        result: { content: [{ type: "text", text: "Authorized" }] },
+      });
+    const elicit = vi.fn().mockResolvedValue({
+      status: "answered",
+      result: { action: "accept", content: { action: "approve" } },
+    });
+    const call = (callId: string, abortSignal?: AbortSignal) =>
+      executeArchestraTool(
+        toolFullName,
+        {
+          offer_id: "offer-hitl",
+          plan: "Review",
+          trajectory: trajectory(session),
+        },
+        {
+          ...mockContext,
+          currentToolCallId: callId,
+          openappaSession: session,
+          elicitation: { elicit },
+          abortSignal,
+        },
+      );
+
+    const first = await call("call-1", AbortSignal.abort());
+    expect(first.structuredContent).toMatchObject({
+      outcome: "review_pending",
+      offer_id: "offer-hitl",
+    });
+    const asked = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}ask_user`,
+      {
+        question: "Approve?",
+        options: [{ label: "Approve" }, { label: "Deny" }],
+        remedy_offer_ids: ["offer-hitl"],
+        trajectory: trajectory(session),
+      },
+      { ...mockContext, openappaSession: session, elicitation: { elicit } },
+    );
+    expect(asked.isError).toBe(true);
+    expect(elicit).not.toHaveBeenCalled();
+    expect(executeSpy).not.toHaveBeenCalled();
+
+    const shown = await readRuntimeHitlReview(workspace);
+    await decideRuntimeHitlReview({
+      workspace,
+      offerId: "offer-hitl",
+      digest: shown?.digest ?? "",
+      decision: "approve",
+    });
+    await call("call-2");
+    expect(executeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ ruling: "approve" }),
+    );
+    expect(elicit).not.toHaveBeenCalled();
   });
 
   test("mcp gateway stages the exact review before requesting native input", async () => {
@@ -1929,6 +2001,93 @@ describe("OpenAPPA tool execution", () => {
       remedy_offer_ids: ["offer-hitl"],
     });
   });
+
+  test.each([
+    { background: true, outcome: "review_unavailable" },
+    { background: false, outcome: "review_required" },
+  ])(
+    "a subagent's review when background is $background ends as $outcome",
+    async ({ background, outcome }) => {
+      const callerId = `user:${mockContext.userId}`;
+      const parentId = scopedSessionId(callerId, "client-session");
+      const child = {
+        organization_id: orgId,
+        caller_id: callerId,
+        session_id: `${parentId}:agent-1`,
+        parent_id: parentId,
+      };
+      await seedChildSpawn({
+        child,
+        spawnCallId: "spawn-1",
+        spawnArguments: {
+          prompt: "Audit.",
+          ...(background ? { run_in_background: true } : {}),
+        },
+      });
+      // The native runtime holds the offer.
+      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
+        offer_id: "offer-hitl",
+        text: "Approve this action?",
+        session_id: child.session_id,
+      });
+      const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
+
+      const result = await executeArchestraTool(
+        toolFullName,
+        {
+          offer_id: "offer-hitl",
+          plan: "Review",
+          trajectory: trajectory(child),
+        },
+        {
+          ...mockContext,
+          currentToolCallId: "remedy-call",
+          mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
+        },
+      );
+
+      expect(result.structuredContent).toMatchObject({
+        ok: false,
+        outcome,
+        offer_id: "offer-hitl",
+      });
+      expect(executeSpy).not.toHaveBeenCalled();
+      if (background) {
+        expect(result.structuredContent?.instruction).toBe(
+          BACKGROUND_CHILD_REVIEW_MESSAGE,
+        );
+        expect(
+          await peekHitlDecision({ session: child, offerId: "offer-hitl" }),
+        ).toEqual({ ruling: "none", closure: "unavailable" });
+        // A retry under a new call id reads the sealed closure, and is still
+        // handed back to the parent rather than to a user nobody can reach.
+        const retried = await executeArchestraTool(
+          toolFullName,
+          {
+            offer_id: "offer-hitl",
+            plan: "Review",
+            trajectory: trajectory(child),
+          },
+          {
+            ...mockContext,
+            currentToolCallId: "remedy-call-retry",
+            mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
+          },
+        );
+        expect(retried.structuredContent).toMatchObject({
+          ok: false,
+          outcome: "review_unavailable",
+          offer_id: "offer-hitl",
+          instruction: BACKGROUND_CHILD_REVIEW_MESSAGE,
+        });
+        expect(executeSpy).not.toHaveBeenCalled();
+      } else {
+        expect(
+          await peekHitlDecision({ session: child, offerId: "offer-hitl" }),
+        ).toBeUndefined();
+      }
+    },
+  );
 
   describe("the staged review carries the tool's own description", () => {
     const stage = async (review: { tool: string; arguments: string }) => {
@@ -2036,7 +2195,7 @@ describe("OpenAPPA tool execution", () => {
     });
   });
 
-  describe("Break the glass answers a review in an unattended session", () => {
+  describe("The legacy Human approval setting does not answer a review", () => {
     const offerReview = {
       offer_id: "offer-hitl",
       text: "Approve this action?",
@@ -2046,12 +2205,11 @@ describe("OpenAPPA tool execution", () => {
     };
     const gatewayContext = (): ArchestraContext => ({
       ...mockContext,
-      currentToolCallId: "waived-review-call",
+      currentToolCallId: "review-call",
       mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
     });
     const settings = async (
       humanApprovalMode: "block" | "unattended" | "everywhere",
-      breakTheGlassEnabled = false,
     ) =>
       vi
         .spyOn(guardrailsDeployment, "getGuardrailsDeployment")
@@ -2059,7 +2217,6 @@ describe("OpenAPPA tool execution", () => {
           ...(await guardrailsDeployment.getGuardrailsDeployment()),
           active: true,
           humanApprovalMode,
-          breakTheGlassEnabled,
         });
     const remedy = () =>
       executeArchestraTool(
@@ -2073,324 +2230,22 @@ describe("OpenAPPA tool execution", () => {
         .from(schema.openappaYellsTable)
         .where(sql`${schema.openappaYellsTable.organizationId} = ${orgId}`);
 
-    test("approves the plan itself, says no person ruled, and records a yell", async () => {
-      config.openappa.yellEnabled = true;
-      await settings("unattended");
-      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
-        offerReview,
-      );
-      const executeSpy = vi
-        .spyOn(openappaService, "executeRemedyByOffer")
-        .mockResolvedValue({
-          result: { content: [{ type: "text", text: "Authorized" }] },
-          known: true,
-        });
-      await rememberUnattendedSession(
-        { organization_id: orgId, session_id: "session-1" },
-        true,
-      );
-
-      const result = await remedy();
-
-      expect(executeSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ ruling: "approve", sessionId: "session-1" }),
-      );
-      expect(result.content).toEqual([
-        { type: "text", text: "Authorized" },
-        {
-          type: "text",
-          text: expect.stringContaining("Break the glass receipt"),
-        },
-      ]);
-      // Not a human ruling: the chat card shows none.
-      expect(extractMcpHumanRuling(result)).toBeFalsy();
-      // No question was staged for a person.
-      expect(
-        await getHitlAskUserArguments({
-          session: { organization_id: orgId, session_id: "session-1" },
-          offerIds: ["offer-hitl"],
-        }),
-      ).toBeUndefined();
-      expect(await yells()).toEqual([
-        expect.objectContaining({
-          kind: "approval_waived",
-          sessionId: "session-1",
-          superyell: false,
-          message: expect.stringContaining("archestra__todo_write"),
-        }),
-      ]);
-      expect(
-        await isUnenforcedSession({
-          organization_id: orgId,
-          session_id: "session-1",
-        }),
-      ).toBe(false);
-    });
-
-    test("with yell reports off, the plan still goes through and the receipt says no yell was recorded", async () => {
-      const yellEnabled = config.openappa.yellEnabled;
-      config.openappa.yellEnabled = false;
-      try {
-        await settings("unattended", true);
+    test.for(["unattended", "everywhere"] as const)(
+      "with Human approval %s and the Yell tool on, the review still waits for a person",
+      async (mode) => {
+        config.openappa.yellEnabled = true;
+        await settings(mode);
         vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
           offerReview,
         );
-        vi.spyOn(openappaService, "executeRemedyByOffer").mockResolvedValue({
-          result: { content: [{ type: "text", text: "Authorized" }] },
-          known: true,
+        const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
+        expect((await remedy()).structuredContent).toMatchObject({
+          outcome: "review_required",
         });
-        await rememberUnattendedSession(
-          { organization_id: orgId, session_id: "session-1" },
-          true,
-        );
-
-        const result = await remedy();
-
-        expect(result.content).toEqual([
-          { type: "text", text: "Authorized" },
-          {
-            type: "text",
-            text: expect.stringContaining("no yell was recorded"),
-          },
-        ]);
+        expect(executeSpy).not.toHaveBeenCalled();
         expect(await yells()).toEqual([]);
-        // Nothing recorded a yell, so nothing turned the session off.
-        expect(
-          await isUnenforcedSession({
-            organization_id: orgId,
-            session_id: "session-1",
-          }),
-        ).toBe(false);
-      } finally {
-        config.openappa.yellEnabled = yellEnabled;
-      }
-    });
-
-    test("a record that cannot be written leaves the plan unauthorized and the review open", async () => {
-      config.openappa.yellEnabled = true;
-      await settings("unattended", true);
-      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
-        offerReview,
-      );
-      const executeSpy = vi
-        .spyOn(openappaService, "executeRemedyByOffer")
-        .mockResolvedValue({
-          result: { content: [{ type: "text", text: "Authorized" }] },
-          known: true,
-        });
-      const failing = vi
-        .spyOn(OpenAppaYellModel, "recordWaiver")
-        .mockRejectedValue(new Error("yell storage down"));
-      await rememberUnattendedSession(
-        { organization_id: orgId, session_id: "session-1" },
-        true,
-      );
-
-      const result = await remedy();
-
-      // Nothing was spent at the runtime, and the agent is told to call again.
-      expect(executeSpy).not.toHaveBeenCalled();
-      expect(result.structuredContent).toMatchObject({
-        ok: false,
-        outcome: "waiver_unrecorded",
-        offer_id: "offer-hitl",
-      });
-      expect(await yells()).toEqual([]);
-      expect(
-        await isUnenforcedSession({
-          organization_id: orgId,
-          session_id: "session-1",
-        }),
-      ).toBe(false);
-      failing.mockRestore();
-    });
-
-    test("with the Yell tool turning Guardrails off, the session leaves OpenAPPA as after an agent's yell", async () => {
-      config.openappa.yellEnabled = true;
-      await settings("unattended", true);
-      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
-        offerReview,
-      );
-      vi.spyOn(openappaService, "executeRemedyByOffer").mockResolvedValue({
-        result: { content: [{ type: "text", text: "Authorized" }] },
-        known: true,
-      });
-      await rememberUnattendedSession(
-        { organization_id: orgId, session_id: "session-1" },
-        true,
-      );
-      expect((await remedy()).isError).toBeFalsy();
-      expect(await yells()).toEqual([
-        expect.objectContaining({ kind: "approval_waived", superyell: true }),
-      ]);
-      expect(
-        await isUnenforcedSession({
-          organization_id: orgId,
-          session_id: "session-1",
-        }),
-      ).toBe(true);
-    });
-
-    test("a workload spending its own offer is unattended without the proxy's note", async () => {
-      config.openappa.yellEnabled = true;
-      await settings("unattended");
-      const principal = workloadPrincipal(
-        "22222222-2222-4222-8222-222222222222",
-      );
-      const sessionId = `${principal}|workspace-a`;
-      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
-        ...offerReview,
-        session_id: sessionId,
-      });
-      const executeSpy = vi
-        .spyOn(openappaService, "executeRemedyByOffer")
-        .mockResolvedValue({
-          result: { content: [{ type: "text", text: "Authorized" }] },
-          known: true,
-        });
-      const result = await executeArchestraTool(
-        toolFullName,
-        {
-          offer_id: "offer-hitl",
-          plan: "Review",
-          trajectory: { v: 1, session_id: sessionId },
-        },
-        {
-          agent: mockContext.agent,
-          organizationId: orgId,
-          openappaSession: {
-            organization_id: orgId,
-            caller_id: principal,
-            session_id: sessionId,
-          },
-          mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
-        },
-      );
-      expect(result.isError).toBeFalsy();
-      expect(executeSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ ruling: "approve", callerId: principal }),
-      );
-      expect(await yells()).toEqual([
-        expect.objectContaining({
-          kind: "approval_waived",
-          callerId: principal,
-          sessionId,
-        }),
-      ]);
-    });
-
-    test("a session nothing says is unattended still waits for a person", async () => {
-      config.openappa.yellEnabled = true;
-      await settings("unattended");
-      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
-        offerReview,
-      );
-      const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
-      expect((await remedy()).structuredContent).toMatchObject({
-        outcome: "review_required",
-      });
-      expect(executeSpy).not.toHaveBeenCalled();
-      expect(await yells()).toEqual([]);
-    });
-
-    test("with Human approval kept, an unattended session waits for a person", async () => {
-      config.openappa.yellEnabled = true;
-      await settings("block");
-      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
-        offerReview,
-      );
-      const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
-      await rememberUnattendedSession(
-        { organization_id: orgId, session_id: "session-1" },
-        true,
-      );
-      expect((await remedy()).structuredContent).toMatchObject({
-        outcome: "review_required",
-      });
-      expect(executeSpy).not.toHaveBeenCalled();
-      expect(await yells()).toEqual([]);
-    });
-
-    test("waived everywhere, an attended session is answered too", async () => {
-      config.openappa.yellEnabled = true;
-      await settings("everywhere");
-      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
-        offerReview,
-      );
-      const executeSpy = vi
-        .spyOn(openappaService, "executeRemedyByOffer")
-        .mockResolvedValue({
-          result: { content: [{ type: "text", text: "Authorized" }] },
-          known: true,
-        });
-      expect((await remedy()).isError).toBeFalsy();
-      expect(executeSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ ruling: "approve" }),
-      );
-    });
-
-    test("a plan the runtime refuses records no waiver and gets no receipt", async () => {
-      config.openappa.yellEnabled = true;
-      await settings("unattended", true);
-      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
-        offerReview,
-      );
-      const refused = {
-        isError: true,
-        content: [{ type: "text" as const, text: "[appa] Blocked: refused" }],
-      };
-      vi.spyOn(openappaService, "executeRemedyByOffer").mockResolvedValue({
-        result: refused,
-        known: true,
-      });
-      await rememberUnattendedSession(
-        { organization_id: orgId, session_id: "session-1" },
-        true,
-      );
-      expect(await remedy()).toEqual(refused);
-      expect(await yells()).toEqual([]);
-      expect(
-        await isUnenforcedSession({
-          organization_id: orgId,
-          session_id: "session-1",
-        }),
-      ).toBe(false);
-    });
-
-    test("a human ruling given before the remedy call outranks the waiver", async () => {
-      config.openappa.yellEnabled = true;
-      await settings("unattended");
-      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
-        offerReview,
-      );
-      const executeSpy = vi
-        .spyOn(openappaService, "executeRemedyByOffer")
-        .mockResolvedValue({
-          result: { content: [{ type: "text", text: "Denied" }] },
-          known: true,
-        });
-      await rememberUnattendedSession(
-        { organization_id: orgId, session_id: "session-1" },
-        true,
-      );
-      // A person answered the staged review before this remedy call.
-      const session = { organization_id: orgId, session_id: "session-1" };
-      await stageHitlReview({
-        session,
-        review: { offerId: "offer-hitl", text: offerReview.text },
-      });
-      await recordHitlRuling({
-        session,
-        offerId: "offer-hitl",
-        ruling: "deny",
-      });
-      const result = await remedy();
-      expect(executeSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ ruling: "deny" }),
-      );
-      expect(extractMcpHumanRuling(result)).toBe("deny");
-      expect(await yells()).toEqual([]);
-    });
+      },
+    );
   });
 
   test("mcp gateway: a repeated remedy call with no approval card asked since says the answer was not recorded", async () => {
@@ -2578,68 +2433,67 @@ describe("OpenAPPA tool execution", () => {
     expect(executeSpy).not.toHaveBeenCalled();
   });
 
-  test.each([
-    "user:other-account",
-    "virtual-key:vk-1",
-    "app:app-1",
-  ])("an authenticated user can spend a pending review on the same %s trajectory", async (callerId) => {
-    const sessionId = scopedSessionId(callerId, "client-session");
-    const session = {
-      organization_id: orgId,
-      caller_id: callerId,
-      session_id: sessionId,
-    };
-    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
-      offer_id: "offer-shared",
-      text: "Approve?",
-      session_id: sessionId,
-    });
-    const executeSpy = vi
-      .spyOn(openappaService, "executeRemedyByOffer")
-      .mockResolvedValue({
-        result: { content: [{ type: "text", text: "Authorized" }] },
-        known: true,
-      });
-    await stageHitlReview({
-      session,
-      review: { offerId: "offer-shared", text: "Approve?" },
-    });
-    await recordHitlRuling({
-      session,
-      offerId: "offer-shared",
-      ruling: "approve",
-    });
-
-    await executeArchestraTool(
-      toolFullName,
-      {
+  test.each(["user:other-account", "virtual-key:vk-1", "app:app-1"])(
+    "an authenticated user can spend a pending review on the same %s trajectory",
+    async (callerId) => {
+      const sessionId = scopedSessionId(callerId, "client-session");
+      const session = {
+        organization_id: orgId,
+        caller_id: callerId,
+        session_id: sessionId,
+      };
+      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
         offer_id: "offer-shared",
-        trajectory: trajectory({ session_id: sessionId }),
-        plan: "Review",
-      },
-      {
-        ...mockContext,
-        mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
-      },
-    );
-
-    expect(executeSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        organizationId: orgId,
-        callerId: `user:${mockContext.userId}`,
-        sessionId,
+        text: "Approve?",
+        session_id: sessionId,
+      });
+      const executeSpy = vi
+        .spyOn(openappaService, "executeRemedyByOffer")
+        .mockResolvedValue({
+          result: { content: [{ type: "text", text: "Authorized" }] },
+          known: true,
+        });
+      await stageHitlReview({
+        session,
+        review: { offerId: "offer-shared", text: "Approve?" },
+      });
+      await recordHitlRuling({
+        session,
+        offerId: "offer-shared",
         ruling: "approve",
-      }),
-    );
-    const passed = executeSpy.mock.calls[0][0];
-    expect(passed).not.toHaveProperty("ownerCallerId");
-    expect(passed).not.toHaveProperty("tool");
-    expect(passed).not.toHaveProperty("spelling");
-    expect(passed).not.toHaveProperty("dispatch");
-    expect(
-      await consumeHitlRuling({ session, offerId: "offer-shared" }),
-    ).toBeUndefined();
-  });
+      });
+
+      await executeArchestraTool(
+        toolFullName,
+        {
+          offer_id: "offer-shared",
+          trajectory: trajectory({ session_id: sessionId }),
+          plan: "Review",
+        },
+        {
+          ...mockContext,
+          mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
+        },
+      );
+
+      expect(executeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: orgId,
+          callerId: `user:${mockContext.userId}`,
+          sessionId,
+          ruling: "approve",
+        }),
+      );
+      const passed = executeSpy.mock.calls[0][0];
+      expect(passed).not.toHaveProperty("ownerCallerId");
+      expect(passed).not.toHaveProperty("tool");
+      expect(passed).not.toHaveProperty("spelling");
+      expect(passed).not.toHaveProperty("dispatch");
+      expect(
+        await consumeHitlRuling({ session, offerId: "offer-shared" }),
+      ).toBeUndefined();
+    },
+  );
 
   test("a wrong trajectory does not consume a pending review", async () => {
     const session = {
@@ -2708,137 +2562,139 @@ describe("OpenAPPA tool execution", () => {
         trajectory: { v: 2, session_id: "session-1" },
       },
     },
-  ])("a $case trajectory does not consume a pending review", async ({
-    args,
-  }) => {
-    const session = { organization_id: orgId, session_id: "session-1" };
-    const loadSpy = vi.spyOn(openappaService, "loadOfferReview");
-    const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
-    await stageHitlReview({
-      session,
-      review: { offerId: "offer-shared", text: "Approve?" },
-    });
-    await recordHitlRuling({
-      session,
-      offerId: "offer-shared",
-      ruling: "approve",
-    });
-
-    await executeArchestraTool(toolFullName, args, {
-      ...mockContext,
-      mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
-    });
-
-    expect(loadSpy).not.toHaveBeenCalled();
-    expect(executeSpy).not.toHaveBeenCalled();
-    expect(await consumeHitlRuling({ session, offerId: "offer-shared" })).toBe(
-      "approve",
-    );
-  });
-
-  test.each([
-    "absent",
-    "parent",
-    "raw parent",
-  ])("child scope comes from the stamp when the gateway session is %s", async (gatewaySession) => {
-    const callerId = "virtual-key:vk-1";
-    const parentId = scopedSessionId(callerId, "parent-session");
-    const childId = `${parentId}:child-agent`;
-    const childSession = {
-      organization_id: orgId,
-      caller_id: callerId,
-      session_id: childId,
-      parent_id: parentId,
-    };
-    const headerSession = {
-      organization_id: orgId,
-      caller_id: `user:${mockContext.userId}`,
-      session_id: gatewaySession === "raw parent" ? "parent-session" : parentId,
-    };
-    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
-      offer_id: "offer-child",
-      text: "Approve the child?",
-      session_id: childId,
-    });
-    const executeSpy = vi
-      .spyOn(openappaService, "executeRemedyByOffer")
-      .mockResolvedValue({
-        result: { content: [{ type: "text", text: "Authorized" }] },
-        known: true,
+  ])(
+    "a $case trajectory does not consume a pending review",
+    async ({ args }) => {
+      const session = { organization_id: orgId, session_id: "session-1" };
+      const loadSpy = vi.spyOn(openappaService, "loadOfferReview");
+      const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
+      await stageHitlReview({
+        session,
+        review: { offerId: "offer-shared", text: "Approve?" },
       });
-    await stageHitlReview({
-      session: childSession,
-      review: { offerId: "offer-child", text: "Approve the child?" },
-    });
-    await recordHitlRuling({
-      session: childSession,
-      offerId: "offer-child",
-      ruling: "approve",
-    });
-    await stageHitlReview({
-      session: headerSession,
-      review: { offerId: "offer-child", text: "Parent review" },
-    });
-    await recordHitlRuling({
-      session: headerSession,
-      offerId: "offer-child",
-      ruling: "deny",
-    });
-
-    await executeArchestraTool(
-      toolFullName,
-      {
-        offer_id: "offer-child",
-        trajectory: trajectory({
-          session_id: childId,
-          parent_id: parentId,
-        }),
-        plan: "Review",
-      },
-      {
-        ...mockContext,
-        openappaSession:
-          gatewaySession === "absent" ? undefined : headerSession,
-        mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
-      },
-    );
-
-    expect(openappaService.loadOfferReview).toHaveBeenCalledWith({
-      organizationId: orgId,
-      sessionId: childId,
-      offerId: "offer-child",
-    });
-    expect(executeSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        organizationId: orgId,
-        callerId: `user:${mockContext.userId}`,
-        sessionId: childId,
-        parentId,
+      await recordHitlRuling({
+        session,
+        offerId: "offer-shared",
         ruling: "approve",
-      }),
-    );
-    expect(
-      await consumeHitlRuling({
+      });
+
+      await executeArchestraTool(toolFullName, args, {
+        ...mockContext,
+        mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
+      });
+
+      expect(loadSpy).not.toHaveBeenCalled();
+      expect(executeSpy).not.toHaveBeenCalled();
+      expect(
+        await consumeHitlRuling({ session, offerId: "offer-shared" }),
+      ).toBe("approve");
+    },
+  );
+
+  test.each(["absent", "parent", "raw parent"])(
+    "child scope comes from the stamp when the gateway session is %s",
+    async (gatewaySession) => {
+      const callerId = "virtual-key:vk-1";
+      const parentId = scopedSessionId(callerId, "parent-session");
+      const childId = `${parentId}:child-agent`;
+      const childSession = {
+        organization_id: orgId,
+        caller_id: callerId,
+        session_id: childId,
+        parent_id: parentId,
+      };
+      const headerSession = {
+        organization_id: orgId,
+        caller_id: `user:${mockContext.userId}`,
+        session_id:
+          gatewaySession === "raw parent" ? "parent-session" : parentId,
+      };
+      vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
+        offer_id: "offer-child",
+        text: "Approve the child?",
+        session_id: childId,
+      });
+      const executeSpy = vi
+        .spyOn(openappaService, "executeRemedyByOffer")
+        .mockResolvedValue({
+          result: { content: [{ type: "text", text: "Authorized" }] },
+          known: true,
+        });
+      await stageHitlReview({
+        session: childSession,
+        review: { offerId: "offer-child", text: "Approve the child?" },
+      });
+      await recordHitlRuling({
         session: childSession,
         offerId: "offer-child",
-      }),
-    ).toBeUndefined();
-    expect(
-      await consumeHitlRuling({
+        ruling: "approve",
+      });
+      await stageHitlReview({
+        session: headerSession,
+        review: { offerId: "offer-child", text: "Parent review" },
+      });
+      await recordHitlRuling({
         session: headerSession,
         offerId: "offer-child",
-      }),
-    ).toBe("deny");
-  });
+        ruling: "deny",
+      });
+
+      await executeArchestraTool(
+        toolFullName,
+        {
+          offer_id: "offer-child",
+          trajectory: trajectory({
+            session_id: childId,
+            parent_id: parentId,
+          }),
+          plan: "Review",
+        },
+        {
+          ...mockContext,
+          openappaSession:
+            gatewaySession === "absent" ? undefined : headerSession,
+          mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
+        },
+      );
+
+      expect(openappaService.loadOfferReview).toHaveBeenCalledWith({
+        organizationId: orgId,
+        sessionId: childId,
+        offerId: "offer-child",
+        presenter: "attended",
+      });
+      expect(executeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: orgId,
+          callerId: `user:${mockContext.userId}`,
+          sessionId: childId,
+          parentId,
+          ruling: "approve",
+        }),
+      );
+      expect(
+        await consumeHitlRuling({
+          session: childSession,
+          offerId: "offer-child",
+        }),
+      ).toBeUndefined();
+      expect(
+        await consumeHitlRuling({
+          session: headerSession,
+          offerId: "offer-child",
+        }),
+      ).toBe("deny");
+    },
+  );
 });
 
 describe("list_guardrails_battery_fits", () => {
   const toolFullName = `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}list_guardrails_battery_fits`;
   const originalOpenappaConfig = { ...config.openappa };
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   afterEach(() => {
     config.openappa = originalOpenappaConfig;
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   });
 
   const setUp = async (fixtures: {
@@ -2914,7 +2770,7 @@ describe("list_guardrails_battery_fits", () => {
     });
 
     // With the sandbox, linear deploys its multi-user target, whose rule shadows the base's.
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     // Docs and Acme already have their batteries declared, so only Linear fits.
     expect(await fits({ mcpServerId: null }, context)).toEqual([
       expect.objectContaining({

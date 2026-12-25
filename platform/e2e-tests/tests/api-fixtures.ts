@@ -1,7 +1,5 @@
-/**
- * biome-ignore-all lint/correctness/noEmptyPattern: oddly enough in extend below this is required
- * see https://vitest.dev/guide/test-context.html#extend-test-context
- */
+/* oxlint-disable no-empty-pattern -- oddly enough in extend below this is required */
+// see https://vitest.dev/guide/test-context.html#extend-test-context
 
 import { type APIRequestContext, test as base } from "@playwright/test";
 import {
@@ -20,6 +18,7 @@ import {
   WIREMOCK_BASE_URL,
 } from "../consts";
 import { skipWithoutDependencies } from "../dependencies";
+import { keepOldPages } from "../old-pages";
 
 export {
   LLM_MODELS_ROUTE,
@@ -1097,6 +1096,11 @@ const deleteConnector = async (
 export * from "@playwright/test";
 export const test = base.extend<TestFixtures>({
   skipWithoutDependencies: [skipWithoutDependencies, { auto: true }],
+  // Specs here drive the old pages too, like those on `fixtures.ts`.
+  context: async ({ context }, use) => {
+    await keepOldPages(context);
+    await use(context);
+  },
   makeApiRequest: async ({}, use) => {
     await use(makeApiRequest);
   },

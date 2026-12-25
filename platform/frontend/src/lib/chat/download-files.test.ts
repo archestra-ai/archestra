@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { conversationStorageKeys } from "@/lib/chat/chat-utils";
 import type { ConversationFileItem } from "@/lib/chat/conversation-files";

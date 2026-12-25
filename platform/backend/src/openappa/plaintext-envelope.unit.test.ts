@@ -68,13 +68,12 @@ describe("openPlainText", () => {
     );
   });
 
-  test.each([
-    "head tail",
-    "appa-storage-v1:not base64!",
-    "appa-storage-v1:",
-  ])("returns any other text as stored: %s", (text) => {
-    expect(openPlainText(text)).toBe(text);
-  });
+  test.each(["head tail", "appa-storage-v1:not base64!", "appa-storage-v1:"])(
+    "returns any other text as stored: %s",
+    (text) => {
+      expect(openPlainText(text)).toBe(text);
+    },
+  );
 
   test("leaves an encrypted envelope and a missing value as stored", () => {
     const sealed = textEnvelope(1, "ciphertext");

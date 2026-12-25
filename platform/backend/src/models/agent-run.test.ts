@@ -456,3 +456,65 @@ test("deleting a session removes every turn in one statement, or none of them", 
   expect(await A2ATaskModel.findById(current.id)).toBeNull();
   expect(await AgentRunModel.findByTaskId(current.id)).toBeNull();
 });
+
+test("countFailedTurns counts a workspace's turns that failed with the given codes in the window", async ({
+  makeOrganization,
+  makeUser,
+  makeAgent,
+}) => {
+  const organization = await makeOrganization();
+  const owner = await makeUser();
+  const agent = await makeAgent({ organizationId: organization.id });
+  const context = await A2AContextModel.create({
+    actorKind: "user",
+    actorId: owner.id,
+  });
+  const workloadName = `auto-continue-${context.id}`;
+  const turn = async (params: {
+    code: string | null;
+    workload?: string;
+    startedAt?: Date;
+  }) => {
+    const task = await A2ATaskModel.create({
+      contextId: context.id,
+      agentId: agent.id,
+      state: "TASK_STATE_FAILED",
+    });
+    if (params.code)
+      await db.execute(
+        sql`update a2a_task set failure = ${JSON.stringify({ code: params.code, retriable: true })}::jsonb where id = ${task.id}`,
+      );
+    const run = await AgentRunModel.create({
+      organizationId: organization.id,
+      taskId: task.id,
+      agentId: agent.id,
+      actorKind: "user",
+      actorId: owner.id,
+      actorUserId: owner.id,
+      workloadName: params.workload ?? workloadName,
+      backend: "kubernetes",
+      runtimeScope: "test",
+    });
+    if (params.startedAt)
+      await db.execute(
+        sql`update agent_runs set started_at = ${params.startedAt.toISOString()}::timestamp where id = ${run.id}`,
+      );
+  };
+  await turn({ code: "turn.interrupted" });
+  await turn({ code: "pod.evicted" });
+  await turn({ code: "turn.exit_status" });
+  await turn({ code: null });
+  await turn({ code: "turn.interrupted", workload: `${workloadName}-other` });
+  await turn({
+    code: "turn.interrupted",
+    startedAt: new Date(Date.now() - 2 * 3600_000),
+  });
+
+  expect(
+    await AgentRunModel.countFailedTurns({
+      workloadName,
+      codes: ["turn.interrupted", "pod.evicted"],
+      since: new Date(Date.now() - 3600_000),
+    }),
+  ).toBe(2);
+});

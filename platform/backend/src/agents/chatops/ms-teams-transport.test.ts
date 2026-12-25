@@ -134,19 +134,22 @@ describe("Teams Agents SDK transport", () => {
       "forged signature",
       `Bearer ${token({}, generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey)}`,
     ],
-  ])("rejects %s credentials before acknowledging or executing", async (_name, authorization) => {
-    const bot = await provider();
-    const res = response();
-    const handler = vi.fn();
-    await bot.processActivity(
-      { body: activity(), headers: { authorization } },
-      res,
-      handler,
-    );
-    expect(res.status).toHaveBeenCalledExactlyOnceWith(401);
-    expect(handler).not.toHaveBeenCalled();
-    expect(outbound).toHaveLength(0);
-  });
+  ])(
+    "rejects %s credentials before acknowledging or executing",
+    async (_name, authorization) => {
+      const bot = await provider();
+      const res = response();
+      const handler = vi.fn();
+      await bot.processActivity(
+        { body: activity(), headers: { authorization } },
+        res,
+        handler,
+      );
+      expect(res.status).toHaveBeenCalledExactlyOnceWith(401);
+      expect(handler).not.toHaveBeenCalled();
+      expect(outbound).toHaveLength(0);
+    },
+  );
 
   test("rejects a service URL that differs from the signed claim", async () => {
     const bot = await provider();
@@ -166,118 +169,118 @@ describe("Teams Agents SDK transport", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  test.each([
-    tenantId,
-    "",
-  ])("acknowledges slow processing and delivers a later card with tenant %j", async (tenant) => {
-    const bot = await provider(tenant);
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let acknowledge!: () => void;
-    const acknowledged = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
-    const res = response();
-    res.send.mockImplementation(acknowledge);
-    let completed = false;
-    const work = bot.processActivity(
-      { body: activity(), headers: { authorization: `Bearer ${token()}` } },
-      res,
-      async (context) => {
-        await blocked;
-        await context.sendActivity(
-          Activity.fromObject({
-            type: ActivityTypes.Message,
-            text: "Finished",
-            attachments: [
-              {
-                contentType: "application/vnd.microsoft.card.adaptive",
-                content: { type: "AdaptiveCard", version: "1.4", body: [] },
-              },
-            ],
-          }),
-        );
-        completed = true;
-      },
-    );
-    try {
-      await acknowledged;
-      expect(res.status).toHaveBeenCalledExactlyOnceWith(200);
-      expect(completed).toBe(false);
-      expect(outbound).toHaveLength(0);
-    } finally {
-      release();
-    }
-    await work;
-    expect(completed).toBe(true);
-    expect(outbound).toMatchObject([
-      {
-        type: "message",
-        text: "Finished",
-        conversation: { id: "chat" },
-        attachments: [
-          { contentType: "application/vnd.microsoft.card.adaptive" },
-        ],
-      },
-    ]);
-    expect(res.send).toHaveBeenCalledTimes(1);
-  });
+  test.each([tenantId, ""])(
+    "acknowledges slow processing and delivers a later card with tenant %j",
+    async (tenant) => {
+      const bot = await provider(tenant);
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let acknowledge!: () => void;
+      const acknowledged = new Promise<void>((resolve) => {
+        acknowledge = resolve;
+      });
+      const res = response();
+      res.send.mockImplementation(acknowledge);
+      let completed = false;
+      const work = bot.processActivity(
+        { body: activity(), headers: { authorization: `Bearer ${token()}` } },
+        res,
+        async (context) => {
+          await blocked;
+          await context.sendActivity(
+            Activity.fromObject({
+              type: ActivityTypes.Message,
+              text: "Finished",
+              attachments: [
+                {
+                  contentType: "application/vnd.microsoft.card.adaptive",
+                  content: { type: "AdaptiveCard", version: "1.4", body: [] },
+                },
+              ],
+            }),
+          );
+          completed = true;
+        },
+      );
+      try {
+        await acknowledged;
+        expect(res.status).toHaveBeenCalledExactlyOnceWith(200);
+        expect(completed).toBe(false);
+        expect(outbound).toHaveLength(0);
+      } finally {
+        release();
+      }
+      await work;
+      expect(completed).toBe(true);
+      expect(outbound).toMatchObject([
+        {
+          type: "message",
+          text: "Finished",
+          conversation: { id: "chat" },
+          attachments: [
+            { contentType: "application/vnd.microsoft.card.adaptive" },
+          ],
+        },
+      ]);
+      expect(res.send).toHaveBeenCalledTimes(1);
+    },
+  );
 
-  test.each([
-    false,
-    true,
-  ])("delivers provider replies with placeholder=%s after acknowledgement", async (placeholder) => {
-    const bot = await provider();
-    const res = response();
-    server.use(
-      http.put(
-        "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities/placeholder",
-        async ({ request }) => {
-          outbound.push((await request.json()) as Record<string, unknown>);
-          return HttpResponse.json({ id: "placeholder" });
+  test.each([false, true])(
+    "delivers provider replies with placeholder=%s after acknowledgement",
+    async (placeholder) => {
+      const bot = await provider();
+      const res = response();
+      server.use(
+        http.put(
+          "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities/placeholder",
+          async ({ request }) => {
+            outbound.push((await request.json()) as Record<string, unknown>);
+            return HttpResponse.json({ id: "placeholder" });
+          },
+        ),
+        http.post(
+          "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities",
+          async ({ request }) => {
+            outbound.push((await request.json()) as Record<string, unknown>);
+            return HttpResponse.json({ id: "proactive-reply" });
+          },
+        ),
+      );
+      await bot.processActivity(
+        { body: activity(), headers: { authorization: `Bearer ${token()}` } },
+        res,
+        async (context) => {
+          expect(res.send).toHaveBeenCalledTimes(1);
+          const message = await bot.parseWebhookNotification(activity(), {});
+          if (!message) throw new Error("Expected a parsed message");
+          message.metadata = {
+            ...message.metadata,
+            turnContext: context,
+            ...(placeholder && { placeholderActivityId: "placeholder" }),
+          };
+          await bot.setTypingStatus("chat", "", message.metadata);
+          expect(
+            await bot.sendReply({
+              originalMessage: message,
+              text: "Finished",
+              footer: "Test agent",
+            }),
+          ).toBe(placeholder ? "placeholder" : "proactive-reply");
         },
-      ),
-      http.post(
-        "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities",
-        async ({ request }) => {
-          outbound.push((await request.json()) as Record<string, unknown>);
-          return HttpResponse.json({ id: "proactive-reply" });
+      );
+      expect(outbound).toMatchObject([
+        { type: "typing" },
+        {
+          type: "message",
+          text: "Finished\n\n---\n\nTest agent",
+          conversation: { id: "chat" },
         },
-      ),
-    );
-    await bot.processActivity(
-      { body: activity(), headers: { authorization: `Bearer ${token()}` } },
-      res,
-      async (context) => {
-        expect(res.send).toHaveBeenCalledTimes(1);
-        const message = await bot.parseWebhookNotification(activity(), {});
-        if (!message) throw new Error("Expected a parsed message");
-        message.metadata = {
-          ...message.metadata,
-          turnContext: context,
-          ...(placeholder && { placeholderActivityId: "placeholder" }),
-        };
-        await bot.setTypingStatus("chat", "", message.metadata);
-        expect(
-          await bot.sendReply({
-            originalMessage: message,
-            text: "Finished",
-            footer: "Test agent",
-          }),
-        ).toBe(placeholder ? "placeholder" : "proactive-reply");
-      },
-    );
-    expect(outbound).toMatchObject([
-      { type: "typing" },
-      {
-        type: "message",
-        text: "Finished\n\n---\n\nTest agent",
-        conversation: { id: "chat" },
-      },
-    ]);
-  });
+      ]);
+    },
+  );
 
   test("the real webhook returns before a slow attachment completes and can still send its help card", async ({
     makeOrganization,

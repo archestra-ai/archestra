@@ -188,6 +188,117 @@ describe("normalizeIdentityProviderFormValues", () => {
     );
   });
 
+  it("drops an Entra Agent ID section left without a blueprint client ID", () => {
+    const normalized = normalizeIdentityProviderFormValues(
+      makeOidcFormValues({
+        oidcConfig: {
+          ...makeOidcFormValues().oidcConfig!,
+          enterpriseManagedCredentials: {
+            entraAgentId: {
+              blueprintClientId: "  ",
+              certificateThumbprint: "",
+              requireAgentIdentity: false,
+            },
+          },
+        },
+      }),
+    );
+
+    expect(normalized.oidcConfig?.enterpriseManagedCredentials).toBeUndefined();
+  });
+
+  it("keeps a configured Entra Agent ID section, trimmed and without blank fields", () => {
+    const normalized = normalizeIdentityProviderFormValues(
+      makeOidcFormValues({
+        issuer: "https://login.microsoftonline.com/tenant-id/v2.0",
+        providerId: "EntraID",
+        oidcConfig: {
+          ...makeOidcFormValues().oidcConfig!,
+          enterpriseManagedCredentials: {
+            entraAgentId: {
+              blueprintClientId: " blueprint-id ",
+              clientSecret: "",
+              certificateThumbprint: " abc ",
+              requireAgentIdentity: true,
+            },
+          },
+        },
+      }),
+    );
+
+    expect(
+      normalized.oidcConfig?.enterpriseManagedCredentials?.entraAgentId,
+    ).toEqual({
+      blueprintClientId: "blueprint-id",
+      certificateThumbprint: "abc",
+      requireAgentIdentity: true,
+    });
+  });
+
+  it("drops an Agent Identities section left untouched", () => {
+    const normalized = normalizeIdentityProviderFormValues(
+      makeOidcFormValues({
+        oidcConfig: {
+          ...makeOidcFormValues().oidcConfig!,
+          enterpriseManagedCredentials: {
+            agentIdentity: {
+              privateKeyPem: "",
+              privateKeyId: " ",
+              requireAgentIdentity: false,
+            },
+          },
+        },
+      }),
+    );
+
+    expect(normalized.oidcConfig?.enterpriseManagedCredentials).toBeUndefined();
+  });
+
+  it("keeps the Agent Identities section of a stored key left blank, so the key is kept", () => {
+    const normalized = normalizeIdentityProviderFormValues(
+      makeOidcFormValues({
+        oidcConfig: {
+          ...makeOidcFormValues().oidcConfig!,
+          enterpriseManagedCredentials: {
+            exchangeStrategy: "okta_managed",
+            agentIdentity: { privateKeyPem: "", requireAgentIdentity: false },
+          },
+        },
+      }),
+      {
+        storedSecretPaths: [
+          "oidcConfig.enterpriseManagedCredentials.agentIdentity.privateKeyPem",
+        ],
+      },
+    );
+
+    expect(
+      normalized.oidcConfig?.enterpriseManagedCredentials?.agentIdentity,
+    ).toEqual({});
+  });
+
+  it("keeps a configured Agent Identities section, trimmed and without blank fields", () => {
+    const normalized = normalizeIdentityProviderFormValues(
+      makeOidcFormValues({
+        oidcConfig: {
+          ...makeOidcFormValues().oidcConfig!,
+          enterpriseManagedCredentials: {
+            agentIdentity: {
+              privateKeyPem: "",
+              privateKeyId: " archestra-agents ",
+              actorTokenScope: "",
+              requireAgentIdentity: true,
+            },
+          },
+        },
+      }),
+    );
+
+    expect(
+      normalized.oidcConfig?.enterpriseManagedCredentials?.agentIdentity,
+    ).toEqual({ privateKeyId: "archestra-agents", requireAgentIdentity: true });
+  });
+
   it("does not create enterprise-managed defaults when the section is unused", () => {
     const normalized = normalizeIdentityProviderFormValues(
       makeOidcFormValues({
@@ -271,33 +382,32 @@ describe("normalizeIdentityProviderFormValues", () => {
     expect(normalized.oidcConfig?.mapping?.email).toBe("preferred_username");
   });
 
-  it.each([
-    "email",
-    "preferred_username",
-    "upn",
-  ])("preserves an explicit Entra OBO email claim: %s", (emailClaim) => {
-    const normalized = normalizeIdentityProviderFormValues(
-      makeOidcFormValues({
-        providerId: "EntraID",
-        issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
-        oidcConfig: {
+  it.each(["email", "preferred_username", "upn"])(
+    "preserves an explicit Entra OBO email claim: %s",
+    (emailClaim) => {
+      const normalized = normalizeIdentityProviderFormValues(
+        makeOidcFormValues({
+          providerId: "EntraID",
           issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
-          pkce: true,
-          clientId: "archestra-oidc",
-          clientSecret: "archestra-oidc-secret",
-          userInfoEndpoint: "https://graph.microsoft.com/oidc/userinfo",
-          discoveryEndpoint:
-            "https://login.microsoftonline.com/test-tenant/v2.0/.well-known/openid-configuration",
-          mapping: { id: "sub", email: emailClaim, name: "name" },
-          enterpriseManagedCredentials: {
-            exchangeStrategy: "entra_obo",
+          oidcConfig: {
+            issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
+            pkce: true,
             clientId: "archestra-oidc",
+            clientSecret: "archestra-oidc-secret",
+            userInfoEndpoint: "https://graph.microsoft.com/oidc/userinfo",
+            discoveryEndpoint:
+              "https://login.microsoftonline.com/test-tenant/v2.0/.well-known/openid-configuration",
+            mapping: { id: "sub", email: emailClaim, name: "name" },
+            enterpriseManagedCredentials: {
+              exchangeStrategy: "entra_obo",
+              clientId: "archestra-oidc",
+            },
           },
-        },
-      }),
-    );
+        }),
+      );
 
-    expect(normalized.oidcConfig?.userInfoEndpoint).toBeUndefined();
-    expect(normalized.oidcConfig?.mapping?.email).toBe(emailClaim);
-  });
+      expect(normalized.oidcConfig?.userInfoEndpoint).toBeUndefined();
+      expect(normalized.oidcConfig?.mapping?.email).toBe(emailClaim);
+    },
+  );
 });

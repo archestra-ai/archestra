@@ -97,6 +97,8 @@ export function buildTeamsManifest(params: {
           { name: "ChatMessage.Read.Chat", type: "Application" },
           { name: "TeamMember.Read.Group", type: "Application" },
           { name: "ChatMember.Read.Chat", type: "Application" },
+          // Reads a channel's description, which the agent gets as context.
+          { name: "ChannelSettings.Read.Group", type: "Application" },
         ],
       },
     },

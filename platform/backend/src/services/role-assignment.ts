@@ -2,9 +2,9 @@
 import { getPermissionsForUserContext } from "@/auth/utils";
 import OrganizationRoleModel from "@/models/organization-role";
 import RoleCompositionModel from "@/models/role-composition";
-import TeamModel from "@/models/team";
 import { ApiError } from "@/types";
 import { ResourcePermissions } from "./resource-permissions";
+import { holdsTeamGrant } from "./team-authorization";
 
 /** Team membership administration delegates the team's existing access. */
 export async function validateNewTeamMembership(params: {
@@ -12,8 +12,25 @@ export async function validateNewTeamMembership(params: {
   organizationId: string;
   userId: string;
 }) {
-  if (await TeamModel.isUserTeamAdmin(params.teamId, params.userId)) return;
+  if (await isInChargeOfTeam(params)) return;
   await validateInheritedTeamRoles(params);
+}
+
+/**
+ * A service account linked to a team is reached by the grants of the team and
+ * its ancestors, and by none of their roles: its own role says what it may do.
+ */
+export async function validateServiceAccountTeamLink(params: {
+  teamId: string;
+  organizationId: string;
+  userId: string;
+}) {
+  if (await isInChargeOfTeam(params)) return;
+  const teams = await RoleCompositionModel.getTeamSources(params);
+  await ResourcePermissions.validateSubjectAssignment({
+    ...params,
+    subjects: teams.map((team) => ({ type: "team", id: team.id })),
+  });
 }
 
 export async function validateTeamRoles(params: {
@@ -61,4 +78,20 @@ export async function validateInheritedTeamRoles(params: {
     ...params,
     roles: [...new Set(teams.flatMap((team) => team.roles))],
   });
+}
+
+// === Internal helpers ===
+
+/**
+ * Whoever was given edit access to this one team decides who is in it: the
+ * people who shared objects with the team chose it as the audience. A grant
+ * on every team is organization-wide authority instead, and answers to the
+ * delegation check like any other.
+ */
+function isInChargeOfTeam(params: {
+  teamId: string;
+  organizationId: string;
+  userId: string;
+}): Promise<boolean> {
+  return holdsTeamGrant({ ...params, action: "update", ownOnly: true });
 }

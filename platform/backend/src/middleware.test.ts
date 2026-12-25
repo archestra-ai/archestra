@@ -38,7 +38,7 @@ const createTestFastify = () => {
   return fastify;
 };
 
-describe.sequential("enterpriseLicenseMiddleware", () => {
+describe("enterpriseLicenseMiddleware", () => {
   let fastify: ReturnType<typeof createTestFastify>;
   const originalValue = config.enterpriseFeatures.core;
 
@@ -354,6 +354,35 @@ describe("isEnterpriseOnlyRoute", () => {
     expect(isEnterpriseOnlyRoute("/api/service-accounts/sa-1/tokens")).toBe(
       false,
     );
+  });
+
+  it("gates an OAuth client's federated credentials but not the client itself", () => {
+    expect(
+      isEnterpriseOnlyRoute("/api/oauth-clients/c-1/federated-credentials"),
+    ).toBe(true);
+    expect(
+      isEnterpriseOnlyRoute(
+        "/api/oauth-clients/c-1/federated-credentials/cred-1",
+      ),
+    ).toBe(true);
+    expect(isEnterpriseOnlyRoute("/api/oauth-clients/c-1")).toBe(false);
+  });
+
+  it("gates workload identity providers and the agents of federated credentials", () => {
+    expect(isEnterpriseOnlyRoute("/api/workload-identity-providers")).toBe(
+      true,
+    );
+    expect(isEnterpriseOnlyRoute("/api/workload-identity-providers/p-1")).toBe(
+      true,
+    );
+    expect(
+      isEnterpriseOnlyRoute(
+        "/api/oauth-clients/c-1/federated-credentials/cred-1/agents/a-1",
+      ),
+    ).toBe(true);
+    expect(
+      isEnterpriseOnlyRoute("/api/workload-identity-providers-other"),
+    ).toBe(false);
   });
 
   it("should return false for regular team routes", () => {

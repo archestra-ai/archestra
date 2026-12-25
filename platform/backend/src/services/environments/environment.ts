@@ -1,8 +1,15 @@
 import {
+  ENVIRONMENT_DEPLOY_ACTIONS,
+  ENVIRONMENT_DEPLOY_KINDS,
   type EnvironmentDefaultableResource,
+  type EnvironmentDeployKind,
   hasScopedPermission,
 } from "@archestra/shared";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
 import {
@@ -10,10 +17,15 @@ import {
   EnvironmentModel,
   EnvironmentResourceDefaultModel,
   InternalMcpCatalogModel,
+  LimitModel,
   OrganizationModel,
   PlaywrightRuntimeModel,
 } from "@/models";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import {
+  SRE_ENVIRONMENT_ID,
+  SRE_ENVIRONMENT_NAME,
+} from "@/services/sre-agent/definition";
 import {
   ApiError,
   type CreateEnvironment,
@@ -21,6 +33,7 @@ import {
   type EnvironmentList,
   type EnvironmentResourceDefaults,
   type InternalMcpCatalogServerType,
+  type LocalConfig,
   type TrustedImageRegistries,
   type UpdateEnvironment,
   type UpdateEnvironmentResourceDefaults,
@@ -30,18 +43,18 @@ import { validateValuesAgainstRegex } from "@/utils/validate-values-against-rege
 import { evaluateRemoteServerUrlAgainstNetworkPolicy } from "./remote-server-network-policy";
 
 /**
- * Provision (or update) the environment's per-env Dagger engine + egress
+ * Apply (or update) the environment's code sandbox egress
  * NetworkPolicy in the background. Fire-and-forget: a k8s hiccup must not fail
  * environment CRUD, and the manager no-ops when code-runtime/k8s is off.
  */
 function reconcileEnvironmentEngine(environment: Environment): void {
   trackBackgroundWork(
-    daggerEnvironmentRuntimeManager
+    codeSandboxManager
       .reconcileEnvironment(environment)
       .catch((err) =>
         logger.error(
           { err, environmentId: environment.id },
-          "[DaggerEnvRuntime] background reconcile failed",
+          "[CodeSandbox] background reconcile failed",
         ),
       ),
   );
@@ -68,20 +81,20 @@ async function reconcilePlaywrightRuntime(
 }
 
 /**
- * Tear down the environment's Dagger engine after the environment is deleted,
- * so it does not leave a privileged pod and retained cache PVC behind.
+ * Tear down the environment's code sandboxes and policy after the environment
+ * is deleted, so nothing it ran stays behind.
  * Fire-and-forget for symmetry with reconcile: the row is already gone, a k8s
  * hiccup must not fail the deletion, and the manager no-ops when
  * code-runtime/k8s is off.
  */
 function teardownEnvironmentEngine(environment: Environment): void {
   trackBackgroundWork(
-    daggerEnvironmentRuntimeManager
+    codeSandboxManager
       .teardownEnvironmentEngine(environment)
       .catch((err) =>
         logger.error(
           { err, environmentId: environment.id },
-          "[DaggerEnvRuntime] background teardown failed",
+          "[CodeSandbox] background teardown failed",
         ),
       ),
   );
@@ -97,12 +110,12 @@ function reconcileAgentEngines(filter: {
   environmentId?: string;
 }): void {
   trackBackgroundWork(
-    daggerEnvironmentRuntimeManager
+    codeSandboxManager
       .reconcileAgentEngines(filter)
       .catch((err) =>
         logger.error(
           { err, ...filter },
-          "[DaggerEnvRuntime] background agent engine reconcile failed",
+          "[CodeSandbox] background agent engine reconcile failed",
         ),
       ),
   );
@@ -127,16 +140,20 @@ export async function listEnvironments(params: {
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   // The rows already establish organization ownership. Resolve the caller's
   // deployment grants once rather than repeating authorization for every row.
-  const usableEnvironmentIds =
-    await ResourcePermissions.getUsableEnvironmentIds({
-      organizationId,
-      userId,
-      environmentIds: rows.map((environment) => environment.id),
-    });
-  const environments = rows.map((environment) => ({
-    ...environment,
-    canDeploy: usableEnvironmentIds.has(environment.id),
-  }));
+  const deployKinds = await ResourcePermissions.getEnvironmentDeployKinds({
+    organizationId,
+    userId,
+    environmentIds: rows.map((environment) => environment.id),
+  });
+  const environments = rows.map((environment) => {
+    const kinds = deployKinds.get(environment.id) ?? [];
+    return {
+      ...environment,
+      canDeploy: kinds.length === ENVIRONMENT_DEPLOY_KINDS.length,
+      deployKinds: kinds,
+      builtIn: isBuiltInEnvironment(environment.id),
+    };
+  });
   // SPDX-SnippetEnd
   return { environments, defaultAssignedCatalogCount, resourceDefaults };
 }
@@ -210,6 +227,7 @@ export async function resolveDefaultEnvironmentForNewResource(params: {
       organizationId,
       userId,
       scope: environment.id,
+      kind: resource,
     }))
   )
     return null;
@@ -224,6 +242,12 @@ export async function createEnvironment(params: {
   data: CreateEnvironment;
 }): Promise<Environment> {
   const { organizationId, userId, data } = params;
+  await assertLabelsWritable({
+    organizationId,
+    kind: "environment",
+    currentIds: [],
+    nextLabels: data.labels,
+  });
   const existing = await EnvironmentModel.listForOrganization(organizationId);
   if (existing.some((e) => e.name === data.name)) {
     throw new ApiError(409, "An environment with this name already exists.");
@@ -254,6 +278,13 @@ export async function updateEnvironment(params: {
   data: UpdateEnvironment;
 }): Promise<Environment> {
   const { id, organizationId, data } = params;
+  await assertNotManaged({ organizationId, kind: "environment", ids: [id] });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "environment",
+    currentIds: [id],
+    nextLabels: data.labels,
+  });
 
   if (data.name !== undefined) {
     const existing = await EnvironmentModel.listForOrganization(organizationId);
@@ -291,10 +322,10 @@ export async function updateEnvironment(params: {
 }
 
 /**
- * Gate assigning a catalog item to an environment: it takes a `use` grant on
- * that environment. An environment is a place you deploy into, so the
- * authority to deploy there belongs to the environment rather than to each
- * kind of thing deployed.
+ * Gate assigning an object to an environment: it takes a grant on that
+ * environment that deploys this kind of object. `use` deploys every kind; a
+ * grant limited to some kinds deploys only those, so one person can be let
+ * to put agents into an environment and not MCP servers.
  *
  * The organization's Default environment has no row to grant on, and is open
  * to anyone who can create the resource being deployed.
@@ -303,8 +334,10 @@ export async function assertCanAssignEnvironment(params: {
   environmentId: string | null | undefined;
   organizationId: string;
   userId: string;
+  /** The kind of object being deployed into the environment. */
+  resource: EnvironmentDeployKind;
 }): Promise<void> {
-  const { environmentId, organizationId, userId } = params;
+  const { environmentId, organizationId, userId, resource } = params;
 
   if (!environmentId) return;
 
@@ -320,6 +353,7 @@ export async function assertCanAssignEnvironment(params: {
       organizationId,
       userId,
       scope: environment.id,
+      kind: resource,
     }))
   ) {
     throw new ApiError(
@@ -415,11 +449,34 @@ export async function assertRemoteServerUrlAllowedByNetworkPolicy(params: {
   }
 }
 
+/**
+ * Environments the platform seeds and runs itself. Today that is the SRE
+ * agent's: it holds the agent's Kubernetes MCP server and the egress that
+ * lets it reach the API server, so deleting it would move the server to the
+ * Default environment and cut that access.
+ */
+function isBuiltInEnvironment(id: string): boolean {
+  return id === SRE_ENVIRONMENT_ID;
+}
+
+/** Refuses deleting a built-in environment (see {@link isBuiltInEnvironment}). */
+export function assertEnvironmentDeletable(id: string): void {
+  if (isBuiltInEnvironment(id)) {
+    throw new ApiError(
+      409,
+      `The ${SRE_ENVIRONMENT_NAME} environment runs the built-in SRE agent's Kubernetes MCP server, so it can't be deleted. To remove the SRE agent and its environment, turn the SRE agent off (ARCHESTRA_SRE_AGENT_ENABLED=false).`,
+    );
+  }
+}
+
 export async function deleteEnvironment(params: {
   id: string;
   organizationId: string;
+  /** Only the SRE agent's own teardown removes its built-in environment. */
+  allowBuiltIn?: boolean;
 }): Promise<void> {
   const { id, organizationId } = params;
+  if (!params.allowBuiltIn) assertEnvironmentDeletable(id);
 
   const environment = await EnvironmentModel.findByIdForOrganization(
     id,
@@ -428,6 +485,7 @@ export async function deleteEnvironment(params: {
   if (!environment) {
     throw new ApiError(404, "Environment not found");
   }
+  await assertNotManaged({ organizationId, kind: "environment", ids: [id] });
 
   const assignedCount = await EnvironmentModel.countAssignedCatalogItems(id);
   if (assignedCount > 0) {
@@ -449,6 +507,9 @@ export async function deleteEnvironment(params: {
   if (!deleted) {
     throw new ApiError(404, "Environment not found");
   }
+
+  // Limits on the environment itself have no foreign key; drop them with it.
+  await LimitModel.deleteForEntity({ entityType: "environment", entityId: id });
 
   teardownEnvironmentEngine(environment);
   // Its agents are now unbound, so their own engines move to the
@@ -505,9 +566,11 @@ async function resolveEnvironmentValidationRegex(params: {
 }
 
 /**
- * Whether the caller may deploy into one environment, or into every one.
+ * Whether the caller may deploy one kind of object into one environment.
  *
- * Deploying is `use` on the environment, and only a stored grant confers it.
+ * Deploying is `use` on the environment, or the deploy action of that kind,
+ * and only a stored grant confers either. A `use` grant resolves to every
+ * per-kind action, so checking the kind's own action answers for both.
  * No role action stands in for it: `environment:read` is held by every custom
  * role, and reading it as `use` would open every restricted environment.
  */
@@ -515,16 +578,64 @@ async function canDeployToEnvironment(params: {
   organizationId: string;
   userId: string;
   scope: string;
+  kind: EnvironmentDeployKind;
 }): Promise<boolean> {
   const required = {
     organizationId: params.organizationId,
     resource: "environment" as const,
     scope: params.scope,
-    action: "use" as const,
+    action: ENVIRONMENT_DEPLOY_ACTIONS[params.kind],
   };
   const { grants } = await ResourcePermissions.getEffective({
     ...required,
     userId: params.userId,
   });
   return hasScopedPermission({ grants, required });
+}
+
+/**
+ * Collect the admin-set static config values an environment's validation regex
+ * governs: plain-text, non-prompted env vars with a stored value. Secret,
+ * prompted, boolean, and number entries are excluded — secrets aren't policy
+ * targets, prompted values are validated at install, and the rule is meant for
+ * free-text values.
+ */
+export function collectStaticEnvValues(
+  environment: LocalConfig["environment"],
+): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const envVar of environment ?? []) {
+    if (
+      envVar.type === "plain_text" &&
+      !envVar.promptOnInstallation &&
+      typeof envVar.value === "string"
+    ) {
+      values[envVar.key] = envVar.value;
+    }
+  }
+  return values;
+}
+
+/**
+ * Collect the non-secret, free-text userConfig default values an environment's
+ * allowlist regex governs — the value a static header persists and the
+ * suggested value a prompted field carries (both stored in `default`). Secret
+ * and number/boolean fields are excluded; the rule targets free-text values.
+ */
+export function collectStaticUserConfigValues(
+  userConfig:
+    | Record<string, { type?: string; sensitive?: boolean; default?: unknown }>
+    | null
+    | undefined,
+): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const [key, def] of Object.entries(userConfig ?? {})) {
+    if (def.sensitive || def.type === "number" || def.type === "boolean") {
+      continue;
+    }
+    if (typeof def.default === "string" && def.default !== "") {
+      values[key] = def.default;
+    }
+  }
+  return values;
 }

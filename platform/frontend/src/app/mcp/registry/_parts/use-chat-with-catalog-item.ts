@@ -2,15 +2,15 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useCreateProfile } from "@/lib/agent.query";
 import { fetchInternalAgentOptionByName } from "@/lib/agent-options.query";
 import { useBulkAssignTools } from "@/lib/agent-tools.query";
+import { useCreateProfile } from "@/lib/agent.query";
 import { useSession } from "@/lib/auth/auth.query";
 import { fetchCatalogTools } from "@/lib/mcp/internal-mcp-catalog.query";
 import { fetchInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
+import { useRouter } from "@/lib/navigation";
 
 type CatalogItem =
   archestraApiTypes.GetInternalMcpCatalogResponses["200"][number];

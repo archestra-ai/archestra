@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { ARCHESTRA_TOKEN_PREFIX } from "@archestra/shared";
+import {
+  ARCHESTRA_TOKEN_PREFIX,
+  SUBSCRIPTION_CREDENTIALS,
+} from "@archestra/shared";
 import { beforeEach, vi } from "vitest";
-import { LlmProviderApiKeyModel, VirtualApiKeyModel } from "@/models";
+import {
+  LlmProviderApiKeyModel,
+  OrganizationModel,
+  VirtualApiKeyModel,
+} from "@/models";
 import type { AnthropicCreditVerdict } from "@/routes/chat/model-fetchers/anthropic-credit-probe";
 import { probeAnthropicCredit } from "@/routes/chat/model-fetchers/anthropic-credit-probe";
 import {
@@ -90,6 +97,205 @@ describe("ensureConnectionVirtualKey", () => {
       provider: "anthropic",
     });
     expect(secondId).toBe(firstId);
+  });
+
+  test("refuses an API key once the provider's API keys are turned off, and not for a personal subscription switch", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    await makeLlmProviderApiKey(org.id, (await makeSecret()).id, {
+      provider: "anthropic",
+    });
+    const connect = () =>
+      ensureConnectionVirtualKey({
+        organizationId: org.id,
+        userId: user.id,
+        userEmail: user.email,
+        userTeamIds: [],
+        provider: "anthropic",
+      });
+
+    await OrganizationModel.patch(org.id, {
+      modelProviderOverrides: {
+        anthropic: { plans: { personal: { hidden: true } } },
+      },
+    });
+    await expect(connect()).resolves.toMatchObject({
+      virtualApiKeyId: expect.any(String),
+    });
+
+    await OrganizationModel.patch(org.id, {
+      modelProviderOverrides: {
+        anthropic: { plans: { apiKey: { hidden: true } } },
+      },
+    });
+    await expect(connect()).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("Anthropic API keys are turned off"),
+    });
+  });
+
+  test("all-providers Connect setup also refuses a provider whose API keys are turned off", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    await makeLlmProviderApiKey(org.id, (await makeSecret()).id, {
+      provider: "anthropic",
+      isPrimary: true,
+    });
+    const connectAll = () =>
+      ensureConnectionVirtualKey({
+        organizationId: org.id,
+        userId: user.id,
+        userEmail: user.email,
+        userTeamIds: [],
+        provider: "anthropic",
+        includeFutureProviders: true,
+      });
+
+    // Establish an existing all-providers connection key while enabled.
+    await expect(connectAll()).resolves.toMatchObject({
+      virtualApiKeyId: expect.any(String),
+    });
+
+    // Turning off Anthropic API keys blocks a fresh all-providers setup too.
+    await OrganizationModel.patch(org.id, {
+      modelProviderOverrides: {
+        anthropic: { plans: { apiKey: { hidden: true } } },
+      },
+    });
+    await expect(connectAll()).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("Anthropic API keys are turned off"),
+    });
+  });
+
+  test("falls back to an enabled org API key when the user's personal subscription is turned off", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const chatgptValue = `${SUBSCRIPTION_CREDENTIALS.chatgpt.marker}${Buffer.from(
+      JSON.stringify({ refreshToken: "rt", accountId: "acc" }),
+    ).toString("base64")}`;
+    const chatgptSecret = await makeSecret({
+      secret: { apiKey: chatgptValue },
+    });
+    const personalChatGpt = await makeLlmProviderApiKey(
+      org.id,
+      chatgptSecret.id,
+      {
+        provider: "openai",
+        userId: user.id,
+      },
+    );
+    await LlmProviderApiKeyModel.recordCredentialKind({
+      id: personalChatGpt.id,
+      apiKeyValue: chatgptValue,
+    });
+    const orgApiKey = await makeLlmProviderApiKey(
+      org.id,
+      (await makeSecret()).id,
+      {
+        provider: "openai",
+      },
+    );
+
+    await OrganizationModel.patch(org.id, {
+      modelProviderOverrides: {
+        openai: { plans: { personal: { hidden: true } } },
+      },
+    });
+
+    const { virtualApiKeyId } = await ensureConnectionVirtualKey({
+      organizationId: org.id,
+      userId: user.id,
+      userEmail: user.email,
+      userTeamIds: [],
+      provider: "openai",
+    });
+
+    expect(
+      await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId),
+    ).toEqual([
+      expect.objectContaining({
+        provider: "openai",
+        providerApiKeyId: orgApiKey.id,
+      }),
+    ]);
+  });
+
+  test("Anthropic credit-probe fallback skips disabled OAuth subscription keys", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const exhaustedApiSecret = await makeSecret({
+      secret: { apiKey: "sk-ant-api03-exhausted" },
+    });
+    const exhaustedApiKey = await makeLlmProviderApiKey(
+      org.id,
+      exhaustedApiSecret.id,
+      { provider: "anthropic", isPrimary: true },
+    );
+    const oauthSecret = await makeSecret({
+      secret: { apiKey: "sk-ant-oat01-disabled-fallback" },
+    });
+    await makeLlmProviderApiKey(org.id, oauthSecret.id, {
+      provider: "anthropic",
+    });
+
+    await OrganizationModel.patch(org.id, {
+      modelProviderOverrides: {
+        anthropic: { plans: { personal: { hidden: true } } },
+      },
+    });
+    probeMock.mockImplementation(async (apiKey) =>
+      apiKey === "sk-ant-api03-exhausted" ? "exhausted" : "usable",
+    );
+
+    const { virtualApiKeyId, creditWarning } = await ensureConnectionVirtualKey(
+      {
+        organizationId: org.id,
+        userId: user.id,
+        userEmail: user.email,
+        userTeamIds: [],
+        provider: "anthropic",
+      },
+    );
+
+    expect(
+      await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId),
+    ).toEqual([
+      expect.objectContaining({
+        provider: "anthropic",
+        providerApiKeyId: exhaustedApiKey.id,
+      }),
+    ]);
+    expect(creditWarning?.kind).toBe("insufficient_balance");
+    expect(probeMock).toHaveBeenCalledTimes(1);
   });
 
   test("per-user provider: provisions a personal key mapped to the connecting user's own key", async ({
@@ -261,6 +467,84 @@ describe("ensureConnectionVirtualKey", () => {
         providerApiKeyId: ownKey.id,
       }),
     ]);
+  });
+
+  test("per-user provider: refuses a GitHub Copilot account whose own plan is turned off", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    await makeLlmProviderApiKey(org.id, (await makeSecret()).id, {
+      provider: "github-copilot",
+      userId: user.id,
+    });
+    const planValue = encodeGithubAppReference({
+      ref: { organizationId: org.id, credentialId: randomUUID() },
+      installationId: "2",
+      organization: "acme",
+      githubUrl: "https://github.com",
+    });
+    const planKey = await LlmProviderApiKeyModel.create(
+      {
+        organizationId: org.id,
+        name: "GitHub Copilot (acme)",
+        provider: "github-copilot",
+        secretId: (await makeSecret({ secret: { apiKey: planValue } })).id,
+        scope: "org",
+        userId: null,
+      },
+      {
+        apiKeyValue: planValue,
+        initialPermissionGrants: [
+          {
+            subject: { type: "organization", id: "*" },
+            actions: ["read", "use"],
+          },
+        ],
+      },
+    );
+    const connect = (selectedProviderKeyId?: string) =>
+      ensureConnectionVirtualKey({
+        organizationId: org.id,
+        userId: user.id,
+        userEmail: user.email,
+        userTeamIds: [],
+        provider: "github-copilot",
+        clientId: "copilot-cli",
+        selectedProviderKeyId,
+      });
+
+    await OrganizationModel.patch(org.id, {
+      modelProviderOverrides: {
+        "github-copilot": { plans: { enterprise: { hidden: true } } },
+      },
+    });
+    await expect(connect(planKey.id)).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("enterprise plans are turned off"),
+    });
+    // The personal switch is still on: the user's own sign-in binds.
+    await expect(connect()).resolves.toMatchObject({
+      virtualApiKeyId: expect.any(String),
+    });
+
+    await OrganizationModel.patch(org.id, {
+      modelProviderOverrides: {
+        "github-copilot": { plans: { personal: { hidden: true } } },
+      },
+    });
+    await expect(connect()).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("personal subscriptions are turned off"),
+    });
+    await expect(connect(planKey.id)).resolves.toMatchObject({
+      virtualApiKeyId: expect.any(String),
+    });
   });
 
   test("per-user provider: binds the picked organization plan when the key includes future providers", async ({

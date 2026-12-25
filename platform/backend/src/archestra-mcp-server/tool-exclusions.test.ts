@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: tests inspect MCP tool payloads dynamically
+// oxlint-disable typescript/no-explicit-any -- tests inspect MCP tool payloads dynamically
 import {
   getArchestraToolFullName,
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
@@ -19,12 +19,6 @@ import {
   resolveDynamicTool,
 } from "./dynamic-tools";
 
-vi.mock("@/clients/mcp-client", () => ({
-  default: {
-    executeToolCallForOwner: vi.fn(),
-  },
-}));
-
 const QUERY_KNOWLEDGE_SOURCES_FULL_NAME = getArchestraToolFullName(
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
 );
@@ -42,7 +36,9 @@ describe("Auto-tool-mode exclusions", () => {
   let context: ArchestraContext;
 
   beforeEach(async ({ makeAgent, makeMember, makeOrganization, makeUser }) => {
-    vi.clearAllMocks();
+    vi.spyOn(mcpClient, "executeToolCallForOwner").mockRejectedValue(
+      new Error("Unexpected upstream call"),
+    );
     const org = await makeOrganization();
     organizationId = org.id;
     const user = await makeUser();
@@ -396,22 +392,18 @@ describe("Auto-tool-mode exclusions", () => {
         excludedToolIds: [excludedTool.id],
       });
 
-      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValue({
-        content: [{ type: "text", text: "ok" }],
-        isError: false,
-      } as any);
-
       const recovered = await executeArchestraTool(
         TOOL_RUN_TOOL_FULL_NAME,
         { tool_name: "deploy", tool_args: {} },
         context,
       );
-      // No ambiguity anymore, and the excluded name never surfaces
+      // No ambiguity anymore: the one visible tool is named, the excluded one never surfaces
+      expect(recovered.structuredContent).toMatchObject({
+        archestraError: { code: "inexact_tool_name" },
+      });
+      expect(resultText(recovered)).toContain("alpha__deploy");
       expect(resultText(recovered)).not.toContain("beta__deploy");
-      expect(mcpClient.executeToolCallForOwner).toHaveBeenCalledTimes(1);
-      const dispatchedCall = vi.mocked(mcpClient.executeToolCallForOwner).mock
-        .calls[0][0];
-      expect(dispatchedCall.name).toBe("alpha__deploy");
+      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
     });
   });
 });

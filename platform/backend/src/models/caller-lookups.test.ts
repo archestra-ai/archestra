@@ -28,6 +28,35 @@ const countStatements = async <T>(body: () => Promise<T>) => {
 };
 
 describe("caller lookups shared by a read request", () => {
+  test("a read request reads a user's team ids once and hands out copies", async ({
+    makeUser,
+    makeOrganization,
+    makeTeam,
+    makeTeamMember,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const team = await makeTeam(org.id, user.id);
+    await makeTeamMember(team.id, user.id);
+    const read = await inRequest(true, () =>
+      countStatements(async () => {
+        const first = await TeamModel.getUserTeamIds(user.id);
+        first.length = 0;
+        return TeamModel.getUserTeamIds(user.id);
+      }),
+    );
+    // Memberships, then the organization's team tree: once for the request.
+    expect(read.statements).toBe(2);
+    expect(read.result).toEqual([team.id]);
+    const write = await inRequest(false, () =>
+      countStatements(async () => {
+        await TeamModel.getUserTeamIds(user.id);
+        await TeamModel.getUserTeamIds(user.id);
+      }),
+    );
+    expect(write.statements).toBe(4);
+  });
+
   test("a read request reads the member row once and hands out copies", async ({
     makeUser,
     makeOrganization,

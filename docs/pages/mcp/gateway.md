@@ -2,10 +2,10 @@
 title: MCP Gateway
 description: One MCP endpoint that gives a client the tools, knowledge, subagents, and skills you choose
 order: 2
-lastUpdated: 2026-10-21
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Give each client the right tools from one URL, and never hand out a server credential. Point Claude Code, Cursor, or your own app at a gateway. It gets tools from every server behind it:
 
@@ -42,10 +42,10 @@ Give the client every tool its person can use, or only the ones you pick. Set it
 | **All tools** | Every tool the signed-in person can use. New servers show up by themselves. | A person's own coding agent |
 | **Manual** | Only the tools you pick. For each, pick a shared account, or **Resolve at call time** to use each person's own. | A team, an app, or a script |
 
-- **Subagents** go here too. The client gets one `agent__<name>` tool for each [subagent](/docs/agents/subagents), to hand it a task.
+- **Subagents** go here too. The client gets one `agent__<name>` tool for each [subagent](/docs/agents/subagents), to hand it a task. With multiple dedicated runtime agents, [Agent Runtime Delegation](/docs/agents/subagents#agent-runtime-routing) spreads runs across them with automatic retries and failover.
 - **Progressive tool loading** is on by default: the client gets [`search_tools`](/docs/reference/archestra-mcp-server#search_tools) and [`run_tool`](/docs/reference/archestra-mcp-server#run_tool). Turn it off in Manual mode when the client needs the full list up front.
 - **Better tool search** runs automatically when your organization has a default LLM key. Archestra sends each MCP tool's name, description, and input schema to that provider once to generate search keywords, and the cost appears in the LLM logs.
-- A team or organization token has no person behind it, so it gets only the tools you picked, even with **All tools**.
+- A service-account key acts with the account's granted access, not the personal access of the person who created the key. Legacy team and organization tokens migrate to these accounts.
 
 <span id="knowledge"></span>
 
@@ -58,13 +58,11 @@ Let Claude Code or Cursor answer from your company's documents, with links to th
 3. Save. The client gets [`query_knowledge_sources`](/docs/reference/archestra-mcp-server#query_knowledge_sources).
 4. Ask the client a question, such as "What is our deployment rollback procedure?". Each result comes with its document title and link.
 
-Each person finds only the documents [they can open](/docs/knowledge#permissions). A team or organization token finds only sources shared with everyone in the organization.
+Each person finds only the documents [they can open](/docs/knowledge#permissions). A service-account key, including a migrated team or organization token, finds sources granted to that account, its team, or everyone in the organization.
 
 <span id="publish-skills"></span>
 
 ## Publish Skills
-
-:::beta:::
 
 Give every MCP client the same [skills](/docs/agents/skills), from one place. The gateway publishes them as `skill://` resources. Clients that support the draft MCP Skills extension list and read them like local skills. Other clients do not see them.
 
@@ -73,6 +71,16 @@ Give every MCP client the same [skills](/docs/agents/skills), from one place. Th
 3. Save, then check that your client lists a skill.
 
 **Manual** says why a skill cannot be published. **All skills** skips it. Templated skills, other people's personal skills, and names that break the [Agent Skills specification](https://agentskills.io/specification) cannot be published.
+
+<span id="publish-mcp-server-skills"></span>
+
+### Skills From Your MCP Servers
+
+Some MCP servers publish skills of their own. The gateway can pass them on, so a client gets them without connecting to each server.
+
+To publish one, pick it under **Skills over MCP → From connected MCP servers** and save.
+
+You pick each one. The gateway never adds them by itself, not even with **All skills**. Every holder of the gateway's token gets what you pick, read from the server with that connection's credentials, so you can only pick skills from connections you manage. If a skill's files change after the server last listed them, the gateway refuses to serve them until the listing catches up, which happens when the connection's tools are refreshed.
 
 <span id="custom-headers"></span><span id="elicitation"></span><span id="access-control"></span><span id="version-history"></span>
 

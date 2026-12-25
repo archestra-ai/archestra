@@ -8,6 +8,7 @@ function declarations(
 ): PolicyDeclarations {
   return {
     batteries: [],
+    repositoryFiles: [],
     unusedAliases: [],
     rootRevision: 3,
     lastError: null,
@@ -40,6 +41,10 @@ function battery(
     servers: [],
     credentials: [],
     helpers: [],
+    principalCredentials: [],
+    principalFallbacks: {},
+    missingSharedKey: null,
+    credentialNotes: [],
     served: {
       status: overrides.status ?? "active",
       composed: overrides.composed ?? true,
@@ -56,6 +61,7 @@ test("annotates every declared battery and unclaimed alias, in reading order", (
           battery({ name: "acme", status: "active", line: 9 }),
           battery({ name: "globex", status: "missing_credentials", line: 3 }),
         ],
+        repositoryFiles: [],
         unusedAliases: [
           { namespace: "initech", servers: ["initech"], line: 6 },
         ],

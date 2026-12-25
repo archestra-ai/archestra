@@ -7,9 +7,7 @@ import {
   TriangleAlert,
   Waypoints,
 } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
-import { sessionTitleOf } from "@/app/llm/logs/_parts/logs-table-format";
 import { RequestDetails } from "@/app/llm/logs/[id]/_parts/request-details";
 import { RequestWaterfall } from "@/app/llm/logs/[id]/_parts/request-waterfall";
 import {
@@ -18,16 +16,18 @@ import {
   toolCallSpanKey,
 } from "@/app/llm/logs/[id]/_parts/session-timeline";
 import { DETAILS_PANE_DEFAULT_HEIGHT } from "@/app/llm/logs/[id]/_parts/split-handle";
+import { sessionTitleOf } from "@/app/llm/logs/_parts/logs-table-format";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice } from "@/components/ui/inline-notice";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useInteractionSummaries } from "@/lib/interactions/interaction.query";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
+import { useMcpServerDisplayByName } from "@/lib/mcp-logs/use-mcp-server-display";
 import {
   useMcpToolCalls,
   useSessionMcpToolCalls,
 } from "@/lib/mcp/mcp-tool-call.query";
-import { useMcpServerDisplayByName } from "@/lib/mcp-logs/use-mcp-server-display";
 import { cn } from "@/lib/utils/tailwind";
 import { buildExcerptTimeline } from "./excerpt-timeline";
 import { OwnerLabel } from "./tool-call-header";
@@ -447,17 +447,16 @@ function StatusPart({
 function LoadFailedNotice({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="border-b px-4 py-2.5">
-      <InlineNotice variant="error">
+      <InlineNotice
+        variant="error"
+        action={
+          <Button variant="outline" size="xs" onClick={onRetry}>
+            <span>Retry</span>
+          </Button>
+        }
+      >
         <TriangleAlert />
         <span className="font-medium">Nearby records didn't load</span>
-        <Button
-          variant="outline"
-          size="xs"
-          className="ml-auto"
-          onClick={onRetry}
-        >
-          <span>Retry</span>
-        </Button>
       </InlineNotice>
     </div>
   );

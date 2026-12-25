@@ -9,7 +9,7 @@ export function AppIconStack({ icons }: { icons: (string | null)[] }) {
       {icons.slice(0, 3).map((icon, index) => (
         <span
           // Icons repeat and never reorder.
-          // biome-ignore lint/suspicious/noArrayIndexKey: static decorative stack
+          // oxlint-disable-next-line react/no-array-index-key -- static decorative stack
           key={index}
           className="flex size-9 items-center justify-center rounded-lg border bg-background"
         >

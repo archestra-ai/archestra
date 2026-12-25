@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noConsole: standalone operator CLI — console for TTY UX
+// oxlint-disable no-console -- standalone operator CLI — console for TTY UX
 /**
  * Count the conversations each organization opened under the earlier policy
  * model, before an upgrade refuses them.
@@ -43,6 +43,7 @@ async function main() {
   const url = new URL(
     await resolveNativeDatabaseConnectionString(getDatabaseConnectionString(), {
       iamAuthEnabled: config.database.iamAuthEnabled,
+      entraAuthEnabled: config.database.entraAuthEnabled,
       awsRegion: config.database.awsRegion || undefined,
     }),
   );

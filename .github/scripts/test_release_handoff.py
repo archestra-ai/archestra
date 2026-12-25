@@ -5,6 +5,7 @@ import datetime as dt
 import fnmatch
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -104,6 +105,29 @@ class HandoffFixture(unittest.TestCase):
             HANDOFF.relay(selection, "sandbox-base", arch, directory, self.fetch)
             self.assertEqual(HANDOFF.digest(directory / "image.oci.tar"), HANDOFF.selected_record(selection, "sandbox-base", arch)["archive_digest"])
             self.assertFalse(directory.with_suffix(".zip").exists())
+
+    def test_stored_archives_are_fetched_by_the_scanned_digest(self):
+        # A scan keeps build.json in its artifact and the archive in the
+        # candidate store, under the sha256 that build.json records.
+        stored = {}
+        for arch in ("amd64", "arm64"):
+            name = f"release-candidate-sandbox-base-{arch}-2"
+            old = next(row for row in self.artifacts if row["name"] == name)
+            with zipfile.ZipFile(self.archives[old["id"]]) as files:
+                build, payload = files.read("build.json"), files.read("image.oci.tar")
+            self.artifacts.remove(old)
+            self.artifact(name, {"build.json": build})
+            stored[json.loads(build)["archive_digest"]] = payload
+        selection = self.select()
+        for arch in ("amd64", "arm64"):
+            directory = self.root / f"stored-{arch}"
+            HANDOFF.relay(selection, "sandbox-base", arch, directory, self.fetch,
+                          lambda record, destination: destination.write_bytes(stored[record["archive_digest"]]))
+            self.assertEqual(HANDOFF.digest(directory / "image.oci.tar"),
+                             HANDOFF.selected_record(selection, "sandbox-base", arch)["archive_digest"])
+        with self.assertRaisesRegex(ValueError, "bytes/metadata"):
+            HANDOFF.relay(selection, "sandbox-base", "amd64", self.root / "swapped", self.fetch,
+                          lambda record, destination: destination.write_bytes(b"other bytes"))
 
     def test_latest_failure_pending_or_cancelled_run_cannot_fall_back_to_older_green(self):
         for status, result in (("completed", "failure"), ("completed", "cancelled"), ("in_progress", None)):
@@ -214,6 +238,8 @@ class HandoffFixture(unittest.TestCase):
             root_digest = json.load(archive.extractfile("index.json"))["manifests"][0]["digest"]
         def copy(args, **kwargs):
             self.assertEqual(args[:4], ["skopeo", "copy", "--all", "--preserve-digests"])
+            # A transient registry error retries instead of failing the release run.
+            self.assertEqual(args[args.index("--retry-times") + 1], "3")
             self.assertEqual(args[-1], "docker://" + image + "@" + root_digest)
             self.assertNotIn(":candidate-", " ".join(args))
             Path(args[args.index("--digestfile") + 1]).write_text(root_digest)
@@ -255,8 +281,13 @@ class HandoffFixture(unittest.TestCase):
 class WorkflowHandoffTests(unittest.TestCase):
     def test_fixture_dispatch_guards_every_production_step_and_confines_the_read_only_app_token(self):
         source = (ROOT / ".github/workflows/release-please.yml").read_text()
-        job = source.split("  release-please:\n", 1)[1].split("  build-and-push-mcp-server-docker-image:\n", 1)[0]
+        job = re.split(r"^  [a-z][\w-]*:$", source.split("  release-please:\n", 1)[1], maxsplit=1, flags=re.M)[0]
         blocks = re.split(r"(?=^      - name: )", job, flags=re.M)[1:]
+        # The relay legs run only for a release to publish, which a fixture
+        # dispatch never resolves (its resolve step is skipped).
+        relay = source.split("  relay-release-candidates:\n", 1)[1].split("    steps:\n", 1)[0]
+        self.assertIn("    if: ${{ needs.release-please.outputs.platform_should_publish == 'true' }}\n", relay)
+        self.assertIn("steps.resolve-release.outputs.should_publish", job.split("      platform_should_publish: ", 1)[1].splitlines()[0])
         exempt = {"Checkout repository", "Generate a token", "Verify non-publishing cross-run fixture with the existing App",
                   "Relay non-publishing fixture to a tokenless consumer"}
         for block in blocks:
@@ -286,14 +317,17 @@ class WorkflowHandoffTests(unittest.TestCase):
         self.assertIn("skip-github-pull-request: true", callers["create-releases"])
         self.assertIn("skip-github-release: true", callers["release-pr"])
         for job in callers.values():
-            # A called job presents the shared file as job_workflow_ref, which the
-            # Workload Identity trust for this file does not accept.
-            self.assertIn("    permissions: {}", job)
-            self.assertNotIn("id-token", job)
-            # The key lives only in the releaser environment (main, release/*).
+            # The called job's only permission: minting the release App token
+            # through workload federation (the App trusts this caller file). Its
+            # OIDC token names the shared file as job_workflow_ref, which no
+            # Workload Identity trust accepts, so it gets no cloud identity.
+            self.assertIn("    permissions:\n      id-token: write ", job)
+            self.assertEqual(job.count("      id-token: write"), 1)
+            self.assertNotIn("contents:", job)
+            # No stored key: a client ID and the main/release/* environment gate.
+            self.assertIn("      client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}\n", job)
             self.assertIn("      environment: releaser\n", job)
-            self.assertIn("APP_ID: ${{ secrets.APP_ID }}", job)
-            self.assertNotIn("ARCHESTRA_RELEASER_GITHUB_APP", job)
+            self.assertNotIn("secrets.", job)
             self.assertIn("target-branch: ${{ github.ref_name }}", job)
         self.assertIn("needs: [release-policy, release-please]", callers["release-pr"])
 
@@ -311,25 +345,130 @@ class WorkflowHandoffTests(unittest.TestCase):
 
     def test_relay_inventory_matches_publishers_and_release_build_has_no_rebuild_fallback(self):
         policy = HANDOFF.load_module("release-image-policy")
-        expected = {row["image"] for row in policy.candidate_matrix(ROOT)["include"]} - {"platform-slim"}
+        expected = {row["image"] for row in policy.candidate_matrix(ROOT)["include"]}
         release = (ROOT / ".github/workflows/release-please.yml").read_text()
-        relay = release.split("      - name: Select the exact scanned queue artifacts\n", 1)[1].split("      - name: Create git tag for draft release", 1)[0]
-        images = re.findall(r"^          image_name: ([a-z0-9-]+)$", relay, re.M)
+        relay = release.split("  relay-release-candidates:\n", 1)[1].split("\n  release-pr:\n", 1)[0]
+        matrix = relay.split("        image:\n", 1)[1].split("    steps:\n", 1)[0]
+        images = re.findall(r"^          - ([a-z0-9-]+)$", matrix, re.M)
         self.assertEqual(set(images), expected)
         self.assertEqual(len(images), len(set(images)))
+        # Each leg relays its matrix image from the selection release-please
+        # validated, and every image build waits for all the legs.
+        self.assertIn("image_name: ${{ matrix.image }}", relay)
+        self.assertIn("name: release-candidate-selection-${{ github.run_attempt }}", relay)
+        for job in re.findall(r"^  (build-and-push-[\w-]+):$", release, re.M):
+            section = re.split(r"^  [a-z][\w-]*:$", release.split(f"  {job}:\n", 1)[1], maxsplit=1, flags=re.M)[0]
+            self.assertIn("      - relay-release-candidates\n", section, job)
         native = (ROOT / ".github/workflows/build-native-multi-arch-image.yml").read_text()
         build = native.split("      - name: Build Docker image\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("!startsWith(inputs.checkout_ref, 'platform-v')", build)
         self.assertLess(native.index("Promote exact scanned bytes without rebuilding"), native.index("Export digest"))
-        self.assertLess(native.index("Scan release amd64 bytes before tagging"), native.index("Create manifest list and push"))
-        self.assertLess(native.index("Scan release arm64 bytes before tagging"), native.index("Create manifest list and push"))
+        self.assertLess(native.index("Promote exact scanned bytes without rebuilding"), native.index("Scan release bytes before tagging"))
+        self.assertLess(native.index("Scan release bytes before tagging"), native.index("Create manifest list and push"))
         relay_action = (ROOT / ".github/actions/relay-release-candidate/action.yml").read_text()
         self.assertEqual(relay_action.count("GH_TOKEN: ${{ inputs.token }}"), 2)
+        self.assertEqual(relay_action.count("CANDIDATE_STORE_TOKEN: ${{ inputs.store_token }}"), 2)
         # Credentials stay in the original release job; native publishers use
         # only same-run artifact downloads, with no new App secrets or scopes.
         self.assertNotIn("ARCHESTRA_RELEASER_GITHUB_APP", native)
         self.assertNotIn("APP_PRIVATE_KEY", native)
         self.assertNotIn("actions: read", native)
+
+
+class RegistryResponse(io.BytesIO):
+    def __init__(self, body, headers=None):
+        super().__init__(body)
+        self.headers = headers or {}
+
+
+class PushIndexTests(unittest.TestCase):
+    """The release pushes the queue's signed multi-arch index, byte for byte."""
+
+    def selection(self):
+        proofs = {arch: fixture_archive(arch)[1] for arch in ("amd64", "arm64")}
+        data = HANDOFF.load_module("release-oci").multi_arch_index(proofs)
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        records = [{"image": "platform", "arch": arch, "oci": proof} for arch, proof in proofs.items()]
+        return {"index": {"records": records, "release_indexes": {"platform": {"digest": digest}}}}, data, digest
+
+    def push(self, selection, stored=None):
+        requests = []
+        def opener(request, timeout):
+            requests.append(request)
+            if request.full_url.startswith("https://ghcr.io/token?"):
+                return RegistryResponse(b'{"token": "bearer"}')
+            return RegistryResponse(b"", {"Docker-Content-Digest": stored})
+        result = HANDOFF.push_index(selection, "platform", "ghcr.io/archestra-ai/ci/platform", "1.5.0-rc.40",
+                                    "github-token", "archestra-platform-releaser[bot]", opener=opener)
+        return result, requests
+
+    def test_pushes_the_index_the_queue_signed(self):
+        selection, data, digest = self.selection()
+        result, requests = self.push(selection, stored=digest)
+        self.assertEqual(result, digest)
+        grant, upload = requests
+        self.assertIn("scope=repository%3Aarchestra-ai%2Fci%2Fplatform%3Apull%2Cpush", grant.full_url)
+        self.assertEqual(upload.get_method(), "PUT")
+        self.assertEqual(upload.full_url, "https://ghcr.io/v2/archestra-ai/ci/platform/manifests/1.5.0-rc.40")
+        self.assertEqual(upload.data, data)
+        self.assertEqual(upload.get_header("Content-type"), "application/vnd.oci.image.index.v1+json")
+        self.assertEqual(upload.get_header("Authorization"), "Bearer bearer")
+
+    def test_an_index_the_queue_did_not_sign_pushes_nothing(self):
+        selection, _, digest = self.selection()
+        for signed in (None, "sha256:" + "0" * 64):
+            changed = deepcopy(selection)
+            changed["index"]["release_indexes"] = {} if signed is None else {"platform": {"digest": signed}}
+            with self.subTest(signed=signed), self.assertRaisesRegex(ValueError, "signed no release index"):
+                self.push(changed, stored=digest)
+
+    def test_a_registry_that_stores_other_bytes_fails(self):
+        selection, _, _ = self.selection()
+        with self.assertRaisesRegex(ValueError, "The registry stored"):
+            self.push(selection, stored="sha256:" + "0" * 64)
+
+    def test_only_staging_names_are_written(self):
+        selection, _, digest = self.selection()
+        with self.assertRaisesRegex(ValueError, "Unexpected release index destination"):
+            HANDOFF.push_index(selection, "platform", "docker.io/archestra/platform", "1.5.0", "t", "a",
+                               opener=lambda *args, **kwargs: self.fail("no request"))
+
+
+class GhRetryTests(unittest.TestCase):
+    def attempts(self, *results):
+        calls = []
+
+        def run(args, stdout, stderr, text):
+            code, out, err = results[len(calls)]
+            calls.append(args)
+            if stdout is subprocess.PIPE:
+                return subprocess.CompletedProcess(args, code, out, err)
+            stdout.write(out)
+            return subprocess.CompletedProcess(args, code, None, err)
+        return calls, run
+
+    def test_transient_github_errors_are_retried_and_a_download_keeps_only_the_final_bytes(self):
+        calls, run = self.attempts((1, b"partial", "gh: HTTP 503"), (1, b"", "gh: HTTP 429"), (0, b"bytes", ""))
+        with tempfile.TemporaryDirectory() as temp, patch.object(HANDOFF.subprocess, "run", side_effect=run), \
+                patch.object(HANDOFF.time, "sleep") as sleep:
+            archive = Path(temp) / "a.zip"
+            artifact = {"id": 7, "digest": "sha256:" + hashlib.sha256(b"bytes").hexdigest()}
+            HANDOFF.download(REPO, artifact, archive)
+            self.assertEqual(archive.read_bytes(), b"bytes")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [5, 15])
+
+    def test_real_errors_fail_without_retry_and_persistent_5xx_gives_up(self):
+        calls, run = self.attempts((1, "", "gh: Not Found (HTTP 404)"))
+        with patch.object(HANDOFF.subprocess, "run", side_effect=run), patch.object(HANDOFF.time, "sleep") as sleep, \
+                self.assertRaises(subprocess.CalledProcessError):
+            HANDOFF.api("repos/x/y")
+        self.assertEqual((len(calls), sleep.call_count), (1, 0))
+        calls, run = self.attempts(*[(1, "", "gh: HTTP 502")] * HANDOFF.GH_ATTEMPTS)
+        with patch.object(HANDOFF.subprocess, "run", side_effect=run), patch.object(HANDOFF.time, "sleep"), \
+                self.assertRaises(subprocess.CalledProcessError):
+            HANDOFF.api("repos/x/y")
+        self.assertEqual(len(calls), HANDOFF.GH_ATTEMPTS)
 
 
 if __name__ == "__main__":

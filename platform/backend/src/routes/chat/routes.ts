@@ -12,12 +12,17 @@ import {
   hasPersistableAssistantContent,
   isGeminiImageGenerationModel,
   isModelSelectionComplete,
+  isLevelListAnsweredThinkingEffortProvider,
   isThinkingEffortSelfHostedProvider,
+  markTurnStopped,
   PROJECT_INSTRUCTIONS_MAX_LENGTH,
+  providerRequiresPerUserCredential,
   RouteId,
   RUN_ID_HEADER,
   requiresOpenAiResponsesApi,
   requiresPerplexityAgentApi,
+  requiresResponsesApi,
+  settleStoppedToolCalls,
   TimeInMs,
   type TokenUsage,
   TURN_NOTICE_PART_TYPE,
@@ -55,9 +60,14 @@ import {
   markOpenAiReasoningSummaryUnsupported,
   openAiReasoningSummaryCacheKey,
 } from "@/agents/openai-reasoning-summary";
+import { createStepContextGuard } from "@/agents/step-context-guard";
 import { removeAttestationTokens } from "@/archestra-mcp-server/tool-attestation";
 import { hasAnyAgentTypeAdminPermission } from "@/auth";
+import { userModelRouterAuth } from "@/auto-routing/eligibility";
+import { agentAutoRouterId } from "@/auto-routing/organization-default";
+import { chatAutoRouterAvailability } from "@/auto-routing/router";
 import { CacheKey, cacheManager } from "@/cache-manager";
+import { azureChatUsesResponsesApi } from "@/clients/azure-url";
 import {
   fetchToolUiResource,
   getChatMcpTools,
@@ -73,7 +83,11 @@ import {
   chatTaskPrincipal,
   createChatTaskBridge,
 } from "@/clients/chat-task-bridge";
-import { createLLMModelForAgent, isApiKeyRequired } from "@/clients/llm-client";
+import {
+  createLLMModelForAgent,
+  isApiKeyRequired,
+  type LLMModel,
+} from "@/clients/llm-client";
 import {
   applySubagentToolCallsToMessages,
   createSubagentToolStreamBridge,
@@ -121,6 +135,7 @@ import {
   ScheduleTriggerRunModel,
   TeamModel,
 } from "@/models";
+import AutoRouterModel from "@/models/auto-router";
 import { toConversationApiMessages } from "@/models/conversation";
 import { reportChatMessageFeedback } from "@/observability/metrics/chat";
 import { reportQuoteVerification } from "@/observability/metrics/rag";
@@ -139,7 +154,12 @@ import {
   resolveOpenedApp,
 } from "@/services/apps/opened-app-context";
 import { resolveAzureModelCapabilities } from "@/services/azure-model-capabilities";
-import { resolveChatModelPool } from "@/services/chat-model-pools";
+import {
+  resolveAgentModelPool,
+  resolveChatModelPool,
+  resolveConversationModelPool,
+} from "@/services/chat-model-pools";
+import { generateInContextSummary } from "@/services/context-compaction";
 import { conversationFilesService } from "@/services/conversation-files";
 import {
   getGuardrailsDeployment,
@@ -148,10 +168,10 @@ import {
 import { projectService } from "@/services/project";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { generateConversationTitle } from "@/services/title-generation";
-import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { resolveProjectFileScope } from "@/skills-sandbox/project-file-scope";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
+import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { renderSystemPrompt } from "@/templating";
 import type { ConversationContentKey } from "@/types";
 import {
@@ -174,6 +194,7 @@ import { ConversationFilesResponseSchema } from "@/types/conversation-file";
 import { SelectScheduleTriggerRunSchema } from "@/types/schedule-trigger";
 import {
   resolveAgentLlmOrDefault,
+  resolveAutoModelSelection,
   resolveConversationLlmSelectionForAgent,
   resolveConversationModel,
 } from "@/utils/llm-resolution";
@@ -183,17 +204,20 @@ import { broadcastConversationUpdated } from "@/websocket";
 import {
   createAbortiveTurnTracker,
   hasUnfinishedToolInput,
+  isAbortWithCause,
 } from "./abortive-turn";
 import { buildAnthropicProviderOptions } from "./anthropic-provider-options";
 import {
   isSafeInlineMimeType,
   sanitizeAttachmentContentType,
 } from "./attachment-content-type";
+import { buildBedrockThinkingOptions } from "./bedrock-provider-options";
 import { buildChatContext } from "./build-chat-context";
 import { compactMessagesForChat } from "./compaction/compact-messages";
 import {
   buildContextWindowBreakdown,
   estimateEachToolTokens,
+  estimateToolsTokens,
   refreshBreakdownUsedTokens,
   resolveInputPricePerToken,
 } from "./context-window-breakdown";
@@ -216,12 +240,14 @@ import {
   sanitizeChatErrorForFrontend,
 } from "./errors";
 import { buildGeminiProviderOptions } from "./gemini-provider-options";
+import { withChatHeartbeats } from "./heartbeat-stream";
 import { injectAppDiagnostics } from "./inject-app-diagnostics";
 import {
   injectExternalMcpSkillActivation,
   injectPluginSkillActivation,
   injectSkillActivation,
 } from "./inject-skill-activation";
+import { buildListedLevelProviderOptions } from "./listed-level-provider-options";
 import {
   applyStepPromptCacheBreakpoint,
   usesStepPromptCache,
@@ -247,7 +273,10 @@ import {
   runSandboxCommandTurn,
 } from "./sandbox-command-turn";
 import { withStreamIdleTimeout } from "./stream-idle-timeout";
-import { createToolCallRepair } from "./tool-call-repair";
+import {
+  createInvalidToolInputTracker,
+  createToolCallRepair,
+} from "./tool-call-repair";
 import { createToolUiStartTransform } from "./tool-ui-stream";
 import { sendGatedUiMessageStreamResponse } from "./ui-stream-response";
 
@@ -626,6 +655,37 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           action: "use",
         });
         // SPDX-SnippetEnd
+      }
+
+      // Pool membership and ownership can change between turns. Re-anchor
+      // before model/provider and attachment selection, never on the owner's
+      // stored personal credential.
+      const poolSelection = conversation.modelPoolId
+        ? await resolveConversationModelPool({
+            organizationId,
+            userId: user.id,
+            agentId: conversation.agentId,
+            modelPoolId: conversation.modelPoolId,
+          })
+        : null;
+      if (poolSelection) {
+        conversation.modelId = poolSelection.modelId;
+        conversation.chatApiKeyId = poolSelection.chatApiKeyId;
+      }
+
+      // Auto is a live selection, not the normal tier snapshot saved when
+      // the conversation began. Refresh only this turn's view, including its
+      // provider, before attachment gating and wire/client selection.
+      const autoSelection =
+        !poolSelection && conversation.autoRouterId
+          ? await resolveAutoModelSelection(
+              organizationId,
+              conversation.autoRouterId,
+            )
+          : null;
+      if (autoSelection) {
+        conversation.modelId = autoSelection.modelId;
+        conversation.chatApiKeyId = autoSelection.chatApiKeyId;
       }
 
       // A shared agent may be configured to refuse callers who cannot reach one
@@ -1340,9 +1400,13 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                     externalAgentId,
                     sessionId: conversationId,
                     source: "chat",
-                    agentLlmApiKeyId: agent.llmApiKeyId,
+                    agentLlmApiKeyId:
+                      poolSelection?.chatApiKeyId ?? agent.llmApiKeyId,
+                    providerKeySelection: autoSelection?.chatApiKeyId
+                      ? { providerApiKeyId: autoSelection.chatApiKeyId }
+                      : undefined,
                     modelPoolId: conversation.modelPoolId,
-                    autoRoutable: !conversation.modelPoolId,
+                    autoRouterId: autoSelection?.autoRouterId ?? null,
                     // Lets the proxy store this turn's interaction encrypted
                     // rather than redacted. Only sent when an escrow record
                     // exists, since without one the row could never be reopened.
@@ -1440,7 +1504,8 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                     selectedModel,
                     modelId: conversation.modelId,
                     inputModalities: modelRow?.inputModalities ?? null,
-                    agentLlmApiKeyId: agent.llmApiKeyId,
+                    agentLlmApiKeyId:
+                      poolSelection?.chatApiKeyId ?? agent.llmApiKeyId,
                     systemPrompt,
                     tools: supportsToolCalling ? mcpTools : undefined,
                     abortSignal: chatAbortController.signal,
@@ -1525,9 +1590,83 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 // handler render them as tool-level errors instead of failing
                 // the run.
                 const toolExecutionErrors = new Set<unknown>();
+                const invalidToolInput = createInvalidToolInputTracker();
                 // Computed in the model stream's onFinish, emitted by the
                 // abortive-turn tracker's flush (which runs after it).
                 let turnNoticeChunk: UIMessageChunk | null = null;
+
+                const stepPromptCache = usesStepPromptCache({
+                  provider,
+                  anthropicNativeEndpoint,
+                })
+                  ? { provider, model: selectedModel, anthropicNativeEndpoint }
+                  : undefined;
+                const turnTools = supportsToolCalling ? mcpTools : undefined;
+                const contextLength = modelRow
+                  ? ModelModel.resolveEffectiveContextLength(modelRow)
+                  : null;
+                // Built on the first later step, once the turn's output budget
+                // is set on streamTextConfig.
+                let stepContextGuard:
+                  | ReturnType<typeof createStepContextGuard>
+                  | undefined;
+                const createChatStepContextGuard = () => {
+                  let compactionModel: Promise<LLMModel> | undefined;
+                  return createStepContextGuard({
+                    contextLength,
+                    systemPrompt,
+                    toolTokens: turnTools
+                      ? estimateToolsTokens({
+                          provider,
+                          model: selectedModel,
+                          tools: turnTools,
+                        })
+                      : 0,
+                    // OpenAI chat-completions carries the cap in providerOptions.
+                    replyTokens:
+                      streamTextConfig.maxOutputTokens ?? maxOutputTokens,
+                    abortSignal: chatAbortController.signal,
+                    logContext: { conversationId },
+                    promptCache: stepPromptCache,
+                    // EncryptedChat: never send the history to a summarizer;
+                    // the guard caps and trims instead.
+                    summarizeMessages: conversation.encryptedChat
+                      ? undefined
+                      : async ({ messages, hasPreviousSummary }) => {
+                          // A separate model instance so the summary request
+                          // is logged and governed as compaction, like the
+                          // turn-start one.
+                          compactionModel ??= createLLMModelForAgent({
+                            organizationId,
+                            userId: user.id,
+                            agentId,
+                            model: selectedModel,
+                            provider,
+                            conversationId,
+                            externalAgentId,
+                            sessionId: conversationId,
+                            source: "chat:compaction",
+                            agentLlmApiKeyId:
+                              poolSelection?.chatApiKeyId ?? agent.llmApiKeyId,
+                            providerKeySelection: autoSelection?.chatApiKeyId
+                              ? { providerApiKeyId: autoSelection.chatApiKeyId }
+                              : undefined,
+                            modelPoolId: conversation.modelPoolId,
+                            autoRouterId: autoSelection?.autoRouterId ?? null,
+                          }).then((created) => created.model);
+                          return generateInContextSummary({
+                            model: await compactionModel,
+                            systemPrompt,
+                            messages,
+                            tools: turnTools,
+                            hasPreviousSummary,
+                            contextLength,
+                            abortSignal: chatAbortController.signal,
+                            logFields: { conversationId, provider },
+                          });
+                        },
+                  });
+                };
 
                 const streamTextConfig: ChatStreamTextConfig = {
                   model: withStreamIdleTimeout(
@@ -1535,22 +1674,24 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                     config.chat.modelStreamIdleTimeoutMs,
                   ),
                   messages: modelMessages,
+                  experimental_transform: invalidToolInput.transform,
                   experimental_onToolCallFinish: (event) => {
                     if (!event.success) {
                       toolExecutionErrors.add(event.error);
                     }
                   },
-                  prepareStep: ({ messages }) => {
+                  prepareStep: ({ messages, stepNumber, steps }) => {
+                    // The first step is the prompt turn-start compaction and
+                    // the context-window check already sized.
+                    if (stepNumber > 0) {
+                      stepContextGuard ??= createChatStepContextGuard();
+                      return stepContextGuard({ messages, steps });
+                    }
                     const ordered = orderToolResultsByCall(messages);
                     return {
-                      messages: usesStepPromptCache({
-                        provider,
-                        anthropicNativeEndpoint,
-                      })
+                      messages: stepPromptCache
                         ? applyStepPromptCacheBreakpoint({
-                            provider,
-                            model: selectedModel,
-                            anthropicNativeEndpoint,
+                            ...stepPromptCache,
                             messages: ordered,
                           })
                         : ordered,
@@ -1580,9 +1721,13 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                           externalAgentId,
                           sessionId: conversationId,
                           source: "chat:tool_call_repair",
-                          agentLlmApiKeyId: agent.llmApiKeyId,
+                          agentLlmApiKeyId:
+                            poolSelection?.chatApiKeyId ?? agent.llmApiKeyId,
+                          providerKeySelection: autoSelection?.chatApiKeyId
+                            ? { providerApiKeyId: autoSelection.chatApiKeyId }
+                            : undefined,
                           modelPoolId: conversation.modelPoolId,
-                          autoRoutable: !conversation.modelPoolId,
+                          autoRouterId: autoSelection?.autoRouterId ?? null,
                           // A repair prompt carries the same conversation
                           // content as the turn it repairs.
                           encryptedChatKey: encryptedChatAudit?.dek ?? null,
@@ -1869,6 +2014,86 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                   streamTextConfig.maxOutputTokens = maxOutputTokens;
                 }
 
+                const bedrockTurn = buildBedrockThinkingOptions({
+                  provider,
+                  selectedModel,
+                  thinkingEffort,
+                  maxOutputTokens,
+                  hasExplicitOutputLimit:
+                    config.chat.maxOutputTokensExplicitlyConfigured ||
+                    modelRow?.customOutputLength != null,
+                  temperature,
+                });
+                if (bedrockTurn) {
+                  streamTextConfig.providerOptions = {
+                    ...streamTextConfig.providerOptions,
+                    bedrock: bedrockTurn.providerOptions,
+                  };
+                  streamTextConfig.maxOutputTokens =
+                    bedrockTurn.maxOutputTokens;
+                }
+
+                // Azure and Copilot: the depth is sent as the closest level
+                // this model accepts. Merged into `openai` because nothing
+                // above writes that key for these providers, and the client's
+                // Responses middleware spreads what is already there.
+                //
+                // An Azure deployment's levels come from its backing model,
+                // which lives on this key's deployment link rather than on the
+                // model row, so it is looked up only when a depth is chosen.
+                let listedLevelOptions: ReturnType<
+                  typeof buildListedLevelProviderOptions
+                >;
+                if (
+                  thinkingEffort !== null &&
+                  isLevelListAnsweredThinkingEffortProvider(provider)
+                ) {
+                  const azureEvidence =
+                    provider === "azure"
+                      ? await resolveAzureModelCapabilities({
+                          providerApiKeyId: chatApiKeyId ?? undefined,
+                          modelId: selectedModel,
+                        })
+                      : undefined;
+                  const azureCapabilities =
+                    azureEvidence?.status === "known"
+                      ? azureEvidence
+                      : undefined;
+                  listedLevelOptions = buildListedLevelProviderOptions({
+                    provider,
+                    thinkingEffort,
+                    supportedReasoningEfforts: ModelModel.toCapabilities(
+                      modelRow && { ...modelRow, azureCapabilities },
+                    ).supportedReasoningEfforts,
+                    usesResponsesApi:
+                      provider === "azure"
+                        ? azureChatUsesResponsesApi({
+                            deploymentName: selectedModel,
+                            underlyingModelName:
+                              azureCapabilities?.underlyingModelName,
+                          })
+                        : requiresResponsesApi(modelRow?.supportedEndpoints),
+                  });
+                }
+                if (listedLevelOptions) {
+                  streamTextConfig.providerOptions = {
+                    ...streamTextConfig.providerOptions,
+                    openai: {
+                      ...streamTextConfig.providerOptions?.openai,
+                      ...listedLevelOptions.openai,
+                    },
+                    ...(listedLevelOptions.openaiCompatible
+                      ? {
+                          openaiCompatible: {
+                            ...streamTextConfig.providerOptions
+                              ?.openaiCompatible,
+                            ...listedLevelOptions.openaiCompatible,
+                          },
+                        }
+                      : {}),
+                  };
+                }
+
                 // vLLM and Ollama's `/v1` speak `reasoning_effort` too, but
                 // their depth cannot ride the `openai` key above: those models
                 // are built by @ai-sdk/openai-compatible, which reads its
@@ -1896,7 +2121,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 }
 
                 // Send the per-model generation parameters
-                // (num_ctx, num_predict, top_k, think, …) on native Ollama turns.
+                // (num_ctx, num_predict, top_k, …) on native Ollama turns.
                 // These are the values `/v1` cannot carry; the native adapter
                 // forwards them into the `/api/chat` `options` bag. Must run
                 // AFTER the budget above: Ollama reads the output cap from
@@ -1919,14 +2144,6 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                       ...streamTextConfig.providerOptions,
                       ...ollamaTurn.providerOptions,
                     };
-                    // Carries the explicit-thinking marker to the fetch wrapper,
-                    // which strips it before the request leaves this process.
-                    if (ollamaTurn.headers) {
-                      streamTextConfig.headers = {
-                        ...streamTextConfig.headers,
-                        ...ollamaTurn.headers,
-                      };
-                    }
                   }
                 }
 
@@ -2009,6 +2226,10 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                       return incomingErrorMessage;
                     }
 
+                    if (invalidToolInput.isInvalidToolInput(error)) {
+                      return incomingErrorMessage;
+                    }
+
                     const unavailableToolError =
                       getUnavailableToolErrorDetails(error);
                     if (unavailableToolError) {
@@ -2079,13 +2300,32 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                     return serializedChatError;
                   },
                   onFinish: async ({
-                    messages: finalMessages,
+                    messages: streamedMessages,
                     finishReason,
                     isAborted,
                   }) => {
                     removeAbortListeners();
                     stopActiveRunPolling();
 
+                    // A stopped run's in-flight tool calls keep their place in
+                    // the transcript, as calls that were stopped. Only a stop
+                    // counts: a run that failed keeps its error as the turn's
+                    // last word, an abort that names its own cause (this pod
+                    // shutting down, the run failing to save) is not one, and
+                    // neither is an abort nobody asked for (the run's row is
+                    // gone).
+                    const stopped =
+                      (isAborted || chatAbortController.signal.aborted) &&
+                      !activeRunError &&
+                      !isAbortWithCause(chatAbortController.signal) &&
+                      (await activeChatRunService.wasStopRequested(
+                        activeRun.id,
+                      ));
+                    const finalMessages = stopped
+                      ? markTurnStopped(
+                          settleStoppedToolCalls(streamedMessages),
+                        )
+                      : streamedMessages;
                     const lastMessage = finalMessages.at(-1);
                     const reply =
                       lastMessage?.role === "assistant" &&
@@ -2533,9 +2773,13 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         headers: {
           "Content-Encoding": "none",
         },
-        stream: activeChatRunService.createReplayStream(
-          activeRun.id,
-          replayEncryptedChatAudit,
+        // Replayed runs (including scheduled runs) may not persist heartbeats.
+        // Keep this connection alive without adding transport events to storage.
+        stream: withChatHeartbeats(
+          activeChatRunService.createReplayStream(
+            activeRun.id,
+            replayEncryptedChatAudit,
+          ),
         ),
       });
 
@@ -2547,7 +2791,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, "No response body");
       }
 
-      // biome-ignore lint/suspicious/noExplicitAny: Fastify reply.send accepts ReadableStream but TypeScript requires explicit cast
+      // oxlint-disable-next-line typescript/no-explicit-any -- Fastify reply.send accepts ReadableStream but TypeScript requires explicit cast
       return reply.send(response.body as any);
     },
   );
@@ -2721,8 +2965,8 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       );
       const deployment = await getGuardrailsDeployment();
       if (!deployment.active) return reply.send(null);
-      // A superyelled conversation is out of OpenAPPA: its label no longer
-      // applies.
+      // A conversation that started while enforcement was off is out of
+      // OpenAPPA: it has no label.
       if (
         await startedUnenforced(
           chatOpenAppaSession(organizationId, user.id, id),
@@ -2733,6 +2977,8 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         await getOpenappaStatus({
           organizationId,
           sessionId: id,
+          // The owner of a chat conversation, read as its own session.
+          presenter: "attended",
         }),
       );
     },
@@ -3096,6 +3342,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           modelId: true,
           chatApiKeyId: true,
           modelPoolId: true,
+          autoRouterId: true,
           projectId: true,
           encryptedChat: true,
           thinkingEffort: true,
@@ -3106,10 +3353,12 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
             modelId: true,
             chatApiKeyId: true,
             modelPoolId: true,
+            autoRouterId: true,
             projectId: true,
             encryptedChat: true,
             thinkingEffort: true,
-          }),
+          })
+          .extend({ strictModelSelection: z.boolean().optional() }),
         response: constructResponseSchema(SelectConversationSchema),
       },
     },
@@ -3121,9 +3370,11 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           modelId,
           chatApiKeyId,
           modelPoolId,
+          autoRouterId,
           projectId,
           encryptedChat,
           thinkingEffort,
+          strictModelSelection,
         },
         user,
         organizationId,
@@ -3172,9 +3423,28 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(404, "Agent not found");
       }
 
+      const effectiveModelPoolId =
+        modelPoolId ??
+        (modelPoolId === undefined && !modelId && !chatApiKeyId && !autoRouterId
+          ? agent.modelPoolId
+          : null);
+
+      if (
+        strictModelSelection &&
+        !modelId &&
+        !effectiveModelPoolId &&
+        !autoRouterId
+      ) {
+        throw new ApiError(400, "Choose a model for this connection.");
+      }
+
       // Validate chatApiKeyId if provided
       // Skip validation if it matches the agent's configured key (permission flows through agent access)
-      if (!modelPoolId && chatApiKeyId && chatApiKeyId !== agent.llmApiKeyId) {
+      if (
+        !effectiveModelPoolId &&
+        chatApiKeyId &&
+        chatApiKeyId !== agent.llmApiKeyId
+      ) {
         await validateChatApiKeyAccess(chatApiKeyId, user.id, organizationId);
       }
 
@@ -3182,22 +3452,60 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // pool -> explicit pick -> member -> agent -> organization -> best available.
       // The explicit pick is a (model, key) pair — both are carried so the
       // chosen key is honored instead of being re-derived.
-      const llmSelection = modelPoolId
+      const llmSelection = effectiveModelPoolId
         ? {
-            ...(await resolveChatModelPool({
+            ...(await (
+              effectiveModelPoolId === agent.modelPoolId
+                ? resolveAgentModelPool
+                : resolveChatModelPool
+            )({
               organizationId,
               userId: user.id,
-              modelPoolId,
+              modelPoolId: effectiveModelPoolId,
             })),
             selectedModel: null,
           }
         : await resolveConversationLlmSelectionForAgent({
-            agent: { llmApiKeyId: agent.llmApiKeyId, modelId: agent.modelId },
+            agent: {
+              llmApiKeyId: agent.llmApiKeyId,
+              modelId: agent.modelId,
+              autoRouterId: agent.autoRouterId,
+            },
             organizationId,
             userId: user.id,
             explicitModelId: modelId,
             explicitApiKeyId: chatApiKeyId,
+            explicitAutoRouterId: autoRouterId,
+            allowAutoModel: agent.runtime === null,
           });
+
+      if ("autoRouterId" in llmSelection && llmSelection.autoRouterId) {
+        await assertChatAutoRouterAccess(
+          organizationId,
+          user.id,
+          llmSelection.autoRouterId,
+        );
+      } else if (
+        autoRouterId ||
+        (!modelId &&
+          !effectiveModelPoolId &&
+          (await agentAutoRouterId(agent, organizationId)))
+      ) {
+        throw new ApiError(
+          400,
+          "This auto router is not set up. Choose another model.",
+        );
+      } else if (
+        strictModelSelection &&
+        !effectiveModelPoolId &&
+        (modelId !== llmSelection.modelId ||
+          (chatApiKeyId && chatApiKeyId !== llmSelection.chatApiKeyId))
+      ) {
+        throw new ApiError(
+          409,
+          "That model is no longer available on the selected connection. Choose a model again.",
+        );
+      }
 
       logger.info(
         {
@@ -3241,7 +3549,10 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           agentId,
           modelId: llmSelection.modelId,
           chatApiKeyId: llmSelection.chatApiKeyId,
-          modelPoolId: modelPoolId ?? null,
+          modelPoolId: effectiveModelPoolId ?? null,
+          autoRouterId:
+            ("autoRouterId" in llmSelection && llmSelection.autoRouterId) ||
+            null,
           projectId: projectId ?? null,
           thinkingEffort,
         }),
@@ -3258,11 +3569,21 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Update conversation title, model, agent, API key, or project",
         tags: ["Chat"],
         params: z.object({ id: UuidIdSchema }),
-        body: UpdateConversationSchema,
+        body: UpdateConversationSchema.extend({
+          strictModelSelection: z.boolean().optional(),
+        }),
         response: constructResponseSchema(SelectConversationSchema),
       },
     },
-    async ({ params: { id }, body, user, organizationId }, reply) => {
+    async (
+      {
+        params: { id },
+        body: { strictModelSelection, ...body },
+        user,
+        organizationId,
+      },
+      reply,
+    ) => {
       const currentConversation = await ConversationModel.findById({
         id,
         userId: user.id,
@@ -3307,14 +3628,58 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(404, "Agent not found");
       }
 
+      // The agent picker sends only agentId. Its configured pool comes with
+      // it unless the request deliberately chooses a key, model or router.
+      if (
+        nextAgent?.modelPoolId &&
+        body.modelPoolId === undefined &&
+        body.autoRouterId === undefined &&
+        body.modelId === undefined &&
+        body.chatApiKeyId === undefined
+      ) {
+        body.modelPoolId = nextAgent.modelPoolId;
+      }
+
       // Validate chatApiKeyId if provided. Skip validation when it is the
       // configured key of the agent the conversation will run on after this
       // update (permission flows through agent access) — the new agent when
       // this request switches agents, not the one being left.
       // Picking a pool stores one of its members as the conversation's key
       // and model; picking a key or model, or another agent, leaves the pool.
-      if (body.modelPoolId) {
-        const pooled = await resolveChatModelPool({
+      // Picking an auto router stores its normal tier the same way, and
+      // leaves the pool; picking anything else leaves the router.
+      if (body.autoRouterId) {
+        await assertChatAutoRouterAccess(
+          organizationId,
+          user.id,
+          body.autoRouterId,
+        );
+        const auto = await resolveAutoModelSelection(
+          organizationId,
+          body.autoRouterId,
+        );
+        if (!auto) {
+          throw new ApiError(400, "This auto router is not set up.");
+        }
+        body.modelId = auto.modelId;
+        body.chatApiKeyId = auto.chatApiKeyId;
+        body.modelPoolId = null;
+      } else if (body.modelPoolId) {
+        const agentModelPoolId = nextAgent
+          ? nextAgent.modelPoolId
+          : currentConversation.agent
+            ? (
+                await AgentModel.findLlmSelectionFieldsById(
+                  currentConversation.agent.id,
+                  user.id,
+                )
+              )?.modelPoolId
+            : null;
+        const pooled = await (
+          body.modelPoolId === agentModelPoolId
+            ? resolveAgentModelPool
+            : resolveChatModelPool
+        )({
           organizationId,
           userId: user.id,
           modelPoolId: body.modelPoolId,
@@ -3329,12 +3694,24 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ) {
         body.modelPoolId = null;
       }
+      // Any explicit pool, `null` included, leaves the auto router: the menu
+      // leaves a pool, and a router, by picking the key it already runs on.
+      if (
+        body.autoRouterId === undefined &&
+        (body.modelPoolId !== undefined ||
+          body.modelId !== undefined ||
+          body.chatApiKeyId !== undefined ||
+          nextAgent)
+      ) {
+        body.autoRouterId = null;
+      }
 
       const effectiveAgentLlmApiKeyId = nextAgent
         ? nextAgent.llmApiKeyId
         : currentConversation.agent?.llmApiKeyId;
       if (
         !body.modelPoolId &&
+        !body.autoRouterId &&
         body.chatApiKeyId &&
         body.chatApiKeyId !== effectiveAgentLlmApiKeyId
       ) {
@@ -3348,6 +3725,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (
         nextAgent &&
         !body.modelPoolId &&
+        !body.autoRouterId &&
         body.modelId === undefined &&
         body.chatApiKeyId === undefined
       ) {
@@ -3355,13 +3733,28 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           agent: {
             llmApiKeyId: nextAgent.llmApiKeyId ?? null,
             modelId: nextAgent.modelId ?? null,
+            autoRouterId: nextAgent.autoRouterId,
           },
           organizationId,
           userId: user.id,
+          allowAutoModel: nextAgent.runtime === null,
         });
 
+        if (llmSelection.autoRouterId) {
+          await assertChatAutoRouterAccess(
+            organizationId,
+            user.id,
+            llmSelection.autoRouterId,
+          );
+        } else if (await agentAutoRouterId(nextAgent, organizationId)) {
+          throw new ApiError(
+            400,
+            "This auto router is not set up. Choose another model.",
+          );
+        }
         body.modelId = llmSelection.modelId;
         body.chatApiKeyId = llmSelection.chatApiKeyId;
+        body.autoRouterId = llmSelection.autoRouterId ?? null;
         // The new agent's pool comes with its model.
         if (
           nextAgent.modelPoolId &&
@@ -3389,10 +3782,39 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
             apiKeyId: mergedApiKeyId,
           })
         ) {
-          throw new ApiError(
-            400,
-            "A conversation's model and API key must be set together",
-          );
+          // Personal selections use the acting member's own credential at send
+          // time. Clearing the key here also leaves any previously chosen App.
+          const personalModel =
+            body.modelId && body.chatApiKeyId === null
+              ? await ModelModel.findById(body.modelId)
+              : null;
+          if (
+            !personalModel ||
+            !providerRequiresPerUserCredential(personalModel.provider)
+          ) {
+            throw new ApiError(
+              400,
+              "A conversation's model and API key must be set together",
+            );
+          }
+        }
+        if (
+          strictModelSelection &&
+          !body.modelPoolId &&
+          !body.autoRouterId &&
+          mergedModelId &&
+          mergedApiKeyId
+        ) {
+          const linked =
+            await LlmProviderApiKeyModelLinkModel.filterLinkedModelIds({
+              apiKeyIds: [mergedApiKeyId],
+              modelIds: [mergedModelId],
+            });
+          if (!linked.has(mergedModelId))
+            throw new ApiError(
+              409,
+              "That model is no longer available on the selected connection. Choose a model again.",
+            );
         }
       }
 
@@ -3787,8 +4209,28 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // all (see the skip below). Inheriting it would turn a chat that used to
       // get an organization-default title into one that gets none, so leave
       // that conversation to the organization default.
-      const conversationModel = conversation.modelId
-        ? await ModelModel.findById(conversation.modelId)
+      //
+      // A chat on a model pool is titled through the pool, re-anchored like a
+      // turn, so a member that is down fails over here as it does for the
+      // chat's own turns. Titles are best effort: a pool out of the caller's
+      // reach leaves the title on the model the conversation stored.
+      const titlePool = conversation.modelPoolId
+        ? await resolveConversationModelPool({
+            organizationId,
+            userId: user.id,
+            agentId: conversation.agentId,
+            modelPoolId: conversation.modelPoolId,
+          }).catch((error: unknown) => {
+            logger.info(
+              { conversationId: id, error },
+              "Title generation: model pool unavailable, using the stored model",
+            );
+            return null;
+          })
+        : null;
+      const titleModelId = titlePool?.modelId ?? conversation.modelId;
+      const conversationModel = titleModelId
+        ? await ModelModel.findById(titleModelId)
         : null;
       // Media generation is an explicit user action. Never generate a second
       // image or speech clip merely to name the conversation.
@@ -3812,8 +4254,12 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           conversationModel &&
           conversationModel.provider !== "microsoft-365-copilot"
             ? {
-                modelId: conversation.modelId,
-                agentLlmApiKeyId: conversation.agent?.llmApiKeyId ?? null,
+                modelId: titleModelId,
+                agentLlmApiKeyId:
+                  titlePool?.chatApiKeyId ??
+                  conversation.agent?.llmApiKeyId ??
+                  null,
+                modelPoolId: titlePool?.modelPoolId ?? null,
               }
             : null,
         organizationId,
@@ -4787,6 +5233,8 @@ function redactChatErrorForEncryptedChat(
       ? { usageLimitEntityType: error.usageLimitEntityType }
       : {}),
     ...(error.authAction ? { authAction: error.authAction } : {}),
+    // Agent and model names, not conversation content.
+    ...(error.subagent ? { subagent: error.subagent } : {}),
   };
 }
 
@@ -5284,6 +5732,30 @@ function stripFeedbackMetadata(message: ChatMessage): ChatMessage {
   }
   const { feedback: _feedback, ...rest } = metadata as Record<string, unknown>;
   return { ...message, metadata: rest } as ChatMessage;
+}
+
+async function assertChatAutoRouterAccess(
+  organizationId: string,
+  userId: string,
+  routerId: string,
+): Promise<void> {
+  const router = await AutoRouterModel.findInOrganization(
+    organizationId,
+    routerId,
+  );
+  if (!router)
+    throw new ApiError(
+      400,
+      "This auto router is not set up. Choose another model.",
+    );
+  const auth = await userModelRouterAuth({ organizationId, userId });
+  const availability = await chatAutoRouterAvailability({
+    router,
+    auth,
+    checkTiers: false,
+  });
+  if (availability.kind === "unavailable")
+    throw new ApiError(403, availability.reason);
 }
 
 /**

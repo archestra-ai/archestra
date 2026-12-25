@@ -1,5 +1,5 @@
 name: Cache backend NAPI binaries
-description: Restore the Linux native addons used by backend tests
+description: Restore the Linux native addons and the curator agent binary used by backend tests
 
 inputs:
   save:
@@ -26,7 +26,7 @@ runs:
         RUNNER_ARCH: ${{ runner.arch }}
       run: |
         digest=$(git rev-parse HEAD:platform/archestra-rs HEAD:platform/rust-toolchain.toml HEAD:platform/pnpm-lock.yaml HEAD:platform/turbo.json | sha256sum | cut -d ' ' -f 1)
-        echo "value=backend-napi-v1-${RUNNER_OS}-${RUNNER_ARCH}-ubuntu2404-${digest}" >> "$GITHUB_OUTPUT"
+        echo "value=backend-napi-v2-${RUNNER_OS}-${RUNNER_ARCH}-ubuntu2404-${digest}" >> "$GITHUB_OUTPUT"
 
     - name: Restore and save native addons
       id: cache
@@ -35,10 +35,11 @@ runs:
       with:
         path: |
           platform/archestra-rs/app-runtime-rs/index.linux-x64-gnu.node
-          platform/archestra-rs/sandbox-rs/index.linux-x64-gnu.node
+          platform/archestra-rs/nocturne-rs/index.linux-x64-gnu.node
           platform/archestra-rs/image-rs/index.linux-x64-gnu.node
           platform/archestra-rs/openappa-rs/index.linux-x64-gnu.node
           platform/archestra-rs/router-rs/index.linux-x64-gnu.node
+          platform/archestra-rs/target/release/nocturne-curator-agent
         key: ${{ steps.key.outputs.value }}
 
     - name: Restore native addons without saving
@@ -48,10 +49,11 @@ runs:
       with:
         path: |
           platform/archestra-rs/app-runtime-rs/index.linux-x64-gnu.node
-          platform/archestra-rs/sandbox-rs/index.linux-x64-gnu.node
+          platform/archestra-rs/nocturne-rs/index.linux-x64-gnu.node
           platform/archestra-rs/image-rs/index.linux-x64-gnu.node
           platform/archestra-rs/openappa-rs/index.linux-x64-gnu.node
           platform/archestra-rs/router-rs/index.linux-x64-gnu.node
+          platform/archestra-rs/target/release/nocturne-curator-agent
         key: ${{ steps.key.outputs.value }}
 
     - name: Verify cached native addons
@@ -61,9 +63,9 @@ runs:
       env:
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit || steps.restore.outputs.cache-hit }}
       run: |
-        if [ "$CACHE_HIT" = "true" ] && node -e 'for (const name of ["@archestra/app-runtime-rs", "@archestra/sandbox-rs", "@archestra/image-rs", "@archestra/openappa-rs", "@archestra/router-rs"]) require(name)'; then
+        if [ "$CACHE_HIT" = "true" ] && node -e 'for (const name of ["@archestra/app-runtime-rs", "@archestra/nocturne-rs", "@archestra/image-rs", "@archestra/openappa-rs", "@archestra/router-rs"]) require(name)' && [ -x ../archestra-rs/target/release/nocturne-curator-agent ]; then
           echo "usable=true" >> "$GITHUB_OUTPUT"
         else
           echo "usable=false" >> "$GITHUB_OUTPUT"
-          rm -f ../archestra-rs/{app-runtime-rs,sandbox-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node
+          rm -f ../archestra-rs/{app-runtime-rs,nocturne-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node ../archestra-rs/target/release/nocturne-curator-agent
         fi

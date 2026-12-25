@@ -1,0 +1,329 @@
+{
+  "records": [
+    {
+      "profile": "archestra",
+      "repeat": 1,
+      "container": "db",
+      "windowSeconds": 16.0,
+      "cpuStatDelta": {
+        "usage_usec": 7196048,
+        "user_usec": 6326010,
+        "system_usec": 870037,
+        "nice_usec": 0,
+        "core_sched.force_idle_usec": 0,
+        "nr_periods": 167,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "cpuPressureDeltaUs": {
+        "some": 835973,
+        "full": 54553
+      },
+      "memoryEventsDelta": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memoryPressureDeltaUs": {
+        "some": 0,
+        "full": 0
+      },
+      "afterMemoryBytes": 493297664,
+      "lifetimePeakMemoryBytes": 496914432,
+      "beforeSwapBytes": 0,
+      "afterSwapBytes": 0
+    },
+    {
+      "profile": "archestra",
+      "repeat": 1,
+      "container": "proxy",
+      "windowSeconds": 16.0,
+      "cpuStatDelta": {
+        "usage_usec": 15872540,
+        "user_usec": 14778607,
+        "system_usec": 1093933,
+        "nice_usec": 0,
+        "core_sched.force_idle_usec": 0,
+        "nr_periods": 167,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "cpuPressureDeltaUs": {
+        "some": 55655,
+        "full": 7935
+      },
+      "memoryEventsDelta": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memoryPressureDeltaUs": {
+        "some": 0,
+        "full": 0
+      },
+      "afterMemoryBytes": 1192173568,
+      "lifetimePeakMemoryBytes": 1192329216,
+      "beforeSwapBytes": 0,
+      "afterSwapBytes": 0
+    },
+    {
+      "profile": "archestra",
+      "repeat": 2,
+      "container": "db",
+      "windowSeconds": 17.0,
+      "cpuStatDelta": {
+        "usage_usec": 6803625,
+        "user_usec": 5873292,
+        "system_usec": 930333,
+        "nice_usec": 0,
+        "core_sched.force_idle_usec": 0,
+        "nr_periods": 169,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "cpuPressureDeltaUs": {
+        "some": 784502,
+        "full": 54612
+      },
+      "memoryEventsDelta": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memoryPressureDeltaUs": {
+        "some": 0,
+        "full": 0
+      },
+      "afterMemoryBytes": 497827840,
+      "lifetimePeakMemoryBytes": 499818496,
+      "beforeSwapBytes": 0,
+      "afterSwapBytes": 0
+    },
+    {
+      "profile": "archestra",
+      "repeat": 2,
+      "container": "proxy",
+      "windowSeconds": 17.0,
+      "cpuStatDelta": {
+        "usage_usec": 15943947,
+        "user_usec": 14861037,
+        "system_usec": 1082911,
+        "nice_usec": 0,
+        "core_sched.force_idle_usec": 0,
+        "nr_periods": 171,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "cpuPressureDeltaUs": {
+        "some": 50278,
+        "full": 8890
+      },
+      "memoryEventsDelta": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memoryPressureDeltaUs": {
+        "some": 0,
+        "full": 0
+      },
+      "afterMemoryBytes": 1158307840,
+      "lifetimePeakMemoryBytes": 1161949184,
+      "beforeSwapBytes": 0,
+      "afterSwapBytes": 0
+    },
+    {
+      "profile": "litellm-default",
+      "repeat": 1,
+      "container": "db",
+      "windowSeconds": 54.0,
+      "cpuStatDelta": {
+        "usage_usec": 1204015,
+        "user_usec": 1065888,
+        "system_usec": 138126,
+        "nice_usec": 0,
+        "core_sched.force_idle_usec": 0,
+        "nr_periods": 186,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "cpuPressureDeltaUs": {
+        "some": 9646,
+        "full": 2770
+      },
+      "memoryEventsDelta": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memoryPressureDeltaUs": {
+        "some": 0,
+        "full": 0
+      },
+      "afterMemoryBytes": 382013440,
+      "lifetimePeakMemoryBytes": 499818496,
+      "beforeSwapBytes": 0,
+      "afterSwapBytes": 0
+    },
+    {
+      "profile": "litellm-default",
+      "repeat": 1,
+      "container": "proxy",
+      "windowSeconds": 54.0,
+      "cpuStatDelta": {
+        "usage_usec": 52917310,
+        "user_usec": 52541275,
+        "system_usec": 376035,
+        "nice_usec": 0,
+        "core_sched.force_idle_usec": 0,
+        "nr_periods": 520,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "cpuPressureDeltaUs": {
+        "some": 33800,
+        "full": 15483
+      },
+      "memoryEventsDelta": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memoryPressureDeltaUs": {
+        "some": 0,
+        "full": 0
+      },
+      "afterMemoryBytes": 888598528,
+      "lifetimePeakMemoryBytes": 888799232,
+      "beforeSwapBytes": 0,
+      "afterSwapBytes": 0
+    },
+    {
+      "profile": "litellm-default",
+      "repeat": 2,
+      "container": "db",
+      "windowSeconds": 53.0,
+      "cpuStatDelta": {
+        "usage_usec": 1173809,
+        "user_usec": 1038592,
+        "system_usec": 135217,
+        "nice_usec": 0,
+        "core_sched.force_idle_usec": 0,
+        "nr_periods": 188,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "cpuPressureDeltaUs": {
+        "some": 11179,
+        "full": 2500
+      },
+      "memoryEventsDelta": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memoryPressureDeltaUs": {
+        "some": 0,
+        "full": 0
+      },
+      "afterMemoryBytes": 384806912,
+      "lifetimePeakMemoryBytes": 499818496,
+      "beforeSwapBytes": 0,
+      "afterSwapBytes": 0
+    },
+    {
+      "profile": "litellm-default",
+      "repeat": 2,
+      "container": "proxy",
+      "windowSeconds": 53.0,
+      "cpuStatDelta": {
+        "usage_usec": 52128742,
+        "user_usec": 51780911,
+        "system_usec": 347832,
+        "nice_usec": 0,
+        "core_sched.force_idle_usec": 0,
+        "nr_periods": 511,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "cpuPressureDeltaUs": {
+        "some": 25331,
+        "full": 14792
+      },
+      "memoryEventsDelta": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memoryPressureDeltaUs": {
+        "some": 0,
+        "full": 0
+      },
+      "afterMemoryBytes": 877514752,
+      "lifetimePeakMemoryBytes": 880955392,
+      "beforeSwapBytes": 0,
+      "afterSwapBytes": 0
+    }
+  ],
+  "allMemoryEventsDeltaZero": true,
+  "allMemoryPressureDeltaZero": true,
+  "allSwapZero": true,
+  "throttledPeriodsDeltaTotal": 0,
+  "throttledUsecDeltaTotal": 0,
+  "maxDatabaseCgroupPeakBytes": 499818496,
+  "maxCpuSomePressureFraction": 0.0522483125,
+  "databaseCpuSecondsPerRun": {
+    "archestra-1": 7.2,
+    "archestra-2": 6.8,
+    "litellm-default-1": 1.2,
+    "litellm-default-2": 1.2
+  }
+}

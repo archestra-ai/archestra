@@ -1,5 +1,10 @@
-import { resourcePermissionPresetsFor } from "@archestra/shared";
+import {
+  type ResourcePermissionGrant,
+  resourcePermissionPresetsFor,
+} from "@archestra/shared";
+import { eq } from "drizzle-orm";
 import config from "@/config";
+import db, { schema } from "@/database";
 import { enterpriseTier } from "@/enterprise-tier";
 import {
   createFastifyInstance,
@@ -12,10 +17,19 @@ import ConversationModel from "@/models/conversation";
 import MemberModel from "@/models/member";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ServiceAccountModel from "@/models/service-account";
+import { createEnvironment } from "@/services/environments/environment";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { createRestrictedEnvironment } from "@/test/environments";
 import type { User } from "@/types";
 import resourcePermissionRoutes from "./resource-permission.routes";
+
+/** Drop the display name the GET response adds, so the grants can be sent back. */
+function keptGrants(
+  grants: Array<ResourcePermissionGrant & { name?: string }>,
+): ResourcePermissionGrant[] {
+  return grants.map(({ subject, actions }) => ({ subject, actions }));
+}
 
 describe("resource permission routes", () => {
   let app: FastifyInstanceWithZod;
@@ -342,28 +356,26 @@ describe("resource permission routes", () => {
     });
   }
 
-  test.each([
-    "agent",
-    "mcpGateway",
-    "skill",
-    "log",
-    "auditLog",
-  ] as const)("%s rejects retired team-relative scope", async (resource) => {
-    const key = { organizationId, resource, scope: "teams:*" };
-    const before = await ResourcePermissionPolicyModel.find(key);
-    const url = `/api/resource-permissions/${resource}/teams:*`;
-    expect((await app.inject({ method: "GET", url })).statusCode).toBe(400);
-    expect(
-      (await app.inject({ method: "GET", url: `${url}/subjects` })).statusCode,
-    ).toBe(400);
-    const response = await app.inject({
-      method: "PUT",
-      url,
-      payload: { revision: 0, grants: [] },
-    });
-    expect(response.statusCode, response.body).toBe(400);
-    expect(await ResourcePermissionPolicyModel.find(key)).toEqual(before);
-  });
+  test.each(["agent", "mcpGateway", "skill", "log", "auditLog"] as const)(
+    "%s rejects retired team-relative scope",
+    async (resource) => {
+      const key = { organizationId, resource, scope: "teams:*" };
+      const before = await ResourcePermissionPolicyModel.find(key);
+      const url = `/api/resource-permissions/${resource}/teams:*`;
+      expect((await app.inject({ method: "GET", url })).statusCode).toBe(400);
+      expect(
+        (await app.inject({ method: "GET", url: `${url}/subjects` }))
+          .statusCode,
+      ).toBe(400);
+      const response = await app.inject({
+        method: "PUT",
+        url,
+        payload: { revision: 0, grants: [] },
+      });
+      expect(response.statusCode, response.body).toBe(400);
+      expect(await ResourcePermissionPolicyModel.find(key)).toEqual(before);
+    },
+  );
 
   test("service accounts remain available for explicit all-resource grants", async () => {
     const account = await ServiceAccountModel.create({
@@ -616,6 +628,93 @@ describe("resource permission routes", () => {
         }),
       ]),
     );
+  });
+
+  test("an environment grant can be limited to some kinds of object, by anyone who may deploy every kind there", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const environment = await createRestrictedEnvironment({
+      organizationId,
+      data: { name: "Launch" },
+    });
+    const manager = await makeUser();
+    const builder = await makeUser();
+    await makeMember(manager.id, organizationId);
+    await makeMember(builder.id, organizationId);
+    const url = `/api/resource-permissions/environment/${environment.id}`;
+    const key = {
+      organizationId,
+      resource: "environment" as const,
+      scope: environment.id,
+    };
+    const full = {
+      subject: { type: "user" as const, id: manager.id },
+      actions: ["read", "use", "update", "delete", "manage-permissions"],
+    };
+    const setup = await app.inject({
+      method: "PUT",
+      url,
+      payload: {
+        revision: (await ResourcePermissionPolicyModel.find(key))?.revision,
+        grants: [full],
+      },
+    });
+    expect(setup.statusCode, setup.body).toBe(200);
+
+    // The manager holds `use`, which deploys every kind, so they may hand on
+    // any one kind without holding its action by name.
+    user = manager;
+    const limited = {
+      subject: { type: "user" as const, id: builder.id },
+      actions: ["read", "deploy-agent", "deploy-app"],
+    };
+    const saved = await app.inject({
+      method: "PUT",
+      url,
+      payload: { revision: setup.json().revision, grants: [full, limited] },
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect((await app.inject({ method: "GET", url })).json().grants).toEqual(
+      expect.arrayContaining([expect.objectContaining(limited)]),
+    );
+    const deploys = (action: "deploy-agent" | "deploy-mcp-registry" | "use") =>
+      ResourcePermissions.allows({
+        ...key,
+        userId: builder.id,
+        action,
+      });
+    expect(await deploys("deploy-agent")).toBe(true);
+    expect(await deploys("deploy-mcp-registry")).toBe(false);
+    expect(await deploys("use")).toBe(false);
+
+    // Kinds beside `use` say nothing `use` does not, so the mix is refused
+    // rather than stored as a level the editor cannot show.
+    const mixed = await app.inject({
+      method: "PUT",
+      url,
+      payload: {
+        revision: saved.json().revision,
+        grants: [
+          full,
+          { ...limited, actions: ["read", "use", "deploy-agent"] },
+        ],
+      },
+    });
+    expect(mixed.statusCode).toBe(400);
+
+    // A limited grant never lets its holder widen itself or anyone else.
+    user = builder;
+    const selfWidened = await app.inject({
+      method: "PUT",
+      url,
+      payload: {
+        revision: saved.json().revision,
+        grants: [full, { ...limited, actions: ["read", "use"] }],
+      },
+    });
+    expect(selfWidened.statusCode).toBe(403);
+    expect(await deploys("use")).toBe(false);
   });
 
   test("can revoke one's last direct grant without a misleading failed save", async ({
@@ -972,6 +1071,204 @@ describe("resource permission routes", () => {
         scope: localAgent.id,
       }),
     ).toEqual(before);
+  });
+
+  test("sharing a personal server refuses a name a shared server already has in the same environment", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    await makeInternalMcpCatalog({
+      organizationId,
+      name: "Weather",
+      authorId: user.id,
+      access: "org",
+    });
+    const personal = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Weather",
+      authorId: user.id,
+      access: "personal",
+    });
+    const url = `/api/resource-permissions/mcpRegistry/${personal.id}`;
+    const current = await app.inject({ method: "GET", url });
+    expect(current.statusCode).toBe(200);
+    const before = await ResourcePermissionPolicyModel.find({
+      organizationId,
+      resource: "mcpRegistry",
+      scope: personal.id,
+    });
+
+    const response = await app.inject({
+      method: "PUT",
+      url,
+      payload: {
+        revision: current.json().revision,
+        grants: [
+          ...keptGrants(current.json().grants),
+          {
+            subject: { type: "organization", id: "*" },
+            actions: ["read", "use"],
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.internal_code).toBe("catalog_name_conflict");
+    expect(response.json().error.message).toBe(
+      'An MCP server named "Weather" already exists in Default environment. Rename it first.',
+    );
+    expect(
+      await ResourcePermissionPolicyModel.find({
+        organizationId,
+        resource: "mcpRegistry",
+        scope: personal.id,
+      }),
+    ).toEqual(before);
+  });
+
+  test("narrowing a shared server to its author refuses a name the author's personal server has", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    await makeInternalMcpCatalog({
+      organizationId,
+      name: "Weather",
+      authorId: user.id,
+      access: "personal",
+    });
+    const sharedServer = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Weather",
+      authorId: user.id,
+      access: "org",
+    });
+    const url = `/api/resource-permissions/mcpRegistry/${sharedServer.id}`;
+    const current = await app.inject({ method: "GET", url });
+    expect(current.statusCode).toBe(200);
+    const before = await ResourcePermissionPolicyModel.find({
+      organizationId,
+      resource: "mcpRegistry",
+      scope: sharedServer.id,
+    });
+
+    const response = await app.inject({
+      method: "PUT",
+      url,
+      payload: {
+        revision: current.json().revision,
+        grants: keptGrants(current.json().grants).filter(
+          (grant: { subject: { type: string } }) =>
+            grant.subject.type === "user",
+        ),
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(409);
+    expect(response.json().error.internal_code).toBe("catalog_name_conflict");
+    expect(
+      await ResourcePermissionPolicyModel.find({
+        organizationId,
+        resource: "mcpRegistry",
+        scope: sharedServer.id,
+      }),
+    ).toEqual(before);
+  });
+
+  test("sharing a personal server is accepted when the shared server is in another environment", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const staging = await createEnvironment({
+      organizationId,
+      data: { name: "Staging" },
+    });
+    await makeInternalMcpCatalog({
+      organizationId,
+      name: "Weather",
+      authorId: user.id,
+      access: "org",
+      environmentId: staging.id,
+    });
+    const personal = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Weather",
+      authorId: user.id,
+      access: "personal",
+    });
+    const url = `/api/resource-permissions/mcpRegistry/${personal.id}`;
+    const current = await app.inject({ method: "GET", url });
+
+    const response = await app.inject({
+      method: "PUT",
+      url,
+      payload: {
+        revision: current.json().revision,
+        grants: [
+          ...keptGrants(current.json().grants),
+          {
+            subject: { type: "organization", id: "*" },
+            actions: ["read", "use"],
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().grants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          subject: { type: "organization", id: "*" },
+        }),
+      ]),
+    );
+  });
+
+  test("a grants change on an already shared legacy duplicate is not refused", async ({
+    makeInternalMcpCatalog,
+    makeUser,
+    makeMember,
+  }) => {
+    const reader = await makeUser();
+    await makeMember(reader.id, organizationId);
+    const first = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Weather",
+      authorId: user.id,
+      access: "org",
+    });
+    const duplicate = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Weather",
+      authorId: user.id,
+      access: "org",
+    });
+    expect(first.id).not.toBe(duplicate.id);
+    const url = `/api/resource-permissions/mcpRegistry/${duplicate.id}`;
+    const current = await app.inject({ method: "GET", url });
+
+    const response = await app.inject({
+      method: "PUT",
+      url,
+      payload: {
+        revision: current.json().revision,
+        grants: [
+          ...keptGrants(current.json().grants),
+          {
+            subject: { type: "user", id: reader.id },
+            actions: ["read", "use"],
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    const stored = await db
+      .select({ grants: schema.resourcePermissionPoliciesTable.grants })
+      .from(schema.resourcePermissionPoliciesTable)
+      .where(eq(schema.resourcePermissionPoliciesTable.scope, duplicate.id));
+    expect(stored[0]?.grants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ subject: { type: "user", id: reader.id } }),
+      ]),
+    );
   });
 
   test("read-only access cannot change grants or enumerate grant recipients", async ({

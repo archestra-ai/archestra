@@ -4,6 +4,8 @@ import {
   type DehydratedState,
   dehydrate,
   hydrate,
+  type Query,
+  type QueryCacheNotifyEvent,
   type QueryClient,
 } from "@tanstack/react-query";
 
@@ -82,12 +84,20 @@ export function restorePersistedQueryCache(client: QueryClient): void {
  * Mirror `client`'s persistable queries into storage until the returned
  * function is called. Writes are debounced: a page settling in fires dozens of
  * cache events, and only the final one matters.
+ *
+ * Only an event that changes what the snapshot holds schedules a write.
+ * Building it serializes every persisted query on the main thread, and most
+ * cache events change nothing in it: a query that is not persisted, a fetch
+ * starting, an observer mounting, or a poll that brought back the data the
+ * query already had.
  */
 export function startPersistingQueryCache(client: QueryClient): () => void {
   if (!isStorageAvailable()) return () => undefined;
 
+  const seenData = new WeakMap<Query, unknown>();
   let timeout: ReturnType<typeof setTimeout> | null = null;
-  const unsubscribe = client.getQueryCache().subscribe(() => {
+  const unsubscribe = client.getQueryCache().subscribe((event) => {
+    if (!changesSnapshot(event, seenData)) return;
     if (timeout) return;
     timeout = setTimeout(() => {
       timeout = null;
@@ -157,6 +167,8 @@ const MAX_AGE_MS = 6 * 60 * 60 * 1_000;
 const MAX_SNAPSHOT_BYTES = 1_500_000;
 const MAX_QUERY_BYTES = 300_000;
 const WRITE_DEBOUNCE_MS = 500;
+/** An unchanged snapshot is written again once it is this old. */
+const RENEW_AFTER_MS = 5 * 60 * 1_000;
 
 /**
  * Field names whose *string* values are dropped on the way into storage.
@@ -191,6 +203,9 @@ const REDACTED_FIELDS = new Set([
  * comparison in syncPersistedQueryCacheScope meaningful.
  */
 let activeScope: string | null = null;
+
+/** When the snapshot was last written, successfully or not. */
+let lastWriteAt = 0;
 
 type Snapshot = {
   version: number;
@@ -230,10 +245,48 @@ function readSnapshot(): Snapshot | null {
   return parsed;
 }
 
+/**
+ * Whether a cache event can change the next snapshot. `seenData` remembers the
+ * data each persisted query last succeeded with: a refetch that returns the
+ * same value keeps the same object (structural sharing), so the snapshot
+ * already holds it. Such a refetch still renews a snapshot that is getting
+ * old, so a tab left open does not lose it to `MAX_AGE_MS`.
+ */
+function changesSnapshot(
+  event: QueryCacheNotifyEvent,
+  seenData: WeakMap<Query, unknown>,
+): boolean {
+  const { query } = event;
+  if (query.meta?.persist !== true) return false;
+  if (event.type === "removed") return true;
+  if (event.type === "added") {
+    // A query restored or seeded with data; an empty one has nothing to save.
+    seenData.set(query, query.state.data);
+    return query.state.data !== undefined;
+  }
+  if (event.type !== "updated") return false;
+  switch (event.action.type) {
+    case "fetch":
+    case "pause":
+    case "continue":
+    case "failed":
+      return false;
+    case "success": {
+      const unchanged =
+        seenData.has(query) && seenData.get(query) === query.state.data;
+      seenData.set(query, query.state.data);
+      return !unchanged || Date.now() - lastWriteAt > RENEW_AFTER_MS;
+    }
+    default:
+      return true;
+  }
+}
+
 function writeSnapshot(client: QueryClient): void {
   // Until the session resolves we do not know whose data this is, so there is
   // nothing safe to file it under.
   if (activeScope === null) return;
+  lastWriteAt = Date.now();
 
   const state = dehydrate(client, {
     shouldDehydrateQuery: (query) =>

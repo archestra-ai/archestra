@@ -6,6 +6,8 @@
    Only adds sd-prefixed keyframes — no conflicts with Archestra themes. */
 @import "streamdown/styles.css";
 @import "./themes.css";
+@import "./fonts.css";
+@import "../components/kit/palette.css";
 
 /* Tell Tailwind v4 JIT to scan streamdown's minified JS for dynamic class names
    (e.g. the caret pseudo-element utility, animation classes). Without this,
@@ -19,6 +21,12 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* Motion: things that enter or switch in place share one curve. */
+  --ease-enter: cubic-bezier(0.32, 0.72, 0, 1);
+  /* The sidebar panel's list, on an area switch: it fades in, moving 8px
+     the way the selection moved. */
+  --animate-nav-panel-down: nav-panel-down 150ms var(--ease-enter);
+  --animate-nav-panel-up: nav-panel-up 150ms var(--ease-enter);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
@@ -35,6 +43,7 @@
   --color-sidebar-chip: var(--sidebar-chip);
   --color-sidebar-track: var(--sidebar-track);
   --color-sidebar-raised: var(--sidebar-raised);
+  --color-sidebar-raised-edge: var(--sidebar-raised-edge);
   --color-raised: var(--raised);
   --color-sidebar-attention: var(--sidebar-attention);
   --color-sidebar-attention-foreground: var(--sidebar-attention-foreground);
@@ -100,6 +109,15 @@
   --color-terminal-emphasis: var(--terminal-emphasis);
   --color-terminal-success: var(--terminal-success);
   --color-terminal-destructive: var(--terminal-destructive);
+  --color-banner-info-bg: var(--banner-info-bg);
+  --color-banner-info-border: var(--banner-info-border);
+  --color-banner-info-text: var(--banner-info-text);
+  --color-banner-warning-bg: var(--banner-warning-bg);
+  --color-banner-warning-border: var(--banner-warning-border);
+  --color-banner-warning-text: var(--banner-warning-text);
+  --color-banner-critical-bg: var(--banner-critical-bg);
+  --color-banner-critical-border: var(--banner-critical-border);
+  --color-banner-critical-text: var(--banner-critical-text);
 }
 
 /* Base styles and defaults - theme classes override --radius */
@@ -176,16 +194,34 @@
   /* Track of the sidebar's segmented AI/Studio toggle: pulled toward the
      sidebar text so it never matches the sidebar, whatever --muted is. */
   --sidebar-track: color-mix(in oklab, var(--sidebar-foreground) 10%, var(--sidebar));
-  /* Fill for an outlined button on the sidebar (New chat). It must read as
-     raised: the page color does in light mode, but in dark mode the page is
-     darker than the sidebar, so dark mode uses the track fill instead. */
+  /* Fill and edge of an outlined button on the sidebar (New chat). In light
+     mode it reads as raised through the page color. Dark mode has no lighter
+     fill to give it: the page is darker than the sidebar, and a fill lifted
+     toward the sidebar text lands on --sidebar-accent in many themes, so the
+     button looked like the current page. There it keeps the sidebar's own
+     color and is set apart by its edge alone, mixed from the sidebar text so
+     it shows in every theme; terminal-surface.test.ts checks it. */
   --sidebar-raised: var(--background);
+  --sidebar-raised-edge: var(--border);
   /* Sidebar "needs action" signals (attention count, onboarding dot), drawn
      from the theme's --destructive hue instead of a fixed red. The ink is
      pushed toward the far end of the range so it clears 4.5:1 on the tinted
      fill in every theme; terminal-surface.test.ts checks it. */
   --sidebar-attention-foreground: color-mix(in oklab, var(--destructive) 55%, black);
   --sidebar-attention: color-mix(in oklab, var(--destructive) 12%, var(--sidebar));
+
+  /* The site announcement's tones (components/site-announcement.tsx). Fixed
+     values, not the theme's: an announcement never takes the brand colours,
+     and every text/background pair here passes 4.5:1. */
+  --banner-info-bg: #f2fbff;
+  --banner-info-border: #c8eaff;
+  --banner-info-text: #004f8c;
+  --banner-warning-bg: #fff8ee;
+  --banner-warning-border: #ffdeb6;
+  --banner-warning-text: #7b3900;
+  --banner-critical-bg: #fff5f2;
+  --banner-critical-border: #ffd0c7;
+  --banner-critical-text: #94000c;
 }
 
 html.dark {
@@ -194,8 +230,18 @@ html.dark {
   --terminal: color-mix(in oklab, var(--card) 95%, var(--foreground));
   --terminal-edge: color-mix(in oklab, var(--terminal) 72%, var(--terminal-foreground));
   --sidebar-emphasis: color-mix(in oklab, var(--sidebar-foreground) 80%, white);
-  --sidebar-raised: var(--sidebar-track);
+  --sidebar-raised: var(--sidebar);
+  --sidebar-raised-edge: color-mix(in oklab, var(--sidebar-foreground) 26%, var(--sidebar));
   --sidebar-attention-foreground: color-mix(in oklab, var(--destructive) 55%, white);
+  --banner-info-bg: #011f3b;
+  --banner-info-border: #003665;
+  --banner-info-text: #a8d9ff;
+  --banner-warning-bg: #331500;
+  --banner-warning-border: #582600;
+  --banner-warning-text: #ffd297;
+  --banner-critical-bg: #3f0204;
+  --banner-critical-border: #6b0005;
+  --banner-critical-text: #ffb4a8;
 }
 
 @layer base {
@@ -560,6 +606,19 @@ div:has(> [data-testid="emoji-picker-list-header"]) {
   animation:
     300ms var(--chat-transition-glide) 90ms both chat-transition-fade,
     460ms var(--chat-transition-spring) both chat-transition-rise;
+}
+
+@keyframes nav-panel-down {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes nav-panel-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 @keyframes chat-transition-fade {

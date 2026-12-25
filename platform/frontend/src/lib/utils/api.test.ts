@@ -1,3 +1,9 @@
+import {
+  BrowserClient,
+  defaultStackParser,
+  linkedErrorsIntegration,
+  Scope,
+} from "@sentry/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,7 +17,59 @@ vi.mock("@/lib/error-reporting", () => ({
 }));
 
 import { sessionConfirmation } from "@/lib/auth/session-confirmation";
-import { getApiErrorMessage, handleApiError, throwOnApiError } from "./api";
+import { getFrontendBrowserSentryOptions } from "@/lib/error-reporting-options";
+import {
+  getApiErrorMessage,
+  handleApiError,
+  reportApiError,
+  throwOnApiError,
+} from "./api";
+
+describe("reported API error delivery", () => {
+  it.each([
+    ["Failed to fetch (app.example.com)", 0],
+    ["Cannot read properties of undefined (reading 'id')", 1],
+  ])("toasts %j and sends %i error envelopes", async (message, envelopes) => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sentEvents: unknown[] = [];
+    const client = new BrowserClient({
+      ...getFrontendBrowserSentryOptions({
+        enabled: true,
+        dsn: "https://key@errors.example.com/1",
+        environment: "test",
+        errorsOnly: true,
+      }),
+      transport: () => ({
+        send: async (envelope) => {
+          for (const [header, payload] of envelope[1]) {
+            if (header.type === "event") sentEvents.push(payload);
+          }
+          return { statusCode: 200 };
+        },
+        flush: async () => true,
+      }),
+      stackParser: defaultStackParser,
+      integrations: [linkedErrorsIntegration()],
+    });
+    const scope = new Scope();
+    scope.setClient(client);
+    client.init();
+    try {
+      const error = reportApiError(new TypeError(message));
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(error).toMatchObject({
+        name: "ReportedApiError",
+        cause: expect.any(TypeError),
+      });
+      scope.captureException(error);
+      expect(await client.flush()).toBe(true);
+      expect(sentEvents).toHaveLength(envelopes);
+    } finally {
+      await client.close();
+    }
+  });
+});
 
 describe("throwOnApiError", () => {
   beforeEach(() => {
@@ -113,6 +171,8 @@ describe("handleApiError exception reporting", () => {
     "api_not_found_error",
     "api_validation_error",
     "api_conflict_error",
+    // An upstream's refusal or failure, relayed as a 502/504.
+    "unknown_api_error",
   ])("does not report an expected %s", async (type) => {
     handleApiError({ error: { message: "expected failure", type } });
     await flush();
@@ -136,6 +196,66 @@ describe("handleApiError exception reporting", () => {
 
     expect(toast.error).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalledWith("sign in", expect.anything());
+  });
+
+  it("does not report a shutting-down replica's refusal", async () => {
+    handleApiError({
+      error: {
+        message: "Server is shutting down",
+        type: "api_service_unavailable_error",
+        internal_code: "server_draining",
+      },
+    });
+    await flush();
+
+    expect(captureException).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not report a full database disk", async () => {
+    handleApiError({
+      error: {
+        message:
+          "Database storage is full. Ask an administrator to free or expand it.",
+        type: "api_service_unavailable_error",
+        internal_code: "database_storage_full",
+      },
+    });
+    await flush();
+
+    expect(captureException).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      "an HTML error page",
+      "<!doctype html><html><head><title>502 - Bad Gateway</title></head></html>",
+    ],
+    [
+      "a plain-text error",
+      "upstream connect error or disconnect/reset before headers",
+    ],
+  ])("does not report %s from a proxy in front of the API", async (_, body) => {
+    // What the SDK hands over when the error body is not JSON.
+    handleApiError({ error: body });
+    await flush();
+
+    expect(captureException).not.toHaveBeenCalled();
+    // Still surfaced to the user.
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a service outage", async () => {
+    handleApiError({
+      error: {
+        message: "Database unavailable",
+        type: "api_service_unavailable_error",
+      },
+    });
+    await flush();
+
+    expect(captureException).toHaveBeenCalledTimes(1);
   });
 
   it("reports a server-side failure", async () => {

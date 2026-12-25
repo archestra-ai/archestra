@@ -5,28 +5,39 @@ import {
   isImplicitOpenAppaReadToolShortName,
   isRequiredOpenAppaToolShortName,
   isRunControlArchestraToolShortName,
+  isSkillTool,
   isYellToolShortName,
   type ModelSelection,
   parseFullToolName,
   TOOL_ASK_USER_SHORT_NAME,
   TOOL_LIST_PEER_MESSAGES_SHORT_NAME,
+  TOOL_POST_AGENT_RUN_FILE_SHORT_NAME,
+  TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME,
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
   TOOL_RUN_COMMAND_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
   TOOL_START_AGENT_RUN_SHORT_NAME,
+  TOOL_STEER_AGENT_RUN_SHORT_NAME,
+  TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
 } from "@archestra/shared";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import safeRegex from "safe-regex2";
 import { z } from "zod";
-import type { TargetInstallCaller } from "@/clients/mcp-client";
+import type {
+  TargetInstallRefusal,
+  TokenAuthContext,
+} from "@/clients/mcp-client";
+import {
+  schemaDeclaresFileInput,
+  withoutFileArguments,
+} from "@/clients/mcp-files/file-input";
 import logger from "@/logging";
 import {
   AgentModel,
   ConversationEnabledToolModel,
   InternalMcpCatalogModel,
-  McpServerModel,
   ToolSearchTextModel,
 } from "@/models";
 import {
@@ -36,6 +47,7 @@ import {
 } from "@/openappa/service";
 import { isAnyAgentRuntimeBackendDriverEnabled } from "@/services/agent-runtime/backends";
 import { isAgentRunGatewayToken } from "@/services/agent-runtime/runtime-contract";
+import { callerUsesImplicitLoadBalancedRunStarter } from "@/services/agent-subagent-exclusions";
 import {
   type AgentToolExclusionSets,
   agentToolExclusionsService,
@@ -63,6 +75,12 @@ import {
 } from "./helpers";
 import { isOpenappaTool, tools as openappaMcpTools } from "./openappa";
 import { filterToolNamesByPermission } from "./rbac";
+import {
+  type KeywordSearchText,
+  type PreparedSearchQuery,
+  prepareSearchQuery,
+  rankByKeyword,
+} from "./search-ranking";
 import {
   hashToolDefinition,
   normalizeSearchText as normalizeText,
@@ -225,7 +243,9 @@ const SearchToolsOutputSchema = z.object({
             "more deeply nested) — consult the task instructions or the full schema for its shape. " +
             "Empty string when the tool takes no input. Pass matching values inside tool_args when " +
             `calling ${TOOL_RUN_TOOL_SHORT_NAME}; if a call is rejected as invalid, the error describes ` +
-            "the expected input (for third-party tools, the full input schema).",
+            "the expected input (for third-party tools, the full input schema). A long description " +
+            "that an earlier tool in this result already gave for the same parameter is not repeated: " +
+            "it reads `same as in <toolName>`.",
         ),
     }),
   ),
@@ -239,17 +259,12 @@ type SearchCandidate = {
   server: string | null;
   catalogName: string | null;
   available: boolean;
+  /** Why a tool that is not available cannot run, in words for the model. */
+  unavailableReason: string | null;
   inputParameters: InputParameterSummary[];
   // Keys the stored generated text; null when the candidate has none to look up.
   definitionHash: string | null;
-  searchText: {
-    name: string;
-    title: string;
-    description: string;
-    argNames: string;
-    argDescriptions: string;
-    generated: string;
-  };
+  searchText: KeywordSearchText;
 };
 
 const registry = defineArchestraTools([
@@ -275,6 +290,8 @@ const registry = defineArchestraTools([
         delegationChain: context.delegationChain,
         parentLlm: context.parentLlm,
         tokenAuth: context.tokenAuth,
+        suppressContentLogging: context.suppressContentLogging,
+        includeFileArguments: context.files?.accepted === true,
       });
 
       let matches: SearchCandidate[];
@@ -303,9 +320,9 @@ const registry = defineArchestraTools([
       ];
       // Both rankings break ties by tool name, so the same query pages
       // through one stable order.
-      const tools = ranked
-        .slice(args.offset, args.offset + args.limit)
-        .map(toSearchResult);
+      const tools = toSearchResults(
+        ranked.slice(args.offset, args.offset + args.limit),
+      );
       const nextOffset =
         args.offset + tools.length < matchCount
           ? args.offset + tools.length
@@ -390,6 +407,7 @@ export const __test = {
       server: null,
       catalogName: null,
       available: true,
+      unavailableReason: null,
       inputParameters: [],
       definitionHash: null,
       searchText: buildSearchText({
@@ -469,9 +487,18 @@ async function getSearchableTools(params: {
   conversationId?: string;
   delegationChain?: string;
   parentLlm?: ModelSelection;
-  tokenAuth?: TargetInstallCaller & { oauthClientId?: string };
+  tokenAuth?: TokenAuthContext;
+  suppressContentLogging?: boolean;
+  /** Only a caller that can send files is shown a tool's file arguments. */
+  includeFileArguments: boolean;
 }): Promise<SearchCandidate[]> {
-  const { agentId, conversationId, organizationId, userId } = params;
+  const {
+    agentId,
+    conversationId,
+    organizationId,
+    suppressContentLogging,
+    userId,
+  } = params;
   const delegatedRun = isAppaDelegatedRun(agentId, params.delegationChain);
   const agent = await AgentModel.findGatewayAgentById(agentId);
   // Per-agent exclusions (Auto-tool mode): loaded once per search and applied
@@ -503,12 +530,35 @@ async function getSearchableTools(params: {
     organizationId,
     exclusionSets,
   });
-  // Describe each third-party tool the way the installation its run_tool call
-  // would use describes it, before ranking reads the descriptions.
+  // Resolve the same row that run_tool dispatches and use it for both
+  // availability and descriptions. An older duplicate must not supply a
+  // connection for the first (newest) discoverable tool of the same name.
+  const tools = [...assignedTools, ...discoverableTools];
+  const seenNames = new Set<string>();
+  const mcpTools = tools.filter((tool) => {
+    if (seenNames.has(tool.name)) return false;
+    seenNames.add(tool.name);
+    return tool.catalogId && tool.catalogId !== ARCHESTRA_MCP_CATALOG_ID;
+  });
+  const listing = { agentId, tokenAuth: params.tokenAuth };
+  let installs;
+  if (mcpTools.length) {
+    // Dynamic import: mcp-client reaches the built-in tools that call it.
+    const { default: mcpClient } = await import("@/clients/mcp-client");
+    installs = await mcpClient.resolveToolInstallsForCaller({
+      ...listing,
+      tools: mcpTools,
+      search: {
+        assignedNames,
+        exclusionSets,
+        visibleCatalogIds: new Set(tools.map((tool) => tool.catalogId)),
+      },
+    });
+  }
   const describedTools = await describeToolsForCaller({
-    tools: [...assignedTools, ...discoverableTools],
-    agentId,
-    tokenAuth: params.tokenAuth,
+    ...listing,
+    tools,
+    installByToolName: installs?.installByToolName,
   });
   // OpenAPPA runtime and policy read tools are reachable on every agent when
   // the feature is on, except single-agent-scoped Agent Runtime OAuth tokens
@@ -523,8 +573,12 @@ async function getSearchableTools(params: {
   const injectedOpenappaNames = new Set(
     injectedOpenappaTools.map((tool) => tool.name),
   );
+  const disallowOAuthApp = Boolean(
+    params.tokenAuth?.oauthExecution ||
+    (params.tokenAuth?.oauthClientId && !params.tokenAuth.isUserToken),
+  );
   const delegationTools =
-    organizationId != null
+    organizationId != null && !suppressContentLogging
       ? await getAgentTools({
           agentId,
           organizationId,
@@ -532,15 +586,37 @@ async function getSearchableTools(params: {
           skipAccessCheck: userId === "system",
           parentLlm: params.parentLlm,
           delegationChain: params.delegationChain,
+          disallowOAuthApp,
         })
       : [];
+  const includeImplicitStartAgentRun = Boolean(
+    !suppressContentLogging &&
+    agent &&
+    organizationId != null &&
+    (await callerUsesImplicitLoadBalancedRunStarter({
+      agent,
+      actorUserId: userId,
+      exclusionSets,
+      disallowOAuthApp,
+    })),
+  );
   const hasTaskStarter =
-    delegationTools.length > 0 ||
-    assignedTools.some(
-      (tool) =>
-        archestraMcpBranding.getToolShortName(tool.name) ===
-        TOOL_START_AGENT_RUN_SHORT_NAME,
-    );
+    !suppressContentLogging &&
+    (includeImplicitStartAgentRun ||
+      delegationTools.length > 0 ||
+      assignedTools.some(
+        (tool) =>
+          archestraMcpBranding.getToolShortName(tool.name) ===
+          TOOL_START_AGENT_RUN_SHORT_NAME,
+      ));
+  const isEncryptedBlockedRuntimeToolShortName = (
+    shortName: string | null | undefined,
+  ): boolean =>
+    shortName === TOOL_START_AGENT_RUN_SHORT_NAME ||
+    shortName === TOOL_STEER_AGENT_RUN_SHORT_NAME ||
+    shortName === TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME ||
+    shortName === TOOL_POST_AGENT_RUN_FILE_SHORT_NAME ||
+    shortName === TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME;
   // Match tools/list's implicit run-handle controls, including gateways with
   // no assigned tools. They are assignment-exempt at dispatch, but still pass
   // RBAC here and actor/proof checks in their handlers. Internal chat already
@@ -550,7 +626,14 @@ async function getSearchableTools(params: {
     (isAnyAgentRuntimeBackendDriverEnabled() || hasTaskStarter)
       ? runtimeMcpTools.flatMap((tool) => {
           const shortName = archestraMcpBranding.getToolShortName(tool.name);
-          return shortName && isRunControlArchestraToolShortName(shortName)
+          return shortName &&
+            !(
+              suppressContentLogging &&
+              isEncryptedBlockedRuntimeToolShortName(shortName)
+            ) &&
+            (isRunControlArchestraToolShortName(shortName) ||
+              (includeImplicitStartAgentRun &&
+                shortName === TOOL_START_AGENT_RUN_SHORT_NAME))
             ? [
                 {
                   name: archestraMcpBranding.getToolName(shortName),
@@ -583,6 +666,13 @@ async function getSearchableTools(params: {
   const filteredTools = searchSpace.filter(
     (tool) =>
       permittedNames.has(tool.name) &&
+      !(
+        suppressContentLogging &&
+        (isEncryptedBlockedRuntimeToolShortName(
+          archestraMcpBranding.getToolShortName(tool.name),
+        ) ||
+          isSkillTool(tool.name))
+      ) &&
       !isExcludedFromSearchResults({
         toolName: tool.name,
         assignedNames,
@@ -593,13 +683,14 @@ async function getSearchableTools(params: {
 
   // Agent-designated skills are searchable through their skill__<slug>
   // delegation tools, resolved per calling user like agent delegations.
+  // Encrypted chats omit them: a child run would log content outside the
+  // parent's suppression scope.
   const skillDelegationTools =
-    organizationId != null
+    organizationId != null && !suppressContentLogging
       ? await getSkillDelegationTools({ agentId, organizationId, userId })
       : [];
 
   const catalogsById = await getCatalogsById(filteredTools);
-  const catalogsWithInstalls = await getCatalogIdsWithInstalls(filteredTools);
   const candidates = new Map<string, SearchCandidate>();
   // First occurrence wins on duplicate names: assigned tools come before the
   // discoverable ones, and the discoverable set is ordered newest-first — the
@@ -625,6 +716,16 @@ async function getSearchableTools(params: {
         )
       : null;
     if (isKnowledge && !knowledgeDescription) continue;
+    // A caller that cannot send files is not offered another server's file
+    // tool, as tools/list does not list it; a built-in is shown without its
+    // file argument instead.
+    if (
+      !params.includeFileArguments &&
+      tool.catalogId !== ARCHESTRA_MCP_CATALOG_ID &&
+      schemaDeclaresFileInput(tool.parameters ?? null)
+    ) {
+      continue;
+    }
     candidates.set(
       tool.name,
       toAssignedToolCandidate({
@@ -635,7 +736,9 @@ async function getSearchableTools(params: {
           tool.catalogId != null
             ? (catalogsById.get(tool.catalogId) ?? null)
             : null,
-        catalogsWithInstalls,
+        hasInstall: installs?.installByToolName.has(tool.name) ?? false,
+        refusal: installs?.refusalByToolName.get(tool.name),
+        includeFileArguments: params.includeFileArguments,
       }),
     );
   }
@@ -657,6 +760,33 @@ async function getSearchableTools(params: {
   );
 }
 
+function connectionGuidance(
+  refusal: TargetInstallRefusal | undefined,
+  catalog: SearchCatalogMeta | null,
+): string {
+  switch (refusal) {
+    case "organization_token":
+      return "This tool requires a personal or team token. Switch tokens to use it.";
+    case "browser_runtime_unavailable":
+      return "The browser runtime is unavailable in this environment. Ask an administrator to check the browser settings.";
+    case "no_enterprise_install":
+      return "Ask an administrator to install the enterprise-managed MCP server.";
+    case "missing_token_auth":
+      return "Authenticate with a gateway token to use this tool.";
+    case "reconnect_required":
+      return "Reconnect the MCP server to use this tool.";
+    case "environment_replica_unavailable":
+      return "The MCP server is still being deployed in this environment. Try again in a minute.";
+    case "no_install":
+      return catalog?.serverType === "desktop_mcp"
+        ? `${catalog.name} runs on the user's own computer, and the user has not added it to their computer yet. Ask them to add it from the MCP registry.`
+        : "No MCP connection is available for this account. Ask the user to connect the server in the MCP registry.";
+    case "missing_catalog_id":
+    case undefined:
+      return "This connection is unavailable. Ask an administrator to check access to the MCP server.";
+  }
+}
+
 function toAssignedToolCandidate(params: {
   tool: {
     name: string;
@@ -665,24 +795,28 @@ function toAssignedToolCandidate(params: {
     catalogId: string | null;
   };
   catalog: SearchCatalogMeta | null;
-  catalogsWithInstalls: Set<string>;
+  hasInstall: boolean;
+  refusal?: TargetInstallRefusal;
+  includeFileArguments: boolean;
 }): SearchCandidate {
-  const { catalog, catalogsWithInstalls, tool } = params;
+  const { catalog, hasInstall, tool } = params;
   const source = archestraMcpBranding.isToolName(tool.name)
     ? "archestra"
     : "mcp";
-  // Built-in Archestra tools and proxy-sniffed tools (no catalog) are always
-  // available; a third-party tool is available only while its catalog still
-  // has an installed connection.
+  // Hosted apps run in-process. Like built-ins and proxy-sniffed tools,
+  // they do not need an upstream installation.
   const available =
-    source === "archestra" || tool.catalogId == null
-      ? true
-      : catalogsWithInstalls.has(tool.catalogId);
+    source === "archestra" ||
+    tool.catalogId == null ||
+    catalog?.serverType === "app" ||
+    hasInstall;
   const parsedToolName =
     source === "mcp"
       ? parseFullToolName(tool.name)
       : { serverName: null, toolName: null };
-  const parameters = tool.parameters ?? {};
+  const parameters = params.includeFileArguments
+    ? (tool.parameters ?? {})
+    : withoutFileArguments(tool.parameters ?? {});
   const inputParameters = summarizeInputParameters(parameters);
   const title =
     source === "archestra" ? formatArchestraToolTitle(tool.name) : null;
@@ -704,6 +838,9 @@ function toAssignedToolCandidate(params: {
     server: parsedToolName.serverName ?? null,
     catalogName: source === "mcp" ? (catalog?.name ?? null) : null,
     available,
+    unavailableReason: available
+      ? null
+      : connectionGuidance(params.refusal, catalog),
     inputParameters,
     definitionHash:
       source === "mcp" && tool.catalogId != null
@@ -733,6 +870,7 @@ function toDelegationToolCandidate(tool: Tool): SearchCandidate {
     server: null,
     catalogName: null,
     available: true,
+    unavailableReason: null,
     inputParameters,
     definitionHash: null,
     searchText: buildSearchText({
@@ -834,26 +972,6 @@ async function getCatalogsById(
         serverType: catalog.serverType,
       },
     ]),
-  );
-}
-
-// A tool is runnable only while its catalog still has an installed connection;
-// this resolves, in one query, which of the given tools' catalogs do.
-async function getCatalogIdsWithInstalls(
-  tools: Array<{ catalogId: string | null }>,
-): Promise<Set<string>> {
-  const catalogIds = Array.from(
-    new Set(
-      tools
-        .map((tool) => tool.catalogId)
-        .filter((catalogId): catalogId is string => catalogId != null),
-    ),
-  );
-  const installs = await McpServerModel.findByCatalogIds(catalogIds);
-  return new Set(
-    installs
-      .map((server) => server.catalogId)
-      .filter((catalogId): catalogId is string => catalogId != null),
   );
 }
 
@@ -1040,45 +1158,54 @@ function schemaHidesDetailBelow(
   );
 }
 
-type PreparedSearchQuery = {
-  normalizedQuery: string;
-  // unique query terms — deduped so a repeated query word does not multiply its
-  // own contribution (field-side tokens keep duplicates for term frequency).
-  tokens: string[];
-};
-
-function prepareSearchQuery(query: string): PreparedSearchQuery {
-  const normalizedQuery = normalizeText(query);
-  return {
-    normalizedQuery,
-    tokens: Array.from(new Set(tokenize(normalizedQuery))),
-  };
-}
-
-function toSearchResult(candidate: SearchCandidate) {
-  return {
+/**
+ * One page of results. Tools of one kind often share a parameter and its whole
+ * description — every subagent takes the same `return_schema`, whose rules run
+ * to 600 characters — so a page would repeat that text once per row. The first
+ * row that has it keeps it; later rows point back to that row.
+ */
+function toSearchResults(candidates: SearchCandidate[]) {
+  const firstShownIn: FirstShownIn = new Map();
+  return candidates.map((candidate) => ({
     toolName: candidate.toolName,
     description: candidate.description,
     source: candidate.source,
     server: candidate.server,
     available: candidate.available,
-    unavailableReason: candidate.available
-      ? null
-      : "MCP connection not installed — reconnect the server to use this tool.",
-    params: formatParamsSignature(candidate.inputParameters),
-  };
+    unavailableReason: candidate.unavailableReason,
+    params: formatParamsSignature(candidate.inputParameters, {
+      toolName: candidate.toolName,
+      firstShownIn,
+    }),
+  }));
 }
+
+/** A long parameter description, keyed with its parameter name, to the first tool on the page that shows it. */
+type FirstShownIn = Map<string, string>;
+
+/** The row a signature is rendered for, and what the rows before it showed. */
+type ResultPageRow = { toolName: string; firstShownIn: FirstShownIn };
+
+// Below this a pointer to another row saves nothing worth the indirection.
+const REPEATED_DESCRIPTION_MIN_LENGTH = 120;
 
 // Render the structured per-tool parameter summaries as a single compact line so
 // repeated search_tools calls do not accumulate verbose nested JSON in context.
 // Intentionally bounded (see PARAM_ENUM_VALUE_CAP) — the full schema stays
 // recoverable through run_tool's validation feedback, matching the existing
 // "deeper structure is left to the actual call" design above.
-function formatParamsSignature(params: InputParameterSummary[]): string {
-  return params.map(formatParamSignature).join("; ");
+function formatParamsSignature(
+  params: InputParameterSummary[],
+  /** The page the signature is a row of; absent, the signature stands alone. */
+  page?: ResultPageRow,
+): string {
+  return params.map((param) => formatParamSignature(param, page)).join("; ");
 }
 
-function formatParamSignature(param: InputParameterSummary): string {
+function formatParamSignature(
+  param: InputParameterSummary,
+  page: ResultPageRow | undefined,
+): string {
   const requiredMark = param.required ? "!" : "?";
   const typePart = formatParamType(param);
   const typeSuffix = typePart ? `:${typePart}` : "";
@@ -1087,8 +1214,30 @@ function formatParamSignature(param: InputParameterSummary): string {
   const description = param.description
     ? param.description.replace(/\s+/g, " ").trim()
     : "";
-  const descriptionSuffix = description ? ` — ${description}` : "";
+  const shown = page
+    ? withoutRepeatedDescription({ paramName: param.name, description, page })
+    : description;
+  const descriptionSuffix = shown ? ` — ${shown}` : "";
   return `${param.name}${requiredMark}${typeSuffix}${descriptionSuffix}`;
+}
+
+function withoutRepeatedDescription(params: {
+  paramName: string;
+  description: string;
+  page: ResultPageRow;
+}): string {
+  const { paramName, description } = params;
+  const { toolName, firstShownIn } = params.page;
+  if (description.length < REPEATED_DESCRIPTION_MIN_LENGTH) {
+    return description;
+  }
+  const key = `${paramName}\n${description}`;
+  const firstTool = firstShownIn.get(key);
+  if (firstTool === undefined) {
+    firstShownIn.set(key, toolName);
+    return description;
+  }
+  return `same as in ${firstTool}`;
 }
 
 // Additive: a parameter can carry a scalar type, a nested object shape (up to
@@ -1323,193 +1472,16 @@ function availableServerNames(candidates: SearchCandidate[]): string[] {
   return [...sorted.slice(0, MAX_HINT_SERVERS), "…"];
 }
 
-// BM25F keyword ranking over the per-field corpus. Field weights make a name
-// hit count for more than a description hit; length normalization is disabled
-// (b=0) for the short name/title fields and kept mild for the free-text fields.
-// IDF uses the log(1 + …) variant so it stays strictly positive — the textbook
-// BM25 IDF can go negative when a term appears in most documents, a real hazard
-// on the tiny per-agent corpora this runs over. Literal whole-query name/title
-// matches get a large additive boost on top so an exact tool name always wins.
-const BM25F_FIELDS = [
-  "name",
-  "title",
-  "description",
-  "argNames",
-  "argDescriptions",
-  "generated",
-] as const;
-type Bm25Field = (typeof BM25F_FIELDS)[number];
-
-const BM25F_FIELD_CONFIG: Record<Bm25Field, { weight: number; b: number }> = {
-  name: { weight: 10, b: 0 },
-  title: { weight: 6, b: 0 },
-  description: { weight: 3, b: 0.75 },
-  argNames: { weight: 2, b: 0.5 },
-  argDescriptions: { weight: 1, b: 0.75 },
-  generated: { weight: 4, b: 0.75 },
-};
-const BM25F_K1 = 1.5;
-const EXACT_NAME_BOOST = 1000;
-const NAME_SUBSTRING_BOOST = 100;
-const EXACT_TITLE_BOOST = 600;
-const TITLE_SUBSTRING_BOOST = 60;
-
-type IndexedCandidate = {
-  candidate: SearchCandidate;
-  fieldTokens: Record<Bm25Field, string[]>;
-};
-
-type CorpusStats = {
-  avgFieldLength: Record<Bm25Field, number>;
-  docFrequency: Map<string, number>;
-  docCount: number;
-};
-
 function rankCandidatesByKeyword(
   candidates: SearchCandidate[],
   query: PreparedSearchQuery,
 ): SearchCandidate[] {
-  if (!query.normalizedQuery) {
-    return [];
-  }
-
-  const indexed: IndexedCandidate[] = candidates.map((candidate) => ({
-    candidate,
-    fieldTokens: {
-      name: tokenize(candidate.searchText.name),
-      title: tokenize(candidate.searchText.title),
-      description: tokenize(candidate.searchText.description),
-      argNames: tokenize(candidate.searchText.argNames),
-      argDescriptions: tokenize(candidate.searchText.argDescriptions),
-      generated: tokenize(candidate.searchText.generated),
-    },
-  }));
-
-  const corpus: CorpusStats = {
-    avgFieldLength: computeAvgFieldLength(indexed),
-    docFrequency: computeDocFrequency(indexed),
-    docCount: indexed.length,
-  };
-
-  return indexed
-    .map((entry) => ({
-      candidate: entry.candidate,
-      score: scoreCandidate(entry, query, corpus),
-    }))
-    .filter(({ score }) => score > 0)
-    .sort(
-      (left, right) =>
-        right.score - left.score ||
-        left.candidate.toolName.localeCompare(right.candidate.toolName),
-    )
-    .map(({ candidate }) => candidate);
-}
-
-function computeAvgFieldLength(
-  indexed: IndexedCandidate[],
-): Record<Bm25Field, number> {
-  const totals: Record<Bm25Field, number> = {
-    name: 0,
-    title: 0,
-    description: 0,
-    argNames: 0,
-    argDescriptions: 0,
-    generated: 0,
-  };
-  for (const entry of indexed) {
-    for (const field of BM25F_FIELDS) {
-      totals[field] += entry.fieldTokens[field].length;
-    }
-  }
-  const count = indexed.length || 1;
-  const averages = {} as Record<Bm25Field, number>;
-  for (const field of BM25F_FIELDS) {
-    averages[field] = totals[field] / count;
-  }
-  return averages;
-}
-
-function computeDocFrequency(indexed: IndexedCandidate[]): Map<string, number> {
-  const docFrequency = new Map<string, number>();
-  for (const entry of indexed) {
-    const seen = new Set<string>();
-    for (const field of BM25F_FIELDS) {
-      for (const token of entry.fieldTokens[field]) {
-        seen.add(token);
-      }
-    }
-    for (const token of seen) {
-      docFrequency.set(token, (docFrequency.get(token) ?? 0) + 1);
-    }
-  }
-  return docFrequency;
-}
-
-function scoreCandidate(
-  entry: IndexedCandidate,
-  query: PreparedSearchQuery,
-  corpus: CorpusStats,
-): number {
-  let score = bm25fScore(entry, query.tokens, corpus);
-
-  const { name, title } = entry.candidate.searchText;
-  const { normalizedQuery } = query;
-  if (name === normalizedQuery) {
-    score += EXACT_NAME_BOOST;
-  } else if (name.includes(normalizedQuery)) {
-    score += NAME_SUBSTRING_BOOST;
-  }
-  if (title === normalizedQuery) {
-    score += EXACT_TITLE_BOOST;
-  } else if (title?.includes(normalizedQuery)) {
-    score += TITLE_SUBSTRING_BOOST;
-  }
-  return score;
-}
-
-function bm25fScore(
-  entry: IndexedCandidate,
-  queryTokens: string[],
-  corpus: CorpusStats,
-): number {
-  let score = 0;
-  for (const term of queryTokens) {
-    const docsWithTerm = corpus.docFrequency.get(term);
-    if (!docsWithTerm) {
-      continue;
-    }
-    const idf = Math.log(
-      1 + (corpus.docCount - docsWithTerm + 0.5) / (docsWithTerm + 0.5),
-    );
-
-    let weightedTf = 0;
-    for (const field of BM25F_FIELDS) {
-      const fieldTokens = entry.fieldTokens[field];
-      const tf = countOccurrences(fieldTokens, term);
-      if (tf === 0) {
-        continue;
-      }
-      const { weight, b } = BM25F_FIELD_CONFIG[field];
-      const avgLength = corpus.avgFieldLength[field] || 1;
-      const normalization = 1 - b + (b * fieldTokens.length) / avgLength;
-      weightedTf += (weight * tf) / normalization;
-    }
-
-    if (weightedTf > 0) {
-      score += (idf * weightedTf) / (BM25F_K1 + weightedTf);
-    }
-  }
-  return score;
-}
-
-function countOccurrences(tokens: string[], term: string): number {
-  let count = 0;
-  for (const token of tokens) {
-    if (token === term) {
-      count += 1;
-    }
-  }
-  return count;
+  return rankByKeyword({
+    candidates,
+    query,
+    searchTextOf: (candidate) => candidate.searchText,
+    nameOf: (candidate) => candidate.toolName,
+  });
 }
 
 function flattenSchemaText(schema: Record<string, unknown>): {

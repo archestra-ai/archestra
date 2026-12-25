@@ -14,9 +14,8 @@ afterEach(() => {
 });
 
 test("an event notification wakes only the run it names", async () => {
-  const { InMemoryActiveChatRunNotifier } = await import(
-    "./active-chat-run-notifier"
-  );
+  const { InMemoryActiveChatRunNotifier } =
+    await import("./active-chat-run-notifier");
   const notifier = new InMemoryActiveChatRunNotifier();
 
   let otherWoken = false;
@@ -35,9 +34,8 @@ test("an event notification wakes only the run it names", async () => {
 });
 
 test("stop and event notifications do not cross", async () => {
-  const { InMemoryActiveChatRunNotifier } = await import(
-    "./active-chat-run-notifier"
-  );
+  const { InMemoryActiveChatRunNotifier } =
+    await import("./active-chat-run-notifier");
   const notifier = new InMemoryActiveChatRunNotifier();
 
   // Same run id on both channels: a stop must not be mistaken for an event.
@@ -59,9 +57,8 @@ test("stop and event notifications do not cross", async () => {
 test("a wait still ends on its timeout when nothing is notified", async () => {
   // Notifications are not durable, so this is what keeps a stream correct when
   // one is missed.
-  const { InMemoryActiveChatRunNotifier } = await import(
-    "./active-chat-run-notifier"
-  );
+  const { InMemoryActiveChatRunNotifier } =
+    await import("./active-chat-run-notifier");
   const notifier = new InMemoryActiveChatRunNotifier();
 
   await expect(
@@ -70,9 +67,8 @@ test("a wait still ends on its timeout when nothing is notified", async () => {
 });
 
 test("an aborted wait returns without waiting out the timeout", async () => {
-  const { InMemoryActiveChatRunNotifier } = await import(
-    "./active-chat-run-notifier"
-  );
+  const { InMemoryActiveChatRunNotifier } =
+    await import("./active-chat-run-notifier");
   const notifier = new InMemoryActiveChatRunNotifier();
   const controller = new AbortController();
 
@@ -87,9 +83,8 @@ test("an aborted wait returns without waiting out the timeout", async () => {
 });
 
 test("the polling notifier never wakes early, only on the timeout", async () => {
-  const { PollingActiveChatRunNotifier } = await import(
-    "./active-chat-run-notifier"
-  );
+  const { PollingActiveChatRunNotifier } =
+    await import("./active-chat-run-notifier");
   const notifier = new PollingActiveChatRunNotifier();
 
   let woken = false;

@@ -37,12 +37,14 @@ import {
   type StreamAccumulatorState,
   type Xai,
 } from "@/types";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import {
   OpenAIRequestAdapter,
   OpenAIResponseAdapter,
   OpenAIStreamAdapter,
 } from "./openai";
+import { withSystemForDeveloperRole } from "./openai-translator-utils";
 import { PROXY_SDK_MAX_RETRIES } from "./sdk-retry-policy";
 import { subscriptionAuthRequiredCode } from "./subscription-auth-error";
 
@@ -61,55 +63,6 @@ type XaiClientUsage = "xai" | "openai";
 // =============================================================================
 // ADAPTER CLASSES (delegate to OpenAI adapters, override provider)
 // =============================================================================
-
-class XaiRequestAdapter implements LLMRequestAdapter<XaiRequest, XaiMessages> {
-  readonly provider = "xai" as const;
-  private delegate: OpenAIRequestAdapter;
-
-  constructor(request: XaiRequest) {
-    this.delegate = new OpenAIRequestAdapter(request);
-  }
-
-  getModel() {
-    return this.delegate.getModel();
-  }
-  isStreaming() {
-    return this.delegate.isStreaming();
-  }
-  getMessages() {
-    return this.delegate.getMessages();
-  }
-  getToolResults() {
-    return this.delegate.getToolResults();
-  }
-  getTools() {
-    return this.delegate.getTools();
-  }
-  hasTools() {
-    return this.delegate.hasTools();
-  }
-  getProviderMessages() {
-    return this.delegate.getProviderMessages();
-  }
-  getOriginalRequest() {
-    return this.delegate.getOriginalRequest();
-  }
-  setModel(model: string) {
-    return this.delegate.setModel(model);
-  }
-  updateToolResult(toolCallId: string, newContent: string) {
-    return this.delegate.updateToolResult(toolCallId, newContent);
-  }
-  applyToolResultUpdates(updates: Record<string, string>) {
-    return this.delegate.applyToolResultUpdates(updates);
-  }
-  convertToolResultContent(messages: XaiMessages) {
-    return this.delegate.convertToolResultContent(messages);
-  }
-  toProviderRequest(options?: { preserveToolCallIds?: boolean }) {
-    return this.delegate.toProviderRequest(options);
-  }
-}
 
 class XaiResponseAdapter implements LLMResponseAdapter<XaiResponse> {
   readonly provider = "xai" as const;
@@ -152,6 +105,9 @@ class XaiResponseAdapter implements LLMResponseAdapter<XaiResponse> {
       this.delegate.toRefusalResponse(refusalMessage, contentMessage),
     );
   }
+  withReplacedText(text: string) {
+    return this.delegate.withReplacedText(text);
+  }
   withRewrittenToolCalls(
     toolCalls: Array<{ id: string; name: string; arguments: string }>,
   ) {
@@ -169,9 +125,10 @@ class XaiResponseAdapter implements LLMResponseAdapter<XaiResponse> {
   }
 }
 
-class XaiStreamAdapter
-  implements LLMStreamAdapter<XaiStreamChunk, XaiResponse>
-{
+class XaiStreamAdapter implements LLMStreamAdapter<
+  XaiStreamChunk,
+  XaiResponse
+> {
   readonly provider = "xai" as const;
   private delegate: OpenAIStreamAdapter;
 
@@ -233,7 +190,7 @@ export const xaiAdapterFactory: LLMProvider<
   createRequestAdapter(
     request: XaiRequest,
   ): LLMRequestAdapter<XaiRequest, XaiMessages> {
-    return new XaiRequestAdapter(request);
+    return new OpenAIRequestAdapter(request, "xai");
   },
 
   createResponseAdapter(
@@ -272,9 +229,7 @@ export const xaiAdapterFactory: LLMProvider<
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
-    if (!apiKey) {
-      throw new Error("API key required for xAI");
-    }
+    assertProviderApiKey(apiKey, "xai");
 
     const observableFetch = options.agent
       ? metrics.llm.getObservableFetch("xai", options.agent, options.source)
@@ -354,8 +309,9 @@ export const xaiAdapterFactory: LLMProvider<
 
   async execute(client: unknown, request: XaiRequest): Promise<XaiResponse> {
     const xaiClient = client as OpenAIProvider;
+    const normalized = withSystemForDeveloperRole(request);
     const xaiRequest = {
-      ...request,
+      ...normalized,
       stream: false,
     } as unknown as ChatCompletionCreateParamsNonStreaming;
 
@@ -369,8 +325,9 @@ export const xaiAdapterFactory: LLMProvider<
     request: XaiRequest,
   ): Promise<AsyncIterable<XaiStreamChunk>> {
     const xaiClient = client as OpenAIProvider;
+    const normalized = withSystemForDeveloperRole(request);
     const xaiRequest = {
-      ...request,
+      ...normalized,
       stream: true,
       stream_options: { include_usage: true },
     } as unknown as ChatCompletionCreateParamsStreaming;

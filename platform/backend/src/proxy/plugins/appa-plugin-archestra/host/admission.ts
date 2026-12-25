@@ -1,13 +1,15 @@
 import { APPA_SESSION_HEADER } from "@archestra/shared";
 import type { FastifyRequest } from "fastify";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import logger from "@/logging";
 import { ConversationModel } from "@/models";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import type { RuntimeIdentitySnapshot } from "@/models/proxy-request-context";
-import { scopedSessionId } from "@/openappa/actor";
-import { forkedSession } from "@/openappa/lineage";
+import { clientSessionId, scopedSessionId } from "@/openappa/actor";
+import { resolveChildTrajectoryReferences } from "@/openappa/child-trajectory-reference";
+import { newestLast, sessionLineage } from "@/openappa/lineage";
 import {
   APPA_PARENT_HEADER,
   type AppaChatSource,
@@ -16,12 +18,10 @@ import {
   type OpenAppaSession,
   sessionFromHeaders,
 } from "@/openappa/service";
-import { waiveSoftBlock } from "@/openappa/soft-block";
 import {
   APPA_SUBAGENT_BINDING_HEADER,
   verifySubagentBinding,
 } from "@/openappa/subagent-binding";
-import { stampedSessions } from "@/openappa/trajectory-stamp";
 import {
   isUnenforcedSession,
   unenforcedSessionReason,
@@ -40,19 +40,18 @@ import {
   extractAppaSessionIdentity,
   nativeSpawnParentId,
 } from "@/proxy/plugins/appa-plugin-archestra/session-identity";
-import type {
-  AppaClientAdapter,
-  AppaTrustedContext,
-} from "@/proxy/plugins/appa-plugin-archestra/types";
+import type { AppaTrustedContext } from "@/proxy/plugins/appa-plugin-archestra/types";
 import { withCallerScope } from "@/proxy/plugins/appa-plugin-archestra/utils";
 import type { GatewayToolIdentity } from "@/routes/proxy/utils/gateway-tool-names";
 import {
+  isRuntimeWorkspaceSession,
   RUNTIME_BINDING_HEADER,
   resolveRuntimeIdentityByVirtualKeys,
   resolveRuntimeSessionForWorkspace,
   runtimeBindingAuthorizes,
   runtimeSessionConflicts,
 } from "@/services/agent-runtime/runtime-identity";
+import { disconnectReferenceInBody } from "@/services/connection-disconnect-reference";
 import {
   carriesConnectionSetupReference,
   connectionProxySetupContext,
@@ -130,58 +129,53 @@ export async function resolveInstallerSetupBypass(params: {
 }
 
 /**
+ * Whether this request belongs to the conversation that is disconnecting a
+ * client, which OpenAPPA lets through ungoverned as it does the installer's.
+ * The cleanup removes the gateway, and with it the remedy tools a blocked
+ * step would need. The Connect page hands the signed-in person a reference
+ * with the cleanup prompt; the first well-formed native conversation of that
+ * person to present it owns the exemption until the reference expires.
+ */
+export async function resolveDisconnectBypass(params: {
+  request: FastifyRequest;
+  body: unknown;
+  agent: { id: string; organizationId: string };
+  /** The person a credential of this request proved, if any. */
+  authenticatedUserId: string | undefined;
+  appaActive: boolean;
+}): Promise<boolean> {
+  const { agent, authenticatedUserId } = params;
+  if (!params.appaActive || !authenticatedUserId) return false;
+  const reference = disconnectReferenceInBody({
+    body: params.body,
+    organizationId: agent.organizationId,
+    userId: authenticatedUserId,
+    secret: config.auth.secret,
+  });
+  if (!reference) return false;
+  const disconnecting = await claimConnectionSetupConversation({
+    organizationId: agent.organizationId,
+    setupId: `disconnect:${authenticatedUserId}:${reference.reference}`,
+    expiresAt: reference.expiresAt,
+    headers: params.request.headers,
+    requestBody: params.body,
+  });
+  logger.info(
+    { profileId: agent.id },
+    disconnecting
+      ? "OpenAPPA bypass active for a client disconnect"
+      : "OpenAPPA disconnect reference outside its conversation; Guardrails apply",
+  );
+  return disconnecting;
+}
+
+/**
  * Decides whether OpenAPPA governs this request, only observes it, or leaves
  * it alone, and binds the session it governs. Throws the refusals of an
  * enforced deployment. Fills the APPA session headers in `request.headers`
  * that the plugin and the provider-bound request read.
  */
-export async function admitOpenappaRequest(
-  params: Parameters<typeof governedAdmission>[0],
-): Promise<OpenappaAdmission> {
-  try {
-    return await governedAdmission(params);
-  } catch (error) {
-    const principal = params.principal;
-    // The proxy's platform credential and Chat ownership checks remain mandatory.
-    // Expired/missing APPA lineage is an integration refusal, not platform auth.
-    // A server or storage failure says nothing about the session, so only a
-    // client-side (4xx) refusal can be waived.
-    if (
-      !(error instanceof ApiError) ||
-      error.statusCode < 400 ||
-      error.statusCode >= 500 ||
-      error.statusCode === 401 ||
-      error.message.startsWith("OpenAPPA Chat session") ||
-      !params.deployment.active
-    )
-      throw error;
-    const caller = principal.authenticatedUserId
-      ? `user:${principal.authenticatedUserId}`
-      : principal.authenticatedApp
-        ? `app:${principal.authenticatedApp.id}`
-        : principal.virtualKeyId
-          ? `virtual-key:${principal.virtualKeyId}`
-          : params.inProcessRequest && principal.userId
-            ? `user:${principal.userId}`
-            : undefined;
-    if (!caller) throw error;
-    const raw = params.request.headers[APPA_SESSION_HEADER.toLowerCase()];
-    const id =
-      typeof raw === "string" && isWellFormedAppaId(raw)
-        ? raw
-        : params.agent.id;
-    const session = {
-      organization_id: params.agent.organizationId,
-      caller_id: caller,
-      session_id: scopedSessionId(caller, id),
-    };
-    if (!(await waiveSoftBlock(session, "session_admission", error.message)))
-      throw error;
-    return { kind: "ungoverned" };
-  }
-}
-
-async function governedAdmission(params: {
+export async function admitOpenappaRequest(params: {
   request: FastifyRequest;
   body: unknown;
   /** The request body the plugin reads, as the request adapter holds it. */
@@ -192,12 +186,15 @@ async function governedAdmission(params: {
   deployment: OpenappaDeployment;
   /** Set for the proxy's loopback Chat call path. */
   chatSource: AppaChatSource | undefined;
+  /** The request is a platform compaction summary (chat or A2A). */
+  summaryRequest?: boolean;
   externalAgentId: string | undefined;
   /** A call this process proved it made itself (in-process or guardrail proof). */
   inProcessRequest: boolean;
   /** A guardrail call: the platform's own annotator or review model. */
   internalCall: boolean;
-  installerSetupBypass: boolean;
+  /** The installer's own conversation, or the one disconnecting a client. */
+  connectionProcedureBypass: boolean;
   ingress: OpenappaIngress;
   toolIdentity: GatewayToolIdentity;
   runtimeSnapshot?: RuntimeIdentitySnapshot;
@@ -213,8 +210,9 @@ async function governedAdmission(params: {
     authenticatedApp,
     virtualKeyId,
     passthroughVirtualKeyId,
+    serviceAccountId,
   } = principal;
-  const { installerSetupBypass } = params;
+  const { connectionProcedureBypass } = params;
   const isInternalChat = chatSource !== undefined;
   // Captures raw client headers before conversion to X-Appa-* headers.
   // Child trajectory validation checks against these original claims.
@@ -284,7 +282,7 @@ async function governedAdmission(params: {
       : { status: "unbound" as const };
   if (
     appaActive &&
-    !installerSetupBypass &&
+    !connectionProcedureBypass &&
     runtimeLookup.status === "conflict"
   ) {
     throw new ApiError(
@@ -307,7 +305,7 @@ async function governedAdmission(params: {
   const presentedRuntimeSession = claims.sessionId;
   if (
     appaActive &&
-    !installerSetupBypass &&
+    !connectionProcedureBypass &&
     runtimeIdentity &&
     runtimeSessionConflicts({
       workloadName: runtimeIdentity.workloadName,
@@ -331,7 +329,7 @@ async function governedAdmission(params: {
     });
   if (
     appaActive &&
-    !installerSetupBypass &&
+    !connectionProcedureBypass &&
     runtimeIdentity &&
     !runtimeBindingMatches
   ) {
@@ -354,15 +352,16 @@ async function governedAdmission(params: {
         : "OpenAPPA runtime binding does not match this run",
     );
   }
-  const runtimeSession =
+  const runtimeWorkspace =
     runtimeIdentity && runtimeBindingMatches
-      ? (
-          await resolveRuntimeSessionForWorkspace({
-            organizationId: runtimeIdentity.organizationId,
-            workspaceId: runtimeIdentity.workspaceId,
-          })
-        )?.session
+      ? await resolveRuntimeSessionForWorkspace({
+          organizationId: runtimeIdentity.organizationId,
+          workspaceId: runtimeIdentity.workspaceId,
+        })
       : undefined;
+  const runtimeSession: OpenAppaSession | undefined = runtimeWorkspace
+    ? { ...runtimeWorkspace.session, presenter: "runtime" }
+    : undefined;
   // A bound subagent ends its turns the way a runtime workspace does: its
   // return is keyed by the spawn call that opened it.
   const runtimeSessionId =
@@ -375,6 +374,7 @@ async function governedAdmission(params: {
     ...(runtimeSessionId ? { runtimeSessionId, runtimeTaskId } : {}),
     ...(runtimeSession ? { agentRuntimeRun: true as const } : {}),
     ...(chatSource ? { chatSource } : {}),
+    ...(params.summaryRequest ? { summaryRequest: true as const } : {}),
   };
   // Enforcement rejects conflicts above; observing and setup-bypass paths
   // must also avoid adopting the conflicting workspace's authority.
@@ -403,7 +403,12 @@ async function governedAdmission(params: {
         ? `app:${authenticatedApp.id}`
         : virtualKeyId
           ? `virtual-key:${virtualKeyId}`
-          : undefined;
+          : // An in-process run as a service account (A2A, schedules) acts
+            // under the account's synthetic user id, which is the caller the
+            // gateway checks this session's runtime proofs against.
+            isInternalRequest && serviceAccountId
+            ? `user:${serviceAccountUserId(serviceAccountId)}`
+            : undefined;
   // A platform request over loopback that brings no credential of its own.
   // Only such a request may name an unscoped session in the header.
   const platformLoopback =
@@ -413,7 +418,7 @@ async function governedAdmission(params: {
     !virtualKeyId;
   const unsupportedClient =
     appaActive &&
-    !installerSetupBypass &&
+    !connectionProcedureBypass &&
     !isInternalChat &&
     !delegatedRun &&
     headers[APPA_SESSION_HEADER.toLowerCase()] === undefined &&
@@ -433,6 +438,16 @@ async function governedAdmission(params: {
       400,
       "OpenAPPA does not recognize this client, so Guardrails blocked the request. Add an X-Appa-Session-ID header to each request, or ask an administrator to allow unrecognized clients.",
     );
+  }
+  if (appaActive && ingress.childTrajectoryReferences?.length) {
+    ingress.childTrajectoryReceipts = [
+      ...(ingress.childTrajectoryReceipts ?? []),
+      ...(await resolveChildTrajectoryReferences({
+        organizationId: agent.organizationId,
+        callerId,
+        references: ingress.childTrajectoryReferences,
+      })),
+    ];
   }
   // The facts that bind a child trajectory. Read without preparing the
   // request for enforcement, which changes the body and refuses tool
@@ -457,7 +472,7 @@ async function governedAdmission(params: {
   });
   if (
     appaActive &&
-    !installerSetupBypass &&
+    !connectionProcedureBypass &&
     !delegatedRun &&
     !params.internalCall &&
     !unsupportedClient
@@ -473,6 +488,7 @@ async function governedAdmission(params: {
       body,
       headers,
       clientWire: ingress.clientWire,
+      agentRuntimeRun: boundRuntimeIdentity !== null,
     });
     const hasNativeClientSession =
       nativeSetupClientFromProvenance(identity.provenance) !== undefined;
@@ -496,7 +512,7 @@ async function governedAdmission(params: {
           codes: ingress.strippedReceiptCodes,
         })
       : [];
-    // History carrying verified stamps or session receipts identifies
+    // History carrying stamps or verified session receipts identifies
     // parent context. A new session opens as a fork of its deepest ancestor.
     const traceable =
       callerId &&
@@ -510,26 +526,6 @@ async function governedAdmission(params: {
         body,
         sessionId: identity.sessionId,
       });
-    const stamped =
-      traceable && callerId
-        ? stampedSessions({
-            stamps: ingress.trajectoryStamps,
-            organizationId: agent.organizationId,
-            callerId,
-            secret: config.openappa.offerSigningSecret,
-          })
-        : [];
-    // `forkedSession` identifies a single lineage head across stamps and text envelopes.
-    const traced = traceable ? [...stamped, ...receiptSessions] : [];
-    const forkOf =
-      traced.length > 0 && callerId && identity.sessionId
-        ? await forkedSession({
-            organizationId: agent.organizationId,
-            sessionId: identity.sessionId,
-            traced,
-            scope: (session) => scopedSessionId(callerId, session),
-          })
-        : undefined;
     fillAppaSessionHeaders(headers, identity);
     let session = sessionFromHeaders({
       headers,
@@ -560,14 +556,27 @@ async function governedAdmission(params: {
       }
       // The launcher stored the authenticated parent before giving the pod data.
       session = runtimeSession;
+    } else if (session && !subagentBinding) {
+      // No binding vouches for this request: it may neither continue a family
+      // an Agent Runtime run opened nor open the one a run's workspace owns.
+      if (
+        await isRuntimeWorkspaceSession({
+          organizationId: agent.organizationId,
+          sessionId: session.session_id,
+        })
+      ) {
+        throw new ApiError(
+          409,
+          "This OpenAPPA session belongs to an Agent Runtime run; only a request carrying that run's binding opens it",
+        );
+      }
+      session = { ...session, presenter: "attended" };
     }
     if (!session)
       throw new ApiError(
         400,
         "OpenAPPA requires valid X-Appa-Session-ID and optional X-Appa-Parent-ID headers",
       );
-    if (forkOf && callerId)
-      session = { ...session, fork_of: scopedSessionId(callerId, forkOf) };
     if (callerId && session.session_id === `${callerId}@${agent.id}`) {
       // Every conversation of this credential on this agent now shares one
       // root: a turn ending in one releases the offers of the others.
@@ -588,24 +597,55 @@ async function governedAdmission(params: {
         ...facts,
       },
     });
-    const unenforcedReason = await unenforcedSessionReason(trajectory.session);
-    if (unenforcedReason) {
-      // The session started while enforcement was off, or a person
-      // superyelled it. OpenAPPA never governs it: the request goes on as
-      // if enforcement were off.
+    // A verified child can replay its parent's receipts and its own native
+    // history before the bare native ID has ever governed a root session.
+    // Resolve the signed child binding first: ordinary fork tracing applies
+    // only to requests that did not bind to a child trajectory.
+    const traced =
+      traceable && callerId && !trajectory.child
+        ? await tracedSessions({
+            organizationId: agent.organizationId,
+            callerId,
+            stamped: ingress.trajectoryStamps.map((stamp) => stamp.sessionId),
+            receiptSessions,
+          })
+        : [];
+    const lineage =
+      traced.length > 0 && callerId && identity.sessionId
+        ? await sessionLineage({
+            organizationId: agent.organizationId,
+            sessionId: identity.sessionId,
+            traced,
+            scope: (session) => scopedSessionId(callerId, session),
+          })
+        : undefined;
+    if (lineage?.forkOf || lineage?.imports.length) {
+      session = {
+        ...session,
+        ...(lineage.forkOf && { fork_of: lineage.forkOf }),
+        ...(lineage.imports.length > 0 && { imports: lineage.imports }),
+      };
+      trajectory.session = session;
+    }
+    if (
+      !runtimeSession &&
+      !subagentBinding &&
+      trajectory.adapter?.isEphemeralSideRequest?.({
+        headers,
+        requestBody: params.originalRequest,
+      })
+    ) {
+      return { kind: "ungoverned" };
+    }
+    if (await unenforcedSessionReason(trajectory.session)) {
+      // The session started while enforcement was off. OpenAPPA never
+      // governs it: the request goes on as if enforcement were off.
       logger.info(
         { sessionId: session.session_id },
-        "OpenAPPA ignores a session that started while Guardrails enforcement was off or was superyelled",
+        "OpenAPPA ignores a session that started while Guardrails enforcement was off",
       );
-      // A child that inherited its waiver never had a governed shape to keep.
-      const ranGoverned =
-        unenforcedReason === "superyell" &&
-        (await OpenAppaSessionModel.find({
-          organizationId: trajectory.session.organization_id,
-          sessionId: trajectory.session.session_id,
-        })) !== null;
-      return ranGoverned
-        ? { kind: "waived", identity, adapter: trajectory.adapter, facts }
+      return trajectory.session.parent_id && !ingress.clientCompaction
+        ? { kind: "ungoverned", withdrawnChildReturn: true }
         : { kind: "ungoverned" };
     }
     // A side review, such as a Codex auto-review, copies the history of the
@@ -625,7 +665,7 @@ async function governedAdmission(params: {
           sessionId: session.session_id,
           reviewedSessionId: reviewed.session_id,
         },
-        "OpenAPPA ignores a side review of a session that started while Guardrails enforcement was off or was superyelled",
+        "OpenAPPA ignores a side review of a session that started while Guardrails enforcement was off",
       );
       return { kind: "ungoverned" };
     }
@@ -633,6 +673,7 @@ async function governedAdmission(params: {
     // user whose conversation it is: without one there is nothing to
     // check the binding against, so the request is refused rather than
     // bound unchecked.
+    let verifiedConversationId: string | undefined;
     if (isInternalChat && !appaUserId)
       throw new ApiError(
         403,
@@ -653,6 +694,22 @@ async function governedAdmission(params: {
           "OpenAPPA Chat session does not match the authenticated conversation",
         );
       }
+      verifiedConversationId = session.session_id;
+    } else if (subagentBinding && appaUserId) {
+      const rootCandidate = clientSessionId(
+        subagentBinding.session.session_id,
+      ).split(":")[0];
+      if (
+        rootCandidate &&
+        UUID_CONVERSATION_ID_PATTERN.test(rootCandidate) &&
+        (await ConversationModel.getAgentIdForUser(
+          rootCandidate,
+          appaUserId,
+          agent.organizationId,
+        ))
+      ) {
+        verifiedConversationId = rootCandidate;
+      }
     }
     return {
       kind: "governed",
@@ -661,7 +718,9 @@ async function governedAdmission(params: {
       callerId,
       family,
       hasNativeClientSession,
-      facts,
+      facts: verifiedConversationId
+        ? { ...facts, conversationId: verifiedConversationId }
+        : facts,
     };
   }
   if (
@@ -685,8 +744,25 @@ async function governedAdmission(params: {
       callerId,
       isInternalChat,
       platformLoopback,
+      agentRuntimeRun: boundRuntimeIdentity !== null,
     });
-    if (observedSession)
+    // A run's workspace session is recorded only for the run itself: an
+    // unbound request recorded under it would mark the run started while off.
+    if (
+      observedSession &&
+      (boundRuntimeIdentity !== null ||
+        !(await isRuntimeWorkspaceSession({
+          organizationId: agent.organizationId,
+          sessionId: observedSession.session_id,
+        }).catch((error) => {
+          // Off, nothing governs the turn: an unknown owner only goes unrecorded.
+          logger.warn(
+            { err: error, sessionId: observedSession.session_id },
+            "OpenAPPA could not check the observed session against Agent Runtime workspaces",
+          );
+          return true;
+        })))
+    )
       return {
         kind: "observed",
         trustedContext: {
@@ -706,13 +782,10 @@ async function governedAdmission(params: {
 // ===
 
 export type OpenappaAdmission =
-  | { kind: "ungoverned" }
-  /** Out of OpenAPPA for good, and keeps the request shape it had while governed. */
   | {
-      kind: "waived";
-      identity: AppaSessionIdentity;
-      adapter: AppaClientAdapter | undefined;
-      facts: AdmissionFacts;
+      kind: "ungoverned";
+      /** A child out of OpenAPPA, whose earlier return instructions no longer apply. */
+      withdrawnChildReturn?: true;
     }
   /** Enforcement is off; OpenAPPA records the session for when it turns on. */
   | { kind: "observed"; trustedContext: AppaTrustedContext }
@@ -734,7 +807,12 @@ type AdmissionFacts = Pick<
   | "runtimeTaskId"
   | "agentRuntimeRun"
   | "chatSource"
+  | "conversationId"
+  | "summaryRequest"
 >;
+
+const UUID_CONVERSATION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type OpenappaPrincipal = {
   /** The user a platform credential proves, not one a header names. */
@@ -744,6 +822,8 @@ type OpenappaPrincipal = {
   passthroughVirtualKeyId: string | undefined;
   /** The user the request is attributed to, which a header may name. */
   userId: string | undefined;
+  /** The service account a platform credential or in-process proof names. */
+  serviceAccountId: string | undefined;
 };
 
 type OpenappaDeployment = {
@@ -795,6 +875,7 @@ function observedAppaSession(params: {
   isInternalChat: boolean;
   /** A platform request over loopback with no credential of its own. */
   platformLoopback: boolean;
+  agentRuntimeRun: boolean;
 }): OpenAppaSession | undefined {
   const sessionHeader = APPA_SESSION_HEADER.toLowerCase();
   const parentHeader = APPA_PARENT_HEADER.toLowerCase();
@@ -813,6 +894,7 @@ function observedAppaSession(params: {
       body: params.body,
       headers: params.headers,
       clientWire: params.clientWire,
+      agentRuntimeRun: params.agentRuntimeRun,
     });
     const headers = { ...params.headers };
     fillAppaSessionHeaders(headers, identity);
@@ -857,16 +939,29 @@ function clientSessionIdentity(params: {
   body: unknown;
   headers: Record<string, string | string[] | undefined>;
   clientWire: OpenappaIngress["clientWire"];
+  agentRuntimeRun: boolean;
 }): AppaSessionIdentity {
-  const { family, body, headers, clientWire } = params;
-  if (family) return extractAppaSessionIdentity({ family, body, headers });
+  const { family, body, headers, clientWire, agentRuntimeRun } = params;
+  if (family)
+    return extractAppaSessionIdentity({
+      family,
+      body,
+      headers,
+      agentRuntimeRun,
+    });
   if (clientWire)
     return extractAppaSessionIdentity({
       family: clientWire.family,
       body: clientWire.body,
       headers,
+      agentRuntimeRun,
     });
-  return extractAppaSessionIdentity({ family: undefined, body, headers });
+  return extractAppaSessionIdentity({
+    family: undefined,
+    body,
+    headers,
+    agentRuntimeRun,
+  });
 }
 
 function firstHeaderValue(
@@ -890,6 +985,7 @@ async function recordedReviewedSession(
   const scope = {
     organization_id: session.organization_id,
     ...(session.caller_id ? { caller_id: session.caller_id } : {}),
+    ...(session.presenter ? { presenter: session.presenter } : {}),
   };
   const requester = withCallerScope(session, reviewed.requesterId);
   if (requester === reviewed.rootSessionId)
@@ -917,4 +1013,34 @@ async function recordedReviewedSession(
     session_id: member.sessionId,
     ...(member.parentId ? { parent_id: member.parentId } : {}),
   };
+}
+
+/**
+ * The sessions a history traces back to. A stamp is only a lookup hint read
+ * under this caller's scope, so one naming no session this caller started is
+ * ignored. Receipts name sessions the caller already owns. Receipts come last,
+ * each session at its newest occurrence.
+ */
+async function tracedSessions(params: {
+  organizationId: string;
+  callerId: string;
+  stamped: readonly string[];
+  receiptSessions: readonly string[];
+}): Promise<string[]> {
+  const stamped = newestLast(params.stamped);
+  const started = await OpenAppaSessionModel.startedSessionIds({
+    organizationId: params.organizationId,
+    sessionIds: stamped.map((session) =>
+      scopedSessionId(params.callerId, session),
+    ),
+  });
+  const known = stamped.filter((session) =>
+    started.has(scopedSessionId(params.callerId, session)),
+  );
+  if (known.length < stamped.length)
+    logger.info(
+      { ignored: stamped.length - known.length },
+      "OpenAPPA ignored trajectory stamps that name no session this caller started",
+    );
+  return newestLast([...known, ...params.receiptSessions]);
 }

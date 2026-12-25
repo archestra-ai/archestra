@@ -16,7 +16,7 @@ const AGENT_RUN_FAILURE_CODES = {
   "launch.kubernetes_unavailable": { retriable: true },
   /** The Kubernetes API refused a launch request (permissions, validation). */
   "launch.kubernetes_rejected": { retriable: false },
-  /** The cluster does not run the Agent Sandbox controller. */
+  /** Agent Runtime has no cluster to run on. */
   "launch.controller_missing": { retriable: false },
   /** The pod did not start or resume within the startup timeout. */
   "launch.capacity_timeout": { retriable: true },
@@ -25,6 +25,8 @@ const AGENT_RUN_FAILURE_CODES = {
    * a start (missing credentials, a credential the image cannot use).
    */
   "launch.misconfigured": { retriable: false },
+  /** Guardrails could not bind the run for a transient reason. */
+  "launch.guardrails_unavailable": { retriable: true },
   /** The turn's credentials did not reach the pod before its startup timeout. */
   "launch.credentials_timeout": { retriable: true },
   /** Kubernetes evicted or preempted the pod. */
@@ -37,7 +39,7 @@ const AGENT_RUN_FAILURE_CODES = {
   "pod.image_pull": { retriable: false },
   /** The pod failed for another reason. */
   "pod.failed": { retriable: false },
-  /** The pod was replaced while the turn ran; the turn is never replayed. */
+  /** The pod was replaced or stopped from outside while the turn ran; the turn is never replayed. */
   "turn.interrupted": { retriable: true },
   /** The terminal recording stopped, so the turn was stopped. */
   "turn.recording_failed": { retriable: true },
@@ -47,6 +49,12 @@ const AGENT_RUN_FAILURE_CODES = {
   "turn.exit_status": { retriable: false },
   /** The run reached its maximum LLM cost (`maxCostUsd`). */
   "budget.exceeded": { retriable: false },
+  /**
+   * The model provider's API key ran out of credit or reached its provider
+   * spend limit, or the subscription used up its plan's usage. The same Agent
+   * fails again until it refills, so a pool moves to another Agent at once.
+   */
+  "provider.quota_exhausted": { retriable: false },
   /** The Agent's image or privilege setting changed under a retained workspace. */
   "run.settings_changed": { retriable: false },
   /** The retained workspace cannot take this turn (owner, retention, state). */

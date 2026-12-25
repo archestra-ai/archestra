@@ -1,10 +1,10 @@
 "use client";
 
 import { Search } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { forwardRef, useCallback, useState } from "react";
 import { useReportSearchInFlight } from "@/lib/hooks/use-is-app-loading";
 import type { QueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { DebouncedInput } from "./debounced-input";
 

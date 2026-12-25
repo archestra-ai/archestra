@@ -50,7 +50,6 @@ import {
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { revokeBasicAuthOnlySessions } from "@/auth/basic-auth-lockout";
 import { authPlugin as fastifyAuthPlugin } from "@/auth/fastify-plugin";
-import { applyPendingNormalTiers } from "@/auto-routing/pending-normal-tier";
 import { cacheManager } from "@/cache-manager";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -66,15 +65,16 @@ import config, {
   validateShutdownPodGrace,
 } from "@/config";
 import { verifyEncryptedChatConfig } from "@/content-encryption/encrypted-chat-escrow";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed, self-guards on the license flag
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { verifyContentEncryptionKey } from "@/content-encryption/guard.ee";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed, self-guards on the license flag
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { assertRetentionConfigLicensed } from "@/data-retention/license-gate.ee";
 import { initializeDatabase, isDatabaseHealthy } from "@/database";
 import {
   createAgentToolsIndexes,
   createInteractionsIndexes,
   createMcpServerIndexes,
+  createMcpToolCallsIndexes,
   dropContentTrgmIndexesUnderEncryption,
   dropLegacyPayloadTrgmIndexes,
 } from "@/database/index-maintenance";
@@ -82,13 +82,15 @@ import { enterpriseTier } from "@/enterprise-tier";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated image prefetch
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated image prefetch
 import { agentImagePrefetcher } from "@/k8s/agent-runtime/image-prefetch.ee";
 // SPDX-SnippetEnd
+import { agentRuntimeClassDetector } from "@/k8s/agent-runtime/runtime-class";
 import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
 import { agentWarmPoolManager } from "@/k8s/agent-runtime/warm-pool";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
+import { retiredNamespaceDrainer } from "@/k8s/retired-namespaces";
 import logger from "@/logging";
 import { enterpriseLicenseMiddleware } from "@/middleware";
 import { initAuditDecisions } from "@/middleware/audit-decisions";
@@ -101,10 +103,12 @@ import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import { initializeObservabilityMetrics } from "@/observability";
 import { activeUsersMetricCollector } from "@/observability/metrics/active-users";
 import { reportAbnormalPreviousTermination } from "@/observability/previous-termination-report";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed, self-guards on the license flag
+import { productAnalytics } from "@/observability/product-analytics";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { rumExporter } from "@/observability/rum/exporter.ee";
 import { createCachedOpenApiRouteHandler } from "@/openapi/cached-openapi-route";
 import { enrichOpenApiWithRbac } from "@/openapi/enrich-openapi-with-rbac";
+import { openappaBatteriesService } from "@/openappa/batteries";
 import {
   declareOpenappaInstalls,
   openappaReadiness,
@@ -115,24 +119,32 @@ import { initializeLlmProxyPlugins } from "@/proxy/plugins/registry";
 import guardrailsNoopAnnotatorRoutes from "@/routes/guardrails-policy/guardrails-noop-annotator.routes";
 import { captureClientRuntimeEvidence } from "@/routes/proxy/utils/client-runtime-evidence";
 import { activeChatRunService } from "@/services/active-chat-run";
+import { ensureAgentRuntimeLockUpgrade } from "@/services/agent-runtime/agent-runtime-lock-upgrade";
 import { agentRunReconciler } from "@/services/agent-runtime/reconciler";
 import {
   APP_BASE_CSS_PATH,
   APP_SDK_PATH,
 } from "@/services/apps/app-sdk-injection";
+import { latestReleaseFollower } from "@/services/archestra-cli/latest-release";
 import { instanceAnalyticsService } from "@/services/instance-analytics";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import { mcpGatewayTaskReaper } from "@/services/mcp-gateway-task-reaper";
 import { mcpImageUpdateChecker } from "@/services/mcp-image-update-checker";
+import {
+  startSharedEnvironmentReplicaSweep,
+  stopSharedEnvironmentReplicaSweep,
+} from "@/services/mcp-shared-environment-replicas";
+import { reconcileCatalogToolPrefixes } from "@/services/mcp-tool-names";
 import { mcpToolsRefreshManager } from "@/services/mcp-tools-refresh";
 import { initializeManagedPlaywrightRuntime } from "@/services/playwright-runtime";
 import { ensureScopedResourcePermissionCutover } from "@/services/resource-permissions-cutover";
 import { seedRequiredStartingData } from "@/services/seed";
+import { bootstrapServiceAccounts } from "@/services/service-account-bootstrap";
 import { sreAgentService } from "@/services/sre-agent";
 import { systemKeyManager } from "@/services/system-key-manager";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
@@ -166,29 +178,36 @@ import {
   type FastifyInstanceWithZod,
 } from "./fastify-instance";
 import {
+  initializeProcessMetrics,
   registerMetricsPlugin,
   registerStandaloneMetricsEndpoint,
 } from "./metrics-registration";
 import * as routes from "./routes";
-import { msTeamsWebhookRoutes } from "./routes/chatops";
-import { publicConfigRoutes } from "./routes/config";
-import { createOAuthAwareCorsDelegate } from "./routes/oauth-cors";
 import {
-  CONNECTION_SETUP_SCRIPT_PREFIX,
-  HEALTH_PATH,
-  MCP_GATEWAY_PREFIX,
-  MS_TEAMS_SIGN_IN_PATH,
-  READY_PATH,
-  SKILL_MARKETPLACE_PREFIX,
-} from "./routes/route-paths";
+  msTeamsGeneratedImageRoutes,
+  msTeamsWebhookRoutes,
+} from "./routes/chatops";
+import { publicConfigRoutes } from "./routes/config";
+import { incomingEmailWebhookRoutes } from "./routes/incoming-email";
+import { createOAuthAwareCorsDelegate } from "./routes/oauth-cors";
+import { HEALTH_PATH } from "./routes/route-paths";
+import { registerApiCompression } from "./server/api-compression";
+import { deprecatedPortListeners } from "./server/deprecated-port";
 import {
   beginLlmProxyDrain,
   drainLlmProxyRequests,
 } from "./server/llm-proxy-drain";
-import { drainBackgroundWork } from "./utils/background-work";
+import { registerRequestLogging } from "./server/request-logging";
+import { registerSpa } from "./server/spa";
+import {
+  drainBackgroundWork,
+  trackBackgroundWork,
+} from "./utils/background-work";
 
 async function flushShutdownTelemetry(): Promise<void> {
   if (!isMainModule) return;
+  // Send product events still waiting for their batch.
+  await productAnalytics.flush();
   // Deliver queued error reports before exit; resolves at once without Sentry.
   await Sentry.flush(SENTRY_SHUTDOWN_FLUSH_TIMEOUT_MS);
   await (await import("./observability/tracing/sdk")).shutdownTelemetry();
@@ -228,7 +247,7 @@ import { assertPortsBound } from "@/models/ports";
 // Enterprise routes are always loaded. Access is gated at request time by the
 // EnterpriseTierService, which auto-enables enterprise features for teams below
 // the small-team threshold even when no enterprise license env var is set.
-// biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
 import * as eeRoutes from "./routes/index.ee";
 
 // The composition module, imported first, bound the ports of the layers
@@ -509,17 +528,18 @@ const startMetricsServer = async () => {
 
 /**
  * Optional dedicated Fastify listener (ARCHESTRA_PUBLIC_ENDPOINTS_PORT) that
- * aliases the publicly-exposable endpoints on their own port. Currently that
- * is the MS Teams incoming webhook; other endpoints that must be reachable
- * from the Internet may join it later.
+ * aliases the publicly-exposable endpoints on their own port: the MS Teams
+ * incoming webhook, the signed image links in its messages, the incoming email
+ * webhook, and the webhook trigger endpoint.
  *
- * It registers the exact same route handler as the main server, and the main
- * API port keeps serving the endpoint in every configuration. The dedicated
+ * It registers the exact same route handlers as the main server, and the main
+ * API port keeps serving the endpoints in every configuration. The dedicated
  * port exists so a firewall can expose only the endpoints that must be
  * publicly reachable without exposing the whole API.
  *
- * As on the main port, the webhook authenticates in-route (Bot Framework JWT
- * validation), so the auth plugin is not registered here.
+ * As on the main port, each authenticates in-route (Bot Framework JWT
+ * validation, an image link's signed token, the email subscription's client
+ * state, a webhook trigger's signature), so the auth plugin is not registered here.
  */
 let publicEndpointsServerInstance: FastifyInstanceWithZod | null = null;
 
@@ -535,10 +555,13 @@ const startPublicEndpointsServer = async () => {
   server.get(HEALTH_PATH, () => ({ status: "ok" }));
 
   await server.register(msTeamsWebhookRoutes);
+  await server.register(msTeamsGeneratedImageRoutes);
+  await server.register(incomingEmailWebhookRoutes);
+  await server.register(eeRoutes.webhookTriggerIngressRoutes);
 
   await server.listen({ port: publicEndpointsPort, host });
   server.log.info(
-    `Public-endpoints listener started on port ${publicEndpointsPort} (aliasing the main API port's MS Teams webhook endpoint)`,
+    `Public-endpoints listener started on port ${publicEndpointsPort} (aliasing the main API port's MS Teams webhook, MS Teams image, incoming email and webhook trigger endpoints)`,
   );
 };
 
@@ -787,6 +810,10 @@ const startMcpServerRuntime = async (
       // Set up callbacks for runtime initialization
       McpServerRuntimeManager.onRuntimeStartupSuccess = () => {
         fastify.log.info("MCP Server Runtime initialized successfully");
+        // Copies of shared self-hosted servers in their shared environments:
+        // created or removed now for shares changed while this was down, and
+        // swept periodically after.
+        startSharedEnvironmentReplicaSweep();
         void initializeManagedPlaywrightRuntime().catch((error) =>
           fastify.log.error(
             { err: error },
@@ -840,51 +867,7 @@ const startWebServer = async () => {
   const fastify = createFastifyInstance();
   const startupHealth = createStartupHealthServer();
 
-  /**
-   * Custom request logging hook that excludes noisy endpoints:
-   * - /health: Kubernetes liveness probe
-   * - /ready: Kubernetes readiness probe (checks database connectivity)
-   * - GET /v1/mcp/*: MCP Gateway SSE polling (happens every second)
-   * - /skills/m/*: public marketplace git endpoint — URL contains raw share token
-   */
-  const shouldSkipRequestLogging = (url: string, method: string): boolean => {
-    if (url === HEALTH_PATH || url === READY_PATH) return true;
-    // Skip MCP Gateway SSE polling (GET requests to /v1/mcp/*)
-    if (method === "GET" && url.startsWith(`${MCP_GATEWAY_PREFIX}/`))
-      return true;
-    // token is embedded in the URL path; never log it
-    if (url.startsWith(`${SKILL_MARKETPLACE_PREFIX}/`)) return true;
-    // one-time setup token is embedded in the URL path; never log it
-    if (url.startsWith(`${CONNECTION_SETUP_SCRIPT_PREFIX}/`)) return true;
-    // Teams sign-in key and OAuth code are in the query string; never log them
-    if (url.startsWith(MS_TEAMS_SIGN_IN_PATH)) return true;
-    return false;
-  };
-
-  fastify.addHook("onRequest", (request, _reply, done) => {
-    if (!shouldSkipRequestLogging(request.url, request.method)) {
-      request.log.info(
-        { url: request.url, method: request.method },
-        "incoming request",
-      );
-    }
-    done();
-  });
-
-  fastify.addHook("onResponse", (request, reply, done) => {
-    if (!shouldSkipRequestLogging(request.url, request.method)) {
-      request.log.info(
-        {
-          url: request.url,
-          method: request.method,
-          statusCode: reply.statusCode,
-          responseTime: reply.elapsedTime,
-        },
-        "request completed",
-      );
-    }
-    done();
-  });
+  registerRequestLogging(fastify);
 
   /**
    * Setup Sentry error handler for Fastify
@@ -896,7 +879,9 @@ const startWebServer = async () => {
 
   if (config.maintenanceMode) {
     await registerMaintenanceModeRoutes(fastify);
+    const deprecatedPorts = deprecatedPortListeners(fastify);
     await fastify.listen({ port, host });
+    await deprecatedPorts.listen();
     fastify.log.info(`${name} started in maintenance mode on port ${port}`);
     registerWebServerShutdown(fastify);
     return;
@@ -923,11 +908,15 @@ const startWebServer = async () => {
   await initAuditRegistry();
   await initAuditDecisions();
   registerAuditLogHook(fastify);
+  // After the hooks that read a response body as text.
+  registerApiCompression(fastify);
 
   try {
     // Large upgrades may outlast Kubernetes' startup probe budget. Serve only
     // liveness until the real API is ready; /ready and every API return 503.
+    const startupDeprecatedPorts = deprecatedPortListeners(startupHealth);
     await startupHealth.listen({ port, host });
+    await startupDeprecatedPorts.listen();
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -954,6 +943,21 @@ const startWebServer = async () => {
     // SPDX-SnippetEnd
 
     await seedRequiredStartingData();
+
+    // Move tools whose names were cut and hashed to fit the 64-character
+    // limit (and apps' launch tools) to their catalog item's allocated
+    // prefix, before OpenAPPA reads tool prefixes below.
+    const renamedToolCatalogIds = await reconcileCatalogToolPrefixes().catch(
+      (error) => {
+        logger.error({ error }, "Failed to reconcile catalog tool prefixes");
+        return [];
+      },
+    );
+    for (const catalogId of renamedToolCatalogIds) {
+      trackBackgroundWork(
+        openappaBatteriesService.onCatalogToolsChanged(catalogId),
+      );
+    }
 
     // Carry the legacy OpenAPPA battery installs into the policy text, before
     // the runtime opens and before the periodic recompile is registered below:
@@ -989,13 +993,12 @@ const startWebServer = async () => {
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
     // Complete the one-time permission upgrade before admitting API traffic.
     await ensureScopedResourcePermissionCutover();
+    // Runtimes locked before runtime permissions become those permissions.
+    await ensureAgentRuntimeLockUpgrade();
+    // Service accounts the deployment declares (Helm bootstrap), after the
+    // license is known so federated credentials can be created.
+    await bootstrapServiceAccounts();
     // SPDX-SnippetEnd
-
-    // Finish the org-trio migration's normal tiers that waited for the Agent
-    // Runtime check; auto routing stays disabled for them meanwhile.
-    void applyPendingNormalTiers().catch((error) => {
-      logger.error({ err: error }, "Failed to apply pending normal tiers");
-    });
 
     // Initialize metrics with keys of custom agent labels
     // Set OpenMetrics content type to enable exemplar support on histograms
@@ -1041,16 +1044,13 @@ const startWebServer = async () => {
     // SPDX-SnippetEnd
 
     // Start the sandboxed code runtime in the background (non-blocking pre-warm).
-    skillSandboxRuntimeService.init().catch((error) => {
-      logger.error(
-        { err: error },
-        "Failed to initialize skill sandbox runtime",
-      );
+    skillSandboxRuntimeService.init().catch(() => {
+      // The sandbox runtime logs its own failure to initialize.
     });
 
-    // Eagerly provision a Dagger engine + egress policy for every environment and
-    // every organization's default, so no agent routes to a non-existent pod.
-    void daggerEnvironmentRuntimeManager.reconcileAll();
+    // Eagerly apply the sandbox egress policy for every environment and every
+    // organization's default, so no sandbox starts before its policy.
+    void codeSandboxManager.reconcileAll();
 
     // Initialize incoming email provider (if configured)
     // This handles auto-setup of webhook subscription if ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_WEBHOOK_URL is set
@@ -1073,6 +1073,10 @@ const startWebServer = async () => {
     // 0 disables).
     mcpImageUpdateChecker.start();
 
+    // Serve the newest desktop release from GitHub instead of the pinned one
+    // (ARCHESTRA_CLI_FOLLOW_LATEST_RELEASE, staging only).
+    latestReleaseFollower.start();
+
     // Post-TTL lifecycle for gateway-minted MCP tasks: mark expired orphans
     // failed, purge rows past the retention grace (the two steps the Tasks
     // extension sanctions).
@@ -1087,8 +1091,9 @@ const startWebServer = async () => {
       // Fire-and-forget index maintenance, all concurrent (non-write-blocking):
       // drop the legacy interactions payload indexes on deployments upgrading
       // from before migration 0116 stopped creating them, and build the
-      // agent_tools, mcp_server and interactions lookup indexes (the
-      // session-preview backfill and passthrough-key indexes). Idempotent;
+      // agent_tools, mcp_server, interactions and mcp_tool_calls lookup
+      // indexes (the session-preview backfill, passthrough-key and
+      // "Last active" indexes). Idempotent;
       // errors are logged inside and retried next boot.
       void dropLegacyPayloadTrgmIndexes();
       void createAgentToolsIndexes();
@@ -1097,6 +1102,7 @@ const startWebServer = async () => {
       // bounded batches; the session list scans interactions until it is done.
       void InteractionSessionHeadModel.backfill();
       void createInteractionsIndexes();
+      void createMcpToolCallsIndexes();
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1136,10 +1142,13 @@ const startWebServer = async () => {
     // (it also prunes terminal event logs), started here unconditionally so
     // orphaned tasks get settled even on pods that never start a run.
     a2aTaskRunService.startMaintenance();
-    // Agent Runtime is available once the cluster serves the Agent Sandbox
-    // API. The loops below start regardless and idle until it does, so
-    // installing the controller later needs no restart.
-    void agentSandboxApi.refresh();
+    // Agent Runtime is available once the orchestrator reaches a cluster;
+    // this check also starts the built-in Sandbox controller. The loops below
+    // start regardless and idle until the cluster answers.
+    agentSandboxApi.checkAtStartup();
+    // A missing RuntimeClass would leave every unprivileged run waiting for a
+    // pod Kubernetes refuses to create; say so at startup, not per run.
+    void agentRuntimeClassDetector.checkAtStartup();
     agentRunReconciler.start();
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -1147,6 +1156,7 @@ const startWebServer = async () => {
     agentImagePrefetcher.start();
     // SPDX-SnippetEnd
     agentWarmPoolManager.start();
+    retiredNamespaceDrainer.start();
 
     /**
      * Here we don't expose the metrics endpoint on the main API port, but we do collect metrics
@@ -1254,9 +1264,15 @@ const startWebServer = async () => {
     // Register all API routes (eeRoutes already loaded at module level)
     await registerApiRoutes(fastify);
 
+    // The frontend: static files, a document per page, and the not-found
+    // page. After the API routes, so a page can never take an API route's URL.
+    if (config.frontend.enabled) await registerSpa(fastify);
+
+    const deprecatedPorts = deprecatedPortListeners(fastify);
     await fastify.ready();
     await startupHealth.close();
     await fastify.listen({ port, host });
+    const deprecatedPortServers = await deprecatedPorts.listen();
     fastify.log.info(`${name} started on port ${port}`);
     // Lets operators confirm an override without waiting for a reply to hit
     // the limit.
@@ -1274,7 +1290,7 @@ const startWebServer = async () => {
     await startPublicEndpointsServer();
 
     // Start WebSocket server using the same HTTP server
-    websocketService.start(fastify.server);
+    websocketService.start(fastify.server, ...deprecatedPortServers);
     fastify.log.debug("WebSocket service started");
 
     registerWebServerShutdown(fastify, {
@@ -1370,6 +1386,7 @@ function registerWebServerShutdown(
     agentImagePrefetcher.stop();
     // SPDX-SnippetEnd
     agentWarmPoolManager.stop();
+    retiredNamespaceDrainer.stop();
 
     // Fail this pod's in-flight chat runs first: a long SSE stream keeps Fastify
     // connections open, so waiting for fastify.close() risks SIGKILL before the
@@ -1416,11 +1433,15 @@ function registerWebServerShutdown(
         fastify.log.info("Public-endpoints listener closed");
       }
 
+      // A run or chat aborted by shutdown leaves its loopback connections
+      // open, and close() waits on them until the forced exit, which skips the
+      // cleanup below. The request drain has finished, so nothing is cut short.
+      // WebSockets are closed first: closeAllConnections() does not reach them.
+      websocketService.stop();
+      fastify.server.closeAllConnections();
       await fastify.close();
       fastify.log.info("Main server closed");
       await drainBackgroundWork();
-
-      websocketService.stop();
 
       if (intervalIds.emailRenewalIntervalId) {
         clearInterval(intervalIds.emailRenewalIntervalId);
@@ -1434,7 +1455,11 @@ function registerWebServerShutdown(
 
       mcpToolsRefreshManager.stop();
 
+      stopSharedEnvironmentReplicaSweep();
+
       mcpImageUpdateChecker.stop();
+
+      latestReleaseFollower.stop();
 
       mcpGatewayTaskReaper.stop();
 
@@ -1547,6 +1572,7 @@ const startWorker = async () => {
       includeMcpMetrics: true,
       includeAgentRunMetrics: false,
     });
+    initializeProcessMetrics();
 
     // The periodic recompile is one of the handlers registered below, and it
     // deletes every install row the policy text does not declare: the worker
@@ -1585,6 +1611,7 @@ const startWorker = async () => {
     void createMcpServerIndexes();
     void InteractionSessionHeadModel.backfill();
     void createInteractionsIndexes();
+    void createMcpToolCallsIndexes();
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1592,16 +1619,13 @@ const startWorker = async () => {
     // SPDX-SnippetEnd
 
     // Pre-warm the code runtime so scheduled agents avoid a cold first run.
-    skillSandboxRuntimeService.init().catch((error) => {
-      logger.error(
-        { err: error },
-        "Failed to initialize skill sandbox runtime",
-      );
+    skillSandboxRuntimeService.init().catch(() => {
+      // The sandbox runtime logs its own failure to initialize.
     });
 
-    // Eagerly provision per-environment and per-organization Dagger engines +
-    // egress policies.
-    void daggerEnvironmentRuntimeManager.reconcileAll();
+    // Eagerly apply per-environment and per-organization sandbox egress
+    // policies.
+    void codeSandboxManager.reconcileAll();
 
     // Worker server for Kubernetes probes, Prometheus scraping,
     // and LLM Proxy / MCP Gateway routes for A2A and scheduled task execution.
@@ -1639,10 +1663,12 @@ const startWorker = async () => {
 
     await registerStandaloneMetricsEndpoint({
       fastify: healthServer,
-      enableDefaultMetrics: true,
+      enableDefaultMetrics: false,
     });
 
+    const workerDeprecatedPorts = deprecatedPortListeners(healthServer);
     await healthServer.listen({ port: port, host });
+    await workerDeprecatedPorts.listen();
     logger.info(
       `Worker server started on port ${port} with ${labelKeys.length} agent label keys`,
     );
@@ -1661,6 +1687,10 @@ const startWorker = async () => {
 
       try {
         await Promise.all([drainLlmProxyRequests(healthServer), stoppedWorker]);
+        // A run aborted at the worker deadline leaves its loopback connections
+        // open, and close() waits on them until the forced exit. Everything
+        // admitted has finished by now, so nothing is cut short.
+        healthServer.server.closeAllConnections();
         await healthServer.close();
         await drainBackgroundWork();
         // SPDX-SnippetBegin
@@ -1691,9 +1721,7 @@ const startWorker = async () => {
   }
 };
 
-// Dagger SDK v0.20.8 has a bug in bin.js:198-201 where it throws inside a
-// .catch() callback, creating an unhandled rejection that is never awaited.
-// This handler logs those leaks and keeps the server alive.
+// A rejected promise nothing awaits is logged here and keeps the server alive.
 // Sentry reports the rejection itself, through the same filter as request
 // errors.
 process.on("unhandledRejection", (reason) => {

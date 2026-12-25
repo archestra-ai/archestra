@@ -12,7 +12,7 @@ vi.mock("@/lib/knowledge/connector.query", () => ({
   useConnectorUserGroups: (args: unknown) => mockUseConnectorUserGroups(args),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => (

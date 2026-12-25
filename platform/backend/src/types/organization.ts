@@ -7,6 +7,7 @@ import {
   ContextualRetrievalModeSchema,
   EmbeddingDimensionsSchema,
   KnowledgeConnectorOverridesSchema,
+  MAX_FAVICON_SIZE_BYTES,
   MessagingChannelOverridesSchema,
   ModelProviderOverridesSchema,
   OAUTH_ACCESS_TOKEN_MAX_LIFETIME_SECONDS,
@@ -19,6 +20,7 @@ import {
   SESSION_MAX_AGE_MIN_SECONDS,
   StoredAgentRuntimeTierSettingsSchema,
   StoredKnowledgeConnectorOverridesSchema,
+  StoredMcpRuntimeTierSettingsSchema,
   StoredMessagingChannelOverridesSchema,
   StoredModelProviderOverridesSchema,
   StoredPopularAgentOverridesSchema,
@@ -36,6 +38,7 @@ import {
   TrustedImageRegistriesSchema,
   ValidationRegexSchema,
 } from "./environment";
+import { IacManagedLabelSchema } from "./label";
 import { LimitCleanupIntervalSchema } from "./limit";
 import { RetiredSharingUpdateFieldSchema } from "./visibility";
 
@@ -103,6 +106,22 @@ const Base64PngSchema = z
       });
     }
   });
+
+/**
+ * A favicon: a PNG as above, and no larger than a favicon needs to be (see
+ * `MAX_FAVICON_SIZE_BYTES`). Only a favicon being set is checked, so one
+ * stored before the limit stays until it is replaced.
+ */
+const FaviconSchema = Base64PngSchema.superRefine((val, ctx) => {
+  if (val === null || !val.startsWith(DATA_URI_PREFIX)) return;
+  const bytes = Buffer.from(val.slice(DATA_URI_PREFIX.length), "base64").length;
+  if (bytes > MAX_FAVICON_SIZE_BYTES) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `Favicon must be ${MAX_FAVICON_SIZE_BYTES / 1024} KB or smaller`,
+    });
+  }
+});
 
 /**
  * Validates a Base64-encoded PNG or SVG data URI. SVGs are sanitized (script
@@ -257,7 +276,7 @@ export const OrganizationChatLinkSchema = z.object({
 
 /**
  * Admin-curated metadata for a connection base URL. The URL itself is still
- * supplied via `NEXT_PUBLIC_ARCHESTRA_API_BASE_URL`; this lets admins attach a
+ * supplied via `ARCHESTRA_API_BASE_URL`; this lets admins attach a
  * human description and pick one as the default for the /connection page.
  */
 export const ConnectionBaseUrlSchema = z.object({
@@ -380,8 +399,10 @@ const extendedFields = {
     StoredKnowledgeConnectorOverridesSchema.nullable(),
   defaultNetworkPolicy: NetworkPolicySchema.nullable(),
   agentRuntimeTiers: StoredAgentRuntimeTierSettingsSchema.nullable(),
+  mcpRuntimeTiers: StoredMcpRuntimeTierSettingsSchema.nullable(),
   defaultEnvironmentTrustedImageRegistries:
     TrustedImageRegistriesSchema.nullable(),
+  iacManagedLabel: IacManagedLabelSchema.nullable(),
 };
 
 const InternalSelectOrganizationSchema = createSelectSchema(
@@ -400,6 +421,8 @@ export const SelectOrganizationSchema = InternalSelectOrganizationSchema.omit({
   // Superseded by connectionClientProviderKeys; retained in DB only.
   connectionDefaultProviderKeys: true,
   appsHackathonRecorderEnabled: true,
+  // The Connect page always offers the app; retained in DB only.
+  connectionAppEnabled: true,
 });
 const OrganizationDefaultModelRefSchema = z.object({
   id: z.string().uuid(),
@@ -410,20 +433,29 @@ export type OrganizationDefaultModelRef = z.infer<
   typeof OrganizationDefaultModelRefSchema
 >;
 
-/** What "Organization default" runs on: the default model, routed across the trio while auto routing is active. */
+/**
+ * What "Organization default" runs on, and the auto routers that can be
+ * picked as a model. `model` is the default model, or the default router's
+ * normal tier. `autoRouters` lists those that route: auto routing is on and
+ * their tiers are set.
+ */
 export const OrganizationDefaultModelSchema = z.object({
   model: OrganizationDefaultModelRefSchema.nullable(),
-  autoRouting: z.discriminatedUnion("active", [
-    z.object({ active: z.literal(false) }),
+  /** The router chats and agents on the organization default run on, when it is one. */
+  defaultAutoRouterId: z.string().uuid().nullable(),
+  autoRouters: z.array(
     z.object({
-      active: z.literal(true),
+      id: z.string().uuid(),
+      name: z.string(),
+      unavailableReason: z.string().nullable().optional(),
+      normalOnlyReason: z.string().nullable().optional(),
       tiers: z.object({
         fast: OrganizationDefaultModelRefSchema,
         normal: OrganizationDefaultModelRefSchema,
         smart: OrganizationDefaultModelRefSchema,
       }),
     }),
-  ]),
+  ),
 });
 export type OrganizationDefaultModel = z.infer<
   typeof OrganizationDefaultModelSchema
@@ -441,6 +473,8 @@ export const InsertOrganizationSchema = createInsertSchema(
   presetEntityDefaultValidationRegex: true,
   connectionDefaultProviderKeys: true,
   appsHackathonRecorderEnabled: true,
+  // The Connect page always offers the app; retained in DB only.
+  connectionAppEnabled: true,
 });
 /**
  * The white-label app name is not only shown in the UI: it is substituted into
@@ -468,7 +502,7 @@ export const UpdateAppearanceSettingsSchema = z.object({
   customFont: OrganizationCustomFontSchema.optional(),
   logo: Base64LogoSchema.optional(),
   logoDark: Base64LogoSchema.optional(),
-  favicon: Base64PngSchema.optional(),
+  favicon: FaviconSchema.optional(),
   iconLogo: Base64LogoSchema.optional(),
   iconLogoDark: Base64LogoSchema.optional(),
   appName: AppNameSchema.nullable().optional(),
@@ -485,10 +519,24 @@ export const UpdateAppearanceSettingsSchema = z.object({
 export const UpdateSecuritySettingsSchema = z.object({
   playwrightMcpEnabled: z.boolean().optional(),
   allowChatFileUploads: z.boolean().optional(),
+  fileStorageBlobProviderId: z
+    .uuid()
+    .nullable()
+    .optional()
+    .describe(
+      "The blob provider new uploaded files are written to. `null` stores them in the database. Files already stored stay where they are.",
+    ),
   allowUnauthenticatedLlmProxyRequests: z.boolean().optional(),
   keepMediaInLogs: z.boolean().optional(),
+  blockUnpricedModels: z
+    .boolean()
+    .optional()
+    .describe(
+      "Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price.",
+    ),
   newAppsDisabledByDefault: z.boolean().optional(),
   newAppsLockedByDefault: z.boolean().optional(),
+  /** `null` turns the IaC lock off. */
   /** @deprecated No longer gates anything; accepted for backwards-compat and ignored. */
   allowToolAutoAssignment: z.boolean().optional(),
 });
@@ -523,6 +571,11 @@ export const UpdateAgentSettingsSchema = z.object({
   defaultAgentId: z.string().uuid().nullable().optional(),
   defaultFastModelId: z.string().uuid().nullable().optional(),
   defaultSmartModelId: z.string().uuid().nullable().optional(),
+  /**
+   * Chats and agents on the organization default run on this auto router.
+   * The default model stays what built-in tasks and forked subagents run on.
+   */
+  defaultAutoRouterId: z.string().uuid().nullable().optional(),
 });
 
 export const UpdateKnowledgeSettingsSchema = z.object({
@@ -601,9 +654,18 @@ export const UpdateAuthSettingsSchema = z.object({
   // Role slug (predefined or custom) assigned to new self-signup / ChatOps
   // members. `null` clears it back to the built-in "member" fallback.
   defaultMemberRole: RoleAssignmentSchema.nullable().optional(),
+  // User id of an active member who receives what a departing member shared
+  // with others when nobody picks a new owner (SCIM deactivation, leaving or
+  // deleting one's own account). `null` falls back to the longest-standing
+  // active admin.
+  departingMemberOwnerId: z.string().min(1).nullable().optional(),
+  // Objects carrying this label can be changed only by a service account
+  // (infrastructure as code); `null` turns the lock off.
+  iacManagedLabel: IacManagedLabelSchema.nullable().optional(),
 });
 
 export const UpdateConnectionSettingsSchema = z.object({
+  connectionPageHidden: z.boolean().optional(),
   connectionDefaultMcpGatewayId: z.string().uuid().nullable().optional(),
   connectionClientFutureProviders:
     ConnectionClientFutureProvidersSchema.nullable().optional(),

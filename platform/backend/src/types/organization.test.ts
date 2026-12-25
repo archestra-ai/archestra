@@ -127,6 +127,43 @@ describe("OnboardingWizardSchema", () => {
   });
 });
 
+describe("UpdateAppearanceSettingsSchema favicon", () => {
+  const PNG_HEADER = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  ]);
+  const pngOf = (bytes: number) =>
+    `data:image/png;base64,${Buffer.concat([PNG_HEADER, Buffer.alloc(bytes - PNG_HEADER.length)]).toString("base64")}`;
+
+  it("accepts a favicon at the limit and rejects one over it", () => {
+    expect(
+      UpdateAppearanceSettingsSchema.safeParse({ favicon: pngOf(100 * 1024) })
+        .success,
+    ).toBe(true);
+
+    const tooLarge = UpdateAppearanceSettingsSchema.safeParse({
+      favicon: pngOf(100 * 1024 + 1),
+    });
+
+    expect(tooLarge.success).toBe(false);
+    expect(tooLarge.error?.issues[0]?.message).toBe(
+      "Favicon must be 100 KB or smaller",
+    );
+  });
+
+  it("still lets a logo be larger than a favicon may be", () => {
+    expect(
+      UpdateAppearanceSettingsSchema.safeParse({ logo: pngOf(500 * 1024) })
+        .success,
+    ).toBe(true);
+  });
+
+  it("lets the favicon be removed", () => {
+    expect(
+      UpdateAppearanceSettingsSchema.safeParse({ favicon: null }).success,
+    ).toBe(true);
+  });
+});
+
 describe("UpdateAppearanceSettingsSchema onboardingWizard", () => {
   it("accepts a valid single wizard", () => {
     const result = UpdateAppearanceSettingsSchema.safeParse({

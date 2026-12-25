@@ -1,6 +1,7 @@
-"use client";
+import { conversationIdOfPath } from "@archestra/shared/document-seed";
 
-import { usePathname } from "next/navigation";
+("use client");
+
 import {
   type CSSProperties,
   startTransition,
@@ -15,11 +16,13 @@ import { ConnectivityStatusBar } from "@/components/connectivity-status-bar";
 import { ConversationSearchProvider } from "@/components/conversation-search-provider";
 import { DevFeedbackLauncher } from "@/components/dev-feedback/dev-feedback-launcher";
 import { ImpersonationBanner } from "@/components/impersonation-banner";
+import { ImpersonationExpiry } from "@/components/impersonation-expiry";
 import { LoadingState } from "@/components/loading";
 import {
   NavigationStatusProvider,
   useNavigationStatus,
 } from "@/components/navigation-status-provider";
+import { SiteAnnouncementHost } from "@/components/site-announcement-slot";
 import {
   SidebarCircleToggle,
   SidebarPlaceholder,
@@ -31,7 +34,7 @@ import { Version } from "@/components/version";
 import { afterNextPaint, appInteractive } from "@/lib/app-interactive";
 import { MAIN_CONTENT_ID } from "@/lib/app-shell-region";
 import { useSession } from "@/lib/auth/auth.query";
-import { seededConversationId } from "@/lib/auth/shell-seed";
+import { useConfig } from "@/lib/config/config.query";
 import {
   ConnectivityProvider,
   useConnectivity,
@@ -39,7 +42,9 @@ import {
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useIsAppLoading } from "@/lib/hooks/use-is-app-loading";
 import { useSidebarOpenState } from "@/lib/hooks/use-sidebar-open";
+import { usePathname, useScrollToTopOnNavigation } from "@/lib/navigation";
 import { useNavOnboarding } from "@/lib/onboarding/use-nav-onboarding";
+import { POLICY_WORKSPACE_PATH } from "@/lib/openappa-policy-views";
 import { useOrganization } from "@/lib/organization.query";
 import { useIsShellSeeded, useShellReady } from "@/lib/shell-deferral";
 import { useActiveSiteNotification } from "@/lib/site-notification.query";
@@ -48,15 +53,13 @@ import { cn } from "@/lib/utils/tailwind";
 import { AuthSurfaceFrame } from "./auth-surface-frame";
 import { MaintenanceModeOverlay } from "./maintenance-mode-overlay";
 import { McpDeploymentStatusFeed } from "./mcp-deployment-status-feed";
+import { NotKitMarker } from "./not-kit-marker";
 import { AppSidebar } from "./sidebar";
 import {
   SidebarResizeHandle,
   useSidebarWidthState,
 } from "./sidebar-resize-handle";
-import {
-  EnvSiteNotificationBar,
-  SiteNotificationBar,
-} from "./site-notification-bar";
+import { SiteAnnouncements } from "./site-announcements";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -85,11 +88,25 @@ function useTwoFactorEnrollmentRedirect(enabled: boolean): boolean {
   return shouldRedirect;
 }
 
-export function AppShell({
+export function AppShell(props: AppShellProps) {
+  return (
+    <>
+      <AppShellSurface {...props} />
+      {/* One toaster for every surface. Each surface used to render its own,
+          so a toast raised on one (the sign-in callback page) was dropped
+          when the app moved to the next (the page the person came from). */}
+      <Toaster />
+      <ImpersonationExpiry />
+    </>
+  );
+}
+
+function AppShellSurface({
   children,
   initialSidebarOpen = null,
 }: AppShellProps) {
   const pathname = usePathname();
+  useScrollToTopOnNavigation("[data-page-scroll-container]");
   const isBrowserPreview = pathname.startsWith("/chat/browser-preview/");
   const isAuthPage = pathname.startsWith("/auth/");
   const isAuthCallback =
@@ -109,9 +126,12 @@ export function AppShell({
   // scroll, so we only bound the chain for these to avoid clipping content.
   const isChat = pathname === "/chat" || pathname.startsWith("/chat/");
   const isProjectDetail = /^\/projects\/[^/]+/.test(pathname);
-  const isViewportLocked = isChat || isProjectDetail;
+  // The policy workspace fills the viewport like an editor, with no version line.
+  const isPolicySource = pathname === POLICY_WORKSPACE_PATH;
+  const isViewportLocked = isChat || isProjectDetail || isPolicySource;
   const [sidebarOpen, setSidebarOpen] = useSidebarOpenState(initialSidebarOpen);
   const sidebarWidth = useSidebarWidthState();
+  const { data: appConfig } = useConfig();
   // Every signed-in user sees the active banner.
   // The banner waits for the page's first data (see useShellReady).
   const shellReady = useShellReady();
@@ -140,7 +160,6 @@ export function AppShell({
       <>
         <MaintenanceModeOverlay />
         {children}
-        <Toaster />
       </>
     );
   }
@@ -153,7 +172,6 @@ export function AppShell({
       <>
         <MaintenanceModeOverlay />
         <AuthSurfaceFrame>{children}</AuthSurfaceFrame>
-        <Toaster />
       </>
     );
   }
@@ -208,6 +226,7 @@ export function AppShell({
           />
           <MaintenanceModeOverlay />
           <DevFeedbackLauncher />
+          <NotKitMarker />
           {/* MAIN_CONTENT_ID + tabIndex={-1} make this the "skip to main
               content" target (WCAG 2.4.1 Bypass Blocks), so activating that
               link moves keyboard focus past the sidebar navigation and into
@@ -221,13 +240,6 @@ export function AppShell({
           >
             <div className="shrink-0">
               <ConnectivityBar />
-              <EnvSiteNotificationBar />
-              {notification && (
-                <SiteNotificationBar
-                  content={notification.content}
-                  notificationId={notification.id}
-                />
-              )}
               <ImpersonationBanner />
               <header className="h-14 border-b border-border flex md:hidden items-center justify-between gap-4 px-4 bg-card/50 backdrop-blur supports-backdrop-filter:bg-card/50">
                 <NavAwareSidebarTrigger />
@@ -247,29 +259,50 @@ export function AppShell({
               data-page-scroll-container
               className="flex-1 min-h-0 min-w-0 flex flex-col overflow-visible md:overflow-y-auto"
             >
-              <div
-                className={cn(
-                  "flex-1 flex flex-col",
-                  isViewportLocked && "min-h-0",
-                )}
+              {/* The announcement goes into the page's own column, above
+                  its title (see SiteAnnouncementSlot), and scrolls with
+                  the page. */}
+              <SiteAnnouncementHost
+                announcements={
+                  <SiteAnnouncements
+                    notification={notification}
+                    version={appConfig?.version}
+                  />
+                }
               >
-                {children}
-              </div>
+                <div
+                  className={cn(
+                    "flex-1 flex flex-col",
+                    isViewportLocked && "min-h-0",
+                  )}
+                >
+                  {children}
+                </div>
+              </SiteAnnouncementHost>
               {/* The new-chat screen shows its own version line under the
                   composer (`ChatPageContent` in `app/chat/page.client.tsx`)
                   and hides this one with the `hide-version` body class, but
                   only after it mounts: rendering it there would draw two
                   lines on the server and drop one as the page starts,
                   moving the centred composer. */}
-              {pathname !== "/chat" && !seededConversationId(pathname) && (
-                <Version />
-              )}
+              {/* The policy editor takes the whole height, so it has none. */}
+              {pathname !== "/chat" &&
+                !conversationIdOfPath(pathname) &&
+                !isPolicySource && (
+                  <div
+                    className={cn(
+                      "contents",
+                      pathname.startsWith("/chat/runs/") && "max-md:hidden",
+                    )}
+                  >
+                    <Version />
+                  </div>
+                )}
             </div>
           </main>
-          <Toaster />
           <ConversationSearchProvider />
           <AfterIdle>
-            <OnboardingSurveyDialog />
+            <FirstRunSetupDialog />
           </AfterIdle>
         </SidebarProvider>
       </NavigationStatusProvider>
@@ -314,9 +347,9 @@ function AfterIdle({ children }: { children: React.ReactNode }) {
   return ready ? <>{children}</> : null;
 }
 
-const OnboardingSurveyDialog = lazyComponent(() =>
-  import("@/components/onboarding-survey-dialog").then(
-    (m) => m.OnboardingSurveyDialog,
+const FirstRunSetupDialog = lazyComponent(() =>
+  import("@/components/first-run-setup-dialog").then(
+    (m) => m.FirstRunSetupDialog,
   ),
 );
 

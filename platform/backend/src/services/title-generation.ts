@@ -14,6 +14,8 @@ interface GenerateTitleParams {
   modelName: string;
   baseUrl: string | null;
   chatApiKeyId?: string;
+  /** The chat's model pool, so the title fails over like its turns do. */
+  modelPoolId?: string;
   agentId: string;
   userId: string;
   sessionId: string;
@@ -59,6 +61,7 @@ export async function generateConversationTitle(
     source: "chat:title_generation",
     baseUrl: params.baseUrl,
     chatApiKeyId: params.chatApiKeyId,
+    modelPoolId: params.modelPoolId,
   });
 
   try {

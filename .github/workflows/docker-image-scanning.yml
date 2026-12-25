@@ -38,7 +38,7 @@ jobs:
       matrix: ${{ steps.policy.outputs.matrix }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'merge_group' && '0' || 1 }}
@@ -50,8 +50,9 @@ jobs:
     name: Scan release candidate (${{ matrix.image }}, ${{ matrix.arch }})
     needs: [classify]
     if: ${{ needs.classify.outputs.scan == 'true' }}
-    # Build every architecture on native runners in parallel.
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm-32core' || 'ubuntu-24.04-16core' }}
+    # Build every architecture on native runners in parallel. An amd64 scan
+    # keeps under half of 16 vCPUs busy, so it takes an 8-core GCE runner.
+    runs-on: ${{ matrix.arch == 'arm64' && (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-arm-spot' || 'ubuntu-24.04-arm-32core') || (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-16core') }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     # Only merge groups reach this job (release-image-policy.py). The
     # merge-queue-build environment admits gh-readonly-queue/main/* and
     # gh-readonly-queue/release/*/* refs and holds the Sentry build secret.
@@ -61,7 +62,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      id-token: write # Docker Hub OIDC pull login for Docker Scout.
+      id-token: write # Docker Hub OIDC pull login for Docker Scout; Google Cloud for build caches and the candidate store.
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.classify.outputs.matrix) }}
@@ -74,14 +75,33 @@ jobs:
       - name: Reclaim disk space (background)
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup &
       - name: Checkout exact candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          # History and tags without file contents: the job needs them only to
+          # find the previous platform release tag. A full clone is about 1 GB.
           fetch-depth: 0
+          filter: blob:none
           ref: ${{ github.sha }}
       - name: Resolve release build inputs
         id: inputs
         run: python3 .github/scripts/release-candidate.py prepare
+      - name: Log in to Docker Hardened Images
+        uses: $/.github/actions/dhi-login
+        with:
+          dockerfile: ${{ matrix.dockerfile || format('{0}/Dockerfile', matrix.context) }}
+          dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
+      # Main's image builds keep these caches in Artifact Registry
+      # (build-native-multi-arch-image.yml); this job only reads them.
+      - name: Choose build cache registry
+        id: build-cache
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.50.0
+        with:
+          registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
+          fallback: ghcr.io/archestra-ai/ci
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          project: friendly-path-465518-r6
       - name: Build candidate locally
         uses: $/.github/actions/build-docker-image
         with:
@@ -100,19 +120,14 @@ jobs:
           # the Sentry build secret (see ../release-image-security.md). It comes
           # from the merge-queue-build environment; pull requests never run this.
           sentry-auth-token: ${{ (matrix.image == 'platform' || matrix.image == 'platform-slim') && secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN || '' }}
-          cache-from: type=registry,ref=ghcr.io/archestra-ai/ci/${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}:buildcache-${{ matrix.arch }}
+          cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}:buildcache-${{ matrix.arch }}
       - name: Seal candidate bytes for scanning
-        run: |
-          skopeo copy --override-os linux --override-arch "$IMAGE_ARCH" \
-            "oci-archive:$CANDIDATE_DIR/image.oci.tar" "docker-archive:$CANDIDATE_DIR/image.scan.tar:$IMAGE_REFERENCE"
-          docker load --input "$CANDIDATE_DIR/image.scan.tar"
-          python3 .github/scripts/release-candidate.py seal
-          rm "$CANDIDATE_DIR/image.scan.tar"
+        run: python3 .github/scripts/release-candidate.py seal
       - name: Verify candidate bytes
         id: image
         run: python3 .github/scripts/release-candidate.py verify
       - name: Log in to Docker Hub
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           username: archestra
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
@@ -121,22 +136,39 @@ jobs:
         uses: $/.github/actions/scan-docker-image
         with:
           image: ${{ steps.image.outputs.reference }}
+          vex-image: ${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}
           platform: linux/${{ matrix.arch }}
           exit-code: "true"
       - name: Record successful scan
         env:
           SCAN_OUTCOME: ${{ steps.scan.outcome }}
         run: python3 .github/scripts/release-candidate.py scanned
-      - name: Retain exact scanned bytes
+      # The exact scanned bytes go to the candidate store, named by this job
+      # attempt and their sha256
+      # (release-candidate-store.py): on our GCE runners that upload is free,
+      # where a GitHub artifact of them was most of the runners' internet
+      # egress. build.json, which records that sha256, stays a GitHub artifact
+      # of this run, and the release relay refuses bytes with another digest.
+      - name: Authenticate to the release candidate store
+        id: candidate-store
+        uses: archestra-ai/.github/actions/google-auth@v1.50.0
+        with:
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          token_format: access_token
+      - name: Store exact scanned bytes
+        env:
+          CANDIDATE_STORE_TOKEN: ${{ steps.candidate-store.outputs.access_token }}
+        run: |
+          python3 .github/scripts/release-candidate-store.py put \
+            "$CANDIDATE_DIR/build.json" "$CANDIDATE_DIR/image.oci.tar"
+      - name: Retain scanned build record
         uses: $/.github/actions/github-upload-artifact
         with:
           name: release-candidate-${{ matrix.image }}-${{ matrix.arch }}-${{ github.run_attempt }}
-          path: |
-            ${{ env.CANDIDATE_DIR }}/image.oci.tar
-            ${{ env.CANDIDATE_DIR }}/build.json
+          path: ${{ env.CANDIDATE_DIR }}/build.json
           if-no-files-found: error
           retention-days: 1
-          compression-level: 1
       - name: Transfer scan evidence to gate
         uses: $/.github/actions/github-upload-artifact
         with:
@@ -153,9 +185,11 @@ jobs:
     permissions:
       contents: read # Required to checkout scan policy and image sources.
       pull-requests: read # Recheck the queue release PR head and target after scanning.
+    outputs:
+      subjects: ${{ steps.gate.outputs.subjects }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: ${{ (needs.classify.outputs.scan == 'true' || github.event_name == 'merge_group') && '0' || 1 }}
@@ -167,6 +201,7 @@ jobs:
           path: ${{ runner.temp }}/release-evidence
           merge-multiple: true
       - name: Require complete queue scan evidence or explicit PR skip
+        id: gate
         env:
           CLASSIFY_RESULT: ${{ needs.classify.result }}
           SCAN_REQUIRED: ${{ needs.classify.outputs.scan }}
@@ -185,12 +220,28 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Signs build provenance for each release image's multi-arch index in this
+  # run, the run that built and scanned it, in a job that runs no build step
+  # (SLSA Build L3). The release pushes the same index bytes
+  # (release-handoff.py push-index), and release-publisher accepts this
+  # run's provenance for them.
+  attest-release-candidates:
+    name: Attest release candidates
+    needs: [classify, release-image-security]
+    if: ${{ needs.classify.outputs.scan == 'true' && github.event_name == 'merge_group' && needs.release-image-security.result == 'success' }}
+    permissions:
+      id-token: write # Sign the build provenance.
+      attestations: write # Store the build provenance.
+    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
+    with:
+      subjects: ${{ needs.release-image-security.outputs.subjects }}
+
   # Compatibility bridge for current main/release rulesets. These jobs depend on
   # the gate: PRs classify successfully, while version-changing queue groups
   # require complete scan evidence before any required context turns green.
   required-contexts:
     name: Docker Image Scanning (${{ matrix.name }})
-    needs: [release-image-security]
+    needs: [release-image-security, attest-release-candidates]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     strategy:
@@ -200,20 +251,23 @@ jobs:
       - name: Require release image security decision
         env:
           RESULT: ${{ needs.release-image-security.result }}
-        run: test "$RESULT" = success
+          # A release candidate that is not signed must not merge.
+          ATTESTED: ${{ needs.attest-release-candidates.result }}
+        run: test "$RESULT" = success && { test "$ATTESTED" = success || test "$ATTESTED" = skipped; }
 
   # main also requires the historical unexpanded matrix name. Construct it
   # literally without expression interpolation; remove only after ruleset rollout.
   legacy-required-context:
     name: ${{ format('Docker Image Scanning ({0}{1}{1} matrix.name {2}{2})', '$', '{', '}') }} # zizmor: ignore[obfuscation] literal legacy required context contains Actions delimiters
-    needs: [release-image-security]
+    needs: [release-image-security, attest-release-candidates]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require release image security decision
         env:
           RESULT: ${{ needs.release-image-security.result }}
-        run: test "$RESULT" = success
+          ATTESTED: ${{ needs.attest-release-candidates.result }}
+        run: test "$RESULT" = success && { test "$ATTESTED" = success || test "$ATTESTED" = skipped; }
 
   manual-platform-byte-scan:
     name: Manual Docker Image Scanning (Platform, byte-derived)
@@ -225,13 +279,13 @@ jobs:
       id-token: write # Docker Hub OIDC pull login for Docker Scout.
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
 
       - name: Log in to Docker Hub
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           username: archestra
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
@@ -244,12 +298,12 @@ jobs:
   handoff-fixture:
     name: Build non-publishing handoff fixture
     if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'ci/release-gate-parity-') && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ubuntu-24.04-16core
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'archestra-gce-16core-spot' || 'archestra-gce-16core') || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     permissions:
       contents: read
     steps:
       - name: Checkout fixture policy
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1

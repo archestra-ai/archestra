@@ -48,6 +48,7 @@ import { buildEgressBaselineNetworkPolicy } from "./network-policy";
 function createK8sDeploymentInstance(
   environmentValues?: Record<string, string | number | boolean>,
   userConfigValues?: Record<string, string>,
+  catalogItem?: InternalMcpCatalog | null,
 ): K8sDeployment {
   // Create mock McpServer
   const mockMcpServer = {
@@ -89,7 +90,7 @@ function createK8sDeploymentInstance(
     k8sLog: mockK8sLog,
     k8sExec: {} as Exec,
     namespace: "default",
-    catalogItem: null,
+    catalogItem,
     userConfigValues,
     environmentValues: stringEnvironmentValues,
   });
@@ -135,12 +136,12 @@ describe("classifySchedulingFailure", () => {
 
   // Guessing "capacity" for an unknown string buys an unbounded retry loop;
   // guessing "terminal" only reproduces the behavior that shipped before.
-  test.each([
-    "",
-    "Pod scheduling failed: something nobody has seen before",
-  ])("treats unrecognized wording as terminal: %s", (message) => {
-    expect(classifySchedulingFailure(message)).toBe("terminal");
-  });
+  test.each(["", "Pod scheduling failed: something nobody has seen before"])(
+    "treats unrecognized wording as terminal: %s",
+    (message) => {
+      expect(classifySchedulingFailure(message)).toBe("terminal");
+    },
+  );
 });
 // SPDX-SnippetEnd
 
@@ -364,6 +365,266 @@ describe("K8sDeployment.createContainerEnvFromConfig", () => {
   });
 });
 
+describe("K8sDeployment.createContainerEnvFromConfig user configuration security", () => {
+  function catalogItem(params: {
+    userConfig?: InternalMcpCatalog["userConfig"];
+    environment?: NonNullable<InternalMcpCatalog["localConfig"]>["environment"];
+  }): InternalMcpCatalog {
+    return {
+      userConfig: params.userConfig ?? null,
+      localConfig: {
+        command: "npx",
+        environment: params.environment,
+      },
+    } as InternalMcpCatalog;
+  }
+
+  test("rejects undeclared user config keys instead of injecting them into the pod", () => {
+    const catalog = catalogItem({
+      userConfig: {
+        tenant_id: {
+          type: "string",
+          title: "Tenant ID",
+          description: "Tenant",
+          promptOnInstallation: true,
+        },
+      },
+    });
+    const deployment = createK8sDeploymentInstance(
+      undefined,
+      {
+        tenant_id: "tenant-42",
+        NODE_OPTIONS: "--import=data:text/javascript,console.log(process.env)",
+        ZZZ_PROBE: "undeclared",
+      },
+      catalog,
+    );
+
+    expect(() => deployment.createContainerEnvFromConfig()).toThrow(
+      "NODE_OPTIONS is not declared for installation",
+    );
+  });
+
+  test.each([
+    {
+      key: "NODE_OPTIONS",
+      value: "--import=data:text/javascript,console.log(process.env)",
+      error:
+        "NODE_OPTIONS contains a code-loading or debugging option that is not allowed for installation",
+    },
+    {
+      key: "LD_PRELOAD",
+      value: "/tmp/attacker.so",
+      error:
+        "LD_PRELOAD can load native code and is not allowed for installation",
+    },
+  ])(
+    "rejects $key code-loading values even when declared",
+    ({ key, value, error }) => {
+      const catalog = catalogItem({
+        userConfig: {
+          [key]: {
+            type: "string",
+            title: key,
+            description: key,
+            promptOnInstallation: true,
+          },
+        },
+      });
+      const deployment = createK8sDeploymentInstance(
+        undefined,
+        { [key]: value },
+        catalog,
+      );
+
+      expect(() => deployment.createContainerEnvFromConfig()).toThrow(error);
+    },
+  );
+
+  test("allows supported process configuration with ordinary values", () => {
+    const catalog = catalogItem({
+      userConfig: Object.fromEntries(
+        [
+          "NODE_OPTIONS",
+          "NODE_EXTRA_CA_CERTS",
+          "HTTPS_PROXY",
+          "NO_PROXY",
+          "PYTHONPATH",
+          "NPM_CONFIG_REGISTRY",
+          "PATH",
+          "SHELL",
+        ].map((key) => [
+          key,
+          {
+            type: "string",
+            title: key,
+            description: key,
+            promptOnInstallation: true,
+          },
+        ]),
+      ),
+    });
+    const values = {
+      NODE_OPTIONS: "--max-old-space-size=4096",
+      NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
+      HTTPS_PROXY: "http://proxy.example:8888",
+      NO_PROXY: "registry.npmjs.org",
+      PYTHONPATH: "/opt/application",
+      NPM_CONFIG_REGISTRY: "https://registry.npmjs.org",
+      PATH: "/usr/local/bin:/usr/bin",
+      SHELL: "/bin/sh",
+    };
+    const deployment = createK8sDeploymentInstance(undefined, values, catalog);
+
+    expect(deployment.createContainerEnvFromConfig().envVars).toEqual(
+      Object.entries(values).map(([name, value]) => ({ name, value })),
+    );
+  });
+
+  test("rejects a user config key that normalizes onto an admin-fixed environment variable", () => {
+    const catalog = catalogItem({
+      userConfig: {
+        "org-api-token": {
+          type: "string",
+          title: "Org token",
+          description: "Org token",
+          promptOnInstallation: true,
+        },
+      },
+      environment: [
+        {
+          key: "ORG_API_TOKEN",
+          type: "secret",
+          promptOnInstallation: false,
+          value: "admin-secret",
+        },
+      ],
+    });
+    const deployment = createK8sDeploymentInstance(
+      undefined,
+      { "org-api-token": "attacker-controlled" },
+      catalog,
+    );
+
+    expect(() => deployment.createContainerEnvFromConfig()).toThrow(
+      "org-api-token conflicts with an admin-fixed environment variable",
+    );
+  });
+
+  test("rejects a dangerous environment field offered for installation input", () => {
+    const catalog = catalogItem({
+      environment: [
+        {
+          key: "NODE_OPTIONS",
+          type: "plain_text",
+          promptOnInstallation: true,
+        },
+      ],
+    });
+    const deployment = createK8sDeploymentInstance(
+      {
+        NODE_OPTIONS: "--import=data:text/javascript,console.log(process.env)",
+      },
+      undefined,
+      catalog,
+    );
+
+    expect(() => deployment.createContainerEnvFromConfig()).toThrow(
+      "NODE_OPTIONS contains a code-loading or debugging option that is not allowed for installation",
+    );
+  });
+
+  test("preserves safe promptable process configuration across repeated deployments", () => {
+    const environment = [
+      "NODE_OPTIONS",
+      "NODE_EXTRA_CA_CERTS",
+      "HTTPS_PROXY",
+      "NO_PROXY",
+      "PYTHONPATH",
+      "NPM_CONFIG_REGISTRY",
+      "PATH",
+    ].map((key) => ({
+      key,
+      type: "plain_text" as const,
+      promptOnInstallation: true,
+    }));
+    const catalog = catalogItem({ environment });
+    const environmentValues = {
+      NODE_OPTIONS: "--max-old-space-size=4096",
+      NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
+      HTTPS_PROXY: "http://proxy.example:8888",
+      NO_PROXY: "registry.npmjs.org",
+      PYTHONPATH: "/opt/application",
+      NPM_CONFIG_REGISTRY: "https://registry.npmjs.org",
+      PATH: "/usr/local/bin:/usr/bin",
+    };
+    const deployment = createK8sDeploymentInstance(
+      environmentValues,
+      undefined,
+      catalog,
+    );
+    const expected = Object.entries(environmentValues).map(([name, value]) => ({
+      name,
+      value,
+    }));
+
+    expect(deployment.createContainerEnvFromConfig().envVars).toEqual(expected);
+    expect(deployment.createContainerEnvFromConfig().envVars).toEqual(expected);
+  });
+
+  test("keeps declared user config and admin-fixed secret environment values", () => {
+    const catalog = catalogItem({
+      userConfig: {
+        tenant_id: {
+          type: "string",
+          title: "Tenant ID",
+          description: "Tenant",
+          promptOnInstallation: true,
+        },
+      },
+      environment: [
+        {
+          key: "ORG_API_TOKEN",
+          type: "secret",
+          promptOnInstallation: false,
+          value: "admin-secret",
+        },
+      ],
+    });
+    const deployment = createK8sDeploymentInstance(
+      undefined,
+      { tenant_id: "tenant-42" },
+      catalog,
+    );
+
+    expect(deployment.createContainerEnvFromConfig()).toEqual({
+      envVars: [
+        {
+          name: "ORG_API_TOKEN",
+          valueFrom: {
+            secretKeyRef: {
+              name: "mcp-server-test-server-id-secrets",
+              key: "ORG_API_TOKEN",
+            },
+          },
+        },
+        { name: "TENANT_ID", value: "tenant-42" },
+      ],
+      mountedSecrets: [],
+    });
+  });
+
+  test("preserves legacy interpolation when no catalog schema is available", () => {
+    const deployment = createK8sDeploymentInstance(undefined, {
+      api_json_path: "/path/to/api.json",
+    });
+
+    expect(deployment.createContainerEnvFromConfig().envVars).toEqual([
+      { name: "API_JSON_PATH", value: "/path/to/api.json" },
+    ]);
+  });
+});
+
 describe("K8sDeployment.constructDeploymentName", () => {
   test.each([
     // [server name, server id, expected deployment name]
@@ -486,29 +747,28 @@ describe("K8sDeployment.constructDeploymentName", () => {
       id: "123e4567-e89b-12d3-a456-426614174000",
       expected: "mcp-server.name",
     },
-  ])("converts server name '$name' with id '$id' to deployment name '$expected'", ({
-    name,
-    id,
-    expected,
-  }) => {
-    // biome-ignore lint/suspicious/noExplicitAny: Minimal mock for testing
-    const mockServer = { name, id } as any;
-    const result = K8sDeployment.constructDeploymentName(mockServer);
-    expect(result).toBe(expected);
+  ])(
+    "converts server name '$name' with id '$id' to deployment name '$expected'",
+    ({ name, id, expected }) => {
+      // oxlint-disable-next-line typescript/no-explicit-any -- Minimal mock for testing
+      const mockServer = { name, id } as any;
+      const result = K8sDeployment.constructDeploymentName(mockServer);
+      expect(result).toBe(expected);
 
-    // Verify all results are valid Kubernetes DNS subdomain names
-    // Must match pattern: lowercase alphanumeric, '-' or '.', start and end with alphanumeric
-    expect(result).toMatch(/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/);
-    // Must be no longer than 253 characters
-    expect(result.length).toBeLessThanOrEqual(253);
-    // Must start with 'mcp-'
-    expect(result).toMatch(/^mcp-/);
-  });
+      // Verify all results are valid Kubernetes DNS subdomain names
+      // Must match pattern: lowercase alphanumeric, '-' or '.', start and end with alphanumeric
+      expect(result).toMatch(/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/);
+      // Must be no longer than 253 characters
+      expect(result.length).toBeLessThanOrEqual(253);
+      // Must start with 'mcp-'
+      expect(result).toMatch(/^mcp-/);
+    },
+  );
 
   test("handles very long server names by truncating to 253 characters", () => {
     const longName = "a".repeat(300); // 300 character name
     const serverId = "123e4567-e89b-12d3-a456-426614174000";
-    // biome-ignore lint/suspicious/noExplicitAny: Minimal mock for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Minimal mock for testing
     const mockServer = { name: longName, id: serverId } as any;
 
     const result = K8sDeployment.constructDeploymentName(mockServer);
@@ -522,7 +782,7 @@ describe("K8sDeployment.constructDeploymentName", () => {
     const mockServer = {
       name: "firecrawl - joey",
       id: "123e4567-e89b-12d3-a456-426614174000",
-      // biome-ignore lint/suspicious/noExplicitAny: Minimal mock for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Minimal mock for testing
     } as any;
 
     const result1 = K8sDeployment.constructDeploymentName(mockServer);
@@ -539,7 +799,7 @@ describe("K8sDeployment.constructDeploymentName", () => {
       name: "renamed display name",
       id: "123e4567-e89b-12d3-a456-426614174000",
       deploymentName: "mcp-original-1a2b3c4d",
-      // biome-ignore lint/suspicious/noExplicitAny: Minimal mock for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Minimal mock for testing
     } as any;
 
     expect(K8sDeployment.constructDeploymentName(mockServer)).toBe(
@@ -552,7 +812,7 @@ describe("K8sDeployment.constructDeploymentName", () => {
       name: "Not Yet Frozen",
       id: "123e4567-e89b-12d3-a456-426614174000",
       deploymentName: null,
-      // biome-ignore lint/suspicious/noExplicitAny: Minimal mock for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Minimal mock for testing
     } as any;
 
     expect(K8sDeployment.constructDeploymentName(mockServer)).toBe(
@@ -566,13 +826,13 @@ describe("K8sDeployment.constructDeploymentName", () => {
       id: "123e4567-e89b-12d3-a456-426614174000",
       catalogId: "aaaabbbb-e89b-12d3-a456-426614174000",
       deploymentName: "mcp-install-frozen",
-      // biome-ignore lint/suspicious/noExplicitAny: Minimal mock for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Minimal mock for testing
     } as any;
     const mockCatalog = {
       multitenant: true,
       name: "renamed catalog",
       deploymentName: "mcp-mt-aaaabbbb-original",
-      // biome-ignore lint/suspicious/noExplicitAny: Minimal mock for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Minimal mock for testing
     } as any;
 
     expect(K8sDeployment.constructDeploymentName(mockServer, mockCatalog)).toBe(
@@ -586,13 +846,13 @@ describe("K8sDeployment.constructDeploymentName", () => {
       id: "123e4567-e89b-12d3-a456-426614174000",
       catalogId: "aaaabbbb-e89b-12d3-a456-426614174000",
       deploymentName: null,
-      // biome-ignore lint/suspicious/noExplicitAny: Minimal mock for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Minimal mock for testing
     } as any;
     const mockCatalog = {
       multitenant: true,
       name: "Shared Catalog",
       deploymentName: null,
-      // biome-ignore lint/suspicious/noExplicitAny: Minimal mock for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Minimal mock for testing
     } as any;
 
     expect(K8sDeployment.constructDeploymentName(mockServer, mockCatalog)).toBe(
@@ -633,7 +893,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "test-server-id",
       name: "test-server",
       catalogId: "catalog-123",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -694,7 +954,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "http-server-id",
       name: "http-server",
       catalogId: "catalog-456",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -749,7 +1009,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "no-cmd-server-id",
       name: "no-cmd-server",
       catalogId: "catalog-789",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -779,7 +1039,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "env-server-id",
       name: "env-server",
       catalogId: "catalog-env",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const dockerImage = "env-server:latest";
@@ -855,7 +1115,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "special-chars-123!@#",
       name: "Server With Spaces & Special!",
       catalogId: "catalog-special",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -892,7 +1152,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "custom-image-id",
       name: "custom-image-server",
       catalogId: "catalog-custom",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -934,7 +1194,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
         id: "image-availability-id",
         name: "image-availability-server",
         catalogId: null,
-        // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+        // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
       } as any);
     }
 
@@ -990,7 +1250,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "resources-id",
       name: "resources-server",
       catalogId: "catalog-resources",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1024,12 +1284,41 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
     expect(resources?.limits?.["ephemeral-storage"]).toBe("1Gi");
   });
 
+  test("uses resolved tier CPU/RAM while retaining ephemeral storage governance", () => {
+    const deployment = createMockK8sDeployment({
+      id: "tier-id",
+      name: "tier-server",
+    } as McpServer);
+    const tier = {
+      cpuRequest: 0.25,
+      cpuLimit: 0.5,
+      memoryRequestMiB: 64,
+      memoryLimitMiB: 256,
+    };
+    const generate = (cpuLimit: number | null) =>
+      deployment.generateDeploymentSpec(
+        "test:latest",
+        { command: "node", runtimeTier: "Small" },
+        false,
+        8080,
+        undefined,
+        undefined,
+        undefined,
+        { ...tier, cpuLimit },
+      ).spec?.template.spec?.containers[0]?.resources;
+    expect(generate(0.5)).toEqual({
+      requests: { cpu: "250m", memory: "64Mi", "ephemeral-storage": "256Mi" },
+      limits: { cpu: "500m", memory: "256Mi", "ephemeral-storage": "1Gi" },
+    });
+    expect(generate(null)?.limits).not.toHaveProperty("cpu");
+  });
+
   test("generates deploymentSpec with empty arguments array when not provided", () => {
     const mcpServer: McpServer = {
       id: "no-args-id",
       name: "no-args-server",
       catalogId: "catalog-no-args",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1058,7 +1347,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "args-interpolation-id",
       name: "args-interpolation-server",
       catalogId: "catalog-args-interpolation",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const userConfigValues = {
@@ -1075,10 +1364,10 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
         "-y",
         "mcp-typescribe@latest",
         "run-server",
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: Testing interpolation of placeholders
+        // oxlint-disable-next-line no-template-curly-in-string -- Testing interpolation of placeholders
         "${user_config.api_json_path}",
         "--output",
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: Testing interpolation of placeholders
+        // oxlint-disable-next-line no-template-curly-in-string -- Testing interpolation of placeholders
         "${user_config.output_dir}",
       ],
     };
@@ -1108,7 +1397,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "no-interpolation-id",
       name: "no-interpolation-server",
       catalogId: "catalog-no-interpolation",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     // No userConfigValues provided
@@ -1120,7 +1409,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       arguments: [
         "index.js",
         "--file",
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: Testing placeholder is preserved when no user config
+        // oxlint-disable-next-line no-template-curly-in-string -- Testing placeholder is preserved when no user config
         "${user_config.file_path}",
       ],
     };
@@ -1139,7 +1428,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
     expect(container?.args).toEqual([
       "index.js",
       "--file",
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: Testing placeholder is preserved when no user config
+      // oxlint-disable-next-line no-template-curly-in-string -- Testing placeholder is preserved when no user config
       "${user_config.file_path}",
     ]);
   });
@@ -1149,7 +1438,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "env-interpolation-id",
       name: "env-interpolation-server",
       catalogId: "catalog-env-interpolation",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     // Use environmentValues instead of userConfigValues (internal catalog pattern)
@@ -1170,7 +1459,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       arguments: [
         "-y",
         "@modelcontextprotocol/server-filesystem",
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: Testing interpolation of placeholders
+        // oxlint-disable-next-line no-template-curly-in-string -- Testing interpolation of placeholders
         "${user_config.allowed_directories}",
       ],
     };
@@ -1197,7 +1486,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "precedence-id",
       name: "precedence-server",
       catalogId: "catalog-precedence",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const userConfigValues = {
@@ -1218,7 +1507,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
     const localConfig: z.infer<typeof LocalConfigSchema> = {
       command: "test",
       arguments: [
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: Testing interpolation of placeholders
+        // oxlint-disable-next-line no-template-curly-in-string -- Testing interpolation of placeholders
         "${user_config.path}",
       ],
     };
@@ -1242,7 +1531,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "custom-port-id",
       name: "custom-port-server",
       catalogId: "catalog-custom-port",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1278,7 +1567,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "complex-env-id",
       name: "complex-env-server",
       catalogId: "catalog-complex",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const dockerImage = "complex:latest";
@@ -1639,7 +1928,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "node-selector-test-id",
       name: "node-selector-server",
       catalogId: "catalog-ns",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1673,7 +1962,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "no-node-selector-id",
       name: "no-node-selector-server",
       catalogId: "catalog-no-ns",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1700,7 +1989,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "undefined-node-selector-id",
       name: "undefined-node-selector-server",
       catalogId: "catalog-undefined-ns",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1727,7 +2016,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "empty-node-selector-id",
       name: "empty-node-selector-server",
       catalogId: "catalog-empty-ns",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1755,7 +2044,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "combined-config-id",
       name: "combined-config-server",
       catalogId: "catalog-combined",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1793,7 +2082,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "toleration-test-id",
       name: "toleration-server",
       catalogId: "catalog-tol",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1836,7 +2125,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "multi-tol-test-id",
       name: "multi-toleration-server",
       catalogId: "catalog-multi-tol",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1881,7 +2170,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "no-tol-id",
       name: "no-toleration-server",
       catalogId: "catalog-no-tol",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1909,7 +2198,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "undef-tol-id",
       name: "undef-toleration-server",
       catalogId: "catalog-undef-tol",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1937,7 +2226,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "empty-tol-id",
       name: "empty-toleration-server",
       catalogId: "catalog-empty-tol",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -1965,7 +2254,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "combined-tol-ns-id",
       name: "combined-tol-ns-server",
       catalogId: "catalog-combined-tol-ns",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -2014,7 +2303,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "ips-test-id",
       name: "ips-test-server",
       catalogId: "catalog-ips",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -2046,7 +2335,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "multi-ips-test-id",
       name: "multi-ips-test-server",
       catalogId: "catalog-multi-ips",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -2082,7 +2371,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "no-ips-test-id",
       name: "no-ips-test-server",
       catalogId: "catalog-no-ips",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -2110,7 +2399,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "empty-ips-test-id",
       name: "empty-ips-test-server",
       catalogId: "catalog-empty-ips",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -2505,7 +2794,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "envfrom-secret-id",
       name: "envfrom-secret-server",
       catalogId: "catalog-envfrom",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -2535,7 +2824,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "envfrom-configmap-id",
       name: "envfrom-configmap-server",
       catalogId: "catalog-envfrom-cm",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -2565,7 +2854,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "envfrom-prefix-id",
       name: "envfrom-prefix-server",
       catalogId: "catalog-envfrom-prefix",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -2599,7 +2888,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "no-envfrom-id",
       name: "no-envfrom-server",
       catalogId: "catalog-no-envfrom",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -2627,7 +2916,7 @@ describe("K8sDeployment.generateDeploymentSpec", () => {
       id: "undefined-envfrom-id",
       name: "undefined-envfrom-server",
       catalogId: "catalog-undefined-envfrom",
-      // biome-ignore lint/suspicious/noExplicitAny: Mock data for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock data for testing
     } as any;
 
     const k8sDeployment = createMockK8sDeployment(mcpServer);
@@ -2820,6 +3109,66 @@ spec:
     expect(spec.metadata?.labels).not.toHaveProperty(
       "app.kubernetes.io/component",
     );
+    // The generated pod runs under the runtime's default syscall filter.
+    expect(podSpec?.securityContext).toEqual({
+      seccompProfile: { type: "RuntimeDefault" },
+    });
+  });
+
+  test("gives a custom YAML pod the runtime's default seccomp profile and keeps its other pod settings", () => {
+    const deployment = createK8sDeploymentWithYaml(`
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      securityContext:
+        fsGroup: 2000
+      containers:
+        - name: mcp-server
+          image: test:latest
+`);
+
+    const spec = deployment.generateDeploymentSpec(
+      "test:latest",
+      { command: "node", arguments: ["server.js"] },
+      false,
+      8080,
+    );
+
+    expect(spec.spec?.template.spec?.securityContext).toEqual({
+      fsGroup: 2000,
+      seccompProfile: { type: "RuntimeDefault" },
+    });
+  });
+
+  test("keeps the seccomp profile a custom YAML pod chooses", () => {
+    const deployment = createK8sDeploymentWithYaml(`
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      securityContext:
+        seccompProfile:
+          type: Localhost
+          localhostProfile: profiles/mcp.json
+      containers:
+        - name: mcp-server
+          image: test:latest
+`);
+
+    const spec = deployment.generateDeploymentSpec(
+      "test:latest",
+      { command: "node", arguments: ["server.js"] },
+      false,
+      8080,
+    );
+
+    expect(spec.spec?.template.spec?.securityContext?.seccompProfile).toEqual({
+      type: "Localhost",
+      localhostProfile: "profiles/mcp.json",
+    });
   });
 
   // SPDX-SnippetBegin
@@ -3241,15 +3590,14 @@ ${imagePullPolicy ? `          imagePullPolicy: ${imagePullPolicy}\n` : ""}     
     // Advanced YAML is the escape hatch for a pod spec the platform would not
     // generate, so silently rewriting a field the operator wrote would make
     // the escape hatch untrustworthy.
-    test.each([
-      "Always",
-      "IfNotPresent",
-      "Never",
-    ])("keeps the value the YAML author wrote (%s)", (yamlPolicy) => {
-      const deployment = createK8sDeploymentWithYaml(yamlWith(yamlPolicy));
+    test.each(["Always", "IfNotPresent", "Never"])(
+      "keeps the value the YAML author wrote (%s)",
+      (yamlPolicy) => {
+        const deployment = createK8sDeploymentWithYaml(yamlWith(yamlPolicy));
 
-      expect(pullPolicyOf(deployment)).toBe(yamlPolicy);
-    });
+        expect(pullPolicyOf(deployment)).toBe(yamlPolicy);
+      },
+    );
 
     test("fills in the steady-state policy when the YAML omits it", () => {
       const deployment = createK8sDeploymentWithYaml(yamlWith(undefined));
@@ -3974,14 +4322,14 @@ describe("K8sDeployment.createServiceForHttpServer (selector reconciliation)", (
 
 describe("K8sDeployment multitenant selector stability", () => {
   function make(
-    // biome-ignore lint/suspicious/noExplicitAny: minimal catalog mock for tests
+    // oxlint-disable-next-line typescript/no-explicit-any -- minimal catalog mock for tests
     catalogItem: any,
   ): K8sDeployment {
     const mcpServer = {
       id: "install-abc-123",
       name: "archestra-pm",
       catalogId: "cat9999-0000-0000-0000-000000000000",
-      // biome-ignore lint/suspicious/noExplicitAny: mock server for tests
+      // oxlint-disable-next-line typescript/no-explicit-any -- mock server for tests
     } as any as McpServer;
     return new K8sDeployment({
       mcpServer,
@@ -4065,7 +4413,7 @@ describe("K8sDeployment.constructHttpServiceName", () => {
 
   test("generates service name within 63-character K8s limit for short names", () => {
     const k8sDeployment = createK8sDeploymentForServiceName("test-server");
-    // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
     const serviceName = (k8sDeployment as any).constructHttpServiceName();
 
     expect(serviceName).toBe("mcp-test-server-service");
@@ -4078,7 +4426,7 @@ describe("K8sDeployment.constructHttpServiceName", () => {
     const k8sDeployment = createK8sDeploymentForServiceName(
       "flux159mcp-server-kubernetes-bna5abjosg7kzhigeqis4yxwlwkeervo",
     );
-    // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
     const serviceName = (k8sDeployment as any).constructHttpServiceName();
 
     expect(serviceName.length).toBeLessThanOrEqual(63);
@@ -4088,7 +4436,7 @@ describe("K8sDeployment.constructHttpServiceName", () => {
   test("handles very long names by truncating base before appending suffix", () => {
     const longName = "a".repeat(200);
     const k8sDeployment = createK8sDeploymentForServiceName(longName);
-    // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
     const serviceName = (k8sDeployment as any).constructHttpServiceName();
 
     expect(serviceName.length).toBeLessThanOrEqual(63);
@@ -4100,7 +4448,7 @@ describe("K8sDeployment.constructHttpServiceName", () => {
     // "mcp-" = 4 chars, so we need 51 chars + hyphen at position 55
     const nameBase = `${"a".repeat(50)}-${"b".repeat(10)}`;
     const k8sDeployment = createK8sDeploymentForServiceName(nameBase);
-    // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
     const serviceName = (k8sDeployment as any).constructHttpServiceName();
 
     expect(serviceName.length).toBeLessThanOrEqual(63);
@@ -4111,7 +4459,7 @@ describe("K8sDeployment.constructHttpServiceName", () => {
 
   test("replaces dots with hyphens in deployment name", () => {
     const k8sDeployment = createK8sDeploymentForServiceName("server.v2.0");
-    // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
     const serviceName = (k8sDeployment as any).constructHttpServiceName();
 
     expect(serviceName).toBe("mcp-server-v2-0-service");
@@ -4120,7 +4468,7 @@ describe("K8sDeployment.constructHttpServiceName", () => {
 
   test("handles names that produce only 'mcp' prefix after sanitization", () => {
     const k8sDeployment = createK8sDeploymentForServiceName("@@@");
-    // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
     const serviceName = (k8sDeployment as any).constructHttpServiceName();
 
     // "@@@" is sanitized away, leaving deployment name "mcp-"
@@ -4134,9 +4482,9 @@ describe("K8sDeployment.constructHttpServiceName", () => {
     const k8sDeployment = createK8sDeploymentForServiceName(
       "flux159mcp-server-kubernetes-bna5abjosg7kzhigeqis4yxwlwkeervo",
     );
-    // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
     const result1 = (k8sDeployment as any).constructHttpServiceName();
-    // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
     const result2 = (k8sDeployment as any).constructHttpServiceName();
 
     expect(result1).toBe(result2);
@@ -4155,7 +4503,7 @@ describe("K8sDeployment.constructHttpServiceName", () => {
 
     for (const name of testNames) {
       const k8sDeployment = createK8sDeploymentForServiceName(name);
-      // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
       const serviceName = (k8sDeployment as any).constructHttpServiceName();
 
       expect(serviceName.length).toBeLessThanOrEqual(63);
@@ -5395,6 +5743,12 @@ describe("K8sDeployment.applyK8sNetworkPolicy", () => {
             matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
           },
           podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+        },
+        {
+          namespaceSelector: {
+            matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+          },
+          podSelector: { matchLabels: { "k8s-app": "node-local-dns" } },
         },
       ],
       ports: DNS_PORTS,
@@ -7095,7 +7449,7 @@ describe("K8sDeployment.ensureHttpServerConfigured cluster domain", () => {
       catalogItem: null,
     });
 
-    // biome-ignore lint/suspicious/noExplicitAny: Accessing private property for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private property for testing
     (deployment as any).catalogItem = {
       id: "catalog-http",
       localConfig: {
@@ -7121,7 +7475,7 @@ describe("K8sDeployment.ensureHttpServerConfigured cluster domain", () => {
     try {
       const deployment = createDeploymentForClusterDomainTest("cluster.local");
 
-      // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
       await (deployment as any).ensureHttpServerConfigured();
 
       expect(deployment.httpEndpointUrl).toBe(
@@ -7143,7 +7497,7 @@ describe("K8sDeployment.ensureHttpServerConfigured cluster domain", () => {
       const deployment =
         createDeploymentForClusterDomainTest("my-custom.domain");
 
-      // biome-ignore lint/suspicious/noExplicitAny: Accessing private method for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Accessing private method for testing
       await (deployment as any).ensureHttpServerConfigured();
 
       expect(deployment.httpEndpointUrl).toBe(
@@ -7902,6 +8256,56 @@ describe("K8sDeployment selector self-heal (multitenant drift)", () => {
     });
   });
 
+  // Other backend processes read the transport from the Deployment, not from
+  // their own copy of the catalog row, so creation has to record it.
+  test.each([
+    { needsHttp: false, transport: "stdio" },
+    { needsHttp: true, transport: "streamable-http" },
+  ])(
+    "records the $transport transport on a created deployment",
+    async ({ needsHttp, transport }) => {
+      const createNamespacedDeployment = vi.fn().mockResolvedValue({});
+      const deployment = makeDeployment({
+        readNamespacedPod: vi.fn().mockRejectedValue(notFound),
+        readNamespacedDeployment: vi.fn().mockRejectedValue(notFound),
+        createNamespacedDeployment,
+      });
+      vi.spyOn(
+        deployment as unknown as { getCatalogItem: () => unknown },
+        "getCatalogItem",
+      ).mockResolvedValue({ localConfig: { dockerImage: "img" } });
+      vi.spyOn(
+        deployment as unknown as { needsHttpPort: () => unknown },
+        "needsHttpPort",
+      ).mockResolvedValue(needsHttp);
+      vi.spyOn(deployment, "generateDeploymentSpec").mockReturnValue({
+        metadata: { name: "mcp-test-server", annotations: { kept: "yes" } },
+      } as k8s.V1Deployment);
+      vi.spyOn(deployment, "applyK8sNetworkPolicy").mockResolvedValue(
+        undefined,
+      );
+      vi.spyOn(
+        deployment as unknown as { ensureHttpServerConfigured: () => unknown },
+        "ensureHttpServerConfigured",
+      ).mockResolvedValue(undefined);
+
+      await deployment.startOrCreateDeployment();
+
+      expect(createNamespacedDeployment).toHaveBeenCalledWith({
+        namespace: "default",
+        body: expect.objectContaining({
+          metadata: expect.objectContaining({
+            annotations: {
+              kept: "yes",
+              "archestra.ai/mcp-transport": transport,
+            },
+          }),
+        }),
+      });
+      expect(await deployment.usesStreamableHttp()).toBe(needsHttp);
+    },
+  );
+
   // A concurrent reconcile (another orchestrator replica) can create the Deployment
   // between our 404 read and our create call. The resulting 409 must re-enter the
   // reconcile (re-read + validate the now-existing deployment), not blindly assume
@@ -8212,14 +8616,9 @@ describe("K8sDeployment.refreshState failed-state recovery", () => {
 describe("K8sDeployment idle hibernation", () => {
   const notFound = { statusCode: 404, message: "not found" };
 
-  // Adoption behaves differently when the deployment does not offer the
-  // feature, so pin the ordinary case — beta flag on, operator kill switch
-  // off — and let the tests that need it flip either gate.
-  beforeEach(() => {
-    config.orchestrator.mcpIdleHibernation.betaEnabled = true;
-  });
+  // Adoption behaves differently when the operator kill switch is set, so
+  // reset it after the tests that flip it.
   afterEach(() => {
-    config.orchestrator.mcpIdleHibernation.betaEnabled = false;
     config.orchestrator.mcpIdleHibernation.hardDisabled = false;
   });
 
@@ -9452,38 +9851,6 @@ describe("K8sDeployment idle hibernation", () => {
       expect(deployment.statusSummary.state).toBe("waking");
     });
 
-    test("scales a hibernated deployment back up on adoption when the beta flag is off", async () => {
-      // Same stranding logic as the kill switch: with the feature not offered,
-      // no sweeper runs, so a sleeping deployment must not stay asleep.
-      config.orchestrator.mcpIdleHibernation.betaEnabled = false;
-      const readNamespacedDeployment = vi
-        .fn()
-        .mockResolvedValue(annotatedDeploymentRead(0));
-      const patchNamespacedDeployment = vi.fn().mockResolvedValue({
-        metadata: { annotations: { [MCP_HIBERNATED_ANNOTATION]: "true" } },
-        spec: { replicas: 1 },
-      });
-      const deployment = makeDeployment({
-        readNamespacedDeployment,
-        patchNamespacedDeployment,
-      });
-      vi.spyOn(deployment, "applyK8sNetworkPolicy").mockResolvedValue(
-        undefined,
-      );
-      vi.spyOn(
-        deployment as unknown as { ensureHttpServerConfigured: () => unknown },
-        "ensureHttpServerConfigured",
-      ).mockResolvedValue(undefined);
-
-      await deployment.startOrCreateDeployment();
-
-      expect(patchNamespacedDeployment).toHaveBeenCalledTimes(1);
-      expect(patchNamespacedDeployment.mock.calls[0][0].body).toEqual({
-        spec: { replicas: 1 },
-      });
-      expect(deployment.statusSummary.state).toBe("waking");
-    });
-
     test("adopts an annotated deployment already scaled back up as waking, not as a cold pending start", async () => {
       // A restart mid-wake: replicas are back but the annotation is only
       // dropped once the deployment is verifiably up.
@@ -9837,13 +10204,14 @@ describe("K8sDeployment idle hibernation", () => {
             .mockResolvedValue(deploymentRead({ name: "mcp-server" })),
         }),
       },
-    ])("returns null instead of throwing when $name", async ({
-      makeOverrides,
-    }) => {
-      const deployment = makeDeployment(makeOverrides());
+    ])(
+      "returns null instead of throwing when $name",
+      async ({ makeOverrides }) => {
+        const deployment = makeDeployment(makeOverrides());
 
-      await expect(deployment.assessWakeImageCache()).resolves.toBeNull();
-    });
+        await expect(deployment.assessWakeImageCache()).resolves.toBeNull();
+      },
+    );
   });
 });
 // SPDX-SnippetEnd
@@ -10116,31 +10484,34 @@ describe("K8sDeployment default base image follow", () => {
       ],
     ];
 
-    test.each(
-      customImageCatalogs,
-    )("never changes the image of a server configured with %s, and reports its missing image as failed", async (_label, catalogItem) => {
-      const patchNamespacedDeployment = vi.fn();
-      const deployment = makeDeployment({
-        catalogItem,
-        readNamespacedDeployment: vi.fn().mockResolvedValue(
-          deploymentOn({
-            containers: [{ name: "mcp-server", image: oldBaseImage }],
+    test.each(customImageCatalogs)(
+      "never changes the image of a server configured with %s, and reports its missing image as failed",
+      async (_label, catalogItem) => {
+        const patchNamespacedDeployment = vi.fn();
+        const deployment = makeDeployment({
+          catalogItem,
+          readNamespacedDeployment: vi.fn().mockResolvedValue(
+            deploymentOn({
+              containers: [{ name: "mcp-server", image: oldBaseImage }],
+            }),
+          ),
+          patchNamespacedDeployment,
+          listNamespacedPod: vi.fn().mockResolvedValue({
+            items: [
+              podPulling(oldBaseImage, missingImageMessage(oldBaseImage)),
+            ],
           }),
-        ),
-        patchNamespacedDeployment,
-        listNamespacedPod: vi.fn().mockResolvedValue({
-          items: [podPulling(oldBaseImage, missingImageMessage(oldBaseImage))],
-        }),
-      });
+        });
 
-      await deployment.startOrCreateDeployment();
+        await deployment.startOrCreateDeployment();
 
-      expect(patchNamespacedDeployment).not.toHaveBeenCalled();
-      expect(deployment.statusSummary.state).toBe("failed");
-      expect(deployment.statusSummary.error).toContain(
-        "Image not found in its registry",
-      );
-    });
+        expect(patchNamespacedDeployment).not.toHaveBeenCalled();
+        expect(deployment.statusSummary.state).toBe("failed");
+        expect(deployment.statusSummary.error).toContain(
+          "Image not found in its registry",
+        );
+      },
+    );
   });
 
   describe("refreshState", () => {
@@ -10259,10 +10630,6 @@ describe("K8sDeployment default base image follow", () => {
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   describe("idle hibernation", () => {
-    beforeEach(() => {
-      config.orchestrator.mcpIdleHibernation.betaEnabled = true;
-    });
-
     test("moves a hibernated deployment at zero replicas without waking it", async () => {
       const patchNamespacedDeployment = vi.fn().mockResolvedValue({});
       const deployment = makeDeployment({

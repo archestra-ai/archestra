@@ -51,9 +51,12 @@ test.each([
   { "x-pi-session-id": "session-one" },
   { "x-archestra-agent-id": "opencode", "x-pi-session-id": "session-one" },
   { "x-archestra-agent-id": "kilo", "x-pi-session-id": "session-one" },
-])("does not override another client's adapter using a Pi session header: %j", (headers) => {
-  expect(adapter.matches({ headers, requestBody: {} })).toBe(false);
-});
+])(
+  "does not override another client's adapter using a Pi session header: %j",
+  (headers) => {
+    expect(adapter.matches({ headers, requestBody: {} })).toBe(false);
+  },
+);
 
 describe("Pi native tool identity", () => {
   test("keeps native tools local and recognizes Pi's MCP namespace", () => {
@@ -106,12 +109,12 @@ describe("Pi human review", () => {
     expect(read({ question, status: "answered", selection })).toBe(expected);
   });
 
-  test.each([
-    "cancelled",
-    "unavailable",
-  ])("does not turn %s into a human decision", (status) => {
-    expect(read({ question, status, selection: "Approve" })).toBe(status);
-  });
+  test.each(["cancelled", "unavailable"])(
+    "does not turn %s into a human decision",
+    (status) => {
+      expect(read({ question, status, selection: "Approve" })).toBe(status);
+    },
+  );
 
   test.each([
     { question, selection: "Approve" },

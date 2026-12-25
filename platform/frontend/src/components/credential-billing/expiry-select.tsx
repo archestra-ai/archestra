@@ -3,7 +3,7 @@
 import { format } from "date-fns/format";
 import { CalendarIcon, ChevronDown } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import { DateTimeCalendar } from "@/components/ui/date-time-calendar";
 import {
   Popover,
@@ -17,11 +17,23 @@ export function ExpirySelect({
   value,
   onChange,
   disabledDate,
+  inlineLabel = false,
+  triggerSize,
+  triggerClassName,
 }: {
   id?: string;
   value: Date | null;
   onChange: (value: Date | null) => void;
   disabledDate?: (date: Date) => boolean;
+  /**
+   * Says "Expires Jan 13, 2027" (or "Never expires") on the control itself,
+   * for a form that shows no label above it.
+   */
+  inlineLabel?: boolean;
+  /** For a trigger outside a form, such as a chip in a page header. */
+  triggerSize?: ButtonProps["size"];
+  /** Replaces the full-width field look, e.g. with `CHIP_BUTTON_CLASS`. */
+  triggerClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(false);
@@ -33,6 +45,13 @@ export function ExpirySelect({
             DAY_MS / 2,
         )
       : undefined;
+  const inlineText = !inlineLabel
+    ? null
+    : !value
+      ? "Never expires"
+      : preset
+        ? `Expires in ${preset.days} days (${format(value, "MMM d, yyyy")})`
+        : `Expires ${format(value, "MMM d, yyyy, HH:mm")}`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -40,21 +59,26 @@ export function ExpirySelect({
           id={id}
           type="button"
           variant="outline"
-          className="w-full min-w-0 justify-between font-normal"
+          size={triggerSize}
+          className={
+            triggerClassName ?? "w-full min-w-0 justify-between font-normal"
+          }
           aria-label="Expires"
         >
           <span className="flex min-w-0 items-center gap-2">
             <CalendarIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate">
-              {!value
-                ? "Never"
-                : preset
-                  ? `${preset.days} days`
-                  : format(value, "MMM d, yyyy · HH:mm")}
+            {/* A preset's name never shrinks; the date beside it gives way. */}
+            <span className={preset && !inlineText ? "shrink-0" : "truncate"}>
+              {inlineText ??
+                (!value
+                  ? "Never"
+                  : preset
+                    ? `${preset.days} days`
+                    : format(value, "MMM d, yyyy, HH:mm"))}
             </span>
-            {preset && value && (
+            {preset && value && !inlineText && (
               <span className="truncate text-muted-foreground">
-                · {format(value, "MMM d, yyyy")}
+                ({format(value, "MMM d, yyyy")})
               </span>
             )}
           </span>

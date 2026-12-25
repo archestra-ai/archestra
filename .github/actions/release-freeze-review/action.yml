@@ -4,11 +4,8 @@ inputs:
   action:
     description: "Action to perform: 'freeze' to request changes, 'unfreeze' to approve"
     required: true
-  app-id:
-    description: The GitHub App ID for the release freeze checker
-    required: true
-  private-key:
-    description: The GitHub App private key for the release freeze checker
+  client-id:
+    description: Client ID of the release freeze checker GitHub App (mr-release-freeze). The token is minted through workload federation, so the calling job needs id-token write.
     required: true
   pr-number:
     description: "PR number to review. If not provided, reviews all open release-please PRs."
@@ -20,10 +17,9 @@ runs:
   steps:
     - name: Generate a token
       id: generate-token
-      uses: archestra-ai/.github/actions/github-app-token@3a014e2fa0a740f1ec68f6379b602470a418cd6e # v1.13.0
+      uses: archestra-ai/.github/actions/github-app-token@a91c5000fe788baa09b4f7761d275f21841e5faf # v1.54.0
       with:
-        app-id: ${{ inputs.app-id }}
-        private-key: ${{ inputs.private-key }}
+        client-id: ${{ inputs.client-id }}
 
     - name: Find or validate release-please PRs and update reviews
       shell: bash

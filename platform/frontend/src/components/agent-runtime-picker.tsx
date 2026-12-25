@@ -16,20 +16,21 @@ import {
 } from "@/components/agent-pages/agent-catalog";
 import {
   AGENT_RUNTIME_PROTOCOL_LABELS,
+  AgentRuntimeAccessFields,
   type AgentRuntimeConfig,
   AgentRuntimeEnvironmentFields,
   AgentRuntimeImageFields,
+  AgentRuntimeLimitFields,
   AgentRuntimeProtocolField,
-  AgentRuntimeRunControls,
   AgentRuntimeSteeringField,
+  agentRuntimeSectionDescriptions,
   defaultAgentRuntime,
-  isClaudeCodeRuntimeConfig,
+  RuntimeSettingsNotice,
 } from "@/components/agent-runtime-fields";
 import { AgentRuntimeUnavailableNotice } from "@/components/agent-runtime-unavailable-notice";
 import { ConfigurationRow } from "@/components/configuration-row";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Accordion } from "@/components/ui/accordion";
-import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
   RadioGroup,
@@ -52,7 +53,10 @@ export function AgentRuntimePicker({
   modelBlock,
   modelSummary,
   modelAttention,
-  onChangeTemplate,
+  readOnlyBy,
+  accountsLeftToAgent = false,
+  runtimeFixes = null,
+  runtimeSelectedFromCatalog = false,
 }: {
   selectedId: AgentRuntimeSelection;
   value: AgentRuntimeConfig | null;
@@ -65,17 +69,25 @@ export function AgentRuntimePicker({
   modelSummary: string;
   modelAttention?: string;
   /**
-   * Set when the runtime was picked from the catalog. The picker then shows
-   * that choice as a summary rather than asking a second time, and this
-   * returns the reader to the catalog to choose another.
+   * The Agent Runtime whose settings this agent takes because the reader may
+   * use it but not configure it, if any.
    */
-  onChangeTemplate?: () => void;
+  readOnlyBy?: string | null;
+  /** That runtime names no account: the agent's accounts stay its own. */
+  accountsLeftToAgent?: boolean;
+  /** What that runtime fixes of the agent's company account, if anything. */
+  runtimeFixes?: "connection" | "connection-and-model" | null;
+  /**
+   * Set when the runtime was picked from the catalog. The picker then shows
+   * that choice as a summary rather than asking a second time.
+   */
+  runtimeSelectedFromCatalog?: boolean;
 }) {
   const id = useId();
   const appName = useAppName();
   const runtimeEnabled = useFeature("agentRuntime");
   const resolver = useResolveRuntimeTemplate();
-  const { templates, isError, isFetching, refetch } =
+  const { templates, canUseCustomImage, isError, isFetching, refetch } =
     useAvailableAgentCatalogTemplates();
   const options: Array<{
     id: AgentRuntimeSelection;
@@ -90,11 +102,15 @@ export function AgentRuntimePicker({
       runtime: template.initialValues.runtime ?? null,
       icon: template.icon,
     })),
-    {
-      id: "custom",
-      name: "Custom image",
-      runtime: defaultAgentRuntime(),
-    },
+    ...(canUseCustomImage
+      ? [
+          {
+            id: "custom",
+            name: "Custom image",
+            runtime: defaultAgentRuntime(),
+          },
+        ]
+      : []),
   ];
   // Hiding a template must not replace an existing agent's runtime settings.
   const visibleSelectedId = options.some((option) => option.id === selectedId)
@@ -111,7 +127,7 @@ export function AgentRuntimePicker({
     (option) => option.id === visibleSelectedId,
   );
   const showsTemplateSummary =
-    !!onChangeTemplate && visibleSelectedId !== "chat";
+    runtimeSelectedFromCatalog && visibleSelectedId !== "chat";
   const protocol = value
     ? AGENT_RUNTIME_PROTOCOL_LABELS[value.inferenceProtocol]
     : "";
@@ -156,15 +172,6 @@ export function AgentRuntimePicker({
               Each task starts a run. Idle runs pause and keep their files.
             </p>
           </div>
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="h-auto px-0"
-            onClick={onChangeTemplate}
-          >
-            Change
-          </Button>
         </div>
       ) : (
         <RadioGroup
@@ -224,6 +231,13 @@ export function AgentRuntimePicker({
         />
       )}
       {runtimeEnabled === false && <AgentRuntimeUnavailableNotice />}
+      {readOnlyBy && (
+        <RuntimeSettingsNotice
+          name={readOnlyBy}
+          accountsLeftToAgent={accountsLeftToAgent}
+          fixes={runtimeFixes}
+        />
+      )}
       <Accordion
         type="multiple"
         value={expandedRows}
@@ -233,12 +247,10 @@ export function AgentRuntimePicker({
         <ConfigurationRow
           id={`${id}-model`}
           value="model"
-          title={
-            isClaudeCodeRuntimeConfig(value)
-              ? "Whose Claude account runs it"
-              : "Model"
-          }
-          summary={modelSummary}
+          title={value ? "Credentials to use" : "Model"}
+          // A runtime's row lists its credentials below; a summary of them
+          // on the bar adds nothing.
+          summary={value ? undefined : modelSummary}
           attention={modelAttention}
         >
           {modelBlock}
@@ -290,29 +302,33 @@ export function AgentRuntimePicker({
                 id={`${id}-inference`}
                 value="inference"
                 title="Inference API"
-                description="The API the harness uses to call models."
+                description={agentRuntimeSectionDescriptions(appName).inference}
                 summary={protocol}
               >
-                <AgentRuntimeProtocolField
-                  value={value}
-                  onChange={onChange}
-                  hideLabel
-                  constrainToHarness
-                />
+                <fieldset disabled={!!readOnlyBy}>
+                  <AgentRuntimeProtocolField
+                    value={value}
+                    onChange={onChange}
+                    hideLabel
+                    constrainToHarness
+                  />
+                </fieldset>
               </ConfigurationRow>
             )}
             <ConfigurationRow
               id={`${id}-steering`}
               value="steering"
               title="Follow-up messages"
-              description="What happens to a message you send while it works."
+              description={agentRuntimeSectionDescriptions(appName).followUps}
               summary={steering}
             >
-              <AgentRuntimeSteeringField
-                value={value}
-                onChange={onChange}
-                hideLabel
-              />
+              <fieldset disabled={!!readOnlyBy}>
+                <AgentRuntimeSteeringField
+                  value={value}
+                  onChange={onChange}
+                  hideLabel
+                />
+              </fieldset>
             </ConfigurationRow>
             <ConfigurationRow
               id={`${id}-controls`}
@@ -321,7 +337,12 @@ export function AgentRuntimePicker({
               description="Idle timeout, maximum duration, spend cap, CPU and memory."
               summary={runControlsSummary(value)}
             >
-              <AgentRuntimeRunControls value={value} onChange={onChange} />
+              <div className="space-y-5">
+                <fieldset disabled={!!readOnlyBy}>
+                  <AgentRuntimeLimitFields value={value} onChange={onChange} />
+                </fieldset>
+                <AgentRuntimeAccessFields value={value} onChange={onChange} />
+              </div>
             </ConfigurationRow>
           </>
         )}

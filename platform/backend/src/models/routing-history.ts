@@ -259,7 +259,7 @@ class RoutingHistoryModel {
       select s.api_shape, s.client, count(*)::int as sessions,
         coalesce(sum(s.total_tokens), 0) as tokens
       from routing_history_sessions s
-      where ${population({ ...backfill, includeBackfillId: backfill.id })}
+      where ${population({ ...backfill, scans: { includeBackfillId: backfill.id } })}
       group by s.api_shape, s.client
       order by sessions desc, s.api_shape, s.client`);
     return {
@@ -302,6 +302,43 @@ class RoutingHistoryModel {
       .orderBy(asc(sessions.sampleRank), asc(sessions.id))
       .limit(params.limit);
     return rows.map((row) => SelectRoutingHistorySessionSchema.parse(row));
+  }
+
+  /**
+   * Sessions each scoring job scored, counted by when its scores were
+   * written: an organization runs one job at a time, so a job's window
+   * holds only its own scores.
+   */
+  static async scoredByJob(
+    organizationId: string,
+    jobs: {
+      id: string;
+      scorerVersionId: string;
+      startedAt: Date;
+      endedAt: Date | null;
+    }[],
+  ): Promise<Map<string, number>> {
+    if (jobs.length === 0) return new Map();
+    const windows = sql.join(
+      jobs.map(
+        (job) =>
+          sql`(${job.id}::uuid, ${job.scorerVersionId}::uuid, ${job.startedAt.toISOString()}::timestamptz, ${job.endedAt?.toISOString() ?? null}::timestamptz)`,
+      ),
+      sql`, `,
+    );
+    const result = await db.execute<{ id: string; scored: number }>(sql`
+      select j.id, count(*)::int as scored
+      from (values ${windows}) as j(id, scorer_version_id, started_at, ended_at)
+      join routing_history_scores sc
+        on sc.scorer_version_id = j.scorer_version_id
+        and sc.status = 'scored'
+        and sc.created_at >= j.started_at
+        and sc.created_at <= coalesce(j.ended_at, now())
+      join routing_history_sessions s
+        on s.id = sc.history_session_id
+        and s.organization_id = ${organizationId}
+      group by j.id`);
+    return new Map(result.rows.map((row) => [row.id, row.scored]));
   }
 
   /** How far scoring of the sample got for the scorer version. */
@@ -434,7 +471,13 @@ class RoutingHistoryModel {
       .values({ ...values, scorerCost })
       .onConflictDoUpdate({
         target: [scores.historySessionId, scores.scorerVersionId],
-        set: { status: values.status, features: values.features, scorerCost },
+        // Restamped on settling, so the job that scored it gets the credit.
+        set: {
+          status: values.status,
+          features: values.features,
+          scorerCost,
+          createdAt: sql`now()`,
+        },
         setWhere: sql`${scores.status} = 'pending'`,
       });
   }
@@ -454,7 +497,7 @@ class RoutingHistoryModel {
 
   /**
    * The past sessions a fit learns from, in one statement so counts and rows
-   * agree: the frame is the population of the latest finished scan (`frame`)
+   * agree: the frame is the population of the scan publication `frame`
    * started from `windowStart`; the sample, the rank prefix of the frame the
    * scorer version attempted without a gap. Each scored session of the
    * sample stands for `population / scored` sessions. `withSample: false`
@@ -463,7 +506,7 @@ class RoutingHistoryModel {
   static async findFitSnapshot(params: {
     organizationId: string;
     scorerVersionId: string;
-    frame: { windowStart: Date; cutoff: Date };
+    frame: { id: string; windowStart: Date; cutoff: Date };
     windowStart: Date;
     longContextThreshold: number | null;
     withSample: boolean;
@@ -477,6 +520,7 @@ class RoutingHistoryModel {
       coalesce(sum(u.input) filter (where ${filter}), 0) as ${sql.raw(`${prefix}_input`)},
       coalesce(sum(u.cache_read) filter (where ${filter}), 0) as ${sql.raw(`${prefix}_cache_read`)},
       coalesce(sum(u.cache_write) filter (where ${filter}), 0) as ${sql.raw(`${prefix}_cache_write`)},
+      coalesce(sum(u.cache_write_1h) filter (where ${filter}), 0) as ${sql.raw(`${prefix}_cache_write_1h`)},
       coalesce(sum(u.output) filter (where ${filter}), 0) as ${sql.raw(`${prefix}_output`)}`;
     const windowStart =
       params.windowStart > params.frame.windowStart
@@ -493,10 +537,12 @@ class RoutingHistoryModel {
       s_input: string;
       s_cache_read: string;
       s_cache_write: string;
+      s_cache_write_1h: string;
       s_output: string;
       l_input: string;
       l_cache_read: string;
       l_cache_write: string;
+      l_cache_write_1h: string;
       l_output: string;
     }>(sql`
       with frame as (
@@ -508,7 +554,7 @@ class RoutingHistoryModel {
           organizationId: params.organizationId,
           windowStart,
           cutoff: params.frame.cutoff,
-          includeBackfillId: null,
+          scans: { frameId: params.frame.id },
         })}
       ),
       gap as (
@@ -569,12 +615,14 @@ class RoutingHistoryModel {
                   input: Number(row.s_input),
                   cacheRead: Number(row.s_cache_read),
                   cacheWrite: Number(row.s_cache_write),
+                  cacheWrite1h: Number(row.s_cache_write_1h),
                   output: Number(row.s_output),
                 },
                 long: {
                   input: Number(row.l_input),
                   cacheRead: Number(row.l_cache_read),
                   cacheWrite: Number(row.l_cache_write),
+                  cacheWrite1h: Number(row.l_cache_write_1h),
                   output: Number(row.l_output),
                 },
                 weight,
@@ -587,9 +635,10 @@ class RoutingHistoryModel {
   /**
    * Deletes, `batchSize` rows per statement, history no fit can read any
    * more: sessions started before `windowStart` (with their usage and
-   * scores), scores by a scorer version that is neither `keepScorerVersionId`
-   * nor the organization's, and finished backfills whose sessions are gone.
-   * Nothing a running or waiting backfill covers is touched.
+   * scores), scores by a scorer version other than `keepScorerVersionId` (the
+   * default one, which alone reads past sessions), and finished backfills
+   * whose sessions are gone. Nothing a running or waiting backfill covers is
+   * touched.
    */
   static async purgeExpired(params: {
     windowStart: Date;
@@ -611,25 +660,14 @@ class RoutingHistoryModel {
               and not ${active(sql`s.organization_id`, sql`s.started_at >= b.window_start`)}
             limit ${limit})`,
       ),
-      // Build the compact reference set once per batch instead of allowing
-      // an agent-table scan for every candidate score.
       scores: await deleteInBatches(
         batchSize,
         (limit) => sql`
-          with referenced_scorers as materialized (
-            select distinct organization_id, auto_routing_scorer_version_id
-            from agents where auto_routing_scorer_version_id is not null
-          )
           delete from routing_history_scores where (history_session_id, scorer_version_id) in (
             select sc.history_session_id, sc.scorer_version_id
             from routing_history_scores sc
             join routing_history_sessions s on s.id = sc.history_session_id
             where sc.scorer_version_id <> ${params.keepScorerVersionId}
-              and not exists (
-                select 1 from referenced_scorers a
-                where a.organization_id = s.organization_id
-                  and a.auto_routing_scorer_version_id = sc.scorer_version_id
-              )
               and not ${active(sql`s.organization_id`, sql`b.scorer_version_id = sc.scorer_version_id`)}
             limit ${limit})`,
       ),
@@ -658,10 +696,12 @@ export type PastWindow = {
 
 type ScoreKey = { historySessionId: string; scorerVersionId: string };
 
+/** The sample of the scan publication `frameId`, or of a scoring run that copied its finish. */
 type SampleParams = {
   organizationId: string;
   windowStart: Date;
   cutoff: Date;
+  frameId: string;
   maxSessions: number;
   scorerVersionId: string;
 };
@@ -685,7 +725,9 @@ export type HistoryFitRow = {
 type TokenBlock = {
   input: number;
   cacheRead: number;
+  /** All cache writes; `cacheWrite1h` is the subset written with a 1h TTL. */
   cacheWrite: number;
+  cacheWrite1h: number;
   output: number;
 };
 
@@ -720,18 +762,24 @@ function sessionInteractions(session: RoutingHistorySession): SQL {
 
 /**
  * Scanned sessions of the organization started from `windowStart` (and
- * before `cutoff`) that live routing has no decision for. A scan still in
- * progress counts only when it is `includeBackfillId`.
+ * before `cutoff`) that live routing has no decision for, found by `scans`:
+ * those finished by the time backfill `frameId`'s scan did, as a frame,
+ * since a later scan adds sessions inside an earlier window, which would
+ * change that frame under fits reading it (compared in SQL, at the
+ * timestamps' full precision); or every finished scan's and those of
+ * `includeBackfillId`, a scan still in progress.
  */
 function population(params: {
   organizationId: string;
   windowStart: Date;
   cutoff: Date | null;
-  includeBackfillId: string | null;
+  scans: { frameId: string } | { includeBackfillId: string };
 }): SQL {
-  const scanned = params.includeBackfillId
-    ? sql`(b.scanned_at is not null or b.id = ${params.includeBackfillId})`
-    : sql`b.scanned_at is not null`;
+  const { scans } = params;
+  const scanned =
+    "frameId" in scans
+      ? sql`b.scanned_at <= (select f.scanned_at from routing_backfills f where f.id = ${scans.frameId})`
+      : sql`(b.scanned_at is not null or b.id = ${scans.includeBackfillId})`;
   return sql`s.organization_id = ${params.organizationId}
     and s.started_at >= ${params.windowStart.toISOString()}::timestamptz
     ${params.cutoff ? sql`and s.started_at < ${params.cutoff.toISOString()}::timestamptz` : sql``}
@@ -744,7 +792,7 @@ function population(params: {
 
 function sample(params: SampleParams): SQL {
   return sql`select s.* from routing_history_sessions s
-    where ${population({ ...params, includeBackfillId: null })}
+    where ${population({ ...params, scans: { frameId: params.frameId } })}
     order by s.sample_rank, s.id
     limit ${params.maxSessions}`;
 }

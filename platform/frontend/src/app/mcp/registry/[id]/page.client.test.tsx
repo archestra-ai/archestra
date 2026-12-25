@@ -4,21 +4,20 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/config/config.query");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useMissingPermissions,
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
-import { useFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { McpCatalogItemPage } from "./page.client";
 
 // The overview is a small part of a page that pulls in install dialogs,
@@ -109,6 +108,7 @@ vi.mock("@/lib/mcp/internal-mcp-catalog.query", () => ({
 // hold, so the page sees one consistent registry.
 vi.mock("@/lib/mcp/mcp-registry.query", () => {
   const catalog = () =>
+    // oxlint-disable-next-line react-hooks/rules-of-hooks -- only called from the mocked hooks below
     (useInternalMcpCatalog()?.data ?? []) as Array<{ id: string }>;
   return {
     useInternalMcpCatalogItem: (id: string | null | undefined) => ({
@@ -134,6 +134,7 @@ vi.mock("@/lib/mcp/mcp-server.query", () =>
       "useMcpServersGroupedByCatalog",
       "useInstallMcpServer",
       "useDeleteMcpServer",
+      "useBulkRemoveMcpConnections",
       "useReloadMcpServerTools",
       "useMcpServerTools",
       "useMcpServerInstallationStatus",
@@ -188,7 +189,16 @@ vi.mock("@/lib/resource-permissions.query", async (importOriginal) => ({
 vi.mock("@/lib/mcp/use-mcp-server-issues", () => ({
   useMcpServerIssues: vi.fn(() => ({ issuesByCatalog: new Map() })),
 }));
-vi.mock("@/lib/environment.query", () => ({ useEnvironments: () => ({}) }));
+vi.mock("@/lib/environment.query", () => ({
+  useEnvironments: () => ({}),
+  useEnvironmentPlaywrightBrowsers: () => ({ data: [], isPending: false }),
+}));
+
+const serverRulesHref = vi.fn<() => string | null>(() => null);
+vi.mock("../_parts/server-rules-launch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../_parts/server-rules-launch")>()),
+  useServerRulesHref: () => serverRulesHref(),
+}));
 const initiateOAuth = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/auth/oauth.query", () => ({
   useInitiateOAuth: () => ({ mutateAsync: initiateOAuth, isPending: false }),
@@ -277,6 +287,7 @@ describe("McpCatalogItemDetailPage overview", () => {
       ].map((action) => ({ resource: "mcpRegistry", scope: "*", action })),
     } as ReturnType<typeof useScopedCapabilities>);
     vi.clearAllMocks();
+    serverRulesHref.mockReturnValue(null);
     vi.mocked(useRouter).mockReturnValue({
       push: vi.fn(),
       replace: vi.fn(),
@@ -323,6 +334,31 @@ describe("McpCatalogItemDetailPage overview", () => {
       ],
     });
   }
+
+  it("offers Inspector on an installed entry the viewer can use", () => {
+    installedWithNoDeploymentEntry();
+    renderPage();
+
+    expect(
+      screen.getAllByRole("link", { name: "Inspector" })[0],
+    ).toHaveAttribute("href", "/mcp/registry/cat-1?tab=inspector");
+  });
+
+  it("hides Inspector and explains a saved Inspector link for read-only viewers", () => {
+    installedWithNoDeploymentEntry();
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("tab=inspector") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    renderPage({ effectiveActions: ["read"] });
+
+    expect(screen.queryByRole("link", { name: "Inspector" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
+    expect(
+      screen.getByText("You need Can use access to open the Inspector."),
+    ).toBeVisible();
+  });
 
   it("states the Overview facts without a click and keeps installations visible", () => {
     renderPage();
@@ -438,6 +474,17 @@ describe("McpCatalogItemDetailPage overview", () => {
     expect(section("Connection").queryByRole("link")).toBeNull();
   });
 
+  it("keeps the header to its lead actions, with Edit Guardrails in the More actions menu", async () => {
+    serverRulesHref.mockReturnValue("/chat?agent=keeper");
+    renderPage();
+
+    expect(screen.queryByRole("link", { name: "Edit Guardrails" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Edit Guardrails" }),
+    ).toHaveAttribute("href", "/chat?agent=keeper");
+  });
+
   it("allows template editing before installation without a competing configuration Edit action", () => {
     useMcpServers.mockReturnValue({ data: [] });
     vi.mocked(useSearchParams).mockReturnValue(
@@ -450,38 +497,37 @@ describe("McpCatalogItemDetailPage overview", () => {
     expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
   });
 
-  it.each([
-    "edit",
-    "full-access",
-    "other-entry",
-  ])("ignores a YAML deep link for %s access", (access) => {
-    vi.mocked(useScopedCapabilities).mockReturnValue({
-      data: (access === "edit"
-        ? ["read", "use", "update"]
-        : access === "full-access"
-          ? ["read", "use", "update", "delete", "manage-permissions"]
-          : [
-              "read",
-              "use",
-              "update",
-              "delete",
-              "manage-permissions",
-              "configure-deployment-spec",
-            ]
-      ).map((action) => ({
-        organizationId: "org",
-        resource: "mcpRegistry",
-        scope: access === "other-entry" ? "cat-other" : "cat-1",
-        action,
-      })),
-    } as ReturnType<typeof useScopedCapabilities>);
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("tab=yaml") as ReturnType<typeof useSearchParams>,
-    );
-    renderPage();
-    expect(screen.queryByRole("link", { name: "K8s YAML" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
-  });
+  it.each(["edit", "full-access", "other-entry"])(
+    "ignores a YAML deep link for %s access",
+    (access) => {
+      vi.mocked(useScopedCapabilities).mockReturnValue({
+        data: (access === "edit"
+          ? ["read", "use", "update"]
+          : access === "full-access"
+            ? ["read", "use", "update", "delete", "manage-permissions"]
+            : [
+                "read",
+                "use",
+                "update",
+                "delete",
+                "manage-permissions",
+                "configure-deployment-spec",
+              ]
+        ).map((action) => ({
+          organizationId: "org",
+          resource: "mcpRegistry",
+          scope: access === "other-entry" ? "cat-other" : "cat-1",
+          action,
+        })),
+      } as ReturnType<typeof useScopedCapabilities>);
+      vi.mocked(useSearchParams).mockReturnValue(
+        new URLSearchParams("tab=yaml") as ReturnType<typeof useSearchParams>,
+      );
+      renderPage();
+      expect(screen.queryByRole("link", { name: "K8s YAML" })).toBeNull();
+      expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
+    },
+  );
 
   it("hides managed Playwright configuration actions and ignores YAML deep links", () => {
     useMcpServers.mockReturnValue({
@@ -506,6 +552,13 @@ describe("McpCatalogItemDetailPage overview", () => {
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     expect(screen.queryByRole("link", { name: "K8s YAML" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
+  });
+
+  it("names no single environment for Playwright, which runs a browser in each", () => {
+    renderPage({ id: PLAYWRIGHT_MCP_CATALOG_ID, name: "Playwright" });
+
+    expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
+    expect(screen.queryByText("Default")).toBeNull();
   });
 
   it("lists Playwright's tools and points to the Inspector to try one", () => {
@@ -664,9 +717,6 @@ describe("McpCatalogItemDetailPage overview", () => {
       new URLSearchParams("tab=credentials&server=srv-1") as ReturnType<
         typeof useSearchParams
       >,
-    );
-    vi.mocked(useFeature).mockReturnValue(
-      false as ReturnType<typeof useFeature>,
     );
     useMcpServers.mockReturnValue({
       data: [
@@ -879,21 +929,25 @@ describe("McpCatalogItemDetailPage overview", () => {
     expect(screen.queryByText("Not installed")).toBeNull();
   });
 
-  it("leads an installed server with tools on to the Connect page", () => {
+  it("leads an installed server with tools on to the Connect page", async () => {
     installedWithNoDeploymentEntry();
     renderPage({ serverType: "remote", localConfig: null, toolCount: 3 });
 
-    expect(screen.getByRole("link", { name: "Connect" })).toHaveAttribute(
-      "href",
-      "/connection",
-    );
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Connect a client" }),
+    ).toHaveAttribute("href", "/connection");
   });
 
-  it("offers no Connect before the server is installed", () => {
+  it("offers no Connect before the server is installed", async () => {
     useMcpServers.mockReturnValue({ data: [] });
     renderPage({ serverType: "remote", localConfig: null, toolCount: 3 });
 
-    expect(screen.queryByRole("link", { name: "Connect" })).toBeNull();
+    const more = screen.queryByRole("button", { name: "More actions" });
+    if (more) await userEvent.click(more);
+    expect(
+      screen.queryByRole("menuitem", { name: "Connect a client" }),
+    ).toBeNull();
   });
 
   it("says it is still checking while the deployment feed is loading", () => {
@@ -1129,17 +1183,20 @@ describe("McpCatalogItemDetailPage installations", () => {
   it.each([
     ["local", "Installed Aug 2, 2026"],
     ["remote", "Connected Aug 2, 2026"],
-  ] as const)("states a %s personal installation once when it has no status to add", (serverType, line) => {
-    viewAs("member");
-    sharedWith("owner");
-    useMcpServers.mockReturnValue({ data: [ownInstall({ serverType })] });
-    renderPage(
-      serverType === "remote" ? { serverType, localConfig: null } : {},
-    );
+  ] as const)(
+    "states a %s personal installation once when it has no status to add",
+    (serverType, line) => {
+      viewAs("member");
+      sharedWith("owner");
+      useMcpServers.mockReturnValue({ data: [ownInstall({ serverType })] });
+      renderPage(
+        serverType === "remote" ? { serverType, localConfig: null } : {},
+      );
 
-    const row = screen.getByTestId("credential-row");
-    expect(row).toHaveTextContent(new RegExp(`^${line}Uninstall$`));
-  });
+      const row = screen.getByTestId("credential-row");
+      expect(row).toHaveTextContent(new RegExp(`^${line}Uninstall$`));
+    },
+  );
 
   it("says a personal remote server without a connection is not connected", () => {
     viewAs("member");
@@ -1181,16 +1238,16 @@ describe("McpCatalogItemDetailPage installations", () => {
     expect(content.getByText("b@x.com")).toBeVisible();
   });
 
-  it.each([
-    "team",
-    "unreadable",
-  ] as const)("keeps the tables when the sharing level is %s", (sharing) => {
-    sharedWith(sharing);
-    installed([ownInstall()]);
-    renderPage();
+  it.each(["team", "unreadable"] as const)(
+    "keeps the tables when the sharing level is %s",
+    (sharing) => {
+      sharedWith(sharing);
+      installed([ownInstall()]);
+      renderPage();
 
-    expect(connections().getByRole("table")).toBeVisible();
-  });
+      expect(connections().getByRole("table")).toBeVisible();
+    },
+  );
 
   it("shows neither layout while the sharing level loads", () => {
     sharedWith("loading");

@@ -350,6 +350,16 @@ describe("knowledge-connector schemas", () => {
         }
       }
     });
+
+    test("rejects an allowed origin that is not a URL instead of throwing", () => {
+      const result = WebCrawlerConfigSchema.safeParse({
+        type: "web_crawler",
+        startUrl: "https://docs.example.com",
+        allowedOrigins: ["not a url"],
+      });
+
+      expect(result.success).toBe(false);
+    });
   });
 
   describe("GitHub connector schema", () => {

@@ -6,7 +6,6 @@ import { containerRegistryClient } from "./container-registry";
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const OTHER_DIGEST = `sha256:${"b".repeat(64)}`;
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 
 describe("containerRegistryClient.getTagDigest", () => {

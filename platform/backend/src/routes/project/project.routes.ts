@@ -428,6 +428,7 @@ const projectRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const outcome = await runBulk({
         ids: request.body.ids,
+        uuidIds: true,
         logLabel: "projects bulk delete",
         notFoundMessage: "Project not found",
         unexpectedMessage: "Could not delete this project",

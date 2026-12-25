@@ -1,11 +1,19 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { AccessSection } from "@/app/account/_parts/access-section";
 import { ProfileSection } from "@/app/account/_parts/profile-section";
 import { SecuritySection } from "@/app/account/_parts/security-section";
 import { SettingsSectionGroup } from "@/components/settings-section";
+import dynamic from "@/lib/dynamic";
+import { useRouter } from "@/lib/navigation";
+
+const DelegationsSection = dynamic(() =>
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
+  import("@/app/account/_parts/delegations-section.ee").then((m) => ({
+    default: m.DelegationsSection,
+  })),
+);
 
 /**
  * The Account tab: one page, ruled into sections the way agent and MCP detail
@@ -36,6 +44,7 @@ export default function AccountProfilePage() {
       <ProfileSection />
       <SecuritySection />
       <AccessSection />
+      <DelegationsSection />
     </SettingsSectionGroup>
   );
 }

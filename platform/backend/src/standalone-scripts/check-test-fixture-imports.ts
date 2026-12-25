@@ -61,8 +61,14 @@ for (const file of testFiles(sourceRoot)) {
         (element) =>
           (moduleName === "@/test/route-test-app" &&
             element.name.text === "useRouteTestApp") ||
+          (moduleName === "@/test/room-route-app" &&
+            element.name.text === "useRoomTestApp") ||
+          (moduleName === "@/test/nocturne-route-app" &&
+            element.name.text === "useNocturneTestApp") ||
           (moduleName === "./skill.test-helpers" &&
-            element.name.text === "useSkillRouteTestApp"),
+            element.name.text === "useSkillRouteTestApp") ||
+          (moduleName === "@/test/openappa-proxy-harness" &&
+            element.name.text === "useOpenAppaProxyHarness"),
       )
     );
   });

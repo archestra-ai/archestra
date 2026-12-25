@@ -20,6 +20,7 @@ const SALESFORCE = z.literal("salesforce");
 const WEB_CRAWLER = z.literal("web_crawler");
 const PERFORCE = z.literal("perforce");
 const MFILES = z.literal("mfiles");
+const ZENDESK = z.literal("zendesk");
 /** Internal: backs uploaded knowledge files. Never user-selectable. */
 const FILE_UPLOAD = z.literal("file_upload");
 
@@ -41,6 +42,7 @@ const USER_SELECTABLE_CONNECTOR_TYPES = [
   WEB_CRAWLER,
   PERFORCE,
   MFILES,
+  ZENDESK,
 ] as const;
 
 /**
@@ -193,6 +195,18 @@ export const ConfluenceCheckpointSchema = z.object({
 });
 export type ConfluenceCheckpoint = z.infer<typeof ConfluenceCheckpointSchema>;
 
+/**
+ * Progress of an incremental pass over several groups that share one
+ * `lastSyncedAt` (see knowledge-base/connectors/grouped-pass.ts). Present only
+ * while a pass is unfinished, so a continuation resumes where it stopped.
+ */
+const GroupedPassCheckpointFields = {
+  passStartedAt: z.string().optional(),
+  passGroupsCompleted: z.number().int().nonnegative().optional(),
+  passGroupsFingerprint: z.string().optional(),
+  passGroupUpdatedAfter: z.string().optional(),
+};
+
 // ===== GitHub Config & Checkpoint =====
 
 export const GithubConfigSchema = z.object({
@@ -249,6 +263,7 @@ export type GithubConfig = z.infer<typeof GithubConfigSchema>;
 export const GithubCheckpointSchema = z.object({
   type: GITHUB,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GithubCheckpoint = z.infer<typeof GithubCheckpointSchema>;
 
@@ -269,6 +284,7 @@ export type GitlabConfig = z.infer<typeof GitlabConfigSchema>;
 export const GitlabCheckpointSchema = z.object({
   type: GITLAB,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GitlabCheckpoint = z.infer<typeof GitlabCheckpointSchema>;
 
@@ -301,7 +317,9 @@ export type ServiceNowConfig = z.infer<typeof ServiceNowConfigSchema>;
 export const ServiceNowCheckpointSchema = z.object({
   type: SERVICENOW,
   lastSyncedAt: z.string().optional(),
+  /** No longer written; offsets are only meaningful inside one listing. */
   lastOffset: z.number().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type ServiceNowCheckpoint = z.infer<typeof ServiceNowCheckpointSchema>;
 
@@ -319,6 +337,7 @@ export const NotionCheckpointSchema = z.object({
   type: NOTION,
   lastSyncedAt: z.string().optional(),
   lastEditedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type NotionCheckpoint = z.infer<typeof NotionCheckpointSchema>;
 
@@ -430,6 +449,7 @@ export const GoogleDriveCheckpointSchema = z.object({
    * look at it again.
    */
   domainFullCrawlTargets: z.array(z.string()).optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GoogleDriveCheckpoint = z.infer<typeof GoogleDriveCheckpointSchema>;
 
@@ -446,6 +466,7 @@ export type AsanaConfig = z.infer<typeof AsanaConfigSchema>;
 export const AsanaCheckpointSchema = z.object({
   type: ASANA,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type AsanaCheckpoint = z.infer<typeof AsanaCheckpointSchema>;
 
@@ -527,6 +548,18 @@ export const SalesforceCheckpointSchema = z.object({
   type: SALESFORCE,
   lastSyncedAt: z.string().optional(),
   objectCursorMap: z.record(z.string(), z.string()).optional(),
+  /**
+   * The last record read of an object a run stopped in the middle of. The
+   * next run continues that object strictly after it, by (LastModifiedDate,
+   * Id), instead of re-reading from its cursor.
+   */
+  inFlightObject: z
+    .object({
+      objectName: z.string(),
+      lastModifiedDate: z.string(),
+      id: z.string(),
+    })
+    .optional(),
 });
 export type SalesforceCheckpoint = z.infer<typeof SalesforceCheckpointSchema>;
 
@@ -556,8 +589,10 @@ export const WebCrawlerConfigSchema = z.object({
     .array(
       z.url().refine(
         (value) => {
-          const url = new URL(value);
+          // Refinements run even when the URL check above failed.
+          const url = URL.parse(value);
           return (
+            url !== null &&
             isHttpUrl(value) &&
             url.pathname === "/" &&
             !url.search &&
@@ -614,6 +649,9 @@ export const DropboxCheckpointSchema = z.object({
   type: DROPBOX,
   lastSyncedAt: z.string().optional(),
   cursor: z.string().optional(),
+  /** Root cursor of an unfinished full walk; becomes `cursor` once it finishes. */
+  pendingCursor: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type DropboxCheckpoint = z.infer<typeof DropboxCheckpointSchema>;
 
@@ -664,7 +702,7 @@ export type OutlineCheckpoint = z.infer<typeof OutlineCheckpointSchema>;
  * widen the filespecs the connector builds; `/...` and `@rev` suffixes are
  * appended internally only. A trailing `/...` or `/` is stripped at parse time.
  */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters in depot paths is the point
+// oxlint-disable-next-line no-control-regex -- rejecting control characters in depot paths is the point
 const DEPOT_PATH_PATTERN = /^\/\/[^\x00-\x20@#%*/]+(?:\/[^\x00-\x20@#%*/]+)*$/;
 
 // The .pipe() keeps the output type a plain string in the generated OpenAPI
@@ -747,6 +785,13 @@ export const PerforceCheckpointSchema = z.object({
   targetChangeTime: z.string().optional(),
   /** Number of files (in deterministic depot-path order) already ingested in the in-flight sweep. */
   filesOffset: z.number().int().nonnegative().optional(),
+  /**
+   * Depot path of the last file the in-flight sweep finished. A resume starts
+   * after it, so files removed from the pinned listing mid-sweep (obliterate,
+   * rename) cannot shift the resume point. Supersedes `filesOffset`, which
+   * remains for checkpoints written before it existed.
+   */
+  lastDepotFile: z.string().optional(),
 });
 export type PerforceCheckpoint = z.infer<typeof PerforceCheckpointSchema>;
 
@@ -817,6 +862,40 @@ export const MFilesCheckpointSchema = z.object({
 });
 export type MFilesCheckpoint = z.infer<typeof MFilesCheckpointSchema>;
 
+// ===== Zendesk Config & Checkpoint =====
+
+export const ZendeskConfigSchema = z.object({
+  type: ZENDESK,
+  zendeskUrl: connectorUrlSchema,
+  /**
+   * Identifier of a confidential Zendesk OAuth client. Its secret is the
+   * connector's `apiToken` credential; together they get access tokens
+   * through the client credentials grant.
+   */
+  clientId: z.string().trim().min(1),
+  /** Ticket statuses to index (new, open, pending, hold, solved, closed). Empty or absent = all. */
+  ticketStatuses: z.array(z.string()).optional(),
+  tagsToSkip: z.array(z.string()).optional(),
+  includeHelpCenterArticles: z.boolean().optional(),
+  /** Tickets per incremental-export page (Zendesk allows up to 1000). */
+  batchSize: z.number().int().positive().max(1000).optional(),
+});
+export type ZendeskConfig = z.infer<typeof ZendeskConfigSchema>;
+
+export const ZendeskCheckpointSchema = z.object({
+  type: ZENDESK,
+  /**
+   * High-water `generated_timestamp` (ISO) of the ticket export. The next
+   * sweep starts a safety buffer before it.
+   */
+  lastSyncedAt: z.string().optional(),
+  /** Incremental-export cursor of an unfinished ticket sweep; resumes it. */
+  ticketCursor: z.string().optional(),
+  /** High-water `updated_at` (ISO) after a completed Help Center article sweep. */
+  articlesLastSyncedAt: z.string().optional(),
+});
+export type ZendeskCheckpoint = z.infer<typeof ZendeskCheckpointSchema>;
+
 export const ConnectorConfigSchema = z.discriminatedUnion("type", [
   JiraConfigSchema,
   ConfluenceConfigSchema,
@@ -835,6 +914,7 @@ export const ConnectorConfigSchema = z.discriminatedUnion("type", [
   WebCrawlerConfigSchema,
   PerforceConfigSchema,
   MFilesConfigSchema,
+  ZendeskConfigSchema,
 ]);
 export type ConnectorConfig = z.infer<typeof ConnectorConfigSchema>;
 
@@ -856,6 +936,7 @@ export const ConnectorCheckpointSchema = z.discriminatedUnion("type", [
   WebCrawlerCheckpointSchema,
   PerforceCheckpointSchema,
   MFilesCheckpointSchema,
+  ZendeskCheckpointSchema,
 ]);
 export type ConnectorCheckpoint = z.infer<typeof ConnectorCheckpointSchema>;
 
@@ -885,6 +966,32 @@ export interface ConnectorContentTruncation {
   /** Hash of the complete source text, including the omitted tail. */
   originalContentHash: string;
 }
+
+/**
+ * Document `metadata` keys under which connectors store when the source
+ * created the document (Google Drive, Notion, OneDrive/SharePoint, Jira).
+ * Retrieval reads them to date a document for "latest item" queries.
+ */
+export const KB_DOCUMENT_CREATED_TIME_KEYS = [
+  "createdTime",
+  "createdDateTime",
+  "created",
+] as const;
+
+/**
+ * Document `metadata` keys under which connectors store when the source last
+ * modified the document. Retrieval reads them only after the creation keys, so
+ * editing an old document never makes it the latest.
+ */
+export const KB_DOCUMENT_MODIFIED_TIME_KEYS = [
+  "modifiedTime",
+  "lastModifiedDateTime",
+  "lastEditedTime",
+  "lastModifiedDate",
+  "clientModified",
+  "serverModified",
+  "updated",
+] as const;
 
 export interface ConnectorDocument {
   id: string;
@@ -946,9 +1053,14 @@ export interface ConnectorItemFailure {
  * `unsupported_type` distinguishes file-filter guidance from unrelated
  * uncategorized skips. Transient fetch/export failures must use `failures`, not
  * this definitive category. The no-text subset is counted separately on the
- * run so silent data loss is visible (issue #7157).
+ * run so silent data loss is visible (issue #7157). `removed_upstream` marks
+ * an item an incremental feed reports as deleted, or as no longer matching the
+ * connector's filters; like `no_extractable_text` it retires any indexed copy.
  */
-export type ConnectorSkipCategory = "no_extractable_text" | "unsupported_type";
+export type ConnectorSkipCategory =
+  | "no_extractable_text"
+  | "unsupported_type"
+  | "removed_upstream";
 
 export interface ConnectorItemSkipped {
   itemId: string | number;

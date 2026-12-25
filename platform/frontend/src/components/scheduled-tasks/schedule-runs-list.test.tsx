@@ -18,7 +18,7 @@ import type { ScheduleTriggerRun } from "@/lib/schedule-trigger.query";
 import { ScheduleRunsList } from "./schedule-runs-list";
 
 vi.mock("@/lib/auth/auth.query");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 const server = setupServer();
 const api = "http://localhost:9000";
 const triggerId = "00000000-0000-4000-8000-000000000001";

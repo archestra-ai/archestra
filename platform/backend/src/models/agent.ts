@@ -8,7 +8,10 @@ import {
   DEFAULT_LLM_PROXY_NAME,
   getCreationDefaultArchestraToolShortNames,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
+  normalizeSubagentLoadBalancingConfig,
   type PaginationQuery,
+  PERSONAL_CHAT_AGENT_DESCRIPTION,
+  PERSONAL_CHAT_AGENT_NAME,
   PERSONAL_MCP_GATEWAY_NAME,
   type PermissionSubject,
   PLAYWRIGHT_MCP_CATALOG_ID,
@@ -17,12 +20,14 @@ import {
   providerRequiresPerUserCredential,
   RESOURCE_ACCESS_RELATIONS,
   type ResourcePermissionGrant,
+  resolveEffectiveSubagentLoadBalancingConfig,
   SKILL_ARCHESTRA_TOOL_SHORT_NAMES,
   SubagentLoadBalancingConfigSchema,
   type SupportedProvider,
   TimeInMs,
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
   urlSlugify,
+  withClaudeAccountItRuns,
 } from "@archestra/shared";
 import {
   and,
@@ -32,6 +37,7 @@ import {
   eq,
   exists,
   getTableColumns,
+  gt,
   gte,
   ilike,
   inArray,
@@ -48,6 +54,7 @@ import {
 } from "drizzle-orm";
 import { type AnyPgColumn, alias, unionAll } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { assertLabelsWritable, labelsForCopy } from "@/auth/iac-managed-lock";
 import {
   canUseAgent,
   dropHiddenAgents,
@@ -79,6 +86,8 @@ import {
   AgentActivationSkillModeSchema,
   type AgentListItem,
   type AgentOption,
+  type AgentRuntime,
+  type AgentRuntimeAccountLock,
   type AgentScope,
   type AgentScopeFilter,
   type AgentToolRef,
@@ -87,9 +96,11 @@ import {
   GATEWAY_CAPABLE_AGENT_TYPES,
   type GatewayAgent,
   type InsertAgent,
+  type LlmProviderCredentialKind,
   type McpServerAgentUsage,
   type NetworkPolicy,
   NetworkPolicyInputSchema,
+  OWN_ACCOUNT_ONLY,
   type ReadinessAgent,
   type SortingQuery,
   type UpdateAgent,
@@ -330,6 +341,16 @@ class AgentModel {
     }));
   }
 
+  /** The distinct images that Agents which are not deleted are saved to run. */
+  static async findRuntimeImages(): Promise<string[]> {
+    const image = sql<string>`${schema.agentsTable.runtime}->>'image'`;
+    const rows = await db
+      .selectDistinct({ image })
+      .from(schema.agentsTable)
+      .where(and(notDeleted(schema.agentsTable), isNotNull(image)));
+    return rows.map((row) => row.image);
+  }
+
   /**
    * Visibility snapshot for a bulk route's audit record, used for both the
    * before and after side. Ids, names, scope and team assignment only: enough
@@ -412,6 +433,43 @@ class AgentModel {
         ),
       )
       .orderBy(desc(schema.agentsTable.createdAt), desc(schema.agentsTable.id));
+  }
+
+  /**
+   * Batch fetch minimal subagent-pool routing fields for candidate router agents
+   * in `organizationId`.
+   */
+  static async findRouterPoolConfigsByOrganizationIdAndIds(params: {
+    organizationId: string;
+    agentIds: string[];
+  }): Promise<
+    Array<
+      Pick<
+        Agent,
+        "id" | "environmentId" | "accessAllSubagents" | "subagentLoadBalancing"
+      >
+    >
+  > {
+    const { organizationId, agentIds } = params;
+    if (agentIds.length === 0) {
+      return [];
+    }
+
+    return await db
+      .select({
+        id: schema.agentsTable.id,
+        environmentId: schema.agentsTable.environmentId,
+        accessAllSubagents: schema.agentsTable.accessAllSubagents,
+        subagentLoadBalancing: schema.agentsTable.subagentLoadBalancing,
+      })
+      .from(schema.agentsTable)
+      .where(
+        and(
+          eq(schema.agentsTable.organizationId, organizationId),
+          inArray(schema.agentsTable.id, agentIds),
+          notDeleted(schema.agentsTable),
+        ),
+      );
   }
 
   /**
@@ -584,21 +642,7 @@ class AgentModel {
       // The organization's media setting rides along so each log write learns
       // it from the read it already makes; an organization change drops the
       // cached entry like an agent change does.
-      const [result] = await db
-        .select({
-          environmentId: schema.agentsTable.environmentId,
-          accessAllTools: schema.agentsTable.accessAllTools,
-          keepMediaInLogs: schema.organizationsTable.keepMediaInLogs,
-        })
-        .from(schema.agentsTable)
-        .leftJoin(
-          schema.organizationsTable,
-          eq(schema.organizationsTable.id, schema.agentsTable.organizationId),
-        )
-        .where(
-          and(eq(schema.agentsTable.id, id), notDeleted(schema.agentsTable)),
-        )
-        .limit(1);
+      const [result] = await AgentModel.toolAccessFields.get().execute({ id });
       return result ?? null;
     });
   }
@@ -685,6 +729,7 @@ class AgentModel {
               id: schema.llmProviderApiKeysTable.id,
               name: schema.llmProviderApiKeysTable.name,
               provider: schema.llmProviderApiKeysTable.provider,
+              credentialKind: schema.llmProviderApiKeysTable.credentialKind,
             })
             .from(schema.llmProviderApiKeysTable)
             .where(inArray(schema.llmProviderApiKeysTable.id, apiKeyIds))
@@ -705,6 +750,7 @@ class AgentModel {
 
     const keyProviderMap = new Map(keyRows.map((r) => [r.id, r.provider]));
     const keyNameMap = new Map(keyRows.map((r) => [r.id, r.name]));
+    const keyById = new Map(keyRows.map((r) => [r.id, r]));
     const modelProviderMap = new Map(modelRows.map((r) => [r.id, r.provider]));
     const modelNameMap = new Map(modelRows.map((r) => [r.id, r.modelName]));
 
@@ -717,9 +763,13 @@ class AgentModel {
       agent.resolvedLlmProviderKeyName = agent.llmApiKeyId
         ? (keyNameMap.get(agent.llmApiKeyId) ?? null)
         : null;
-      agent.llmProviderRequiresPerUserCredential = provider
-        ? providerRequiresPerUserCredential(provider)
-        : false;
+      agent.llmProviderRequiresPerUserCredential =
+        agentRequiresPerUserCredential(
+          provider,
+          agent.llmApiKeyId
+            ? keyById.get(agent.llmApiKeyId)?.credentialKind
+            : null,
+        );
       // The model's human name, so a viewer who can't access the configured
       // key still sees "gpt-4" rather than the model row's UUID.
       agent.resolvedLlmModelName = agent.modelId
@@ -832,6 +882,13 @@ class AgentModel {
         .limit(1);
       organizationId = firstOrg?.id || "";
     }
+    // Before any write, so a refused create leaves nothing behind.
+    await assertLabelsWritable({
+      organizationId,
+      kind: "agent",
+      currentIds: [],
+      nextLabels: labels,
+    });
 
     // Dynamic tool access only works through the search/run dispatch surface, so
     // an all-tools agent must use progressive loading. Coerce here so every
@@ -867,7 +924,12 @@ class AgentModel {
           ? NetworkPolicyInputSchema.parse(agent.networkPolicy)
           : agent.networkPolicy,
         subagentLoadBalancing: agent.subagentLoadBalancing
-          ? SubagentLoadBalancingConfigSchema.parse(agent.subagentLoadBalancing)
+          ? resolveEffectiveSubagentLoadBalancingConfig(
+              SubagentLoadBalancingConfigSchema.parse(
+                agent.subagentLoadBalancing,
+              ),
+              agent.accessAllSubagents,
+            )
           : agent.subagentLoadBalancing,
         organizationId,
         ...(slug && { slug }),
@@ -1567,9 +1629,13 @@ class AgentModel {
 
   /**
    * Runtime Agents that run on the organization's default model: those with
-   * no model/key pair of their own, or a pair that resolution skips (half of
-   * it missing, or the model no longer linked to the key). This narrow query
-   * supports validating a proposed default without loading relations.
+   * no API key of their own, a pair that resolution skips (the model no
+   * longer linked to the key), or an API key without a model on an agent
+   * saved before people could choose its account (no `accountLock`), whose
+   * runs take the default. An agent saved since that stores its API key
+   * without a model is not one of them: its model is each person's to pick
+   * among that key's models. This narrow query supports validating a
+   * proposed default without loading relations.
    */
   static async findRuntimeAgentsInheritingOrganizationDefault(
     organizationId: string,
@@ -1591,52 +1657,69 @@ class AgentModel {
           notDeleted(agents),
           or(
             isNull(agents.llmApiKeyId),
-            isNull(agents.modelId),
-            notExists(
-              db
-                .select({ id: links.id })
-                .from(links)
-                .where(
-                  and(
-                    eq(links.apiKeyId, agents.llmApiKeyId),
-                    eq(links.modelId, agents.modelId),
+            and(
+              isNull(agents.modelId),
+              sql`(${agents.runtime} -> 'accountLock') IS NULL`,
+            ),
+            and(
+              isNotNull(agents.modelId),
+              notExists(
+                db
+                  .select({ id: links.id })
+                  .from(links)
+                  .where(
+                    and(
+                      eq(links.apiKeyId, agents.llmApiKeyId),
+                      eq(links.modelId, agents.modelId),
+                    ),
                   ),
-                ),
+              ),
             ),
           ),
         ),
       );
   }
 
-  /** Agents auto routing applies to: no model, key, pool or runtime of their own. */
-  static async countFollowingOrganizationRouting(
+  /** How many agents are set to each auto router themselves (not through the organization default), by router id. */
+  static async countOnAutoRouters(
     organizationId: string,
-  ): Promise<number> {
-    const [row] = await db
-      .select({ total: count() })
+  ): Promise<Map<string, number>> {
+    const rows = await db
+      .select({
+        routerId: schema.agentsTable.autoRouterId,
+        total: count(),
+      })
       .from(schema.agentsTable)
       .where(
         and(
           eq(schema.agentsTable.organizationId, organizationId),
-          eq(schema.agentsTable.agentType, "agent"),
-          isNull(schema.agentsTable.llmApiKeyId),
-          isNull(schema.agentsTable.modelId),
-          isNull(schema.agentsTable.modelPoolId),
+          isNotNull(schema.agentsTable.autoRouterId),
           isNull(schema.agentsTable.runtime),
           notDeleted(schema.agentsTable),
         ),
-      );
-    return row?.total ?? 0;
+      )
+      .groupBy(schema.agentsTable.autoRouterId);
+    return new Map(
+      rows.flatMap((row) =>
+        row.routerId ? [[row.routerId, row.total] as const] : [],
+      ),
+    );
   }
 
   static async findRuntimeTargets(organizationId: string) {
     return db
-      .select({ id: schema.agentsTable.id, name: schema.agentsTable.name })
+      .select({
+        id: schema.agentsTable.id,
+        name: schema.agentsTable.name,
+      })
       .from(schema.agentsTable)
       .where(
         and(
           eq(schema.agentsTable.organizationId, organizationId),
-          isNotNull(schema.agentsTable.runtime),
+          or(
+            isNotNull(schema.agentsTable.runtime),
+            sql`(${schema.agentsTable.subagentLoadBalancing}->>'enabled')::boolean IS TRUE`,
+          ),
           notDeleted(schema.agentsTable),
         ),
       );
@@ -1658,94 +1741,6 @@ class AgentModel {
   }
 
   /**
-   * Find all agents for an organization filtered by accessible agent IDs
-   * Returns only agents the user has access to via team membership
-   */
-  static async findByOrganizationIdAndAccessibleTeams(
-    organizationId: string,
-    accessibleAgentIds: string[],
-    options?: { agentType?: AgentType },
-  ): Promise<Agent[]> {
-    if (accessibleAgentIds.length === 0) {
-      return [];
-    }
-
-    const whereConditions: SQL[] = [
-      eq(schema.agentsTable.organizationId, organizationId),
-      inArray(schema.agentsTable.id, accessibleAgentIds),
-      notDeleted(schema.agentsTable),
-    ];
-
-    if (options?.agentType !== undefined) {
-      whereConditions.push(eq(schema.agentsTable.agentType, options.agentType));
-    }
-
-    const agents = await db
-      .select()
-      .from(schema.agentsTable)
-      .where(and(...whereConditions))
-      .orderBy(desc(schema.agentsTable.createdAt), desc(schema.agentsTable.id));
-
-    const agentIds = agents.map((a) => a.id);
-
-    if (agentIds.length === 0) {
-      return [];
-    }
-
-    const [
-      teamsMap,
-      usersMap,
-      labelsMap,
-      kbMap,
-      connectorMap,
-      suggestedPromptsMap,
-      toolsResult,
-    ] = await Promise.all([
-      AgentTeamModel.getTeamDetailsForAgents(agentIds),
-      AgentUserModel.getUserDetailsForAgents(agentIds),
-      AgentLabelModel.getLabelsForAgents(agentIds),
-      AgentKnowledgeBaseModel.getKnowledgeBaseIdsForAgents(agentIds),
-      AgentConnectorAssignmentModel.getConnectorIdsForAgents(agentIds),
-      AgentSuggestedPromptModel.getForAgents(agentIds),
-      db
-        .select({
-          agentId: schema.agentToolsTable.agentId,
-          tool: agentToolRefColumns,
-        })
-        .from(schema.agentToolsTable)
-        .innerJoin(
-          schema.toolsTable,
-          eq(schema.agentToolsTable.toolId, schema.toolsTable.id),
-        )
-        .where(idArrayCondition(schema.agentToolsTable.agentId, agentIds)),
-    ]);
-
-    // Group tools by agent
-    const toolsByAgent = new Map<string, AgentToolRef[]>();
-    for (const row of toolsResult) {
-      const existing = toolsByAgent.get(row.agentId) || [];
-      existing.push(row.tool);
-      toolsByAgent.set(row.agentId, existing);
-    }
-
-    const results = agents.map((agent) => ({
-      ...agent,
-      tools: toolsByAgent.get(agent.id) || [],
-      teams: teamsMap.get(agent.id) || [],
-      users: usersMap.get(agent.id) || [],
-      labels: labelsMap.get(agent.id) || [],
-      knowledgeBaseIds: kbMap.get(agent.id) || [],
-      connectorIds: connectorMap.get(agent.id) || [],
-      suggestedPrompts: suggestedPromptsMap.get(agent.id) || [],
-    }));
-    await AgentModel.populateGrantedScope(results);
-    await AgentModel.populateResolvedLlm(results);
-    AgentModel.filterUnavailableKnowledgeTools(results);
-
-    return results;
-  }
-
-  /**
    * Candidates for the A2A registry: every internal agent in the organization
    * that could have an Agent Card, with only the fields a card needs.
    *
@@ -1762,7 +1757,10 @@ class AgentModel {
   static async findA2ARegistryCandidates(
     organizationId: string,
   ): Promise<
-    Pick<Agent, "id" | "name" | "description" | "systemPrompt" | "updatedAt">[]
+    Pick<
+      Agent,
+      "id" | "name" | "description" | "systemPrompt" | "updatedAt" | "modelId"
+    >[]
   > {
     return db
       .select({
@@ -1771,6 +1769,7 @@ class AgentModel {
         description: schema.agentsTable.description,
         systemPrompt: schema.agentsTable.systemPrompt,
         updatedAt: schema.agentsTable.updatedAt,
+        modelId: schema.agentsTable.modelId,
       })
       .from(schema.agentsTable)
       .where(
@@ -2816,9 +2815,10 @@ class AgentModel {
         resolvedLlmProviderKeyName: entry.row.llmApiKeyId
           ? (entry.llmKey?.name ?? null)
           : null,
-        llmProviderRequiresPerUserCredential: provider
-          ? providerRequiresPerUserCredential(provider)
-          : false,
+        llmProviderRequiresPerUserCredential: agentRequiresPerUserCredential(
+          provider,
+          entry.llmKey?.credentialKind,
+        ),
         resolvedLlmModelName: entry.row.modelId
           ? (entry.model?.modelName ?? null)
           : null,
@@ -2983,8 +2983,12 @@ class AgentModel {
           SELECT json_build_object('id', sa.id, 'name', sa.name)
           FROM ${schema.serviceAccountsTable} sa
           WHERE sa.id = ${qualified(schema.agentsTable.createdByServiceAccountId)})`,
-        llmKey: sql<{ name: string; provider: SupportedProvider } | null>`(
-          SELECT json_build_object('name', k.name, 'provider', k.provider)
+        llmKey: sql<{
+          name: string;
+          provider: SupportedProvider;
+          credentialKind: LlmProviderCredentialKind | null;
+        } | null>`(
+          SELECT json_build_object('name', k.name, 'provider', k.provider, 'credentialKind', k.credential_kind)
           FROM ${schema.llmProviderApiKeysTable} k WHERE k.id = ${qualified(schema.agentsTable.llmApiKeyId)})`,
         // With the tools at hand the caller counts them (countListTools);
         // only a list without tools counts in SQL.
@@ -3358,12 +3362,16 @@ class AgentModel {
     return agents.map((agent) => agent.id);
   }
 
-  /** Existing agents that still need at least one of the supplied tool assignments. */
-  static async findNonBuiltInIdsMissingToolAssignments(params: {
+  /**
+   * One page of the org's non-deleted, non-built-in agent ids in id order,
+   * starting after `afterId`. Lets startup backfills check agents a page at a
+   * time instead of in one statement that grows with the agent count.
+   */
+  static async findNonBuiltInIdPage(params: {
     organizationId: string;
-    toolIds: string[];
+    afterId?: string;
+    limit: number;
   }): Promise<string[]> {
-    if (params.toolIds.length === 0) return [];
     const agents = await db
       .select({ id: schema.agentsTable.id })
       .from(schema.agentsTable)
@@ -3372,6 +3380,38 @@ class AgentModel {
           eq(schema.agentsTable.organizationId, params.organizationId),
           notDeleted(schema.agentsTable),
           isNull(schema.agentsTable.builtInAgentConfig),
+          params.afterId === undefined
+            ? undefined
+            : gt(schema.agentsTable.id, params.afterId),
+        ),
+      )
+      .orderBy(asc(schema.agentsTable.id))
+      .limit(params.limit);
+    return agents.map((agent) => agent.id);
+  }
+
+  /**
+   * Existing agents that still need at least one of the supplied tool
+   * assignments, optionally only among `agentIds`.
+   */
+  static async findNonBuiltInIdsMissingToolAssignments(params: {
+    organizationId: string;
+    toolIds: string[];
+    agentIds?: string[];
+  }): Promise<string[]> {
+    if (params.toolIds.length === 0) return [];
+    if (params.agentIds?.length === 0) return [];
+    const agents = await db
+      .select({ id: schema.agentsTable.id })
+      .from(schema.agentsTable)
+      .where(
+        and(
+          eq(schema.agentsTable.organizationId, params.organizationId),
+          notDeleted(schema.agentsTable),
+          isNull(schema.agentsTable.builtInAgentConfig),
+          params.agentIds === undefined
+            ? undefined
+            : inArray(schema.agentsTable.id, params.agentIds),
           exists(
             db
               .select({ id: schema.toolsTable.id })
@@ -3470,7 +3510,7 @@ class AgentModel {
     userId: string;
     isAdmin: boolean;
     organizationId: string;
-    excludeAgentId: string;
+    excludeAgentId?: string;
     /**
      * The calling agent's environment: delegation never crosses environment
      * boundaries (null is the Default environment), mirroring tool isolation.
@@ -3478,9 +3518,18 @@ class AgentModel {
     environmentId: string | null;
     lookups?: PrincipalSource;
     includeDetails?: boolean;
+    /**
+     * Narrows the read in SQL for a caller that needs one kind of target
+     * only: `runtime` keeps the agents with a runtime, `load_balanced_routers`
+     * the agents without one that have subagent load balancing enabled. An
+     * organization can hold tens of thousands of targets, so a caller that
+     * would drop the rest anyway must not read them.
+     */
+    only?: "runtime" | "load_balanced_routers";
   }): Promise<
     (Pick<Agent, "id" | "name" | "description" | "builtInAgentConfig"> & {
       hasRuntime: boolean;
+      hasSubagentLoadBalancing: boolean;
     })[]
   > {
     const { userId, isAdmin, organizationId, excludeAgentId, environmentId } =
@@ -3490,11 +3539,20 @@ class AgentModel {
       eq(schema.agentsTable.organizationId, organizationId),
       eq(schema.agentsTable.agentType, "agent"),
       AgentModel.isRegularOrSreAgent(),
-      ne(schema.agentsTable.id, excludeAgentId),
+      ...(excludeAgentId ? [ne(schema.agentsTable.id, excludeAgentId)] : []),
       environmentId === null
         ? isNull(schema.agentsTable.environmentId)
         : eq(schema.agentsTable.environmentId, environmentId),
       notDeleted(schema.agentsTable),
+      ...(params.only === "runtime"
+        ? [isNotNull(schema.agentsTable.runtime)]
+        : []),
+      ...(params.only === "load_balanced_routers"
+        ? [
+            isNull(schema.agentsTable.runtime),
+            sql`(${schema.agentsTable.subagentLoadBalancing}->>'enabled')::boolean IS TRUE`,
+          ]
+        : []),
     ];
 
     if (isAdmin) {
@@ -3512,6 +3570,7 @@ class AgentModel {
               ? sql<Agent["builtInAgentConfig"]>`NULL`
               : schema.agentsTable.builtInAgentConfig,
           hasRuntime: sql<boolean>`${schema.agentsTable.runtime} IS NOT NULL`,
+          hasSubagentLoadBalancing: sql<boolean>`(${schema.agentsTable.subagentLoadBalancing}->>'enabled')::boolean IS TRUE`,
         })
         .from(schema.agentsTable)
         .where(and(...baseConditions))
@@ -3537,6 +3596,7 @@ class AgentModel {
             ? sql<Agent["builtInAgentConfig"]>`NULL`
             : schema.agentsTable.builtInAgentConfig,
         hasRuntime: sql<boolean>`${schema.agentsTable.runtime} IS NOT NULL`,
+        hasSubagentLoadBalancing: sql<boolean>`(${schema.agentsTable.subagentLoadBalancing}->>'enabled')::boolean IS TRUE`,
       })
       .from(schema.agentsTable)
       .where(
@@ -3600,12 +3660,16 @@ class AgentModel {
     viewerId: string,
   ): Promise<
     | (AgentAccessContext &
-        Pick<Agent, "agentType" | "name" | "createdByServiceAccountId">)
+        Pick<
+          Agent,
+          "agentType" | "name" | "createdByServiceAccountId" | "environmentId"
+        >)
     | null
   > {
     const [agent] = await db
       .select({
         id: schema.agentsTable.id,
+        environmentId: schema.agentsTable.environmentId,
         organizationId: schema.agentsTable.organizationId,
         scope: schema.agentsTable.scope,
         authorId: schema.agentsTable.authorId,
@@ -3706,6 +3770,149 @@ class AgentModel {
       );
 
     return [...new Set(rows.map((row) => row.targetAgentId))];
+  }
+
+  /**
+   * Structural Auto-mode (`access_all_subagents = true`) equivalent of
+   * {@link findAssignedRuntimeSubagentIds}: resolves all non-excluded regular/SRE
+   * internal runtime agents in `organizationId` and `environmentId` (excluding
+   * `callerAgentId` itself), sorted deterministically by `id`.
+   */
+  static async findAutoRuntimeSubagentIds(params: {
+    callerAgentId: string;
+    organizationId: string;
+    environmentId: string | null;
+  }): Promise<string[]> {
+    const rows = await db
+      .select({ id: schema.agentsTable.id })
+      .from(schema.agentsTable)
+      .where(
+        and(
+          eq(schema.agentsTable.organizationId, params.organizationId),
+          eq(schema.agentsTable.agentType, "agent"),
+          AgentModel.isRegularOrSreAgent(),
+          ne(schema.agentsTable.id, params.callerAgentId),
+          isNotNull(schema.agentsTable.runtime),
+          params.environmentId === null
+            ? isNull(schema.agentsTable.environmentId)
+            : eq(schema.agentsTable.environmentId, params.environmentId),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(schema.agentExcludedSubagentsTable)
+              .where(
+                and(
+                  eq(
+                    schema.agentExcludedSubagentsTable.agentId,
+                    params.callerAgentId,
+                  ),
+                  eq(
+                    schema.agentExcludedSubagentsTable.targetAgentId,
+                    schema.agentsTable.id,
+                  ),
+                ),
+              ),
+          ),
+          notDeleted(schema.agentsTable),
+        ),
+      )
+      .orderBy(asc(schema.agentsTable.id));
+
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * Batch equivalent of {@link findAssignedRuntimeSubagentIds}: resolves the
+   * ordered, environment-fenced, non-excluded runtime subagent IDs explicitly
+   * assigned to each agent in `agentIds` in a single query.
+   */
+  static async findAssignedRuntimeSubagentIdsByAgents(
+    agentIds: string[],
+  ): Promise<Map<string, string[]>> {
+    const result = new Map<string, string[]>();
+    if (agentIds.length === 0) {
+      return result;
+    }
+
+    const targetAgents = alias(schema.agentsTable, "target_agents");
+    const rows = await db
+      .select({
+        callerAgentId: schema.agentToolsTable.agentId,
+        targetAgentId: targetAgents.id,
+      })
+      .from(schema.agentToolsTable)
+      .innerJoin(
+        schema.agentsTable,
+        eq(schema.agentToolsTable.agentId, schema.agentsTable.id),
+      )
+      .innerJoin(
+        schema.toolsTable,
+        eq(schema.agentToolsTable.toolId, schema.toolsTable.id),
+      )
+      .innerJoin(
+        targetAgents,
+        eq(schema.toolsTable.delegateToAgentId, targetAgents.id),
+      )
+      .where(
+        and(
+          inArray(schema.agentToolsTable.agentId, agentIds),
+          isNotNull(schema.toolsTable.delegateToAgentId),
+          isNotNull(targetAgents.runtime),
+          or(
+            and(
+              isNull(schema.agentsTable.environmentId),
+              isNull(targetAgents.environmentId),
+            ),
+            eq(schema.agentsTable.environmentId, targetAgents.environmentId),
+          ),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(schema.agentExcludedSubagentsTable)
+              .where(
+                and(
+                  eq(
+                    schema.agentExcludedSubagentsTable.agentId,
+                    schema.agentToolsTable.agentId,
+                  ),
+                  eq(
+                    schema.agentExcludedSubagentsTable.targetAgentId,
+                    targetAgents.id,
+                  ),
+                ),
+              ),
+          ),
+          notDeleted(schema.agentsTable),
+          notDeleted(schema.toolsTable),
+          notDeleted(targetAgents),
+        ),
+      )
+      .orderBy(
+        asc(schema.agentToolsTable.agentId),
+        asc(schema.agentToolsTable.createdAt),
+        asc(schema.agentToolsTable.id),
+      );
+
+    const seenByCaller = new Map<string, Set<string>>();
+    for (const row of rows) {
+      let seen = seenByCaller.get(row.callerAgentId);
+      if (!seen) {
+        seen = new Set();
+        seenByCaller.set(row.callerAgentId, seen);
+      }
+      if (seen.has(row.targetAgentId)) {
+        continue;
+      }
+      seen.add(row.targetAgentId);
+      const list = result.get(row.callerAgentId);
+      if (list) {
+        list.push(row.targetAgentId);
+      } else {
+        result.set(row.callerAgentId, [row.targetAgentId]);
+      }
+    }
+
+    return result;
   }
 
   /**
@@ -4086,7 +4293,13 @@ class AgentModel {
     id: string,
     userId?: string,
     isAgentAdmin?: boolean,
-  ): Promise<{ llmApiKeyId: string | null; modelId: string | null } | null> {
+  ): Promise<{
+    llmApiKeyId: string | null;
+    modelId: string | null;
+    modelPoolId: string | null;
+    autoRouterId: string | null;
+    runtime: Agent["runtime"];
+  } | null> {
     if (!(await AgentModel.callerCanAccess(id, userId, isAgentAdmin))) {
       return null;
     }
@@ -4095,6 +4308,9 @@ class AgentModel {
       .select({
         llmApiKeyId: schema.agentsTable.llmApiKeyId,
         modelId: schema.agentsTable.modelId,
+        modelPoolId: schema.agentsTable.modelPoolId,
+        autoRouterId: schema.agentsTable.autoRouterId,
+        runtime: schema.agentsTable.runtime,
       })
       .from(schema.agentsTable)
       .where(and(eq(schema.agentsTable.id, id), notDeleted(schema.agentsTable)))
@@ -4174,10 +4390,11 @@ class AgentModel {
   static async findDefaultByType(params: {
     organizationId: string;
     agentType: AgentType;
-  }): Promise<{ id: string; agentType: AgentType } | null> {
+  }): Promise<{ id: string; name: string; agentType: AgentType } | null> {
     const [row] = await db
       .select({
         id: schema.agentsTable.id,
+        name: schema.agentsTable.name,
         agentType: schema.agentsTable.agentType,
       })
       .from(schema.agentsTable)
@@ -4242,6 +4459,51 @@ class AgentModel {
       .where(eq(schema.agentsTable.id, params.id))
       .returning({ id: schema.agentsTable.id });
     return updated.length > 0;
+  }
+
+  /**
+   * The organization's agents that have a runtime, with the model their runs
+   * use. Inside a transaction the rows stay locked until it ends.
+   */
+  static async findWithRuntime(params: {
+    organizationId: string;
+    tx?: Transaction;
+  }) {
+    const query = (params.tx ?? db)
+      .select({
+        id: schema.agentsTable.id,
+        name: schema.agentsTable.name,
+        runtime: schema.agentsTable.runtime,
+        llmApiKeyId: schema.agentsTable.llmApiKeyId,
+        modelId: schema.agentsTable.modelId,
+      })
+      .from(schema.agentsTable)
+      .where(
+        and(
+          eq(schema.agentsTable.organizationId, params.organizationId),
+          isNotNull(schema.agentsTable.runtime),
+          notDeleted(schema.agentsTable),
+        ),
+      )
+      .$dynamic();
+    // In a transaction that rewrites them, hold the rows until it commits so
+    // a concurrent agent edit is not overwritten by this read.
+    const rows = await (params.tx ? query.for("update") : query);
+    return rows.flatMap(({ runtime, ...row }) =>
+      runtime ? [{ ...row, runtime }] : [],
+    );
+  }
+
+  /** Replace an agent's runtime configuration and nothing else. */
+  static async setRuntime(params: {
+    id: string;
+    runtime: AgentRuntime;
+    tx: Transaction;
+  }): Promise<void> {
+    await params.tx
+      .update(schema.agentsTable)
+      .set({ runtime: params.runtime, updatedAt: new Date() })
+      .where(eq(schema.agentsTable.id, params.id));
   }
 
   /** Change only ownership, and refuse a stale authorization snapshot. */
@@ -4393,6 +4655,13 @@ class AgentModel {
     if (!existingAgent) {
       return null;
     }
+    // Before any write, so a refused label change leaves the agent untouched.
+    await assertLabelsWritable({
+      organizationId: existingAgent.organizationId,
+      kind: "agent",
+      currentIds: [id],
+      nextLabels: labels,
+    });
 
     // Keep the all-tools ⇒ progressive-loading invariant on every update path:
     // if the agent's effective accessAllTools is on, force search_and_run_only.
@@ -4407,6 +4676,28 @@ class AgentModel {
       effectiveToolExposureMode !== "search_and_run_only"
     ) {
       agent.toolExposureMode = "search_and_run_only";
+    }
+
+    // Keep the all-subagents ⇒ non-weighted load-balancing invariant on every
+    // update path: custom weights require explicit Manual assignments, so
+    // enabled weighted routing falls back to round_robin in All-agents mode.
+    const effectiveAccessAllSubagents =
+      agent.accessAllSubagents ?? existingAgent.accessAllSubagents;
+    const effectiveSubagentLoadBalancing =
+      agent.subagentLoadBalancing !== undefined
+        ? agent.subagentLoadBalancing
+        : existingAgent.subagentLoadBalancing;
+    const normalizedSubagentLoadBalancing =
+      normalizeSubagentLoadBalancingConfig(effectiveSubagentLoadBalancing);
+    if (
+      effectiveAccessAllSubagents &&
+      normalizedSubagentLoadBalancing?.enabled &&
+      normalizedSubagentLoadBalancing.algorithm === "weighted"
+    ) {
+      agent.subagentLoadBalancing = resolveEffectiveSubagentLoadBalancingConfig(
+        normalizedSubagentLoadBalancing,
+        true,
+      );
     }
 
     // If setting isDefault to true, unset isDefault for other agents of the same type
@@ -4481,9 +4772,14 @@ class AgentModel {
       // change here must evict the client — otherwise switching an agent to
       // "all tools" / search_and_run_only doesn't expose run_tool/search_tools
       // until the connection is rebuilt for some unrelated reason.
+      // The subagent settings decide the same thing for delegation tools:
+      // listed as `agent__…` tools, or left behind search_tools/run_tool.
       if (
         updatedAgent.toolExposureMode !== existingAgent.toolExposureMode ||
-        updatedAgent.accessAllTools !== existingAgent.accessAllTools
+        updatedAgent.accessAllTools !== existingAgent.accessAllTools ||
+        updatedAgent.accessAllSubagents !== existingAgent.accessAllSubagents ||
+        updatedAgent.progressiveSubagentLoading !==
+          existingAgent.progressiveSubagentLoading
       ) {
         agentToolSurfaceChanged(id);
       }
@@ -4889,10 +5185,10 @@ class AgentModel {
     const agent = await AgentModel.create(
       {
         organizationId,
-        name: "My Assistant",
+        name: PERSONAL_CHAT_AGENT_NAME,
         agentType: "agent",
         scope: "personal",
-        description: "Your personal chat assistant",
+        description: PERSONAL_CHAT_AGENT_DESCRIPTION,
         // Apply the organization default only on creation. Existing assistants
         // returned above keep their saved mode and assignments.
         accessAllTools,
@@ -5106,8 +5402,10 @@ class AgentModel {
   /**
    * Bulk-creates personal MCP gateways for every member that lacks one. Uses
    * a single LEFT JOIN to find the missing (userId, organizationId) pairs and
-   * a single bulk INSERT. Intended for the startup backfill — for new members
-   * created at runtime, use {@link AgentModel.ensurePersonalMcpGateway}.
+   * bulk INSERTs of a bounded size, each in its own transaction: one statement
+   * for thousands of members overflows the stack while it is built, and then
+   * no member gets a gateway. Intended for the startup backfill — for new
+   * members created at runtime, use {@link AgentModel.ensurePersonalMcpGateway}.
    * Returns the number of rows actually inserted.
    */
   static async bulkBackfillPersonalMcpGateways(): Promise<number> {
@@ -5161,40 +5459,44 @@ class AgentModel {
       };
     });
 
-    const inserted = await withDbTransaction(async (tx) => {
-      const insertedRows = await tx
-        .insert(schema.agentsTable)
-        .values(rows)
-        .onConflictDoNothing({
-          target: [
-            schema.agentsTable.organizationId,
-            schema.agentsTable.authorId,
-          ],
-          where: sql`${schema.agentsTable.agentType} = 'mcp_gateway' AND ${schema.agentsTable.isPersonalGateway} = true AND ${schema.agentsTable.deletedAt} IS NULL`,
-        })
-        .returning({
-          id: schema.agentsTable.id,
-          accessAllTools: schema.agentsTable.accessAllTools,
-        });
+    let inserted = 0;
+    for (let i = 0; i < rows.length; i += PERSONAL_GATEWAY_BACKFILL_BATCH) {
+      const batch = rows.slice(i, i + PERSONAL_GATEWAY_BACKFILL_BATCH);
+      inserted += await withDbTransaction(async (tx) => {
+        const insertedRows = await tx
+          .insert(schema.agentsTable)
+          .values(batch)
+          .onConflictDoNothing({
+            target: [
+              schema.agentsTable.organizationId,
+              schema.agentsTable.authorId,
+            ],
+            where: sql`${schema.agentsTable.agentType} = 'mcp_gateway' AND ${schema.agentsTable.isPersonalGateway} = true AND ${schema.agentsTable.deletedAt} IS NULL`,
+          })
+          .returning({
+            id: schema.agentsTable.id,
+            accessAllTools: schema.agentsTable.accessAllTools,
+          });
 
-      // Only All-mode gateways need the exclusion pre-fill. Keep it atomic
-      // with their insert, as in the ordinary create path.
-      await AgentExcludedToolModel.prefillManyForAllToolsMode(
-        insertedRows.filter((row) => row.accessAllTools).map((row) => row.id),
-        tx,
-      );
+        // Only All-mode gateways need the exclusion pre-fill. Keep it atomic
+        // with their insert, as in the ordinary create path.
+        await AgentExcludedToolModel.prefillManyForAllToolsMode(
+          insertedRows.filter((row) => row.accessAllTools).map((row) => row.id),
+          tx,
+        );
 
-      return insertedRows;
-    });
+        return insertedRows.length;
+      });
+    }
 
-    if (inserted.length < missing.length) {
+    if (inserted < missing.length) {
       logger.warn(
-        { missing: missing.length, inserted: inserted.length },
+        { missing: missing.length, inserted },
         "bulkBackfillPersonalMcpGateways inserted fewer rows than expected",
       );
     }
 
-    return inserted.length;
+    return inserted;
   }
 
   /**
@@ -5359,12 +5661,40 @@ class AgentModel {
     scope?: AgentScope;
     /** Teams for a team-scoped clone; defaults to the source's teams. */
     teams?: string[];
+    /**
+     * The account lock the copy's runtime names, by the rule a new agent on
+     * that runtime follows; the caller decides it. Null lets each person
+     * choose their account. Left out, the copy names no lock and runs only
+     * the way its settings say.
+     */
+    accountLock?: AgentRuntimeAccountLock | null;
   }): Promise<Agent> {
     const { sourceId, userId } = params;
 
     const sourceAgent = await AgentModel.findById(sourceId, userId, true);
     if (!sourceAgent) {
       throw new Error("Source agent not found");
+    }
+    // The source's account lock is never copied: the copy has no key of its
+    // own yet, so its new owner must be able to give it an account. The
+    // models it sets for the connections it leaves open go with its key. A
+    // source saved before people could choose starts the copy on the Claude
+    // account it ran on.
+    let copiedRuntime: AgentRuntime | null = null;
+    if (sourceAgent.runtime) {
+      const {
+        accountLock: sourceLock,
+        connectionModels: _sourceConnectionModels,
+        ...stored
+      } = structuredClone(sourceAgent.runtime);
+      const runtime = withClaudeAccountItRuns({
+        runtime: stored,
+        savedBeforeChoosing: sourceLock === undefined,
+      });
+      copiedRuntime =
+        params.accountLock === undefined
+          ? runtime
+          : { ...runtime, accountLock: params.accountLock };
     }
 
     const cloneScope = params.scope ?? sourceAgent.scope;
@@ -5382,7 +5712,10 @@ class AgentModel {
           agentType: sourceAgent.agentType,
           scope: cloneScope,
           teams: cloneTeams,
-          labels: sourceAgent.labels,
+          labels: await labelsForCopy(
+            sourceAgent.organizationId,
+            sourceAgent.labels,
+          ),
           knowledgeBaseIds: sourceAgent.knowledgeBaseIds ?? [],
           connectorIds: sourceAgent.connectorIds ?? [],
           suggestedPrompts: sourceAgent.suggestedPrompts ?? [],
@@ -5397,6 +5730,7 @@ class AgentModel {
           accessAllTools: false,
           // Keep subagents closed until their exclusions have been copied.
           accessAllSubagents: false,
+          progressiveSubagentLoading: sourceAgent.progressiveSubagentLoading,
           // Skill policy rules are copied below. Start closed so a partial
           // clone can never transiently widen a Manual source to All.
           activationSkillMode: "manual",
@@ -5407,6 +5741,11 @@ class AgentModel {
           modelId: sourceAgent.modelId,
           identityProviderId: null,
           passthroughHeaders: null,
+          // The runtime holds only configuration and credential declarations;
+          // the clone route checks the caller may configure it and read the
+          // credentials it names. Shared values stay in the source's secret
+          // bag (`runtimeSecretId`, not copied), so the copy needs its own.
+          runtime: copiedRuntime,
         },
         cloneScope === "personal" ? userId : undefined,
         // Copy the source's assignments verbatim below; don't let create's
@@ -5806,6 +6145,14 @@ class AgentModel {
             ttlHours: row.runtime.ttlHours,
             maxCostUsd: row.runtime.maxCostUsd ?? null,
             idleTimeoutMinutes: row.runtime.idleTimeoutMinutes,
+            claudeAuthentication:
+              row.runtime.claudeCode?.authentication ?? null,
+            // "own" for a runtime that names no lock, so opening it to each
+            // person's choice (null) shows as a change.
+            accountLock:
+              row.runtime.accountLock === undefined
+                ? OWN_ACCOUNT_ONLY
+                : row.runtime.accountLock,
           }
         : null,
       // A reference id is safe to audit and changes on every shared-secret
@@ -6528,6 +6875,29 @@ class AgentModel {
     return agents;
   }
 
+  /** Read on every logged request: see {@link findToolAccessFields}. */
+  private static readonly toolAccessFields = new PreparedQuery((database) =>
+    database
+      .select({
+        environmentId: schema.agentsTable.environmentId,
+        accessAllTools: schema.agentsTable.accessAllTools,
+        keepMediaInLogs: schema.organizationsTable.keepMediaInLogs,
+      })
+      .from(schema.agentsTable)
+      .leftJoin(
+        schema.organizationsTable,
+        eq(schema.organizationsTable.id, schema.agentsTable.organizationId),
+      )
+      .where(
+        and(
+          eq(schema.agentsTable.id, sql.placeholder("id")),
+          notDeleted(schema.agentsTable),
+        ),
+      )
+      .limit(1)
+      .prepare("archestra_agent_tool_access_fields"),
+  );
+
   private static readonly gatewayById = new PreparedQuery((database) =>
     database
       .select(gatewayAgentSelection())
@@ -6613,6 +6983,8 @@ class AgentModel {
   }
 }
 
+/** Members per transaction of the personal gateway backfill. */
+const PERSONAL_GATEWAY_BACKFILL_BATCH = 200;
 const PERSONAL_MCP_GATEWAY_DESCRIPTION =
   "All MCP servers you install are automatically connected to this gateway.";
 
@@ -6776,6 +7148,7 @@ const CHAT_ROSTER_COLUMNS = {
   modelId: schema.agentsTable.modelId,
   llmApiKeyId: schema.agentsTable.llmApiKeyId,
   modelPoolId: schema.agentsTable.modelPoolId,
+  autoRouterId: schema.agentsTable.autoRouterId,
 };
 
 type RosterCursorFields = { cursorValue?: string; chatRank?: number };
@@ -7477,8 +7850,9 @@ function optionSearchCondition(filters: AgentOptionFilters): SQL {
       )`,
     ) as SQL;
   }
-  const teamGrant =
-    ResourcePermissionPolicyModel.teamReadGrantCondition(sql`search_entry`);
+  const teamGrant = ResourcePermissionPolicyModel.teamReadGrantCondition(
+    sql`search_entry`,
+  );
   return sql`${table.id} IN (
     SELECT search_agent.id FROM agents search_agent
     LEFT JOIN "user" search_owner ON search_owner.id = search_agent.author_id AND search_agent.created_by_service_account_id IS NULL
@@ -7522,11 +7896,30 @@ type ListEnrichment = {
   suggestedPrompts: SuggestedPromptInput[];
   pinnedAtMs: number | null;
   creator: CreatedBy | null;
-  llmKey: { name: string; provider: SupportedProvider } | null;
+  llmKey: {
+    name: string;
+    provider: SupportedProvider;
+    credentialKind: LlmProviderCredentialKind | null;
+  } | null;
   model: { provider: SupportedProvider; modelName: string } | null;
   /** Null when the list shows tools: the caller counts them. */
   toolCounts: ListToolCounts | null;
 };
+
+/**
+ * Whether chatting with an agent needs the viewer's own credential: its
+ * provider is per-user (GitHub Copilot) and the agent does not pin an
+ * organization GitHub App key, which is shared like any API key and is used
+ * as-is when the message is sent (`resolveConfiguredAgentLlm`). A key whose kind is not
+ * recorded yet counts as personal, as in the key model.
+ */
+function agentRequiresPerUserCredential(
+  provider: SupportedProvider | null,
+  pinnedKeyKind: LlmProviderCredentialKind | null | undefined,
+): boolean {
+  if (!provider || !providerRequiresPerUserCredential(provider)) return false;
+  return pinnedKeyKind !== "github_app";
+}
 
 type ListToolCounts = {
   tools: number;

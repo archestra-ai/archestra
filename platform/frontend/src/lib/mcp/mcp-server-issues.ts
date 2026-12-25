@@ -22,5 +22,6 @@ export {
   type McpServerIssueAudience,
   type McpServerIssueKind,
   type McpServerIssueKindMeta,
+  statusIssueOf,
   tidyMcpServerErrorText,
 } from "@archestra/shared";

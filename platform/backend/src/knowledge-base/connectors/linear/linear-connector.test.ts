@@ -553,6 +553,54 @@ describe("LinearConnector", () => {
         );
       });
 
+      test("a continuation after the issues phase does not skip projects updated before the newest issue", async () => {
+        // Run 1 stops after the issues phase (time budget). The continuation
+        // reads the persisted checkpoint back as its starting state, so the
+        // checkpoint must not carry the newest issue's time as lastSyncedAt.
+        mockRawRequest.mockResolvedValueOnce(
+          issuesResponse([makeIssueNode("i1", T3)]),
+        );
+        const connector = new LinearConnector();
+        const first = connector.sync({
+          config: { includeProjects: true },
+          credentials,
+          checkpoint: {
+            type: "linear",
+            lastSyncedAt: T1,
+            lastRawUpdatedAt: T1,
+            linearSyncPhase: "issues",
+          },
+        });
+        const issuesBatch = (await first.next()).value as ConnectorSyncBatch;
+        await first.return(undefined);
+        expect(issuesBatch.hasMore).toBe(true);
+
+        mockRawRequest.mockClear();
+        mockRawRequest.mockResolvedValueOnce(
+          projectsResponse([makeProjectNode("p1", T2)]),
+        );
+        const continuation = await collectBatches(
+          connector.sync({
+            config: { includeProjects: true },
+            credentials,
+            checkpoint: issuesBatch.checkpoint,
+          }),
+        );
+
+        expect(
+          new Date(captureUpdatedAfter(0) as string).getTime(),
+        ).toBeLessThan(new Date(T2).getTime());
+        expect(
+          continuation.flatMap((b) => b.documents.map((d) => d.id)),
+        ).toEqual(["linear-project-p1"]);
+        // The finished pass commits the newest watermark it recorded.
+        expect(continuation.at(-1)?.checkpoint).toMatchObject({
+          lastSyncedAt: T3,
+          lastRawUpdatedAt: T3,
+          projectLastRawUpdatedAt: T2,
+        });
+      });
+
       test("projects phase uses its own watermark when one exists, not lastSyncedAt", async () => {
         // projectLastRawUpdatedAt = T2 (earlier than T3 but later than T1)
         // Even with the fix, the project-specific watermark must win over the

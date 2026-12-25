@@ -25,6 +25,20 @@ def command(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def published_index(reference):
+    """Return the image index at reference, or None when the tag has no image."""
+    result = subprocess.run(("docker", "buildx", "imagetools", "inspect", reference, "--raw"),
+                            capture_output=True, text=True)
+    if result.returncode == 0:
+        return json.loads(result.stdout)
+    sys.stderr.write(result.stderr)
+    # Only the registry's explicit answer means the version never published;
+    # rate limits, authentication and outages still fail the candidate.
+    if f"{reference}: not found" in result.stderr:
+        return None
+    raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout, result.stderr)
+
+
 def build_inputs(image, arch):
     if arch not in ("amd64", "arm64"):
         raise ValueError("Unsupported release architecture")
@@ -40,8 +54,14 @@ def build_inputs(image, arch):
             tag = command("git", "describe", "--tags", "--abbrev=0", "--match", "platform-v*", "HEAD^")
             if tag == f"platform-v{version}":
                 raise ValueError("Candidate version is already a release ancestor")
-            reference = f"{PLATFORM}:{tag.removeprefix('platform-v')}"
-            index = json.loads(command("docker", "buildx", "imagetools", "inspect", reference, "--raw"))
+            # An abandoned version keeps its tag but never publishes an image
+            # (platform/dev/RELEASE.md, "Abandon an unpublished candidate").
+            # Carry the chunks of the newest release before it that did: that
+            # is the version deployments upgrade from. With no older tag left,
+            # git describe fails the candidate.
+            while (index := published_index(f"{PLATFORM}:{tag.removeprefix('platform-v')}")) is None:
+                print(f"{tag} has no published platform image; using the release before it", file=sys.stderr)
+                tag = command("git", "describe", "--tags", "--abbrev=0", "--match", "platform-v*", f"{tag}^")
             matches = [row["digest"] for row in index["manifests"]
                        if row.get("platform", {}).get("os") == "linux"
                        and row.get("platform", {}).get("architecture") == arch]
@@ -77,6 +97,39 @@ def inspect_image(reference, image_id, arch):
     if (not DIGEST.fullmatch(image_id) or data["Id"] != image_id
             or data["Os"] != "linux" or data["Architecture"] != arch):
         raise ValueError("Loaded bytes do not match the built image or architecture")
+
+
+def load_image(archive, reference, arch):
+    """Load an OCI archive into the Docker daemon and return the ID Docker
+    gives the image, with the archive's proof.
+
+    The containerd image store keeps the archive's own manifests, so the image
+    is the archive's root index. The classic store takes a docker-archive and
+    names the image by its config digest. Either ID is a digest of the
+    archive's content, so the image Docker scans is the image in the archive."""
+    proof = oci_module().inspect(archive, None, arch)
+    if "io.containerd.snapshotter" in command("docker", "info", "--format", "{{json .DriverStatus}}"):
+        subprocess.run(("docker", "load", "--input", str(archive)), check=True)
+        local_id = proof["root"]
+    else:
+        scan = archive.with_suffix("").with_suffix(".scan.tar")
+        try:
+            subprocess.run(("skopeo", "copy", "--override-os", "linux", "--override-arch", arch,
+                            f"oci-archive:{archive}", f"docker-archive:{scan}:{reference}"), check=True)
+            subprocess.run(("docker", "load", "--input", str(scan)), check=True)
+        finally:
+            scan.unlink(missing_ok=True)
+        local_id = proof["config"]
+    inspect_image(local_id, local_id, arch)
+    return local_id, proof
+
+
+def scanned_image(record):
+    """The ID Docker gave the sealed image: the archive's config or root index."""
+    local_id = record.get("local_id")
+    if local_id not in (record["image_id"], record["oci"]["root"]):
+        raise ValueError("The scanned image is not the candidate archive's image")
+    return local_id
 
 
 def verify_record(record, expected, now=None):
@@ -132,20 +185,20 @@ def main():
             output.write(f"version={record['version']}\nprevious-image={record['previous_image']}\n")
     elif mode == "seal":
         record = json.loads((directory / "build.json").read_text())
-        image_id = command("docker", "image", "inspect", os.environ["IMAGE_REFERENCE"], "--format", "{{.Id}}")
-        inspect_image(os.environ["IMAGE_REFERENCE"], image_id, arch)
-        record.update(image_id=image_id, archive_digest=file_digest(directory / "image.oci.tar"),
-                      oci=oci_module().inspect(directory / "image.oci.tar", image_id, arch))
+        local_id, proof = load_image(directory / "image.oci.tar", os.environ["IMAGE_REFERENCE"], arch)
+        record.update(image_id=proof["config"], local_id=local_id,
+                      archive_digest=file_digest(directory / "image.oci.tar"), oci=proof)
         (directory / "build.json").write_text(json.dumps(record))
     elif mode in ("verify", "scanned"):
         record = json.loads((directory / "build.json").read_text())
         verify_record(record, {**identity(), "image": image, "arch": arch})
         if record["archive_digest"] != file_digest(directory / "image.oci.tar"):
             raise ValueError("Candidate archive changed in transit")
-        inspect_image(record["image_id"], record["image_id"], arch)
+        local_id = scanned_image(record)
+        inspect_image(local_id, local_id, arch)
         if mode == "verify":
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                output.write(f"reference=local://{record['image_id']}\n")
+                output.write(f"reference=local://{local_id}\n")
         else:
             if os.environ["SCAN_OUTCOME"] != "success":
                 raise ValueError("Scan did not succeed")

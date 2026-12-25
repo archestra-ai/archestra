@@ -22,9 +22,6 @@ export function useGithubStars(params?: {
       try {
         const response = await fetch(
           "https://api.github.com/repos/archestra-ai/archestra",
-          {
-            next: { revalidate: 3600 }, // Cache for 1 hour
-          },
         );
 
         if (!response.ok) {

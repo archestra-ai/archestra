@@ -6,20 +6,15 @@ import {
   buildAgentCatalogRuntime,
   buildAgentCatalogSystemPrompt,
   buildCustomAgentRuntime,
+  CHAT_APP_CHANNEL_IDS,
+  CUSTOM_IMAGE_RUNTIME_ID,
   getAgentCatalogImages,
+  isIntegrationHidden,
   MESSAGING_CHANNEL_LABELS,
   orderedPopularAgentIds,
+  withAgentRuntimeDefaults,
 } from "@archestra/shared";
-import {
-  Bot,
-  Code,
-  Laptop,
-  type LucideIcon,
-  MessageSquare,
-  Network,
-  Share2,
-} from "lucide-react";
-import Image from "next/image";
+import { Bot, Code, Laptop, MessageSquare, Network } from "lucide-react";
 import type { ReactNode } from "react";
 import type { AgentFormInitialValues } from "@/components/agent-form";
 import { AgentIcon } from "@/components/agent-icon";
@@ -29,14 +24,16 @@ import { CatalogSourceCard } from "@/components/catalog-source-card";
 import { ChannelIcon } from "@/components/channel-icon";
 import { ClientMarkTile } from "@/components/client-mark-tile";
 import { CATALOG_AGENT_MARKS } from "@/components/client-marks";
+import Image from "@/components/image";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { runtimeTemplatePosition } from "@/lib/agent-runtime-template-order";
 import {
+  useAgentRuntimeAccess,
+  useBuiltInRuntimeDefaults,
   useResolveRuntimeTemplate,
   useRuntimeTemplateCatalog,
 } from "@/lib/agent-runtime-templates.query";
-import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useAppIconLogo, useAppName } from "@/lib/hooks/use-app-name";
 import { useMessagingChannelCatalog } from "@/lib/integration-overrides";
@@ -161,41 +158,57 @@ export function useAvailableAgentCatalogTemplates() {
     isFetching,
     refetch,
   } = useOrganization(true, { fresh: true });
-  const catalog = getAgentCatalogTemplates(images, appName);
+  const builtInDefaults = useBuiltInRuntimeDefaults();
+  const catalog = getAgentCatalogTemplates(images, appName).map((template) => ({
+    ...template,
+    initialValues: {
+      ...template.initialValues,
+      runtime:
+        template.initialValues.runtime &&
+        withAgentRuntimeDefaults({
+          runtime: template.initialValues.runtime,
+          defaults: builtInDefaults(template.id as AgentCatalogId),
+        }),
+    },
+  }));
   const custom = useRuntimeTemplateCatalog();
+  const access = useAgentRuntimeAccess();
+  const usable = new Set(
+    access.data?.runtimes.filter((item) => item.canUse).map((item) => item.id),
+  );
   const builtIns = orderedPopularAgentIds(
     organization?.popularAgentOverrides ?? null,
     AGENT_CATALOG_IDS,
-  ).flatMap((id) => catalog.filter((item) => item.id === id));
+  ).flatMap((id) => catalog.filter((item) => item.id === id && usable.has(id)));
   const templates =
     organization &&
+    access.data &&
     !isError &&
     !custom.isError &&
+    !access.isError &&
     !isFetching &&
     !custom.isFetching
       ? [
           ...builtIns,
           ...(custom.data ?? [])
-            .filter((item) => !item.hidden)
-            .map(
-              (item): AgentCatalogTemplate => ({
-                id: item.id,
-                customTemplateId: item.id,
+            .filter((item) => !item.hidden && usable.has(item.id))
+            .map((item): AgentCatalogTemplate => ({
+              id: item.id,
+              customTemplateId: item.id,
+              name: item.name,
+              description: item.description,
+              summary:
+                item.description ||
+                "Run an agent from this custom runtime template.",
+              icon: item.icon,
+              initialValues: {
                 name: item.name,
                 description: item.description,
-                summary:
-                  item.description ||
-                  "Run an agent from this custom runtime template.",
                 icon: item.icon,
-                initialValues: {
-                  name: item.name,
-                  description: item.description,
-                  icon: item.icon,
-                  accessAllTools: true,
-                  runtime: buildCustomAgentRuntime({ image: item.image }),
-                },
-              }),
-            ),
+                accessAllTools: true,
+                runtime: buildCustomAgentRuntime({ image: item.image }),
+              },
+            })),
         ].sort((a, b) => {
           const position = (id: string) =>
             runtimeTemplatePosition(
@@ -210,13 +223,27 @@ export function useAvailableAgentCatalogTemplates() {
     isFetching ||
     custom.isFetching ||
     (!organization && !isError) ||
-    custom.isPending;
+    custom.isPending ||
+    access.isPending;
   return {
     templates,
-    isError: isError || custom.isError,
-    isFetching: isFetching || custom.isFetching,
+    /** Whether the reader may run an image that is none of the runtimes. */
+    canUseCustomImage:
+      access.data?.canConfigureAny === true &&
+      !!organization &&
+      !isIntegrationHidden(
+        organization.popularAgentOverrides,
+        CUSTOM_IMAGE_RUNTIME_ID,
+      ),
+    /** Whether the reader may use any runtime; undefined while loading. */
+    hasRuntimeAccess: access.data
+      ? access.data.canConfigureAny ||
+        access.data.runtimes.some((item) => item.canUse)
+      : undefined,
+    isError: isError || custom.isError || access.isError,
+    isFetching: isFetching || custom.isFetching || access.isFetching,
     isLoading,
-    refetch: () => Promise.all([refetch(), custom.refetch()]),
+    refetch: () => Promise.all([refetch(), custom.refetch(), access.refetch()]),
   };
 }
 
@@ -238,17 +265,22 @@ export function AgentCatalog({
   /** Agent Runtimes run in a dedicated container; undefined while loading. */
   runtimeAvailable: boolean | undefined;
 }) {
-  const { templates, isError, isLoading, refetch } =
-    useAvailableAgentCatalogTemplates();
+  const {
+    templates,
+    canUseCustomImage,
+    hasRuntimeAccess,
+    isError,
+    isLoading,
+    refetch,
+  } = useAvailableAgentCatalogTemplates();
   const resolver = useResolveRuntimeTemplate();
   const appName = useAppName();
   const appIconLogo = useAppIconLogo();
-  const { data: canConfigureRuntime } = useHasPermissions({
-    agent: ["configure-runtime"],
-  });
+  // Runtimes the reader may use; nothing to show when there are none.
+  const showsRuntimes = hasRuntimeAccess === true;
   return (
     <div className="space-y-6">
-      {canConfigureRuntime === true && runtimeAvailable === false && (
+      {showsRuntimes && runtimeAvailable === false && (
         <AgentRuntimeUnavailableNotice />
       )}
       <div className="space-y-12">
@@ -256,7 +288,7 @@ export function AgentCatalog({
           title="Choose an agent"
           description={`Start with ${appName} or another agent. Configure it on the next page.`}
         >
-          <GiveItWorkFrom />
+          <GiveItWorkFrom showsRuntimes={showsRuntimes} />
           <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <CatalogSourceCard
               icon={<PlatformAgentIcon appIconLogo={appIconLogo} />}
@@ -266,7 +298,7 @@ export function AgentCatalog({
               disabled={!canCreateAgent}
               disabledReason="Requires permission to create agents."
             />
-            {canConfigureRuntime === true &&
+            {showsRuntimes &&
               (runtimeAvailable === undefined || isLoading ? (
                 <output
                   className="contents"
@@ -313,37 +345,30 @@ export function AgentCatalog({
                       }}
                       disabled={
                         !canCreateAgent ||
-                        !canConfigureRuntime ||
                         !runtimeAvailable ||
                         resolver.isPending
                       }
                       disabledReason={
                         canCreateAgent
-                          ? !canConfigureRuntime
-                            ? "Requires Configure runtime permission."
-                            : "Requires the Agent Sandbox controller."
+                          ? "Requires Agent Runtime."
                           : "Requires permission to create agents."
                       }
                     />
                   ))}
-                  <CatalogSourceCard
-                    icon={<Code className="size-5" />}
-                    title="Custom image"
-                    description="Run your own container image and command."
-                    onClick={onStartFromImage}
-                    disabled={
-                      !canCreateAgent ||
-                      !canConfigureRuntime ||
-                      !runtimeAvailable
-                    }
-                    disabledReason={
-                      canCreateAgent
-                        ? !canConfigureRuntime
-                          ? "Requires Configure runtime permission."
-                          : "Requires the Agent Sandbox controller."
-                        : "Requires permission to create agents."
-                    }
-                  />
+                  {canUseCustomImage && (
+                    <CatalogSourceCard
+                      icon={<Code className="size-5" />}
+                      title="Custom image"
+                      description="Run your own container image and command."
+                      onClick={onStartFromImage}
+                      disabled={!canCreateAgent || !runtimeAvailable}
+                      disabledReason={
+                        canCreateAgent
+                          ? "Requires Agent Runtime."
+                          : "Requires permission to create agents."
+                      }
+                    />
+                  )}
                 </>
               ))}
           </div>
@@ -457,63 +482,63 @@ function CatalogSection({
   );
 }
 
-/** Where an Agent Runtime's tasks can come from, so the reader knows before picking. */
-function GiveItWorkFrom() {
+/**
+ * Where an agent's tasks can come from, so the reader knows before picking.
+ * Handoff starts a run in an Agent Runtime, so only a reader who may use one
+ * is told about it.
+ */
+function GiveItWorkFrom({ showsRuntimes }: { showsRuntimes: boolean }) {
   const appName = useAppName();
-  const { visibleIds } = useMessagingChannelCatalog();
-  // A2A is represented by "Other agents" below; include every enabled
-  // external messaging channel, including email’s generated icon.
-  const messengers = visibleIds.filter((id) => id !== "a2a");
-  const source = ({
-    Icon,
-    label,
-    compactLabel,
-  }: {
-    Icon: LucideIcon;
-    label: string;
-    compactLabel?: string;
-  }) => (
-    <span
-      key={label}
-      className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground"
-    >
-      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-      {compactLabel ? (
-        <>
-          <span className="sm:hidden">{compactLabel}</span>
-          <span className="hidden sm:inline">{label}</span>
-        </>
-      ) : (
-        <span>{label}</span>
-      )}
-    </span>
-  );
+  const { isHidden } = useMessagingChannelCatalog();
+  // Jira and email are messaging channels too, but a logo with no name says
+  // little here: the strip names the chat apps and leaves the rest to the
+  // agent's own page.
+  const messengers = CHAT_APP_CHANNEL_IDS.filter((id) => !isHidden(id));
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 rounded-lg bg-muted px-4 py-3 text-sm sm:flex sm:flex-wrap sm:gap-x-5">
-      <span className="font-medium">Give it work from</span>
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg bg-muted px-4 py-3 text-sm">
+      <span className="font-semibold">Give it work from</span>
+      <WorkSource
+        icon={
+          <MessageSquare className="size-3.5 shrink-0" aria-hidden="true" />
+        }
+        label={`${appName} chat`}
+      />
       {messengers.length > 0 && (
-        <span className="flex items-center gap-2 sm:order-2">
-          {messengers.map((id) => (
-            <span key={id} title={MESSAGING_CHANNEL_LABELS[id]}>
-              <ChannelIcon channel={id} className="size-4" />
-              <span className="sr-only">{MESSAGING_CHANNEL_LABELS[id]}</span>
+        <WorkSource
+          icon={
+            <span className="flex items-center gap-1.5">
+              {messengers.map((id) => (
+                <span key={id} title={MESSAGING_CHANNEL_LABELS[id]}>
+                  <ChannelIcon channel={id} className="size-4" />
+                  <span className="sr-only">
+                    {MESSAGING_CHANNEL_LABELS[id]}
+                  </span>
+                </span>
+              ))}
             </span>
-          ))}
-        </span>
+          }
+          label="Your messenger"
+        />
       )}
-      <div className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-2 sm:contents sm:[&>span]:order-3 sm:[&>span:first-child]:order-1">
-        {source({
-          Icon: MessageSquare,
-          label: `${appName} chat`,
-          compactLabel: "Chat",
-        })}
-        {source({
-          Icon: Laptop,
-          label: "Handoff from a local coding agent",
-          compactLabel: "Handoff",
-        })}
-        {source({ Icon: Share2, label: "Other agents" })}
-      </div>
+      {showsRuntimes && (
+        <WorkSource
+          icon={<Laptop className="size-3.5 shrink-0" aria-hidden="true" />}
+          label="Handoff from a coding agent"
+        />
+      )}
+      <WorkSource
+        icon={<Bot className="size-3.5 shrink-0" aria-hidden="true" />}
+        label="Another agent"
+      />
     </div>
+  );
+}
+
+function WorkSource({ icon, label }: { icon: ReactNode; label: string }) {
+  return (
+    <span className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+      {icon}
+      <span>{label}</span>
+    </span>
   );
 }

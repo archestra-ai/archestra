@@ -12,6 +12,7 @@ import { z } from "zod";
 import { hasPermission, userHasPermission } from "@/auth";
 import { hasAnyAgentTypeAdminPermission } from "@/auth/agent-type-permissions";
 import { isMcpInstallationAdmin } from "@/auth/mcp-catalog-permissions";
+import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import mcpClient, {
   McpServerConnectionTimeoutError,
   McpServerNotReadyError,
@@ -25,10 +26,16 @@ import {
 } from "@/enterprise-tier";
 // SPDX-SnippetEnd
 import {
+  McpServerDeploymentFailedError,
   McpServerHardResetHeldElsewhereError,
   McpServerRuntimeManager,
+  McpServerWakeError,
 } from "@/k8s/mcp-server-runtime";
 import { writeHardResetStatuses } from "@/k8s/mcp-server-runtime/hard-reset-status";
+import {
+  assertInstallValuesSecure,
+  assertUserConfigValuesSecure,
+} from "@/k8s/mcp-server-runtime/install-value-security";
 import logger from "@/logging";
 import {
   AccountModel,
@@ -44,9 +51,12 @@ import {
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
 import { openappaBatteriesService } from "@/openappa/batteries";
+import { toMcpOperationApiError } from "@/routes/mcp-operation-error";
 import { secretManager } from "@/secrets-manager";
 import { isPredefinedAdmin } from "@/services/agent-tool-assignment";
+import { requireModifiableAgentIds } from "@/services/agent-tool-bulk-assignment";
 import { resolveMcpCredentialValues } from "@/services/credentials";
+import { desktopMcpInstallService } from "@/services/desktop-mcp/desktop-mcp-install";
 import { assertValuesMatchEnvironmentRegex } from "@/services/environments/environment";
 import { refreshLinkedIdentityProviderAccessToken } from "@/services/identity-providers/access-token-refresh";
 import {
@@ -59,6 +69,7 @@ import {
   findExternalIdentityProviderById,
   findExternalIdentityProviderByProviderId,
 } from "@/services/identity-providers/oidc";
+import { resolveSessionExternalIdpToken } from "@/services/identity-providers/session-token";
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
 import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
 import {
@@ -73,6 +84,19 @@ import {
 } from "@/services/mcp-reinstall";
 import { filterMcpServersAssignableToTarget } from "@/services/mcp-server-assignability";
 import { decorateMcpServerListEntries } from "@/services/mcp-server-list";
+import {
+  assertNotManagedPlaywrightRuntime,
+  syncDeviceAfterDesktopInstallChange,
+  uninstallMcpServer,
+} from "@/services/mcp-server-uninstall";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE wake wording
+import { describeConsoleWakeFailure } from "@/services/mcp-server-wake.ee";
+import { reconcileSharedEnvironmentReplicasInBackground } from "@/services/mcp-shared-environment-replicas";
+// SPDX-SnippetEnd
+import { mintCatalogToolNames } from "@/services/mcp-tool-names";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
 import {
@@ -81,6 +105,7 @@ import {
   ApiError,
   constructResponseSchema,
   DeleteObjectResponseSchema,
+  DesktopMcpArgumentsSchema,
   type EnterpriseManagedCredentialConfig,
   generateErrorResponseSchema,
   InsertMcpServerSchema,
@@ -243,7 +268,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
               mcpServer: server,
               userId: user.id,
               organizationId,
-              headers,
               action: "restore",
               authorization,
             });
@@ -407,6 +431,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
         userConfigValues,
         environmentValues,
+        desktopArguments,
         ...restDataFromRequestBody
       } = body;
       const serverData: typeof restDataFromRequestBody & {
@@ -447,6 +472,10 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       // Track if we created a new secret (for cleanup on failure)
       let createdSecretId: string | undefined;
+      // The tools the connection check listed, for the install to use.
+      let validatedTools:
+        | Awaited<ReturnType<typeof McpServerModel.validateConnection>>["tools"]
+        | undefined;
 
       // Fetch catalog item FIRST to determine server type
       let catalogItem = null;
@@ -507,6 +536,23 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         // The catalog row is the source of truth for the install name.
         serverData.name = catalogItem.name;
 
+        // A desktop MCP server runs on the computer of the user who installs
+        // it: no shared installation, and nobody installs it for another user.
+        if (catalogItem.serverType === "desktop_mcp") {
+          if (serverData.scope !== "personal") {
+            throw new ApiError(
+              400,
+              "A desktop MCP server runs on a user's own computer, so it can only be installed as a personal installation.",
+            );
+          }
+          if (targetUserId !== user.id) {
+            throw new ApiError(
+              400,
+              "A desktop MCP server runs on a user's own computer, so each user installs it for themselves.",
+            );
+          }
+        }
+
         // Scope-based authorization (personal / team / org).
         await validateScopeAndAuthorization({
           scope: serverData.scope,
@@ -515,6 +561,17 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           organizationId,
           headers,
         });
+
+        // The install adds its tools to these agents, so each must be one the
+        // caller may update, in their organization. A desktop install binds
+        // no agent of the request.
+        if (agentIds && catalogItem.serverType !== "desktop_mcp") {
+          agentIds = await requireModifiableAgentIds({
+            userId: user.id,
+            organizationId,
+            agentIds,
+          });
+        }
 
         // A shared install of an item that is not in front of the whole
         // organization becomes the connection other members resolve through,
@@ -556,8 +613,14 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         );
 
         // Check for duplicate personal installation (same user, no team)
-        // Return existing server instead of erroring (idempotent behavior)
-        if (serverData.scope === "personal") {
+        // Return existing server instead of erroring (idempotent behavior).
+        // A desktop MCP install is idempotent in its own path below: its
+        // tools go to the owner's personal gateway only, never to the agents
+        // of the request.
+        if (
+          serverData.scope === "personal" &&
+          catalogItem.serverType !== "desktop_mcp"
+        ) {
           const existingPersonal = existingServers.find(
             (s) => s.scope === "personal" && s.ownerId === targetUserId,
           );
@@ -588,6 +651,8 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 },
               );
             }
+            // Nothing was installed, so no `mcpServer.created` row.
+            request.auditSkip = true;
             return reply.send(existingPersonal);
           }
         }
@@ -623,6 +688,18 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         await assertInstallAllowedOrBlock({ catalogItem, organizationId });
       }
 
+      // Arguments go after the command a device runs; no other server type
+      // has one.
+      if (
+        desktopArguments?.length &&
+        catalogItem?.serverType !== "desktop_mcp"
+      ) {
+        throw new ApiError(
+          400,
+          "Only a desktop MCP server takes arguments from its user.",
+        );
+      }
+
       if (
         secretId &&
         (!catalogItem?.oauthConfig ||
@@ -634,6 +711,27 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           (await McpServerModel.hasSecretReference(secretId)))
       ) {
         throw new ApiError(400, "Credential references cannot be supplied");
+      }
+      // The sign-in made this secret for this install alone, and its grant is
+      // now spent: when the install fails, nothing else can use it.
+      if (secretId) {
+        createdSecretId = secretId;
+      }
+
+      // A desktop MCP server starts on the user's device only after its
+      // installation exists, so the installation is created waiting and is
+      // completed when the device reports the server in operation.
+      if (catalogItem?.serverType === "desktop_mcp") {
+        const mcpServer = await desktopMcpInstallService.install({
+          catalogItem,
+          userId: targetUserId,
+          desktopArguments,
+        });
+        broadcastMcpServersChanged({
+          organizationId,
+          serverIds: [mcpServer.id],
+        });
+        return reply.send(mcpServer);
       }
 
       // For REMOTE servers: create secrets and validate connection
@@ -684,17 +782,18 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         // install discovery below, so probing here would hit the server
         // without an Authorization header and fail the install.
         if (secretId && !catalogItem.enterpriseManagedConfig) {
-          const { isValid, errorMessage } =
+          const { isValid, errorMessage, tools } =
             await McpServerModel.validateConnection(
               serverData.name,
               serverData.catalogId ?? undefined,
               secretId,
             );
+          validatedTools = tools;
 
           if (!isValid) {
             // Clean up the secret we just created if validation fails
             if (createdSecretId) {
-              secretManager().deleteSecret(createdSecretId);
+              await secretManager().deleteSecret(createdSecretId);
             }
 
             throw new ApiError(
@@ -706,8 +805,28 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
+      const installUserConfigValues =
+        catalogItem?.serverType === "local"
+          ? filterInstallUserConfigValues({
+              userConfig: catalogItem.userConfig,
+              userConfigValues,
+            })
+          : undefined;
+
       // For LOCAL servers: validate env vars and create secrets (no connection validation, since deployment will be started later)
       if (catalogItem?.serverType === "local") {
+        try {
+          assertUserConfigValuesSecure(installUserConfigValues);
+          assertInstallValuesSecure(environmentValues);
+        } catch (error) {
+          throw new ApiError(
+            400,
+            error instanceof Error
+              ? error.message
+              : "Invalid installation configuration",
+          );
+        }
+
         await resolveMcpCredentialValues({
           organizationId,
           userId: targetUserId,
@@ -718,10 +837,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         const catalogStaticUserConfigValues = getCatalogStaticUserConfigValues(
           catalogItem.userConfig,
         );
-        const installUserConfigValues = filterInstallUserConfigValues({
-          userConfig: catalogItem.userConfig,
-          userConfigValues,
-        });
 
         // Validate required environment variables
         if (catalogItem.localConfig?.environment) {
@@ -902,7 +1017,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           try {
             // Capture catalogId before async callback to ensure it's available
             const capturedCatalogId = catalogItem.id;
-            const capturedCatalogName = catalogItem.name;
             const capturedCatalogItem = catalogItem;
             const capturedEnterpriseManagedConfig =
               catalogItem.enterpriseManagedConfig;
@@ -916,12 +1030,15 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
             await McpServerRuntimeManager.startServer(
               mcpServer,
-              userConfigValues,
+              installUserConfigValues,
               environmentValues,
             );
             fastify.log.info(
               `Started K8s deployment for local MCP server: ${mcpServer.name}`,
             );
+            // The new install's copies in the environments its server is
+            // shared with.
+            reconcileSharedEnvironmentReplicasInBackground(catalogItem.id);
 
             // For local servers, return immediately without waiting for tools
             // Tools will be fetched asynchronously after the deployment is ready
@@ -987,11 +1104,14 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
                     })
                   : await McpServerModel.getToolsFromServer(mcpServer);
 
-                // Persist tools in the database
-                // Use catalog item name (without userId) for tool naming to avoid duplicates across users
-                const toolNamePrefix = capturedCatalogName || mcpServer.name;
+                // Persist tools in the database, named by the catalog item
+                // (not the per-user install) so users share them.
+                const toolNameFor = await mintCatalogToolNames({
+                  catalogId: capturedCatalogId,
+                  rawToolNames: tools.map((tool) => tool.name),
+                });
                 const toolsToCreate = tools.map((tool) => ({
-                  name: ToolModel.slugifyName(toolNamePrefix, tool.name),
+                  name: toolNameFor(tool.name),
                   rawToolName: tool.name,
                   description: tool.description ?? null,
                   parameters: tool.inputSchema,
@@ -1047,12 +1167,14 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
                   if (toolIds.length > 0) {
                     const targetAgentIds: string[] = [];
                     if (!mcpServer.teamId) {
-                      const personalGateway =
-                        await AgentModel.ensurePersonalMcpGateway({
+                      const personalGatewayId =
+                        await installerPersonalGatewayId({
                           userId: targetUserId,
                           organizationId,
                         });
-                      targetAgentIds.push(personalGateway.id);
+                      if (personalGatewayId) {
+                        targetAgentIds.push(personalGatewayId);
+                      }
                     }
                     if (agentIds && agentIds.length > 0) {
                       targetAgentIds.push(...agentIds);
@@ -1168,12 +1290,17 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           allowCurrentUserTokenFallback:
             mcpServer.scope === "personal" ||
             catalogItem.enterpriseManagedConfig !== null,
+          // The connection check above already listed them with this secret.
+          discoveredTools: validatedTools,
         });
 
-        // Persist tools in the database with source='mcp_server' and mcpServerId
-        // Note: For remote servers, mcpServer.name doesn't include userId, so we can use it directly
+        // Persist tools in the database, named by the catalog item.
+        const toolNameFor = await mintCatalogToolNames({
+          catalogId: catalogItem.id,
+          rawToolNames: tools.map((tool) => tool.name),
+        });
         const toolsToCreate = tools.map((tool) => ({
-          name: ToolModel.slugifyName(mcpServer.name, tool.name),
+          name: toolNameFor(tool.name),
           rawToolName: tool.name,
           description: tool.description ?? null,
           parameters: tool.inputSchema,
@@ -1228,13 +1355,13 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           if (toolIds.length > 0) {
             const targetAgentIds: string[] = [];
             if (!mcpServer.teamId) {
-              const personalGateway = await AgentModel.ensurePersonalMcpGateway(
-                {
-                  userId: targetUserId,
-                  organizationId,
-                },
-              );
-              targetAgentIds.push(personalGateway.id);
+              const personalGatewayId = await installerPersonalGatewayId({
+                userId: targetUserId,
+                organizationId,
+              });
+              if (personalGatewayId) {
+                targetAgentIds.push(personalGatewayId);
+              }
             }
             if (agentIds && agentIds.length > 0) {
               targetAgentIds.push(...agentIds);
@@ -1372,7 +1499,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         mcpServer,
         userId: user.id,
         organizationId,
-        headers,
         action: "re-authenticate",
       });
       const catalogItem = mcpServer.catalogId
@@ -1624,7 +1750,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { organizationId, user, headers } = request;
+      const { organizationId, user } = request;
       const snapshot = async (ids: string[]) => {
         const rows = await McpServerModel.findByIdsBasic(ids);
         return {
@@ -1677,7 +1803,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
             mcpServer: server,
             userId: user.id,
             organizationId,
-            headers,
             action: "revoke",
           });
         },
@@ -1695,6 +1820,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
             }
           }
           await McpServerModel.delete(id);
+          await syncDeviceAfterDesktopInstallChange(server);
         },
         audit: { target: request, snapshot },
       });
@@ -1721,68 +1847,12 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(DeleteObjectResponseSchema),
       },
     },
-    async (
-      { params: { id: mcpServerId }, user, headers, organizationId },
-      reply,
-    ) => {
-      // The server table has no organization id; resolve it through the same
-      // owner/team organization fence used by bulk uninstall.
-      const mcpServer = await findMcpServerInOrganization(
-        mcpServerId,
+    async ({ params: { id: mcpServerId }, user, organizationId }, reply) => {
+      const success = await uninstallMcpServer({
+        id: mcpServerId,
         organizationId,
-      );
-
-      if (!mcpServer) {
-        throw new ApiError(404, "MCP server not found");
-      }
-      await assertNotManagedPlaywrightRuntime(mcpServer);
-
-      // Prevent deletion of built-in MCP servers
-      if (mcpServer.serverType === "builtin") {
-        throw new ApiError(400, "Cannot delete built-in MCP servers");
-      }
-
-      // App backing servers are owned by the Apps lifecycle. Deleting one here
-      // would orphan the app (FK set null) and strip its launch-tool surface — the
-      // app must be deleted via the Apps API instead.
-      if (mcpServer.serverType === "app") {
-        throw new ApiError(
-          400,
-          "App servers are managed via the Apps API; delete the app instead.",
-        );
-      }
-
-      await assertScopedLifecycleAuthorization({
-        mcpServer,
         userId: user.id,
-        organizationId,
-        headers,
-        action: "revoke",
       });
-
-      // For local servers, stop the server (this will delete the K8s Secret)
-      if (mcpServer.serverType === "local") {
-        try {
-          await McpServerRuntimeManager.stopServer(mcpServerId);
-          logger.info(
-            { mcpServerId },
-            "Stopped K8s deployment and deleted K8s Secret for local MCP server",
-          );
-        } catch (error) {
-          logger.error(
-            { err: error, mcpServerId },
-            "Failed to stop local MCP server deployment",
-          );
-          // Continue with deletion even if pod stop fails
-        }
-      }
-
-      // Soft-delete RETAINS the DB secret row so restore recovers stored
-      // credentials — only the live K8s Secret was torn down by stopServer above.
-      // (A future purge is responsible for deleting retained secret rows.)
-
-      // Soft-delete the MCP server record (uninstall = recoverable delete).
-      const success = await McpServerModel.delete(mcpServerId);
       if (success) {
         broadcastMcpServersChanged({
           organizationId,
@@ -1808,10 +1878,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(SelectMcpServerSchema),
       },
     },
-    async (
-      { params: { id: mcpServerId }, organizationId, user, headers },
-      reply,
-    ) => {
+    async ({ params: { id: mcpServerId }, organizationId, user }, reply) => {
       const mcpServer = await McpServerModel.findDeletedByIdForOrganization(
         mcpServerId,
         organizationId,
@@ -1837,7 +1904,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         mcpServer,
         userId: user.id,
         organizationId,
-        headers,
         action: "restore",
       });
 
@@ -1867,11 +1933,60 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(404, "MCP server not found");
       }
 
+      if (mcpServer.serverType === "desktop_mcp") {
+        // Nothing to reinstall: the owner's device starts the MCP server
+        // again at its next sync.
+        await McpServerModel.update(mcpServerId, { reinstallRequired: false });
+      }
       const restored = await McpServerModel.findById(mcpServerId);
       if (!restored) {
         throw new ApiError(404, "MCP server not found");
       }
+      // Its copies in the environments its server is shared with went with
+      // the uninstall; they come back with it.
+      if (restored.catalogId) {
+        reconcileSharedEnvironmentReplicasInBackground(restored.catalogId);
+      }
+      await syncDeviceAfterDesktopInstallChange(restored);
       return reply.send(restored);
+    },
+  );
+
+  fastify.put(
+    "/api/mcp_server/:id/desktop-arguments",
+    {
+      schema: {
+        operationId: RouteId.UpdateMcpServerDesktopArguments,
+        description:
+          "Set the arguments the signed-in user adds to the command of a desktop MCP server, for their own installation. The MCP bridge on their device starts the MCP server again with them.",
+        tags: ["MCP Server"],
+        params: z.object({
+          id: UuidIdSchema,
+        }),
+        body: z.object({
+          // Null or an empty list: no arguments.
+          desktopArguments: DesktopMcpArgumentsSchema.nullable(),
+        }),
+        response: constructResponseSchema(SelectMcpServerSchema),
+      },
+    },
+    async (request, reply) => {
+      const { mcpServer, changed } =
+        await desktopMcpInstallService.updateArguments({
+          mcpServerId: request.params.id,
+          userId: request.user.id,
+          desktopArguments: request.body.desktopArguments,
+        });
+      if (changed) {
+        broadcastMcpServersChanged({
+          organizationId: request.organizationId,
+          serverIds: [mcpServer.id],
+        });
+      } else {
+        // The stored arguments: nothing was updated.
+        request.auditSkip = true;
+      }
+      return reply.send(mcpServer);
     },
   );
 
@@ -2097,111 +2212,176 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(z.record(z.string(), z.unknown())),
       },
     },
-    async ({ params: { id }, body, user, organizationId }, reply) => {
-      const mcpServer = await findAccessibleMcpServer({
-        mcpServerId: id,
-        userId: user.id,
+    async (request, reply) => {
+      const {
+        params: { id },
+        body,
+        user,
         organizationId,
-      });
-      if (!mcpServer) {
-        throw new ApiError(404, "MCP server not found");
-      }
-
-      // Inspecting sends real requests upstream signed with this install's
-      // stored credential, so it is gated on being able to *use* that
-      // credential, not merely to see the install. The listing deliberately
-      // shows an installation admin every connection in the organization,
-      // other members' personal ones included — without this, picking one of
-      // those in the Inspector authenticated as its owner.
-      if (!(await McpServerModel.userCanUseCredential(user.id, mcpServer.id))) {
-        throw new ApiError(
-          403,
-          "This connection belongs to another user. You can only inspect your own connections, or ones shared with you.",
-        );
-      }
-
-      const catalogItem = mcpServer.catalogId
-        ? await InternalMcpCatalogModel.findById(mcpServer.catalogId)
-        : null;
-      if (!catalogItem) {
-        throw new ApiError(400, "No catalog item found for this MCP server");
-      }
-
-      let secrets: Record<string, unknown> = {};
-      if (mcpServer.secretId) {
-        const secretRecord = await secretManager().getSecret(
-          mcpServer.secretId,
-        );
-        if (secretRecord) {
-          secrets = secretRecord.secret;
-        }
-      }
-
-      // The inspector talks to the same upstream as the MCP Gateway, so it has
-      // to present the same credential. Without this it connected with only the
-      // install's static secrets — for an enterprise-managed catalog that means
-      // no auth header at all, and none of the configured injection mode.
-      const enterpriseTransportCredential = buildDiscoveryTransportCredential({
-        enterpriseManagedConfig: catalogItem.enterpriseManagedConfig,
-        accessToken: catalogItem.enterpriseManagedConfig
-          ? await getInstallDiscoveryAccessToken({
-              catalogItem,
-              userId: user.id,
-            })
-          : undefined,
-      });
-      if (
-        catalogItem.enterpriseManagedConfig &&
-        !enterpriseTransportCredential
-      ) {
-        const identityProvider = catalogItem.enterpriseManagedConfig
-          .identityProviderId
-          ? await findExternalIdentityProviderById(
-              catalogItem.enterpriseManagedConfig.identityProviderId,
-            )
-          : null;
-        throw new ApiError(
-          401,
-          identityProvider
-            ? `Connect ${identityProvider.providerId} before inspecting this MCP server.`
-            : "Sign in with SSO to link your identity provider before inspecting this MCP server.",
-        );
-      }
-
+      } = request;
+      // A hibernated server is woken first, which can take a minute; stop
+      // waiting for it once the person has left the Inspector. Listening from
+      // the start covers a disconnect during the lookups below too.
+      const requestGone = new AbortController();
+      const onClose = () => {
+        if (!reply.raw.writableFinished) requestGone.abort();
+      };
+      reply.raw.on("close", onClose);
+      if (reply.raw.destroyed) requestGone.abort();
       try {
-        const result = await mcpClient.inspectServer({
-          caller: { kind: "caller", userId: user.id, organizationId },
-          catalogItem,
-          mcpServerId: mcpServer.id,
-          secrets,
-          method: body.method,
-          toolName: body.toolName,
-          toolArguments: body.toolArguments,
-          enterpriseTransportCredential,
-        });
+        return await inspectMcpServer();
+      } finally {
+        reply.raw.off("close", onClose);
+      }
 
-        return reply.send(result as Record<string, unknown>);
-      } catch (error) {
-        if (error instanceof ApiError) throw error;
-        if (
-          error instanceof McpServerNotReadyError ||
-          error instanceof McpServerConnectionTimeoutError
-        ) {
-          logger.warn(
-            { err: error, mcpServerId: mcpServer.id, statusCode: 409 },
-            `MCP server ${mcpServer.name} is not ready for inspection`,
-          );
-          throw new ApiError(409, error.message);
+      async function inspectMcpServer() {
+        const mcpServer = await findAccessibleMcpServer({
+          mcpServerId: id,
+          userId: user.id,
+          organizationId,
+        });
+        if (!mcpServer) {
+          throw new ApiError(404, "MCP server not found");
         }
 
-        logger.error(
-          { err: error },
-          `Failed to inspect MCP server ${mcpServer.name}`,
+        // Inspecting sends real requests upstream signed with this install's
+        // stored credential, so it is gated on being able to *use* that
+        // credential, not merely to see the install. The listing deliberately
+        // shows an installation admin every connection in the organization,
+        // other members' personal ones included — without this, picking one of
+        // those in the Inspector authenticated as its owner.
+        if (
+          !(await McpServerModel.userCanUseCredential(user.id, mcpServer.id))
+        ) {
+          throw new ApiError(
+            403,
+            "This connection belongs to another user. You can only inspect your own connections, or ones shared with you.",
+          );
+        }
+
+        if (!mcpServer.catalogId) {
+          throw new ApiError(400, "No catalog item found for this MCP server");
+        }
+        await ResourcePermissions.requireMcpCatalogUse({
+          organizationId,
+          userId: user.id,
+          catalogId: mcpServer.catalogId,
+        });
+        const catalogItem = await InternalMcpCatalogModel.findForToolCall(
+          mcpServer.catalogId,
         );
-        throw new ApiError(
-          502,
-          `Failed to inspect MCP server: ${error instanceof Error ? error.message : "Unknown error"}`,
+        if (!catalogItem) {
+          throw new ApiError(400, "No catalog item found for this MCP server");
+        }
+
+        let secrets: Record<string, unknown> = {};
+        if (mcpServer.secretId) {
+          const secretRecord = await secretManager().getSecret(
+            mcpServer.secretId,
+          );
+          if (secretRecord) {
+            secrets = secretRecord.secret;
+          }
+        }
+
+        // The inspector talks to the same upstream as the MCP Gateway, so it has
+        // to present the same credential. Without this it connected with only the
+        // install's static secrets — for an enterprise-managed catalog that means
+        // no auth header at all, and none of the configured injection mode.
+        const enterpriseTransportCredential = buildDiscoveryTransportCredential(
+          {
+            enterpriseManagedConfig: catalogItem.enterpriseManagedConfig,
+            accessToken: catalogItem.enterpriseManagedConfig
+              ? await getInstallDiscoveryAccessToken({
+                  catalogItem,
+                  userId: user.id,
+                })
+              : undefined,
+          },
         );
+        if (
+          catalogItem.enterpriseManagedConfig &&
+          !enterpriseTransportCredential
+        ) {
+          const identityProvider = catalogItem.enterpriseManagedConfig
+            .identityProviderId
+            ? await findExternalIdentityProviderById(
+                catalogItem.enterpriseManagedConfig.identityProviderId,
+              )
+            : null;
+          throw new ApiError(
+            401,
+            identityProvider
+              ? `Connect ${identityProvider.providerId} before inspecting this MCP server.`
+              : "Sign in with SSO to link your identity provider before inspecting this MCP server.",
+          );
+        }
+
+        if (requestGone.signal.aborted) {
+          throw new ApiError(409, "The inspection was cancelled.");
+        }
+        try {
+          const result = await mcpClient.inspectServer({
+            caller: { kind: "caller", userId: user.id, organizationId },
+            catalogItem,
+            mcpServerId: mcpServer.id,
+            mcpServerName: mcpServer.name,
+            secrets,
+            method: body.method,
+            toolName: body.toolName,
+            toolArguments: body.toolArguments,
+            enterpriseTransportCredential,
+            abortSignal: requestGone.signal,
+          });
+
+          return reply.send(result as Record<string, unknown>);
+        } catch (error) {
+          if (error instanceof ApiError) throw error;
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          if (requestGone.signal.aborted) {
+            logger.info(
+              { mcpServerId: mcpServer.id },
+              "Inspection left before its MCP server woke",
+            );
+            throw new ApiError(409, "The inspection was cancelled.");
+          }
+          if (
+            error instanceof McpServerWakeError ||
+            error instanceof McpServerDeploymentFailedError
+          ) {
+            const { message } = describeConsoleWakeFailure(
+              error,
+              mcpServer.name,
+            );
+            logger.warn(
+              { err: error, mcpServerId: mcpServer.id, statusCode: 409 },
+              `Could not wake MCP server ${mcpServer.name} for inspection`,
+            );
+            throw new ApiError(409, message);
+          }
+          // SPDX-SnippetEnd
+          if (
+            error instanceof McpServerNotReadyError ||
+            error instanceof McpServerConnectionTimeoutError
+          ) {
+            logger.warn(
+              { err: error, mcpServerId: mcpServer.id, statusCode: 409 },
+              `MCP server ${mcpServer.name} is not ready for inspection`,
+            );
+            throw new ApiError(409, error.message);
+          }
+
+          logger.error(
+            { err: error },
+            `Failed to inspect MCP server ${mcpServer.name}`,
+          );
+          throw new ApiError(
+            502,
+            `Failed to inspect MCP server: ${error instanceof Error ? error.message : "Unknown error"}`,
+          );
+        }
       }
     },
   );
@@ -2241,7 +2421,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(SelectMcpServerSchema),
       },
     },
-    async ({ params: { id }, body, user, headers, organizationId }, reply) => {
+    async ({ params: { id }, body, user, organizationId }, reply) => {
       const {
         environmentValues,
         userConfigValues,
@@ -2283,7 +2463,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         mcpServer,
         userId: user.id,
         organizationId,
-        headers,
         action: "reinstall",
       });
 
@@ -2608,6 +2787,13 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
             localInstallationStatus: "success",
           });
           broadcastMcpInstallationStatus(id, "success", null);
+          // The restart above took the install's environment copies with it;
+          // this creates any it did not have (a restored install has none).
+          if (updatedServer.catalogId) {
+            reconcileSharedEnvironmentReplicasInBackground(
+              updatedServer.catalogId,
+            );
+          }
           logger.info(
             { serverId: id, serverName: mcpServer.name },
             "MCP server reinstalled successfully",
@@ -2907,7 +3093,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const {
         params: { id },
         user,
-        headers,
       } = request;
       const mcpServer = await McpServerModel.findById(id);
 
@@ -2932,11 +3117,15 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         mcpServer,
         userId: user.id,
         organizationId: request.organizationId,
-        headers,
         action: "reload tools for",
       });
 
-      const result = await reloadToolsForServer(mcpServer);
+      // A server that is not running or unreachable is the user's runtime
+      // condition, not a fault of ours: answer it like install and restart
+      // do instead of letting it surface as a 500.
+      const result = await reloadToolsForServer(mcpServer).catch((error) => {
+        throw toMcpOperationApiError(error);
+      });
       request.auditAfter = {
         ...request.auditBefore,
         toolChanges: result,
@@ -3018,17 +3207,6 @@ async function findAccessibleMcpServer(params: {
     params.userId,
     isMcpServerAdmin,
   );
-}
-
-async function assertNotManagedPlaywrightRuntime(
-  server: McpServer,
-): Promise<void> {
-  if (await PlaywrightRuntimeModel.isManagedCatalog(server.catalogId)) {
-    throw new ApiError(
-      400,
-      "The Playwright browser runtime is managed automatically.",
-    );
-  }
 }
 
 function assertCurrentServerAlertFingerprint(params: {
@@ -3238,6 +3416,11 @@ async function connectAndGetToolsForInstallation(params: {
   secretId?: string;
   userId: string;
   allowCurrentUserTokenFallback: boolean;
+  /**
+   * Tools a connection with the same secret listed a moment ago. With them
+   * the install does not connect again for the list.
+   */
+  discoveredTools?: Awaited<ReturnType<typeof mcpClient.connectAndGetTools>>;
 }) {
   const { catalogItem } = params;
   if (!catalogItem) {
@@ -3271,13 +3454,15 @@ async function connectAndGetToolsForInstallation(params: {
   }
 
   try {
-    const tools = await mcpClient.connectAndGetTools({
-      catalogItem,
-      mcpServerId: params.mcpServerId,
-      secrets,
-      secretId: params.secretId,
-      enterpriseTransportCredential: installDiscoveryCredential,
-    });
+    const tools =
+      params.discoveredTools ??
+      (await mcpClient.connectAndGetTools({
+        catalogItem,
+        mcpServerId: params.mcpServerId,
+        secrets,
+        secretId: params.secretId,
+        enterpriseTransportCredential: installDiscoveryCredential,
+      }));
     await refreshMcpSkillMetadata({
       catalogId: catalogItem.id,
       mcpServerId: params.mcpServerId,
@@ -3407,6 +3592,16 @@ async function getInstallDiscoveryAccessToken(params: {
     }
 
     return undefined;
+  }
+
+  // Passthrough forwards the user's session token as is, the same token tool
+  // calls send, so there is no exchange to run.
+  if (enterpriseManagedConfig.assertionMode === "passthrough") {
+    const sessionToken = await resolveSessionExternalIdpToken({
+      identityProviderId: identityProvider.id,
+      userId: params.userId,
+    });
+    return sessionToken?.rawToken;
   }
 
   const account =
@@ -3836,4 +4031,18 @@ async function validateScopeAndAuthorization(params: {
       );
     }
   }
+}
+
+/**
+ * The gateway an installer's newly discovered tools are added to, or null when
+ * the installer is a service account: it has no personal gateway, and asking
+ * for one fails the install after the server has already started.
+ */
+async function installerPersonalGatewayId(params: {
+  userId: string;
+  organizationId: string;
+}): Promise<string | null> {
+  if (isServiceAccountUserId(params.userId)) return null;
+  const gateway = await AgentModel.ensurePersonalMcpGateway(params);
+  return gateway.id;
 }

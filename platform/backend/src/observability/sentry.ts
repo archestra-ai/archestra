@@ -15,12 +15,16 @@ import config from "@/config";
 import logger from "@/logging";
 import { classifyErrorForTracking } from "./error-tracking-policy";
 import { rememberErrorTrackingServerSpan } from "./request-context";
+import { telemetryPreference } from "./telemetry-preference";
 import { ATTR_MCP_METHOD_NAME } from "./tracing/attributes";
 import {
+  isDesktopTunnelPoll,
   isLongLivedMcpStream,
   isNoiseRoute,
   isNoisyMcpGatewayGetRoute,
   isNoisyTransactionName,
+  isPolledLogListRoute,
+  isStandaloneDbQuery,
 } from "./utils";
 
 const {
@@ -37,6 +41,18 @@ const {
     },
   },
 } = config;
+
+/**
+ * Share of the normal trace sample rate kept for the polled log list routes
+ * (see {@link isPolledLogListRoute}).
+ */
+const POLLED_LOG_LIST_TRACES_SAMPLE_FACTOR = 0.01;
+
+/**
+ * Share of the normal trace sample rate kept for database queries that start
+ * a trace of their own (see {@link isStandaloneDbQuery}).
+ */
+const STANDALONE_DB_QUERY_TRACES_SAMPLE_FACTOR = 0.01;
 
 /**
  * Build the Error object reported for a raw upstream-provider failure.
@@ -170,6 +186,18 @@ const getProfilingIntegration = async (): Promise<Integration | null> => {
   }
 };
 
+/**
+ * {@link filterErrorEvent} for reports that go to Archestra's project: drops
+ * the event when an admin turned telemetry off in the first-run setup dialog.
+ */
+async function filterErrorEventWithTelemetryChoice(
+  event: ErrorEvent,
+  hint: EventHint,
+): Promise<ErrorEvent | null> {
+  if (!(await telemetryPreference.isOptedIn())) return null;
+  return filterErrorEvent(event, hint);
+}
+
 let sentryClient: Sentry.NodeClient | undefined;
 
 /**
@@ -241,6 +269,7 @@ const initSentry = async (): Promise<void> => {
     tracesSampler: ({
       normalizedRequest,
       name: transactionName,
+      attributes,
     }: TracesSamplerSamplingContext) => {
       const url = normalizedRequest?.url;
       const method = normalizedRequest?.method;
@@ -249,9 +278,17 @@ const initSentry = async (): Promise<void> => {
         return 0;
       }
 
-      if (!url) return tracesSampleRate;
+      if (!url) {
+        return isStandaloneDbQuery(attributes)
+          ? tracesSampleRate * STANDALONE_DB_QUERY_TRACES_SAMPLE_FACTOR
+          : tracesSampleRate;
+      }
 
       if (isNoiseRoute(url)) {
+        return 0;
+      }
+
+      if (method && isDesktopTunnelPoll({ method, url })) {
         return 0;
       }
 
@@ -263,6 +300,11 @@ const initSentry = async (): Promise<void> => {
       // Sample remaining MCP gateway traffic much more conservatively than normal app routes.
       if (url.startsWith("/v1/mcp")) {
         return mcpGatewayTracesSampleRate;
+      }
+
+      // Clients page through the LLM proxy log lists one request at a time.
+      if (method && isPolledLogListRoute({ method, url })) {
+        return tracesSampleRate * POLLED_LOG_LIST_TRACES_SAMPLE_FACTOR;
       }
 
       return tracesSampleRate;
@@ -294,7 +336,11 @@ function getBaseOptions(): Sentry.NodeOptions {
      * https://docs.sentry.io/platforms/javascript/guides/express/opentelemetry/custom-setup/
      */
     skipOpenTelemetrySetup: true,
-    beforeSend: filterErrorEvent,
+    // Reports to Archestra's project also follow the admin's telemetry
+    // choice; the deployment's own project always gets its reports.
+    beforeSend: errorsOnly
+      ? filterErrorEventWithTelemetryChoice
+      : filterErrorEvent,
     beforeBreadcrumb: (breadcrumb) => scrubErrorReportBreadcrumb(breadcrumb),
   };
 }

@@ -2,10 +2,8 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { AlertTriangle, Plus } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { AccountPageAction } from "@/app/account/_parts/account-page-action";
-import { ClaudeCodeSubscription } from "@/app/account/_parts/claude-code-subscription";
 import { useSetSettingsAction } from "@/app/settings/layout";
 import { AgentNameCell } from "@/components/agent-name-cell";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -15,13 +13,14 @@ import {
   FilterSelect,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
   RESOURCE_ACCESS_FILTER_PARAMS,
   ResourceAccessFilter,
   useResourceAccessParam,
 } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { RuntimeCredentialActions } from "@/components/runtime-credential-actions";
 import { RuntimeCredentialConnectionDialog } from "@/components/runtime-credential-connection-dialog";
 import { RuntimeCredentialDisconnectDialog } from "@/components/runtime-credential-disconnect-dialog";
@@ -192,6 +191,7 @@ export function RuntimeCredentialsSection({
             name={definition.name}
             description={definition.description}
             builtIn={definition.builtIn}
+            labels={definition.labels}
             icon={
               <RuntimeCredentialIcon
                 icon={runtimeCredentialIconOf(definition)}
@@ -275,7 +275,6 @@ export function RuntimeCredentialsSection({
           </Button>
         </AccountPageAction>
       )}
-      <ClaudeCodeSubscription />
       <CollectionFilters>
         <FilterBar
           onClearFilters={hasActiveFilters ? clearFilters : undefined}
@@ -528,7 +527,7 @@ function DeleteCredentialDialog({
   );
 }
 
-const CREDENTIAL_KIND_LABELS: Record<
+export const CREDENTIAL_KIND_LABELS: Record<
   RuntimeCredentialDefinition["kind"],
   string
 > = {
@@ -539,8 +538,9 @@ const CREDENTIAL_KIND_LABELS: Record<
 };
 
 /** The types that take a personal value: GitHub Apps and GitLab tokens are the organization's. */
-const PERSONAL_CREDENTIAL_KIND_LABELS: Partial<typeof CREDENTIAL_KIND_LABELS> =
-  {
-    secret: CREDENTIAL_KIND_LABELS.secret,
-    github_app_user: CREDENTIAL_KIND_LABELS.github_app_user,
-  };
+export const PERSONAL_CREDENTIAL_KIND_LABELS: Partial<
+  typeof CREDENTIAL_KIND_LABELS
+> = {
+  secret: CREDENTIAL_KIND_LABELS.secret,
+  github_app_user: CREDENTIAL_KIND_LABELS.github_app_user,
+};

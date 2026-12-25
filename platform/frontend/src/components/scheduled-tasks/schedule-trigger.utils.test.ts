@@ -75,10 +75,6 @@ describe("parseCronToMode", () => {
 });
 
 describe("parseScheduleFrequency", () => {
-  it("treats a disabled trigger as manual before inspecting its expression", () => {
-    expect(parseScheduleFrequency("0 */6 * * *", false)).toBe("manual");
-  });
-
   it.each([
     ["0 */6 * * *", "6h"],
     ["0 */12 * * *", "12h"],
@@ -87,15 +83,13 @@ describe("parseScheduleFrequency", () => {
     ["0 9 * * 1", "weekly"],
     ["*/15 * * * *", "custom"],
   ] as const)("detects %s as %s", (expression, frequency) => {
-    expect(parseScheduleFrequency(expression, true)).toBe(frequency);
+    expect(parseScheduleFrequency(expression)).toBe(frequency);
   });
 
   it("uses the default weekday schedule as a daily frequency", () => {
     const defaultState = DEFAULT_FORM_STATE();
 
-    expect(parseScheduleFrequency(defaultState.cronExpression, true)).toBe(
-      "daily",
-    );
+    expect(parseScheduleFrequency(defaultState.cronExpression)).toBe("daily");
     expect(parseCronToMode(defaultState.cronExpression).days).toEqual([
       1, 2, 3, 4, 5,
     ]);
@@ -137,42 +131,40 @@ describe("buildScheduleCron", () => {
     ["12h", "0 */12 * * *"],
     ["daily", "0 9 * * 1-5"],
     ["weekly", "0 9 * * 1"],
-  ] as const)("builds and detects the %s frequency", (frequency, expression) => {
-    const built = buildScheduleCron(
-      frequency,
-      "9",
-      frequency === "hourly" ? "15" : "0",
-      frequency === "weekly" ? [1] : [1, 2, 3, 4, 5],
-    );
+  ] as const)(
+    "builds and detects the %s frequency",
+    (frequency, expression) => {
+      const built = buildScheduleCron(
+        frequency,
+        "9",
+        frequency === "hourly" ? "15" : "0",
+        frequency === "weekly" ? [1] : [1, 2, 3, 4, 5],
+      );
 
-    expect(built).toBe(expression);
-    expect(parseScheduleFrequency(built ?? "", true)).toBe(frequency);
-  });
+      expect(built).toBe(expression);
+      expect(parseScheduleFrequency(built ?? "")).toBe(frequency);
+    },
+  );
 
-  it("does not synthesize expressions for manual or custom input", () => {
-    expect(buildScheduleCron("manual", "9", "0", [1])).toBeNull();
+  it("does not synthesize expressions for custom input", () => {
     expect(buildScheduleCron("custom", "9", "0", [1])).toBeNull();
   });
 });
 
 describe("isValidCronExpression", () => {
-  it.each([
-    "0 9 * * 1-5",
-    "*/15 * * * *",
-    "0 0 1 * *",
-  ])("accepts the valid expression %s", (expression) => {
-    expect(isValidCronExpression(expression)).toBe(true);
-  });
+  it.each(["0 9 * * 1-5", "*/15 * * * *", "0 0 1 * *"])(
+    "accepts the valid expression %s",
+    (expression) => {
+      expect(isValidCronExpression(expression)).toBe(true);
+    },
+  );
 
-  it.each([
-    "",
-    "   ",
-    "not a cron",
-    "0 9 * *",
-    "99 99 * * *",
-  ])("rejects the invalid expression %j", (expression) => {
-    expect(isValidCronExpression(expression)).toBe(false);
-  });
+  it.each(["", "   ", "not a cron", "0 9 * *", "99 99 * * *"])(
+    "rejects the invalid expression %j",
+    (expression) => {
+      expect(isValidCronExpression(expression)).toBe(false);
+    },
+  );
 });
 
 describe("getScheduledRunChatState", () => {
@@ -200,17 +192,17 @@ describe("getScheduledRunChatState", () => {
     ).toEqual({ isScheduledRunChat: true, isRunInProgress: true });
   });
 
-  it.each([
-    "success",
-    "failed",
-  ] as const)("is not in progress once the run is %s", (runStatus) => {
-    expect(
-      getScheduledRunChatState({
-        context: { triggerId: "t1", runId: "r1" },
-        runStatus,
-      }),
-    ).toEqual({ isScheduledRunChat: true, isRunInProgress: false });
-  });
+  it.each(["success", "failed"] as const)(
+    "is not in progress once the run is %s",
+    (runStatus) => {
+      expect(
+        getScheduledRunChatState({
+          context: { triggerId: "t1", runId: "r1" },
+          runStatus,
+        }),
+      ).toEqual({ isScheduledRunChat: true, isRunInProgress: false });
+    },
+  );
 
   it("is not in progress while the run status is still loading", () => {
     expect(

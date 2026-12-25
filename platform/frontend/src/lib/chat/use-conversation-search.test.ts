@@ -1,13 +1,13 @@
 "use client";
 
 import { act, renderHook } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENCRYPTED_CHAT_DRAFT_SHORTCUT_EVENT } from "@/consts";
 import { useConversationSearch } from "@/lib/chat/use-conversation-search";
 import { useFeature } from "@/lib/config/config.query";
+import { useRouter } from "@/lib/navigation";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/config/config.query");
 

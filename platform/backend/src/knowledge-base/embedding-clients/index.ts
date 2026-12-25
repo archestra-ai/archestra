@@ -10,6 +10,7 @@ import {
   isFireworksEndpoint,
   resolveFireworksModel,
 } from "@/services/fireworks-model";
+import type { AzureIdentity, VertexAiSettings } from "@/types";
 import { isConnectionErrno, isTimeoutErrno } from "@/utils/network-errors";
 import {
   KnowledgeBaseError,
@@ -17,11 +18,19 @@ import {
   UnusableEmbeddingResponseError,
 } from "../errors";
 import { AzureEmbeddingError } from "./azure";
-import { BedrockEmbeddingError, BedrockPartialEmbeddingError } from "./bedrock";
+import {
+  BedrockEmbeddingError,
+  BedrockPartialEmbeddingError,
+  bedrockTextsPerWave,
+} from "./bedrock";
 import { findBedrockEmbeddingModel } from "./bedrock-models";
 import { CohereEmbeddingError, CoherePartialEmbeddingError } from "./cohere";
 import { findCohereEmbeddingModel } from "./cohere-models";
-import { GeminiEmbeddingError, GeminiPartialEmbeddingError } from "./gemini";
+import {
+  GeminiEmbeddingError,
+  GeminiPartialEmbeddingError,
+  geminiTextsPerWave,
+} from "./gemini";
 import { OpenAIEmbeddingError } from "./openai";
 import { EMBEDDING_ADAPTERS } from "./registry";
 import { PartialEmbeddingError } from "./shared";
@@ -65,6 +74,10 @@ export async function callEmbedding(params: {
   model: string;
   apiKey: string | null;
   baseUrl?: string | null;
+  /** Azure AI Foundry only: the identity a keyless connection signs in as. */
+  azureIdentity?: AzureIdentity | null;
+  /** Gemini on Vertex AI only: the connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
   dimensions?: number;
   provider: SupportedProvider;
   /**
@@ -95,12 +108,23 @@ export async function callEmbedding(params: {
       : undefined,
   });
 
-  const response = await adapter.call(rest);
-  validateEmbeddingResponse(response, {
+  const expected = {
     provider,
     model: params.model,
-    expectedCount: params.inputs.length,
     dimensions: params.dimensions,
+  };
+  let response: EmbeddingApiResponse;
+  try {
+    response = await adapter.call(rest);
+  } catch (error) {
+    if (error instanceof PartialEmbeddingError) {
+      throw validatePartialEmbeddingSuccesses(error, expected);
+    }
+    throw error;
+  }
+  validateEmbeddingResponse(response, {
+    ...expected,
+    expectedCount: params.inputs.length,
   });
   return response;
 }
@@ -133,19 +157,60 @@ function validateEmbeddingResponse(
     fail(`expected ${expectedCount} embedding(s) but received ${data.length}`);
   }
   for (const item of data) {
-    const embedding = item?.embedding;
-    if (!Array.isArray(embedding) || embedding.length === 0) {
-      fail("an embedding vector was empty or missing");
-    }
-    if (!embedding.every((value) => Number.isFinite(value))) {
-      fail("an embedding vector contained non-numeric values");
-    }
-    if (dimensions !== undefined && embedding.length !== dimensions) {
-      fail(
-        `expected ${dimensions}-dimension vectors but received ${embedding.length}`,
-      );
+    const problem = findEmbeddingVectorProblem(item?.embedding, dimensions);
+    if (problem) {
+      fail(problem);
     }
   }
+}
+
+/**
+ * A vector that fails the checks moves to the failures as a typed,
+ * non-retryable `UnusableEmbeddingResponseError`; the valid ones are kept.
+ */
+function validatePartialEmbeddingSuccesses(
+  error: PartialEmbeddingError,
+  params: { provider: SupportedProvider; model: string; dimensions?: number },
+): PartialEmbeddingError {
+  const { provider, model, dimensions } = params;
+  const successes: PartialEmbeddingError["successes"] = [];
+  const unusable: PartialEmbeddingError["failures"] = [];
+  for (const success of error.successes) {
+    const problem = findEmbeddingVectorProblem(success.embedding, dimensions);
+    if (problem) {
+      unusable.push({
+        index: success.index,
+        reason: new UnusableEmbeddingResponseError(provider, model, problem),
+      });
+    } else {
+      successes.push(success);
+    }
+  }
+  if (unusable.length === 0) {
+    return error;
+  }
+  return new PartialEmbeddingError({
+    successes,
+    failures: [...error.failures, ...unusable],
+    tokens: error.tokens,
+  });
+}
+
+/** Why `embedding` can't be stored as a vector, or null when it can. */
+function findEmbeddingVectorProblem(
+  embedding: unknown,
+  dimensions: number | undefined,
+): string | null {
+  if (!Array.isArray(embedding) || embedding.length === 0) {
+    return "an embedding vector was empty or missing";
+  }
+  if (!embedding.every((value) => Number.isFinite(value))) {
+    return "an embedding vector contained non-numeric values";
+  }
+  if (dimensions !== undefined && embedding.length !== dimensions) {
+    return `expected ${dimensions}-dimension vectors but received ${embedding.length}`;
+  }
+  return null;
 }
 
 /**
@@ -234,6 +299,26 @@ export function getEmbeddingClientAcceptedImageMimeTypes(
     }
   }
   return null;
+}
+
+/**
+ * How many texts one wave of provider requests carries for `model`: for a
+ * client that sends one request per text, how many it sends at once; null
+ * when one request takes a whole batch. A caller that checks something
+ * between waves sends no more than this at a time.
+ */
+export function getEmbeddingClientTextsPerWave(
+  provider: SupportedProvider,
+  model: string,
+): number | null {
+  switch (provider) {
+    case "bedrock":
+      return bedrockTextsPerWave(model);
+    case "gemini":
+      return geminiTextsPerWave(model);
+    default:
+      return null;
+  }
 }
 
 /**

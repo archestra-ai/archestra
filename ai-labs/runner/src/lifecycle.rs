@@ -20,7 +20,6 @@ use crate::client::{ClientError, EvalClient};
 /// live owner, and running it twice is a no-op (the child is taken). Two kinds ride the same registry
 /// so `shutdown_all` kills them all on SIGINT/SIGTERM:
 /// - `Backend`: one backend instance — its process-group child plus the per-run database.
-/// - `DaggerLogs`: the process-wide managed-engine log follower (no database).
 /// - `Worktree`: a git worktree the runner built the backend from (`--branch`); removed so an
 ///   interrupted run leaves none behind. Normal exits remove it via [`BranchWorktree::remove`].
 #[derive(Clone)]
@@ -30,9 +29,6 @@ enum Teardown {
         db_created: Arc<Mutex<bool>>,
         db_name: String,
         maint_db_url: String,
-    },
-    DaggerLogs {
-        proc: Arc<Mutex<Option<Child>>>,
     },
     Worktree {
         repo_root: PathBuf,
@@ -52,7 +48,6 @@ impl Teardown {
                 kill_backend(proc).await;
                 drop_database(db_created, db_name, maint_db_url).await;
             }
-            Teardown::DaggerLogs { proc } => kill_child(proc, "managed Dagger engine log follower").await,
             Teardown::Worktree { repo_root, path } => remove_worktree(repo_root, path).await,
         }
     }
@@ -166,32 +161,12 @@ const DEFAULT_ADMIN_EMAIL: &str = "admin@example.com";
 /// Credentials and port must match `ai-labs/dev/docker-compose.bench-pg.yml`.
 const DEFAULT_BENCH_DATABASE_URL: &str = "postgres://postgres:postgres@localhost:5544/postgres";
 const BENCH_PG_COMPOSE_PROJECT: &str = "archestra-bench";
-
-/// Process-env override that, when set, names the Dagger runner host explicitly and skips the
-/// local resolution ladder (the prod-image / CI path supplies a `kube-pod://` host here).
-const RUNNER_HOST_ENV: &str = "ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST";
-/// Dagger host published by the dev stack's Tilt kubectl port-forward (the resolution fallback).
-const K8S_DAGGER_HOST: &str = "tcp://127.0.0.1:1234";
-const K8S_DAGGER_PROBE_ADDR: &str = "127.0.0.1:1234";
-/// Dagger host published by the runner-managed engine (`docker-compose.bench-dagger.yml`).
-const MANAGED_DAGGER_HOST: &str = "tcp://127.0.0.1:1245";
-const MANAGED_DAGGER_PROBE_ADDR: &str = "127.0.0.1:1245";
-const BENCH_DAGGER_COMPOSE_PROJECT: &str = "archestra-bench-dagger";
-/// The image whose presence gates the managed tier; the tag is read from the compose file so the
-/// engine version lives in exactly one place (kept in sync by scripts/check-dagger-version-sync.sh).
-const DAGGER_ENGINE_IMAGE: &str = "registry.dagger.io/engine";
-/// How long the managed engine has to start listening after `docker compose up` before we give up.
-const MANAGED_DAGGER_WAIT: Duration = Duration::from_secs(30);
+/// The kubeconfig the dev stack pins for the backend, relative to the platform dir.
+const PINNED_KUBECONFIG: &str = "node_modules/.cache/orchestrator.kubeconfig";
 
 /// Provision the dedicated bench Postgres at most once per process. Isolated lanes call
 /// [`Instance::start`] concurrently, so this serializes the `docker compose up` across them.
 static BENCH_PG_READY: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-/// Provision the runner-managed Dagger engine at most once per process (same rationale as above).
-static BENCH_DAGGER_READY: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-/// The Dagger runner host. The first *successful* resolution is cached and shared across all lanes
-/// so they cannot split across tiers within a run; a failed attempt does not poison the cell
-/// (`get_or_try_init` leaves it empty on `Err`), so a transient hiccup lets the next lane re-resolve.
-static RESOLVED_RUNNER_HOST: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
 
 #[derive(Debug, thiserror::Error)]
 pub enum LifecycleError {
@@ -207,8 +182,6 @@ pub enum LifecycleError {
     EarlyExit { code: i32, message: String },
     #[error("config error: {0}")]
     Config(String),
-    #[error("dagger unavailable: {0}")]
-    DaggerUnavailable(String),
 }
 
 pub struct Instance {
@@ -228,8 +201,6 @@ pub struct Instance {
     api_port: u16,
     metrics_port: u16,
     bench_compose: PathBuf,
-    dagger_compose: PathBuf,
-    dagger_runner_host: String,
     teardown_id: Option<u64>,
 }
 
@@ -248,7 +219,6 @@ impl Instance {
         let platform = resolve_platform_dir(platform_dir.as_deref(), &repo_root);
         let bench_dev = repo_root.join("ai-labs").join("dev");
         let bench_compose = bench_dev.join("docker-compose.bench-pg.yml");
-        let dagger_compose = bench_dev.join("docker-compose.bench-dagger.yml");
         Self {
             run_id,
             log_path,
@@ -266,8 +236,6 @@ impl Instance {
             api_port: 0,
             metrics_port: 0,
             bench_compose,
-            dagger_compose,
-            dagger_runner_host: String::new(),
             teardown_id: None,
         }
     }
@@ -301,11 +269,6 @@ impl Instance {
         self.db_url = with_dbname(&self.maint_db_url, &self.db_name);
         self.api_port = free_port().await?;
         self.metrics_port = free_port().await?;
-
-        // Resolve the Dagger runner host before anything reads `backend_env()` (migrate, spawn). A
-        // broken sandbox fails fast here instead of booting a backend that can never run a command.
-        // No per-run side effect has happened yet, so a failure just propagates with nothing to undo.
-        self.dagger_runner_host = resolve_runner_host(&self.dagger_compose).await?;
 
         // Register teardown BEFORE the first side effect (database creation): an interruption during a
         // partial boot must still kill the process group and drop the database.
@@ -504,8 +467,7 @@ impl Instance {
             &self.db_url,
             &self.base_url,
             self.metrics_port,
-            &self.dagger_runner_host,
-            &self.platform.join("dev").join("bin").join("dagger").to_string_lossy(),
+            &self.platform.join(PINNED_KUBECONFIG),
         )
     }
 }
@@ -571,7 +533,7 @@ impl BranchWorktree {
 }
 
 /// Build a backend from an arbitrary git ref: fetch `origin/<ref>`, check it out into a throwaway git
-/// worktree, provision the prereqs a fresh checkout is gitignored-empty of (`.env`, the dagger CLI),
+/// worktree, provision the prereq a fresh checkout is gitignored-empty of (`.env`),
 /// and run a full `pnpm install` + `pnpm build`. `source_platform` is the dev-tree platform the
 /// prereqs are copied from. On any failure past the worktree checkout, the worktree is removed before
 /// returning so no partial checkout leaks.
@@ -664,32 +626,6 @@ async fn provision_and_build(source_platform: &Path, wt_platform: &Path, commit:
             dst_env.display()
         ))
     })?;
-
-    // Dagger CLI (gitignored): `backend_env` prefers `ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN` (flows via
-    // the copied `.env`/process env) and otherwise resolves `<platform>/dev/bin/dagger`. So only when
-    // the dev tree actually holds that default do we carry it in — a symlink avoids copying the ~60MB
-    // binary. When it's absent the source tree itself relies on the override, and so does the worktree.
-    let src_dagger = source_platform.join("dev").join("bin").join("dagger");
-    if src_dagger.is_file() {
-        let dst_dir = wt_platform.join("dev").join("bin");
-        fs::create_dir_all(&dst_dir)
-            .await
-            .map_err(|e| LifecycleError::Config(format!("creating {} failed: {e}", dst_dir.display())))?;
-        let dst = dst_dir.join("dagger");
-        let _ = fs::remove_file(&dst).await;
-        fs::symlink(&src_dagger, &dst).await.map_err(|e| {
-            LifecycleError::Config(format!(
-                "symlinking dagger {} -> {} failed: {e}",
-                src_dagger.display(),
-                dst.display()
-            ))
-        })?;
-    } else {
-        info!(
-            "{} absent; the branch backend resolves dagger via ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN",
-            src_dagger.display()
-        );
-    }
 
     let short = &commit[..commit.len().min(12)];
     info!(
@@ -868,8 +804,8 @@ enum ComposeUpError {
 }
 
 /// `docker compose -p <project> -f <file> up -d [extra]`, left detached. The shared primitive behind
-/// both bench sidecars (Postgres and the managed Dagger engine); each wraps it with its own
-/// `OnceCell`, error variant, and readiness step.
+/// the bench Postgres sidecar, which wraps it with its own `OnceCell`, error variant, and readiness
+/// step.
 async fn compose_up(project: &str, compose_file: &Path, extra: &[&str]) -> Result<(), ComposeUpError> {
     let compose = compose_file.to_string_lossy();
     let output = Command::new("docker")
@@ -888,12 +824,11 @@ async fn compose_up(project: &str, compose_file: &Path, extra: &[&str]) -> Resul
     Ok(())
 }
 
-/// Assert the run-wide sandbox preconditions once, before any rollout boots a backend: the managed
-/// bench Postgres must come up and the Dagger runner host must resolve. A broken sandbox aborts the
-/// whole run here with a single error instead of every per-(task × lane) backend boot failing the
-/// same way and fanning out one `agent_error` result each. Reuses the same memoized resolution as
-/// [`Instance::start`] (`BENCH_PG_READY` / `RESOLVED_RUNNER_HOST` / `BENCH_DAGGER_READY`), so a
-/// healthy run pays nothing — the per-instance calls that follow are cache hits. Asserts
+/// Assert the run-wide preconditions once, before any rollout boots a backend: the managed bench
+/// Postgres must come up. A broken precondition aborts the whole run here with a single error
+/// instead of every per-(task × lane) backend boot failing the same way and fanning out one
+/// `agent_error` result each. Reuses the same memoized provisioning as [`Instance::start`]
+/// (`BENCH_PG_READY`), so a healthy run pays nothing — the per-instance calls that follow are cache hits. Asserts
 /// preconditions only: it must not create a database, migrate, or spawn a backend. An external
 /// `ARCHESTRA_BENCH_DATABASE_URL` is not probed here (it is first reached at `create_database`).
 pub async fn preflight(repo_root: &Path, platform_dir: Option<&Path>) -> Result<(), LifecycleError> {
@@ -903,7 +838,6 @@ pub async fn preflight(repo_root: &Path, platform_dir: Option<&Path>) -> Result<
     if managed {
         ensure_bench_postgres(&bench_dev.join("docker-compose.bench-pg.yml")).await?;
     }
-    resolve_runner_host(&bench_dev.join("docker-compose.bench-dagger.yml")).await?;
     Ok(())
 }
 
@@ -939,243 +873,6 @@ pub fn bench_postgres_unavailable_message(db_url: &str, managed: bool, _error: i
     }
 }
 
-/// Which local-ladder tier to use, decided purely from booleans so it is unit-testable. The explicit
-/// override is handled before this (it short-circuits the whole ladder), so it isn't a variant here.
-#[derive(Debug, PartialEq, Eq)]
-enum RunnerChoice {
-    Managed,
-    K8s,
-    None,
-}
-
-/// The local resolution ladder (no I/O): the runner-managed engine when Docker can run it and the
-/// image is already pulled; else the dev-stack port-forward when it is listening; else nothing.
-fn decide_runner(managed_runnable: bool, k8s_open: bool) -> RunnerChoice {
-    match (managed_runnable, k8s_open) {
-        (true, _) => RunnerChoice::Managed,
-        (false, true) => RunnerChoice::K8s,
-        (false, false) => RunnerChoice::None,
-    }
-}
-
-/// Resolve the Dagger runner host and share the first successful result across all lanes, so a run
-/// cannot end up split across tiers. Memoized in [`RESOLVED_RUNNER_HOST`] (failures are not cached).
-async fn resolve_runner_host(dagger_compose: &Path) -> Result<String, LifecycleError> {
-    RESOLVED_RUNNER_HOST
-        .get_or_try_init(|| async {
-            // The explicit override wins outright and must not depend on the local compose file (the
-            // prod image sets a `kube-pod://` host and ships no compose), so return before reading it.
-            if let Some(host) = env_override(RUNNER_HOST_ENV) {
-                info!("sandbox: explicit Dagger runner host {host} (ladder skipped)");
-                return Ok(host);
-            }
-            // Only the local ladder needs the engine tag; reading it here lets a misconfigured compose
-            // fail clearly, and the `image_present` probe and the unavailable message share one source.
-            let tag = engine_tag(dagger_compose)?;
-            let managed_runnable = docker_running().await && image_present(&tag).await;
-            // Don't probe k8s once the managed engine is chosen.
-            let k8s_open = !managed_runnable && tcp_open(K8S_DAGGER_PROBE_ADDR, Duration::from_secs(1)).await;
-            match decide_runner(managed_runnable, k8s_open) {
-                RunnerChoice::Managed => {
-                    ensure_bench_dagger(dagger_compose).await?;
-                    info!("sandbox: runner-managed Dagger engine on {MANAGED_DAGGER_HOST}");
-                    Ok(MANAGED_DAGGER_HOST.to_string())
-                }
-                RunnerChoice::K8s => {
-                    info!("sandbox: dev-stack Dagger port-forward on {K8S_DAGGER_HOST}");
-                    Ok(K8S_DAGGER_HOST.to_string())
-                }
-                RunnerChoice::None => Err(dagger_unavailable_resolution(&tag)),
-            }
-        })
-        .await
-        .cloned()
-}
-
-/// Provision the runner-managed Dagger engine at most once per process; left running between runs so
-/// the buildkit cache stays warm (`docker-compose.bench-dagger.yml` documents how to stop + prune).
-async fn ensure_bench_dagger(compose_file: &Path) -> Result<(), LifecycleError> {
-    BENCH_DAGGER_READY
-        .get_or_try_init(|| async {
-            info!("ensuring runner-managed Dagger engine ({})", compose_file.display());
-            compose_up(BENCH_DAGGER_COMPOSE_PROJECT, compose_file, &[])
-                .await
-                .map_err(|e| match e {
-                    ComposeUpError::Spawn(e) => LifecycleError::DaggerUnavailable(format!(
-                        "failed to run `docker compose` for the managed Dagger engine (is Docker running?): {e}"
-                    )),
-                    ComposeUpError::Exit(stderr) => LifecycleError::DaggerUnavailable(format!(
-                        "could not start the runner-managed Dagger engine: {stderr}"
-                    )),
-                })?;
-            // `docker compose up` returns once the container is running, not once the engine has
-            // bound its TCP port; poll the published port directly (the engine image ships no usable
-            // in-container health tool to hang a compose `--wait` healthcheck on).
-            wait_tcp(MANAGED_DAGGER_PROBE_ADDR, MANAGED_DAGGER_WAIT).await
-        })
-        .await
-        .copied()
-}
-
-/// The managed engine's container logs, streamed to `<root_run_dir>/dagger.engine.log` so an engine
-/// crash mid-run is root-causeable (OOM vs panic) and correlatable with the backend log's timestamps.
-const DAGGER_ENGINE_LOG_FILE: &str = "dagger.engine.log";
-
-/// A running managed-engine log follower. Stopped explicitly at run end via [`Self::stop`]; also
-/// registered in the teardown registry so SIGINT/SIGTERM reaps it. Stopping deregisters first, so the
-/// signal path and the normal path never double-kill.
-pub struct DaggerLogsGuard {
-    teardown_id: u64,
-    proc: Arc<Mutex<Option<Child>>>,
-}
-
-impl DaggerLogsGuard {
-    /// Kill the follower and drop it from the teardown registry. Idempotent — a later `shutdown_all`
-    /// finds the child already taken and the id already gone.
-    pub async fn stop(self) {
-        kill_child(&self.proc, "managed Dagger engine log follower").await;
-        deregister(self.teardown_id);
-    }
-}
-
-/// Stream the managed Dagger engine's logs into the run dir for the duration of the run, returning a
-/// guard the caller stops at run end (`None` when capture was skipped or could not start).
-///
-/// MANAGED TIER ONLY: the engine is a local `docker compose` container we can `logs -f`. For the k8s
-/// port-forward tier and explicit `kube-pod://`/env-override hosts there is no local container to
-/// follow — log a one-line note and skip. Resolution must already have run (`resolve_runner_host`),
-/// so this reads the cached host rather than re-deciding.
-///
-/// NON-FATAL: this is pure diagnostics. If `docker`/compose is missing or the follower fails to
-/// spawn, warn and continue — never fail or block a run on log capture. The follower also joins the
-/// teardown registry, so SIGINT/SIGTERM reaps it even before [`DaggerLogsGuard::stop`] runs.
-pub async fn capture_managed_dagger_logs(dagger_compose: &Path, root_run_dir: &Path) -> Option<DaggerLogsGuard> {
-    if RESOLVED_RUNNER_HOST.get().map(String::as_str) != Some(MANAGED_DAGGER_HOST) {
-        info!("sandbox: engine-log capture is managed-tier only; skipped for the resolved host");
-        return None;
-    }
-    match spawn_dagger_log_follower(dagger_compose, root_run_dir).await {
-        Ok(guard) => Some(guard),
-        Err(e) => {
-            warn!("could not capture managed Dagger engine logs (continuing): {e}");
-            None
-        }
-    }
-}
-
-/// Spawn the detached `docker compose ... logs -f --no-color --timestamps` follower, teeing both
-/// stdout and stderr into `dagger.engine.log` (mirrors the backend log tee). Streaming (not a
-/// teardown snapshot) so lines survive an engine container crash/recreate mid-run. `--timestamps`
-/// aligns engine lines with the backend log.
-async fn spawn_dagger_log_follower(
-    dagger_compose: &Path,
-    root_run_dir: &Path,
-) -> Result<DaggerLogsGuard, std::io::Error> {
-    let log_path = root_run_dir.join(DAGGER_ENGINE_LOG_FILE);
-    let log_file = std::fs::File::create(&log_path)?;
-    info!("capturing managed Dagger engine logs ({})", log_path.display());
-    let mut cmd = Command::new("docker");
-    cmd.args(["compose", "-p", BENCH_DAGGER_COMPOSE_PROJECT, "-f"])
-        .arg(dagger_compose)
-        .args(["logs", "-f", "--no-color", "--timestamps"])
-        .stdout(log_file.try_clone()?)
-        .stderr(log_file)
-        .stdin(std::process::Stdio::null())
-        .process_group(0);
-    let child = cmd.spawn()?;
-    let proc = Arc::new(Mutex::new(Some(child)));
-    let teardown_id = register(Teardown::DaggerLogs { proc: proc.clone() });
-    Ok(DaggerLogsGuard { teardown_id, proc })
-}
-
-/// Names what the resolution ladder tried and how to fix it, in the style of
-/// [`bench_postgres_unavailable_message`].
-fn dagger_unavailable_resolution(tag: &str) -> LifecycleError {
-    LifecycleError::DaggerUnavailable(format!(
-        "no Dagger runner host available: the managed engine needs Docker running and \
-         `{DAGGER_ENGINE_IMAGE}:{tag}` pulled (`docker pull {DAGGER_ENGINE_IMAGE}:{tag}`), and the \
-         dev-stack port-forward was not listening on {K8S_DAGGER_PROBE_ADDR} (is `tilt up` running?). \
-         Set {RUNNER_HOST_ENV} to a Dagger engine you manage to bypass resolution"
-    ))
-}
-
-/// Read the engine image tag from the compose file so the version lives in exactly one place.
-fn engine_tag(compose_file: &Path) -> Result<String, LifecycleError> {
-    let contents = std::fs::read_to_string(compose_file).map_err(|e| {
-        LifecycleError::DaggerUnavailable(format!(
-            "cannot read the managed-engine compose file {}: {e}",
-            compose_file.display()
-        ))
-    })?;
-    let marker = format!("{DAGGER_ENGINE_IMAGE}:");
-    contents
-        .lines()
-        .map(str::trim_start)
-        // Only the `image:` key — never a comment that mentions the image (the marker appears in
-        // this file's own header), and never a trailing comment on the value.
-        .filter(|line| line.starts_with("image:"))
-        .find_map(|line| line.split_once(marker.as_str()))
-        .and_then(|(_, rest)| rest.split_whitespace().next())
-        .map(|tag| tag.trim_matches('"').to_string())
-        .filter(|tag| !tag.is_empty())
-        .ok_or_else(|| {
-            LifecycleError::DaggerUnavailable(format!(
-                "could not find an `image: {DAGGER_ENGINE_IMAGE}:<tag>` line in {}",
-                compose_file.display()
-            ))
-        })
-}
-
-/// `docker info` succeeds only when the daemon is reachable.
-async fn docker_running() -> bool {
-    Command::new("docker")
-        .arg("info")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .await
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-/// `docker image inspect` succeeds only when the image is already pulled locally (we never pull).
-async fn image_present(tag: &str) -> bool {
-    let reference = format!("{DAGGER_ENGINE_IMAGE}:{tag}");
-    Command::new("docker")
-        .args(["image", "inspect", &reference])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .await
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-/// True if a TCP connection to `addr` completes within `timeout`.
-async fn tcp_open(addr: &str, timeout: Duration) -> bool {
-    matches!(
-        tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr)).await,
-        Ok(Ok(_))
-    )
-}
-
-/// Poll `addr` until it accepts a connection or `total` elapses.
-async fn wait_tcp(addr: &str, total: Duration) -> Result<(), LifecycleError> {
-    let deadline = tokio::time::Instant::now() + total;
-    loop {
-        if tcp_open(addr, Duration::from_secs(1)).await {
-            return Ok(());
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(LifecycleError::DaggerUnavailable(format!(
-                "managed Dagger engine did not start listening on {addr} within {}s",
-                total.as_secs()
-            )));
-        }
-        sleep(Duration::from_millis(200)).await;
-    }
-}
-
 pub fn redacted_db_location(db_url: &str) -> String {
     let parsed = url::Url::parse(db_url).ok();
     let host = parsed.as_ref().and_then(|u| u.host_str()).unwrap_or("<unknown-host>");
@@ -1196,8 +893,7 @@ pub fn build_backend_env(
     db_url: &str,
     api_base_url: &str,
     metrics_port: u16,
-    dagger_runner_host: &str,
-    dagger_cli_bin: &str,
+    pinned_kubeconfig: &Path,
 ) -> HashMap<String, String> {
     let mut env: HashMap<String, String> = std::env::vars().collect();
     env.extend(base_env.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -1206,19 +902,18 @@ pub fn build_backend_env(
     env.insert("ARCHESTRA_DATABASE_URL".to_string(), db_url.to_string());
     env.insert("ARCHESTRA_INTERNAL_API_BASE_URL".to_string(), api_base_url.to_string());
     env.insert("ARCHESTRA_METRICS_PORT".to_string(), metrics_port.to_string());
-    // These two keys are always force-set (the dev default points the backend at the local Dagger
-    // engine), so `/app/.env` cannot steer them — the prod image delivers them through the process
-    // env instead, which this honors over the dev default. Setting the runner host is what turns the
-    // code sandbox on: the backend enables the sandbox when a Dagger host is present.
-    //
-    // The runner host arrives already resolved (`resolve_runner_host`): explicit process-env
-    // override, else the managed engine, else the k8s port-forward. The CLI-bin override still lives
-    // here because it has nothing to resolve — it is a plain process-env-or-default.
-    env.insert(RUNNER_HOST_ENV.to_string(), dagger_runner_host.to_string());
-    env.insert(
-        "ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN".to_string(),
-        env_override("ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN").unwrap_or_else(|| dagger_cli_bin.to_string()),
-    );
+    // The bench needs a working code sandbox (`/ready` must report it), so the runtime is on unless
+    // the env turns it off. Sandboxes are pods: a backend outside the cluster reaches it through the
+    // kubeconfig the dev stack pins, unless the env names another or loads the in-cluster one.
+    env.entry("ARCHESTRA_CODE_RUNTIME_ENABLED".to_string())
+        .or_insert_with(|| "true".to_string());
+    let in_cluster = env
+        .get("ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER")
+        .is_some_and(|v| v == "true");
+    if !in_cluster && pinned_kubeconfig.is_file() {
+        env.entry("ARCHESTRA_ORCHESTRATOR_KUBECONFIG".to_string())
+            .or_insert_with(|| pinned_kubeconfig.to_string_lossy().into_owned());
+    }
     env.insert("ARCHESTRA_ANALYTICS".to_string(), "disabled".to_string());
     // Per-rollout projects isolate file ownership so concurrent lanes and successive tasks don't
     // collide on artifact names. The platform assigns the app authoring tools to every agent at
@@ -1495,23 +1190,26 @@ mod tests {
     }
 
     #[test]
-    fn test_build_backend_env_force_sets_the_resolved_dagger_host() {
-        // The runner host arrives already resolved and is force-set verbatim (the `.env` base map
-        // cannot steer it); the CLI bin still falls back to the passed default when unset.
-        let base = HashMap::new();
-        let env = build_backend_env(
-            &base,
-            "postgres://h/db",
-            "http://localhost:1",
-            2,
-            MANAGED_DAGGER_HOST,
-            "/dev/dagger",
-        );
-        assert_eq!(env.get(RUNNER_HOST_ENV), Some(&MANAGED_DAGGER_HOST.to_string()));
+    fn test_build_backend_env_turns_the_sandbox_on_with_the_pinned_kubeconfig() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pinned = tmp.path().join("orchestrator.kubeconfig");
+        std::fs::write(&pinned, "apiVersion: v1\n").unwrap();
+        let env = build_backend_env(&HashMap::new(), "postgres://h/db", "http://localhost:1", 2, &pinned);
+        assert_eq!(env.get("ARCHESTRA_CODE_RUNTIME_ENABLED"), Some(&"true".to_string()));
         assert_eq!(
-            env.get("ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN"),
-            Some(&"/dev/dagger".to_string())
+            env.get("ARCHESTRA_ORCHESTRATOR_KUBECONFIG"),
+            Some(&pinned.to_string_lossy().into_owned())
         );
+
+        // An in-cluster backend loads its own config; a pinned file never overrides it.
+        let base = HashMap::from([(
+            "ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER".to_string(),
+            "true".to_string(),
+        )]);
+        let env = build_backend_env(&base, "postgres://h/db", "http://localhost:1", 2, &pinned);
+        if std::env::var("ARCHESTRA_ORCHESTRATOR_KUBECONFIG").is_err() {
+            assert!(!env.contains_key("ARCHESTRA_ORCHESTRATOR_KUBECONFIG"));
+        }
     }
 
     #[test]
@@ -1527,48 +1225,6 @@ mod tests {
             ReadyPoll::Retry(_)
         ));
         assert!(matches!(classify_ready_poll(Ok(())), ReadyPoll::Ready));
-    }
-
-    #[test]
-    fn test_decide_runner_prefers_managed_then_k8s_then_none() {
-        assert_eq!(decide_runner(true, true), RunnerChoice::Managed);
-        assert_eq!(decide_runner(true, false), RunnerChoice::Managed);
-        assert_eq!(decide_runner(false, true), RunnerChoice::K8s);
-        assert_eq!(decide_runner(false, false), RunnerChoice::None);
-    }
-
-    #[test]
-    fn test_engine_tag_reads_the_image_line_not_a_comment() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("compose.yml");
-        // A comment mentioning `registry.dagger.io/engine:<tag>` precedes the real image line (as in
-        // the actual compose header) and a trailing comment follows the value — neither must leak in.
-        std::fs::write(
-            &path,
-            "# see registry.dagger.io/engine:<tag>\nservices:\n  bench-dagger:\n    image: registry.dagger.io/engine:v9.9.9 # pinned\n",
-        )
-        .unwrap();
-        assert_eq!(engine_tag(&path).unwrap(), "v9.9.9");
-    }
-
-    #[test]
-    fn test_engine_tag_errors_when_image_absent() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("compose.yml");
-        std::fs::write(&path, "services:\n  bench-dagger:\n    image: postgres:18\n").unwrap();
-        assert!(matches!(engine_tag(&path), Err(LifecycleError::DaggerUnavailable(_))));
-    }
-
-    #[tokio::test]
-    async fn test_docker_image_probe_reports_absent_image() {
-        // Runtime-skip when Docker is not running so the suite never blocks on a daemon. When it is
-        // running, exercise the real `docker image inspect` path with a tag that cannot exist — no
-        // pull, no container, no leftover state. Booting the privileged engine end-to-end is left to
-        // manual validation (it would leave a running container + cache volume behind).
-        if !docker_running().await {
-            return;
-        }
-        assert!(!image_present("v0.0.0-does-not-exist").await);
     }
 
     #[test]

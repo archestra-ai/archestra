@@ -47,6 +47,17 @@ describe("OpenAPPA stateless child trajectory receipts", () => {
     ).toBe(true);
   });
 
+  test("keeps the tool envelope's header on its own line when removing a child receipt", () => {
+    const receipt = mintChildTrajectoryReceipt(BINDING);
+    for (const newline of ["\n", "\r\n"]) {
+      const frame = `=== Output ===${newline}${receipt}${newline}${newline}EXACT_VALUE`;
+      expect(
+        stripChildTrajectoryReceipts(frame, { preserveLineBoundaries: true })
+          .text,
+      ).toBe(`=== Output ===${newline}EXACT_VALUE`);
+    }
+  });
+
   test("strips legacy two-line and space-collapsed child trajectory display headers", () => {
     const footer = mintChildTrajectoryReceipt(BINDING);
     if (!footer) throw new Error("expected a child trajectory receipt");
@@ -240,54 +251,57 @@ describe("OpenAPPA stateless child trajectory receipts", () => {
       runtimeSessionId: "user:alice|workspace",
       nativeConversationId: "native-conversation",
     },
-  ])("requires an explicitly expected native identity to be sealed: %j", (anchor) => {
-    const [bound] = stripChildTrajectoryReceipts(
-      mintChildTrajectoryReceipt({ ...BINDING, ...anchor }) ?? "",
-    ).receipts;
-    const [early] = stripChildTrajectoryReceipts(
-      mintChildTrajectoryReceipt({
-        ...BINDING,
-        ...anchor,
-        childNativeId: undefined,
-      }) ?? "",
-    ).receipts;
-    const scope = {
-      organizationId: BINDING.organizationId,
-      callerId: BINDING.callerId,
-      spawnerNativeId: BINDING.spawnerNativeId,
-    };
-    expect(early).not.toHaveProperty("childNativeId");
-    // Ownership verification does not claim an unknown native identity.
-    expect(verifyChildTrajectoryReceipt({ ...scope, receipt: early })).toBe(
-      true,
-    );
-    expect(verifyChildTrajectoryReceipt({ ...scope, receipt: bound })).toBe(
-      true,
-    );
-    expect(
-      verifyChildTrajectoryReceipt({
-        ...scope,
-        receipt: bound,
-        childNativeId: BINDING.childNativeId,
-      }),
-    ).toBe(true);
-    for (const receipt of [bound, early]) {
+  ])(
+    "requires an explicitly expected native identity to be sealed: %j",
+    (anchor) => {
+      const [bound] = stripChildTrajectoryReceipts(
+        mintChildTrajectoryReceipt({ ...BINDING, ...anchor }) ?? "",
+      ).receipts;
+      const [early] = stripChildTrajectoryReceipts(
+        mintChildTrajectoryReceipt({
+          ...BINDING,
+          ...anchor,
+          childNativeId: undefined,
+        }) ?? "",
+      ).receipts;
+      const scope = {
+        organizationId: BINDING.organizationId,
+        callerId: BINDING.callerId,
+        spawnerNativeId: BINDING.spawnerNativeId,
+      };
+      expect(early).not.toHaveProperty("childNativeId");
+      // Ownership verification does not claim an unknown native identity.
+      expect(verifyChildTrajectoryReceipt({ ...scope, receipt: early })).toBe(
+        true,
+      );
+      expect(verifyChildTrajectoryReceipt({ ...scope, receipt: bound })).toBe(
+        true,
+      );
       expect(
         verifyChildTrajectoryReceipt({
           ...scope,
-          receipt,
-          childNativeId: "different-native-id",
+          receipt: bound,
+          childNativeId: BINDING.childNativeId,
+        }),
+      ).toBe(true);
+      for (const receipt of [bound, early]) {
+        expect(
+          verifyChildTrajectoryReceipt({
+            ...scope,
+            receipt,
+            childNativeId: "different-native-id",
+          }),
+        ).toBe(false);
+      }
+      expect(
+        verifyChildTrajectoryReceipt({
+          ...scope,
+          receipt: early,
+          childNativeId: BINDING.childNativeId,
         }),
       ).toBe(false);
-    }
-    expect(
-      verifyChildTrajectoryReceipt({
-        ...scope,
-        receipt: early,
-        childNativeId: BINDING.childNativeId,
-      }),
-    ).toBe(false);
-  });
+    },
+  );
 
   test("does not mint a binding without its stable child id", () => {
     expect(

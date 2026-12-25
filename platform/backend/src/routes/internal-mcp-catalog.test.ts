@@ -782,17 +782,12 @@ describe("internal MCP catalog routes", () => {
     expect(clone.localConfigSecretId).toBeTruthy();
     expect(clone.localConfigSecretId).not.toBe(source.localConfigSecretId);
 
-    // GET expands secrets: the cloned value resolves to the source's.
-    const full = (
-      await app.inject({
-        method: "GET",
-        url: `/api/internal_mcp_catalog/${clone.id}`,
-      })
-    ).json();
-    const envVar = full.localConfig.environment.find(
+    // The stored copy resolves to the source's value.
+    const full = await InternalMcpCatalogModel.findById(clone.id);
+    const envVar = full?.localConfig?.environment?.find(
       (e: { key: string }) => e.key === "QA_SECRET",
     );
-    expect(envVar.value).toBe("src-secret-value");
+    expect(envVar?.value).toBe("src-secret-value");
   });
 
   test("POST clone keeps a secret value supplied in the clone payload over the source's", async () => {
@@ -845,16 +840,11 @@ describe("internal MCP catalog routes", () => {
     expect(clone.localConfigSecretId).toBeTruthy();
     expect(clone.localConfigSecretId).not.toBe(source.localConfigSecretId);
 
-    const full = (
-      await app.inject({
-        method: "GET",
-        url: `/api/internal_mcp_catalog/${clone.id}`,
-      })
-    ).json();
-    const envVar = full.localConfig.environment.find(
+    const full = await InternalMcpCatalogModel.findById(clone.id);
+    const envVar = full?.localConfig?.environment?.find(
       (e: { key: string }) => e.key === "QA_SECRET",
     );
-    expect(envVar.value).toBe("override-value");
+    expect(envVar?.value).toBe("override-value");
   });
 
   test("POST clone carries over the source's OAuth client secret as an independent copy", async () => {
@@ -899,13 +889,8 @@ describe("internal MCP catalog routes", () => {
     expect(clone.clientSecretId).toBeTruthy();
     expect(clone.clientSecretId).not.toBe(source.clientSecretId);
 
-    const full = (
-      await app.inject({
-        method: "GET",
-        url: `/api/internal_mcp_catalog/${clone.id}`,
-      })
-    ).json();
-    expect(full.oauthConfig.client_secret).toBe("oauth-secret-value");
+    const full = await InternalMcpCatalogModel.findById(clone.id);
+    expect(full?.oauthConfig?.client_secret).toBe("oauth-secret-value");
   });
 
   test("POST clone merges per key: overriding one secret keeps the inherited siblings", async () => {
@@ -964,16 +949,13 @@ describe("internal MCP catalog routes", () => {
       })
     ).json();
 
-    const env = (
-      await app.inject({
-        method: "GET",
-        url: `/api/internal_mcp_catalog/${clone.id}`,
-      })
-    ).json().localConfig.environment;
-    expect(env.find((e: { key: string }) => e.key === "KEY_A").value).toBe(
+    const env =
+      (await InternalMcpCatalogModel.findById(clone.id))?.localConfig
+        ?.environment ?? [];
+    expect(env.find((e: { key: string }) => e.key === "KEY_A")?.value).toBe(
       "override-a",
     );
-    expect(env.find((e: { key: string }) => e.key === "KEY_B").value).toBe(
+    expect(env.find((e: { key: string }) => e.key === "KEY_B")?.value).toBe(
       "src-b",
     );
   });

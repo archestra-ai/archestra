@@ -30,6 +30,7 @@ vi.mock("@/lib/auth/auth.query", () => ({
 import {
   fetchInternalMcpCatalogItem,
   startMcpRegistryEarlyRequests,
+  useInternalMcpCatalogItem,
   useMcpRegistryIssueIndex,
   useMcpRegistryPage,
   useMcpServersForCatalogs,
@@ -169,7 +170,7 @@ describe("registry early requests", () => {
   it("hand the page and the index the requests already in flight, without sending them again", async () => {
     searchMcpRegistryMock.mockResolvedValue(page);
     getIssueIndexMock.mockResolvedValue(index);
-    startMcpRegistryEarlyRequests({ page: body, index: true });
+    startMcpRegistryEarlyRequests({ page: body });
     expect(searchMcpRegistryMock).toHaveBeenCalledTimes(1);
     expect(getIssueIndexMock).toHaveBeenCalledTimes(1);
 
@@ -190,7 +191,7 @@ describe("registry early requests", () => {
     getIssueIndexMock
       .mockResolvedValueOnce({ error: { status: 401 } })
       .mockResolvedValue(index);
-    startMcpRegistryEarlyRequests({ page: body, index: true });
+    startMcpRegistryEarlyRequests({ page: body });
 
     const { result } = renderRegistry();
 
@@ -205,7 +206,7 @@ describe("registry early requests", () => {
   it("are taken once: a later mount fetches its own", async () => {
     searchMcpRegistryMock.mockResolvedValue(page);
     getIssueIndexMock.mockResolvedValue(index);
-    startMcpRegistryEarlyRequests({ page: body, index: true });
+    startMcpRegistryEarlyRequests({ page: body });
     const first = renderRegistry();
     await waitFor(() =>
       expect(first.result.current.page.data?.data[0]?.id).toBe("cat-a"),
@@ -219,23 +220,11 @@ describe("registry early requests", () => {
     expect(searchMcpRegistryMock).toHaveBeenCalledTimes(2);
   });
 
-  it("leave out the index when the document already carries it", async () => {
-    searchMcpRegistryMock.mockResolvedValue(page);
-
-    startMcpRegistryEarlyRequests({ page: body, index: false });
-
-    expect(searchMcpRegistryMock).toHaveBeenCalledTimes(1);
-    expect(getIssueIndexMock).not.toHaveBeenCalled();
-  });
-
   it("drop an earlier load's requests when a page load starts its own", async () => {
     searchMcpRegistryMock.mockResolvedValue(page);
     getIssueIndexMock.mockResolvedValue(index);
-    startMcpRegistryEarlyRequests({ page: body, index: false });
-    startMcpRegistryEarlyRequests({
-      page: { ...body, offset: 10 },
-      index: false,
-    });
+    startMcpRegistryEarlyRequests({ page: body });
+    startMcpRegistryEarlyRequests({ page: { ...body, offset: 10 } });
 
     // The first load's page was never taken and is gone: mounting it fetches.
     const { result } = renderRegistry();
@@ -351,24 +340,95 @@ describe("registry rows by id", () => {
 });
 
 describe("loading a full catalog item for an action", () => {
+  const catalogId = "12345678-1234-4234-8234-123456789abc";
+
+  beforeEach(() => getCatalogItemMock.mockReset());
+
+  it.each([
+    "",
+    "invalid-catalog",
+    "undefined",
+    "12345678-1234-0234-8234-123456789abc",
+    "12345678-1234-4234-1234-123456789abc",
+  ])(
+    "treats the malformed catalog id %j as missing without a request",
+    async (id) => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+
+      await expect(
+        fetchInternalMcpCatalogItem(queryClient, id),
+      ).resolves.toBeNull();
+      expect(getCatalogItemMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("settles a malformed dialog link as missing instead of a failed load", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useInternalMcpCatalogItem("invalid-catalog"),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toBeNull();
+    expect(getCatalogItemMock).not.toHaveBeenCalled();
+  });
+
+  it("still treats a valid but missing catalog id as missing", async () => {
+    getCatalogItemMock.mockResolvedValue({
+      error: { error: { type: "api_not_found_error", message: "Not found" } },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    await expect(
+      fetchInternalMcpCatalogItem(queryClient, catalogId),
+    ).resolves.toBeNull();
+    expect(getCatalogItemMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("still rejects a failed load of a valid catalog id", async () => {
+    getCatalogItemMock.mockResolvedValue({
+      error: {
+        error: { type: "api_internal_server_error", message: "Unavailable" },
+      },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    await expect(
+      fetchInternalMcpCatalogItem(queryClient, catalogId),
+    ).rejects.toThrow("Unavailable");
+    expect(getCatalogItemMock).toHaveBeenCalledTimes(1);
+  });
+
   it("serves a second action started right after the first from the same load", async () => {
     getCatalogItemMock.mockResolvedValue({
-      data: { id: "cat-a", name: "a", toolCount: 1, skillCount: 0 },
+      data: { id: catalogId, name: "a", toolCount: 1, skillCount: 0 },
     });
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
 
     // The Add tools list loads the item, then the Choose tools view does.
-    await fetchInternalMcpCatalogItem(queryClient, "cat-a");
-    const item = await fetchInternalMcpCatalogItem(queryClient, "cat-a");
+    await fetchInternalMcpCatalogItem(queryClient, catalogId);
+    const item = await fetchInternalMcpCatalogItem(queryClient, catalogId);
 
-    expect(item?.id).toBe("cat-a");
+    expect(item?.id).toBe(catalogId);
     expect(getCatalogItemMock).toHaveBeenCalledTimes(1);
     // The registry's pages open only items a list shows.
     expect(getCatalogItemMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        path: { id: "cat-a" },
+        path: { id: catalogId },
         query: { listedOnly: true },
       }),
     );

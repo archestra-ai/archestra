@@ -3,12 +3,18 @@ import logger from "@/logging";
 import { spyOnLogger } from "@/test/logging";
 import { ApiError } from "@/types/api";
 import {
+  ANNOTATOR_HTTP_STATUS,
+  archestraAnnotatorFailureNotice,
+} from "./annotator-status";
+import {
   OpenappaCredentialError,
   OpenappaRootOnlyError,
   openappaFailure,
   unansweredAnnotationNotice,
   undeclaredToolNotice,
 } from "./failure";
+import { archestraBuiltinAnnotators } from "./policy-text";
+import { archestraAnnotatorMissingFactNotice } from "./refusal-outcome";
 
 spyOnLogger();
 
@@ -40,15 +46,18 @@ describe("openappaFailure: storage", () => {
   test.each([
     "receipt storage failed: PostgreSQL ERROR (SQLSTATE 22P05)",
     'OpenAPPA processing interrupted: storage failure: receipt storage failed: PostgreSQL ERROR (SQLSTATE 22021); table="openappa_processed_results"',
-  ])("a NUL the database cannot store is the request's own fault and is not retried: %s", (message) => {
-    const cause = runtimeFailure("storage", message);
+  ])(
+    "a NUL the database cannot store is the request's own fault and is not retried: %s",
+    (message) => {
+      const cause = runtimeFailure("storage", message);
 
-    const failure = openappaFailure(cause);
+      const failure = openappaFailure(cause);
 
-    expectNoRetry(failure, 400);
-    expect(failure.message).toBe(NUL_TEXT);
-    expect(failure.cause).toBe(cause);
-  });
+      expectNoRetry(failure, 400);
+      expect(failure.message).toBe(NUL_TEXT);
+      expect(failure.cause).toBe(cause);
+    },
+  );
 
   test("logs a NUL failure as a warning with its SQLSTATE", () => {
     vi.mocked(logger.warn).mockClear();
@@ -74,12 +83,52 @@ describe("openappaFailure: storage", () => {
   });
 
   test.each([
+    ["another step of this process held the root for 30s", undefined],
+    ["PostgreSQL ERROR (SQLSTATE 55P03)", "55P03"],
+  ])("reports contention in the same session: %s", (message, sqlstate) => {
+    const failure = openappaFailure(
+      runtimeFailure("storage", `storage failure: ${message}`),
+    );
+    expect(failure).toMatchObject({ statusCode: 503, shouldRetry: true });
+    expect(failure.message).toBe(
+      "Guardrails timed out waiting for another request in this session to finish. Wait before retrying the request. (code: root_busy)",
+    );
+    expect(logger.error).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        code: "root_busy",
+        ...(sqlstate ? { sqlstate } : {}),
+      }),
+      "OpenAPPA could not safely complete an operation",
+    );
+  });
+
+  test("jitters both ends of each root contention window, including at the cap", () => {
+    const { retryAfterSeconds } = openappaFailure(
+      runtimeFailure("storage", "PostgreSQL ERROR (SQLSTATE 55P03)"),
+    );
+    if (typeof retryAfterSeconds !== "function")
+      throw new Error("Expected backoff");
+    const random = vi.spyOn(Math, "random");
+    try {
+      random.mockReturnValue(0);
+      expect([0, 1, 2, 3, 100].map(retryAfterSeconds)).toEqual([
+        5, 10, 20, 40, 40,
+      ]);
+      random.mockReturnValue(0.999999);
+      expect([0, 1, 2, 3, 100].map(retryAfterSeconds)).toEqual([
+        9, 19, 39, 59, 59,
+      ]);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  test.each([
     "08006",
     "08001",
     "40001",
     "40P01",
     "53300",
-    "55P03",
     "57014",
     "57P01",
     "57P03",
@@ -113,39 +162,33 @@ describe("openappaFailure: storage", () => {
     expect(failure.message).toBe(STORAGE_TRANSIENT_TEXT);
   });
 
-  test.each([
-    "42P01",
-    "42501",
-    "28P01",
-    "3D000",
-    "23505",
-    "22003",
-    "XX000",
-  ])("any other SQLSTATE is not retried and is named: %s", (sqlstate) => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        "storage",
-        `storage failure: postgresql://app:secret@db.internal/archestra PostgreSQL ERROR (SQLSTATE ${sqlstate})`,
-      ),
-    );
+  test.each(["42P01", "42501", "28P01", "3D000", "23505", "22003", "XX000"])(
+    "any other SQLSTATE is not retried and is named: %s",
+    (sqlstate) => {
+      const failure = openappaFailure(
+        runtimeFailure(
+          "storage",
+          `storage failure: postgresql://app:secret@db.internal/archestra PostgreSQL ERROR (SQLSTATE ${sqlstate})`,
+        ),
+      );
 
-    expectNoRetry(failure, 500);
-    expect(failure.message).toBe(
-      `Guardrails could not save its decision for this request because its database refused the write (SQLSTATE ${sqlstate}). Retrying will not help. Give this reference to your administrator. (code: storage)`,
-    );
-  });
+      expectNoRetry(failure, 500);
+      expect(failure.message).toBe(
+        `Guardrails could not save its decision for this request because its database refused the write (SQLSTATE ${sqlstate}). Retrying will not help. Give this reference to your administrator. (code: storage)`,
+      );
+    },
+  );
 
-  test.each([
-    "SQLSTATE 22P05",
-    "(SQLSTATE 22P0)",
-    "(sqlstate 22p05)",
-  ])("reads a SQLSTATE only in the runtime's own shape: %s", (text) => {
-    const failure = openappaFailure(
-      runtimeFailure("storage", `receipt storage failed: ${text}`),
-    );
+  test.each(["SQLSTATE 22P05", "(SQLSTATE 22P0)", "(sqlstate 22p05)"])(
+    "reads a SQLSTATE only in the runtime's own shape: %s",
+    (text) => {
+      const failure = openappaFailure(
+        runtimeFailure("storage", `receipt storage failed: ${text}`),
+      );
 
-    expectRetry(failure);
-  });
+      expectRetry(failure);
+    },
+  );
 
   test.each([
     "receipt storage failed: operation receipt has an invalid status",
@@ -249,20 +292,23 @@ describe("openappaFailure: annotators", () => {
     ["non_success status=429", "returned an error"],
     // A helper error that names no status may pass on a second attempt.
     ["non_success", "returned an error"],
-  ])("an annotator that can answer on a second attempt is retried: %s", (reason, phrase) => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        "annotation_refused",
-        `OpenAPPA processing interrupted: annotator=bash-classifier error=${reason}`,
-      ),
-    );
+  ])(
+    "an annotator that can answer on a second attempt is retried: %s",
+    (reason, phrase) => {
+      const failure = openappaFailure(
+        runtimeFailure(
+          "annotation_refused",
+          `OpenAPPA processing interrupted: annotator=bash-classifier error=${reason}`,
+        ),
+      );
 
-    expectRetry(failure);
-    expect(failure.message).toBe(
-      `Guardrails could not check this request because its annotator "bash-classifier" ${phrase}. Retry the request in a few seconds.`,
-    );
-    expect(failure.message).not.toContain("upstream reset");
-  });
+      expectRetry(failure);
+      expect(failure.message).toBe(
+        `Guardrails could not check this request because its annotator "bash-classifier" ${phrase}. Retry the request in a few seconds.`,
+      );
+      expect(failure.message).not.toContain("upstream reset");
+    },
+  );
 
   test.each([
     ["unregistered", "is not set up in this deployment"],
@@ -276,20 +322,23 @@ describe("openappaFailure: annotators", () => {
       "non_success status=1; this tool has no exact policy contract; run /appa-guide to write rules for this tool",
       "returned an error",
     ],
-  ])("an annotator an administrator must fix is not retried: %s", (reason, phrase) => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        "annotation_refused",
-        `OpenAPPA processing interrupted: annotator=claude-code.undeclared-tool error=${reason}`,
-      ),
-    );
+  ])(
+    "an annotator an administrator must fix is not retried: %s",
+    (reason, phrase) => {
+      const failure = openappaFailure(
+        runtimeFailure(
+          "annotation_refused",
+          `OpenAPPA processing interrupted: annotator=claude-code.undeclared-tool error=${reason}`,
+        ),
+      );
 
-    expectNoRetry(failure, 500);
-    expect(failure.message).toBe(
-      `Guardrails could not check this request because its annotator "claude-code.undeclared-tool" ${phrase}. An administrator can check the annotator on the Guardrails page. (code: annotation_refused)`,
-    );
-    expect(failure.message).not.toContain("API key");
-  });
+      expectNoRetry(failure, 500);
+      expect(failure.message).toBe(
+        `Guardrails could not check this request because its annotator "claude-code.undeclared-tool" ${phrase}. An administrator can check the annotator on the Guardrails page. (code: annotation_refused)`,
+      );
+      expect(failure.message).not.toContain("API key");
+    },
+  );
 
   test("a refusal of the model's own appa/do_something arguments is the request's fault", () => {
     const failure = openappaFailure(
@@ -430,17 +479,20 @@ describe("openappaFailure: defects", () => {
     "outstanding_call",
     "call_id_reused",
     "undeclared_spawn",
-  ])("%s is reported with its code and none of the runtime's detail", (code) => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        code,
-        "tool mcp/crm/search_records for ada@example.com: postgresql://app:secret@db",
-      ),
-    );
+  ])(
+    "%s is reported with its code and none of the runtime's detail",
+    (code) => {
+      const failure = openappaFailure(
+        runtimeFailure(
+          code,
+          "tool mcp/crm/search_records for ada@example.com: postgresql://app:secret@db",
+        ),
+      );
 
-    expectNoRetry(failure, 500);
-    expect(failure.message).toBe(`${DEFECT_TEXT} (code: ${code})`);
-  });
+      expectNoRetry(failure, 500);
+      expect(failure.message).toBe(`${DEFECT_TEXT} (code: ${code})`);
+    },
+  );
 
   test.each([
     new Error("private native database error"),
@@ -459,12 +511,15 @@ describe("openappaFailure: defects", () => {
   test.each([
     new ApiError(502, "GitHub returned HTTP 503 for the App"),
     new ApiError(429, "rate limited"),
-  ])("an upstream's own outage, relayed by the host, is retried: %s", (cause) => {
-    const failure = openappaFailure(cause);
+  ])(
+    "an upstream's own outage, relayed by the host, is retried: %s",
+    (cause) => {
+      const failure = openappaFailure(cause);
 
-    expectRetry(failure);
-    expect(failure.message).toBe(SERVICE_UNREACHABLE_TEXT);
-  });
+      expectRetry(failure);
+      expect(failure.message).toBe(SERVICE_UNREACHABLE_TEXT);
+    },
+  );
 
   test.each([
     new Error("Failed query", {
@@ -485,18 +540,21 @@ describe("openappaFailure: defects", () => {
     "ETIMEDOUT",
     "ENOTFOUND",
     "UND_ERR_CONNECT_TIMEOUT",
-  ])("the host failing to reach another service is retried without blaming the database: %s", (code) => {
-    const failure = openappaFailure(
-      new Error("fetch failed", {
-        cause: Object.assign(new Error(`connect ${code} 10.0.0.1:8200`), {
-          code,
+  ])(
+    "the host failing to reach another service is retried without blaming the database: %s",
+    (code) => {
+      const failure = openappaFailure(
+        new Error("fetch failed", {
+          cause: Object.assign(new Error(`connect ${code} 10.0.0.1:8200`), {
+            code,
+          }),
         }),
-      }),
-    );
+      );
 
-    expectRetry(failure);
-    expect(failure.message).toBe(SERVICE_UNREACHABLE_TEXT);
-  });
+      expectRetry(failure);
+      expect(failure.message).toBe(SERVICE_UNREACHABLE_TEXT);
+    },
+  );
 
   test("a request the host gave up waiting on is retried", () => {
     const failure = openappaFailure(
@@ -553,12 +611,15 @@ describe("openappaFailure: conversations that cannot continue", () => {
       "OpenAPPA processing interrupted: the session already acts for another principal",
       "Guardrails opened this conversation for another user. Start a new conversation.",
     ],
-  ])("%s asks for a new conversation and is not retried", (code, message, text) => {
-    const failure = openappaFailure(runtimeFailure(code, message));
+  ])(
+    "%s asks for a new conversation and is not retried",
+    (code, message, text) => {
+      const failure = openappaFailure(runtimeFailure(code, message));
 
-    expectNoRetry(failure, 409);
-    expect(failure.message).toBe(text);
-  });
+      expectNoRetry(failure, 409);
+      expect(failure.message).toBe(text);
+    },
+  );
 
   test("records a failure the conversation's state caused without alarm", () => {
     vi.mocked(logger.error).mockClear();
@@ -622,12 +683,15 @@ describe("openappaFailure: the model's requests", () => {
       "OpenAPPA processing interrupted: no live offer with this id exists",
       "Guardrails could not complete this remedy: no live offer with this id exists. Change the request and try again.",
     ],
-  ])("a remedy refusal the runtime wrote for the model is shown once, without a retry: %s", (message, text) => {
-    const failure = openappaFailure(runtimeFailure("remedy", message));
+  ])(
+    "a remedy refusal the runtime wrote for the model is shown once, without a retry: %s",
+    (message, text) => {
+      const failure = openappaFailure(runtimeFailure("remedy", message));
 
-    expectNoRetry(failure, 400);
-    expect(failure.message).toBe(text);
-  });
+      expectNoRetry(failure, 400);
+      expect(failure.message).toBe(text);
+    },
+  );
 
   test("a long refusal is cut short once and an empty one still reads", () => {
     const long = openappaFailure(
@@ -660,14 +724,17 @@ describe("openappaFailure: the model's requests", () => {
   test.each([
     "OpenAPPA remedy interrupted: engine invariant breach: deciding an offer: this exact call already carries a current approval: propose it to release it",
     "OpenAPPA remedy interrupted: a remedy text this host does not know, for ada@example.com",
-  ])("any other remedy refusal is a defect and keeps its detail out: %s", (message) => {
-    const failure = openappaFailure(runtimeFailure("remedy", message));
+  ])(
+    "any other remedy refusal is a defect and keeps its detail out: %s",
+    (message) => {
+      const failure = openappaFailure(runtimeFailure("remedy", message));
 
-    expectNoRetry(failure, 500);
-    expect(failure.message).toMatch(
-      /^Guardrails failed unexpectedly while checking this request\. Retrying will not help\. Give this reference to your administrator\. \(code: (?:engine_invariant|remedy)\)$/,
-    );
-  });
+      expectNoRetry(failure, 500);
+      expect(failure.message).toMatch(
+        /^Guardrails failed unexpectedly while checking this request\. Retrying will not help\. Give this reference to your administrator\. \(code: (?:engine_invariant|remedy)\)$/,
+      );
+    },
+  );
 });
 
 describe("openappaFailure: failures reported under another class", () => {
@@ -708,11 +775,14 @@ describe("openappaFailure: failures reported under another class", () => {
       409,
     ],
     ["trajectory", "the parent trajectory is not open in its family", 409],
-  ])("%s carrying the runtime's own error is classified by that error: %s", (code, message, statusCode) => {
-    expect(openappaFailure(runtimeFailure(code, message)).statusCode).toBe(
-      statusCode,
-    );
-  });
+  ])(
+    "%s carrying the runtime's own error is classified by that error: %s",
+    (code, message, statusCode) => {
+      expect(openappaFailure(runtimeFailure(code, message)).statusCode).toBe(
+        statusCode,
+      );
+    },
+  );
 });
 
 describe("openappaFailure: wrapping", () => {
@@ -727,6 +797,33 @@ describe("openappaFailure: wrapping", () => {
 });
 
 describe("unansweredAnnotationNotice", () => {
+  test("identifies missing built-in annotator configuration without exposing helper diagnostics or mistaking other failures for it", () => {
+    const notice = (annotator: string, status: number) =>
+      unansweredAnnotationNotice(
+        openappaFailure(
+          runtimeFailure(
+            "annotation_refused",
+            `OpenAPPA processing interrupted: annotator=${annotator} error=non_success status=${status} detail="private helper diagnostic"`,
+          ),
+        ),
+      )?.notice;
+    const missingModel = notice("archestra.llm-annotator", 409);
+    expect(missingModel).toContain("no usable model configuration");
+    expect(missingModel).toContain("The call did not run.");
+    expect(missingModel).toContain("Settings > Guardrails");
+    expect(missingModel).toContain(
+      "Signing in to the coding client does not configure this separate model.",
+    );
+    expect(missingModel).not.toContain("private helper diagnostic");
+    expect(missingModel).not.toContain("Make the same call again to retry.");
+    expect(notice("archestra.llm-annotator", 502)).not.toContain(
+      "no usable model configuration",
+    );
+    expect(notice("custom-annotator", 409)).not.toContain(
+      "no usable model configuration",
+    );
+  });
+
   test("turns an annotator timeout, as the service receives it, into a retry notice", () => {
     const failure = openappaFailure(
       new Error(
@@ -734,26 +831,29 @@ describe("unansweredAnnotationNotice", () => {
       ),
     );
 
-    expect(unansweredAnnotationNotice(failure)).toBe(
-      '[appa] Not checked: OpenAPPA could not rule on this call because its annotator "archestra.tool-call" did not answer in time. The call did not run. Make the same call again to retry. If it fails the same way again, stop and tell the user that Guardrails could not check this call.',
-    );
+    expect(unansweredAnnotationNotice(failure)?.retry).toBe("later");
   });
 
   test.each([
     ["unreachable", "could not be reached"],
     ['non_success status=502 detail="upstream reset"', "returned an error"],
     ["non_success status=429", "returned an error"],
-  ])("advises one retry when another attempt can succeed: %s", (reason, phrase) => {
-    const notice = unansweredAnnotationNotice(
-      new Error(
-        `OpenAPPA processing interrupted: annotator=github.repository-visibility error=${reason}`,
-      ),
-    );
+  ])(
+    "advises one retry when another attempt can succeed: %s",
+    (reason, phrase) => {
+      const answer = unansweredAnnotationNotice(
+        new Error(
+          `OpenAPPA processing interrupted: annotator=github.repository-visibility error=${reason}`,
+        ),
+      );
+      const notice = answer?.notice;
 
-    expect(notice).toContain(`"github.repository-visibility" ${phrase}.`);
-    expect(notice).toContain("Make the same call again to retry.");
-    expect(notice).not.toContain("upstream reset");
-  });
+      expect(answer?.retry).toBe("later");
+      expect(notice).toContain(`"github.repository-visibility" ${phrase}.`);
+      expect(notice).toContain("Make the same call again to retry.");
+      expect(notice).not.toContain("upstream reset");
+    },
+  );
 
   test.each([
     ["unregistered", "is not set up in this deployment"],
@@ -767,12 +867,14 @@ describe("unansweredAnnotationNotice", () => {
       "returned an error",
     ],
   ])("does not invite a retry that cannot help: %s", (reason, phrase) => {
-    const notice = unansweredAnnotationNotice(
+    const answer = unansweredAnnotationNotice(
       new Error(
         `OpenAPPA processing interrupted: annotator=archestra.tool-call error=${reason}`,
       ),
     );
+    const notice = answer?.notice;
 
+    expect(answer?.retry).toBe("after_repair");
     expect(notice).toContain(`"archestra.tool-call" ${phrase}.`);
     expect(notice).toContain("Retrying it will not help.");
     expect(notice).not.toContain("No LLM provider API key");
@@ -792,6 +894,165 @@ describe("unansweredAnnotationNotice", () => {
     expect(
       unansweredAnnotationNotice(openappaFailure(new Error(message))),
     ).toBe(null);
+  });
+
+  // A call the provider already ran must never be asked for again, so its
+  // notice is its own; whether asking again could help stays the same.
+  test.each([
+    "timeout",
+    "unreachable",
+    "unregistered",
+    'non_success status=409 detail="private"',
+    'non_success status=451 detail="private"',
+    'non_success status=424 detail="private"',
+    'non_success status=422 detail="private"',
+  ])("words a notice for a call that already ran apart: %s", (reason) => {
+    const failure = new Error(
+      `OpenAPPA processing interrupted: annotator=archestra.llm-annotator error=${reason}`,
+    );
+    const proposed = unansweredAnnotationNotice(failure);
+    const executed = unansweredAnnotationNotice(failure, "executed");
+    expect(executed?.retry).toBe(proposed?.retry);
+    expect(executed?.notice).not.toBe(proposed?.notice);
+  });
+
+  test("distinguishes 451 content-filter, 424 provider-rejected, and 422 input-rejected notices across all Archestra-hosted annotators", () => {
+    const notice = (
+      annotator: string,
+      status: number,
+      archestraAnnotators?: ReadonlySet<string>,
+    ) =>
+      unansweredAnnotationNotice(
+        openappaFailure(
+          runtimeFailure(
+            "annotation_refused",
+            `OpenAPPA processing interrupted: annotator=${annotator} error=non_success status=${status} detail="private upstream refusal"`,
+          ),
+        ),
+        "proposed",
+        archestraAnnotators,
+      )?.notice;
+
+    const refused = notice(
+      "claude-code.bash-requirements",
+      ANNOTATOR_HTTP_STATUS.content_filtered,
+    );
+    expect(refused).toContain("content filter refused");
+    expect(refused).not.toContain("no usable model configuration");
+    expect(refused).not.toContain("private upstream refusal");
+
+    const authRejected = notice(
+      "archestra.run-command",
+      ANNOTATOR_HTTP_STATUS.upstream_auth_or_model_rejected,
+    );
+    expect(authRejected).toContain("provider rejected the request");
+    expect(authRejected).not.toContain("no usable model configuration");
+
+    const inputRejected = notice(
+      "archestra.llm-annotator",
+      ANNOTATOR_HTTP_STATUS.upstream_input_rejected,
+    );
+    expect(inputRejected).toContain("rejected this call's input");
+    expect(inputRejected).not.toContain("no usable model configuration");
+
+    // Custom builtin = "archestra" annotator recognized via policy declarations.
+    const customSet = archestraBuiltinAnnotators(`
+[policy]
+version = 2
+
+[[policy.annotator]]
+name = "org.custom-judge"
+builtin = "archestra"
+
+[externals.annotators."org.external-judge"]
+builtin = "archestra"
+
+[[policy.annotator]]
+name = "org.http-judge"
+`);
+    expect(customSet).toEqual(
+      new Set(["org.custom-judge", "org.external-judge"]),
+    );
+    expect(notice("org.custom-judge", 451, customSet)).toContain(
+      "content filter refused",
+    );
+    expect(notice("org.http-judge", 451, customSet)).not.toContain(
+      "content filter refused",
+    );
+  });
+});
+
+describe("archestraAnnotatorMissingFactNotice", () => {
+  test("formats distinct plain notices for Archestra-hosted annotators and ignores non-Archestra or mixed failures", () => {
+    expect(
+      archestraAnnotatorMissingFactNotice({
+        missingFact: {
+          refused: "call",
+          tool: "host/archestra/background_process",
+          retry: "after_repair",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "archestra.llm-annotator",
+              class: "non_success",
+              status: ANNOTATOR_HTTP_STATUS.content_filtered,
+            },
+          ],
+        },
+        stage: "proposed",
+      }),
+    ).toBe(
+      archestraAnnotatorFailureNotice({
+        status: ANNOTATOR_HTTP_STATUS.content_filtered,
+        stage: "proposed",
+      })?.notice,
+    );
+
+    // Non-Archestra annotator keeps runtime wording.
+    expect(
+      archestraAnnotatorMissingFactNotice({
+        missingFact: {
+          refused: "call",
+          tool: "mcp/custom/tool",
+          retry: "after_repair",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "custom.http-annotator",
+              class: "non_success",
+              status: 451,
+            },
+          ],
+        },
+        stage: "proposed",
+      }),
+    ).toBeNull();
+
+    // Mixed failures (e.g. audience source + annotator) keep full runtime wording.
+    expect(
+      archestraAnnotatorMissingFactNotice({
+        missingFact: {
+          refused: "call",
+          tool: "mcp/custom/tool",
+          retry: "after_repair",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "archestra.llm-annotator",
+              class: "non_success",
+              status: 451,
+            },
+            {
+              role: "audience_source",
+              external: "github.members",
+              class: "non_success",
+              status: 403,
+            },
+          ],
+        },
+        stage: "proposed",
+      }),
+    ).toBeNull();
   });
 });
 

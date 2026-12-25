@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { McpElicitationDialog } from "./mcp-elicitation-dialog";
 import { isChoiceElicitationRequest } from "./mcp-elicitation-fields";
 
+vi.mock("@/lib/hooks/use-app-name");
+
 global.ResizeObserver = class ResizeObserver {
   observe() {}
   unobserve() {}
@@ -281,28 +283,28 @@ describe("McpElicitationDialog", () => {
       response: { action: "accept", content: { action: "deny" } },
     },
     { button: /^cancel$/i, response: { action: "cancel" } },
-  ])("answers a review with the button pressed ($response.action)", async ({
-    button,
-    response,
-  }) => {
-    const user = userEvent.setup();
-    const onRespond = vi.fn().mockResolvedValue(undefined);
+  ])(
+    "answers a review with the button pressed ($response.action)",
+    async ({ button, response }) => {
+      const user = userEvent.setup();
+      const onRespond = vi.fn().mockResolvedValue(undefined);
 
-    render(
-      <McpElicitationDialog
-        request={reviewRequest}
-        isSubmitting={false}
-        onRespond={onRespond}
-      />,
-    );
-    await user.click(screen.getByRole("button", { name: button }));
+      render(
+        <McpElicitationDialog
+          request={reviewRequest}
+          isSubmitting={false}
+          onRespond={onRespond}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: button }));
 
-    expect(onRespond).toHaveBeenCalledTimes(1);
-    expect(onRespond).toHaveBeenCalledWith({
-      id: reviewRequest.id,
-      ...response,
-    });
-  });
+      expect(onRespond).toHaveBeenCalledTimes(1);
+      expect(onRespond).toHaveBeenCalledWith({
+        id: reviewRequest.id,
+        ...response,
+      });
+    },
+  );
 
   it("keeps an ordinary form decline as a decline, not a review denial", async () => {
     const user = userEvent.setup();

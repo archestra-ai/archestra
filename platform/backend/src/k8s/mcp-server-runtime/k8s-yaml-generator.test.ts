@@ -1,7 +1,8 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: Test file checks for placeholder strings in YAML output
+// oxlint-disable no-template-curly-in-string -- Test file checks for placeholder strings in YAML output
 
 import {
   type EnvironmentVariableSchema,
+  PLAYWRIGHT_MCP_CATALOG_ID,
   SERVER_NAME_PLACEHOLDER,
 } from "@archestra/shared";
 import { load } from "js-yaml";
@@ -136,6 +137,49 @@ describe("k8s-yaml-generator", () => {
       expect(yaml).toContain("memory: 512Mi");
     });
 
+    test("includes configured CPU and memory in the generated template", () => {
+      const yaml = generateDeploymentYamlTemplate({
+        serverId: "resources-id",
+        serverName: "resources",
+        namespace: "default",
+        dockerImage: "test:latest",
+        resources: {
+          cpuRequest: 0.25,
+          cpuLimit: 0.5,
+          memoryRequestMiB: 64,
+          memoryLimitMiB: 1024,
+        },
+      });
+      expect(yaml).toContain("cpu: 250m");
+      expect(yaml).toContain("cpu: 500m");
+      expect(yaml).toContain("memory: 64Mi");
+      expect(yaml).toContain("memory: 1Gi");
+    });
+
+    test("keeps Playwright's larger defaults unless explicitly overridden", () => {
+      const context = {
+        serverId: "playwright",
+        serverName: "browser",
+        namespace: "default",
+        dockerImage: "test:latest",
+        catalogId: PLAYWRIGHT_MCP_CATALOG_ID,
+      };
+      const defaults = generateDeploymentYamlTemplate(context);
+      expect(defaults).toContain("memory: 512Mi");
+      expect(defaults).toContain("memory: 2Gi");
+      const overridden = generateDeploymentYamlTemplate({
+        ...context,
+        resources: {
+          cpuRequest: 0.1,
+          cpuLimit: null,
+          memoryRequestMiB: 256,
+          memoryLimitMiB: 1024,
+        },
+      });
+      expect(overridden).toContain("memory: 256Mi");
+      expect(overridden).toContain("memory: 1Gi");
+    });
+
     test("generates YAML with secret env vars", () => {
       const yaml = generateDeploymentYamlTemplate({
         serverId: "test-id",
@@ -211,19 +255,19 @@ second: *values
       });
     });
 
-    test.each([
-      "invalid: yaml: {{",
-      "recursive: &values [*values]",
-    ])("fails closed for an invalid or recursive template: %s", (template) => {
-      const resolved = resolvePlaceholders(template, context, {});
-      expect(
-        customYamlToDeployment(resolved, {
-          ...context,
-          labels: { app: "mcp-server" },
-          selectorLabels: { app: "mcp-server" },
-        }),
-      ).toBeNull();
-    });
+    test.each(["invalid: yaml: {{", "recursive: &values [*values]"])(
+      "fails closed for an invalid or recursive template: %s",
+      (template) => {
+        const resolved = resolvePlaceholders(template, context, {});
+        expect(
+          customYamlToDeployment(resolved, {
+            ...context,
+            labels: { app: "mcp-server" },
+            selectorLabels: { app: "mcp-server" },
+          }),
+        ).toBeNull();
+      },
+    );
 
     test("resolves argument arrays and embedded placeholders without re-parsing their values", () => {
       const resolved = resolvePlaceholders(
@@ -719,11 +763,14 @@ spec:
         ),
         "spec.template.spec.containers must have at least one container",
       ],
-    ])("rejects a manifest missing required %s semantics", (_field, yaml, expectedError) => {
-      const result = validateDeploymentYaml(yaml);
-      expect(result.valid).toBe(false);
-      expect(result.errors).toContain(expectedError);
-    });
+    ])(
+      "rejects a manifest missing required %s semantics",
+      (_field, yaml, expectedError) => {
+        const result = validateDeploymentYaml(yaml);
+        expect(result.valid).toBe(false);
+        expect(result.errors).toContain(expectedError);
+      },
+    );
 
     test("returns error for invalid YAML syntax", () => {
       const result = validateDeploymentYaml("invalid: yaml: {{");
@@ -881,31 +928,30 @@ spec:
       expect(deployment).toBeNull();
     });
 
-    test.each([
-      undefined,
-      "default",
-      "approved-runtime",
-    ])("removes the deprecated serviceAccount alias for catalog identity %s", (serviceAccountName) => {
-      const userYaml = generateDeploymentYamlTemplate({
-        serverId: "alias-test",
-        serverName: "Alias test",
-        namespace: "default",
-        dockerImage: "example.invalid/runtime:latest",
-      }).replace(
-        "      serviceAccountName: ${archestra.service_account}",
-        "      serviceAccount: synthetic-control-plane",
-      );
-      const deployment = customYamlToDeployment(userYaml, {
-        ...systemValues,
-        serviceAccountName,
-      });
+    test.each([undefined, "default", "approved-runtime"])(
+      "removes the deprecated serviceAccount alias for catalog identity %s",
+      (serviceAccountName) => {
+        const userYaml = generateDeploymentYamlTemplate({
+          serverId: "alias-test",
+          serverName: "Alias test",
+          namespace: "default",
+          dockerImage: "example.invalid/runtime:latest",
+        }).replace(
+          "      serviceAccountName: ${archestra.service_account}",
+          "      serviceAccount: synthetic-control-plane",
+        );
+        const deployment = customYamlToDeployment(userYaml, {
+          ...systemValues,
+          serviceAccountName,
+        });
 
-      expect(deployment).not.toBeNull();
-      expect(deployment?.spec?.template.spec?.serviceAccount).toBeUndefined();
-      expect(deployment?.spec?.template.spec?.serviceAccountName).toBe(
-        serviceAccountName,
-      );
-    });
+        expect(deployment).not.toBeNull();
+        expect(deployment?.spec?.template.spec?.serviceAccount).toBeUndefined();
+        expect(deployment?.spec?.template.spec?.serviceAccountName).toBe(
+          serviceAccountName,
+        );
+      },
+    );
 
     test("removes a custom YAML service account when the catalog uses the default identity", () => {
       const userYaml = `apiVersion: apps/v1

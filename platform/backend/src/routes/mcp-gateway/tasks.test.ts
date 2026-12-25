@@ -39,6 +39,32 @@ describe("runToolCallMaybeTask - detached continuation", () => {
     });
   }
 
+  test("a call that may not detach answers its caller after the threshold", async ({
+    makeAgent,
+  }) => {
+    const agent = await makeAgent();
+    const createSpy = vi.spyOn(McpGatewayTaskModel, "create");
+    const slow = (mayDetach: boolean) =>
+      runToolCallMaybeTask({
+        eligible: true,
+        agentId: agent.id,
+        principal: "user:continuation-test",
+        toolName: "slow_tool",
+        thresholdMs: 1,
+        mayDetach: async () => mayDetach,
+        execute: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return { content: [{ type: "text", text: "done" }] };
+        },
+      });
+
+    expect(await slow(false)).toEqual({
+      content: [{ type: "text", text: "done" }],
+    });
+    expect(createSpy).not.toHaveBeenCalled();
+    expect((await slow(true)).resultType).toBe("task");
+  });
+
   test("a failed outcome write is logged, never recorded as a tool failure", async ({
     makeAgent,
   }) => {

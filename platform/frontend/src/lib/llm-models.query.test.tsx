@@ -3,8 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useLlmModels, useModelsWithApiKeys } from "./llm-models.query";
 import { llmModelsQueryKey } from "./llm-models-query-keys";
+import { useLlmModels, useModelsWithApiKeys } from "./llm-models.query";
 import { availableLlmProviderApiKeysQueryKey } from "./llm-provider-api-keys-query-keys";
 import { PERSISTED_QUERY_META } from "./query-persistence";
 

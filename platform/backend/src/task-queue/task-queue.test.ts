@@ -31,7 +31,9 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import db, { schema } from "@/database";
 import { TaskModel } from "@/models";
 import type { InsertTask, Task } from "@/types";
-import { taskQueueService } from "./task-queue";
+import { TaskInterruptedByShutdownError } from "./task-interrupted-error";
+import { TaskQueueService, taskQueueService } from "./task-queue";
+import { TaskReschedule } from "./task-reschedule";
 
 // Seeds a real task row. scheduledFor defaults to the past so the worker's
 // `scheduled_for <= NOW()` dequeue picks it up immediately.
@@ -50,6 +52,14 @@ async function getTask(id: string): Promise<Task | undefined> {
     .from(schema.tasksTable)
     .where(eq(schema.tasksTable.id, id));
   return row;
+}
+
+// As if the worker stopped heartbeating long past any sweep timeout.
+async function ageHeartbeat(id: string): Promise<void> {
+  await db.execute(sql`
+    UPDATE tasks SET heartbeat_at = NOW() - INTERVAL '10 minutes'
+    WHERE id = ${id}
+  `);
 }
 
 async function countTasks(
@@ -118,7 +128,7 @@ describe("TaskQueueService", () => {
 
       expect(handler).toHaveBeenCalledWith(
         { connectorId: "conn-99" },
-        { taskId: task.id },
+        expect.objectContaining({ taskId: task.id }),
       );
       expect((await getTask(task.id))?.status).toBe("completed");
     });
@@ -136,20 +146,6 @@ describe("TaskQueueService", () => {
         "No handler registered for task type: batch_embedding",
       );
       expect(updated?.status).not.toBe("completed");
-    });
-  });
-
-  describe("task completion", () => {
-    test("completes task when handler succeeds", async () => {
-      const handler = vi.fn().mockResolvedValue(undefined);
-      const task = await seedTask();
-
-      taskQueueService.registerHandler("connector_sync", handler);
-      taskQueueService.startWorker();
-
-      await vi.advanceTimersByTimeAsync(1000);
-
-      expect((await getTask(task.id))?.status).toBe("completed");
     });
   });
 
@@ -253,12 +249,63 @@ describe("TaskQueueService", () => {
       expect(handler).toHaveBeenCalled();
 
       // Start stopping and advance past the timeout (5s configured in mock)
+      // plus the window handlers get to stop after the abort.
       const stopPromise = taskQueueService.stopWorker();
-      await vi.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(10_000);
       await stopPromise;
 
       // The in-flight task was released back to the queue.
       expect((await getTask(task.id))?.status).toBe("pending");
+    });
+
+    test("stopWorker aborts the shutdown signal at its deadline so a handler can stop and be re-queued", async () => {
+      const handler = vi.fn(
+        (
+          _payload: Record<string, unknown>,
+          context: { shutdownSignal?: AbortSignal },
+        ) =>
+          new Promise<void>((_resolve, reject) => {
+            context.shutdownSignal?.addEventListener("abort", () =>
+              reject(new TaskInterruptedByShutdownError()),
+            );
+          }),
+      );
+      const task = await seedTask();
+
+      taskQueueService.registerHandler("connector_sync", handler);
+      taskQueueService.startWorker();
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(handler).toHaveBeenCalled();
+
+      const stopPromise = taskQueueService.stopWorker();
+      // Only the drain timeout: the handler stops on abort, so the settle
+      // window never has to run out.
+      await vi.advanceTimersByTimeAsync(5000);
+      await stopPromise;
+
+      const updated = await getTask(task.id);
+      expect(updated?.status).toBe("pending");
+      // The interrupted attempt is not counted against max attempts.
+      expect(updated?.attempt).toBe(0);
+      expect(updated?.lastError).toBeNull();
+    });
+
+    test("re-queues a task whose handler reports a shutdown interruption without spending an attempt", async () => {
+      const handler = vi
+        .fn()
+        .mockRejectedValue(new TaskInterruptedByShutdownError());
+      const task = await seedTask({ maxAttempts: 1 });
+
+      taskQueueService.registerHandler("connector_sync", handler);
+      taskQueueService.startWorker();
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await taskQueueService.stopWorker();
+
+      const updated = await getTask(task.id);
+      expect(updated?.status).toBe("pending");
+      expect(updated?.attempt).toBe(0);
     });
   });
 
@@ -306,14 +353,6 @@ describe("TaskQueueService", () => {
       release();
       await vi.advanceTimersByTimeAsync(1000);
       expect((await getTask(task.id))?.status).toBe("completed");
-    });
-
-    test("does nothing when no tasks are available", async () => {
-      taskQueueService.startWorker();
-
-      await vi.advanceTimersByTimeAsync(1000);
-
-      expect(await countTasks({ status: "completed" })).toBe(0);
     });
 
     test("dequeues tasks up to maxConcurrent in a single tick", async () => {
@@ -389,6 +428,124 @@ describe("TaskQueueService", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect((await getTask(stuck.id))?.status).toBe("pending");
     });
+  });
+
+  describe("reschedule", () => {
+    test("a handler can re-arm its task more times than maxAttempts, then complete on the same row", async () => {
+      let calls = 0;
+      taskQueueService.registerHandler("connector_sync", async () => {
+        calls += 1;
+        // DB clock, not the fake one, decides due-ness: re-arm into the past.
+        if (calls <= 4) throw new TaskReschedule(new Date(Date.now() - 60_000));
+      });
+      const task = await seedTask({ maxAttempts: 3 });
+
+      taskQueueService.startWorker();
+      for (let tick = 0; tick < 10; tick++) {
+        await vi.advanceTimersByTimeAsync(1000);
+        if ((await getTask(task.id))?.status === "completed") break;
+      }
+
+      expect(calls).toBe(5);
+      const row = await getTask(task.id);
+      expect(row?.status).toBe("completed");
+      expect(row?.attempt).toBe(1);
+      expect(row?.lastError).toBeNull();
+      expect(await countTasks({ taskType: "connector_sync" })).toBe(1);
+    });
+
+    test("re-arms the row as pending at the requested time without spending an attempt", async () => {
+      const at = new Date(Date.now() + 60 * 60 * 1000);
+      const handler = vi.fn().mockRejectedValue(new TaskReschedule(at));
+      taskQueueService.registerHandler("connector_sync", handler);
+      const task = await seedTask({ maxAttempts: 1 });
+
+      taskQueueService.startWorker();
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const row = await getTask(task.id);
+      expect(row?.status).toBe("pending");
+      expect(row?.scheduledFor).toEqual(at);
+      expect(row?.attempt).toBe(0);
+      expect(row?.startedAt).toBeNull();
+      expect(row?.lastError).toBeNull();
+
+      // Not due yet, so not picked up again.
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("claim fencing", () => {
+    test.each([
+      { outcome: "completes", finish: () => {} },
+      {
+        outcome: "fails",
+        finish: () => {
+          throw new Error("late failure");
+        },
+      },
+      {
+        outcome: "re-arms",
+        finish: () => {
+          throw new TaskReschedule(new Date(Date.now() - 60_000));
+        },
+      },
+    ])(
+      "a worker that lost its claim and then $outcome leaves the new owner's row untouched",
+      async ({ finish }) => {
+        const workerA = new TaskQueueService();
+        let resume!: () => void;
+        const paused = new Promise<void>((resolve) => {
+          resume = resolve;
+        });
+        workerA.registerHandler("connector_sync", async () => {
+          await paused;
+          finish();
+        });
+        const task = await seedTask();
+
+        try {
+          workerA.startWorker();
+          await vi.advanceTimersByTimeAsync(1000);
+          expect((await getTask(task.id))?.status).toBe("processing");
+
+          // A stalls past the stuck timeout; the sweep requeues the row and
+          // worker B claims it.
+          await ageHeartbeat(task.id);
+          expect(await TaskModel.resetStuckTasks(60_000)).toHaveLength(1);
+          await db.execute(sql`
+          UPDATE tasks SET scheduled_for = NOW() - INTERVAL '1 minute'
+          WHERE id = ${task.id}
+        `);
+          const claimedByB = await TaskModel.dequeue(["connector_sync"]);
+          expect(claimedByB?.id).toBe(task.id);
+          if (!claimedByB) return;
+
+          // A keeps ticking, but its heartbeat renewal must not touch B's lease.
+          await ageHeartbeat(task.id);
+          const beforeTick = await getTask(task.id);
+          await vi.advanceTimersByTimeAsync(1000);
+          expect((await getTask(task.id))?.heartbeatAt).toEqual(
+            beforeTick?.heartbeatAt,
+          );
+
+          await TaskModel.reschedule(
+            claimedByB.claim,
+            new Date(Date.now() + 60 * 60 * 1000),
+          );
+          const ownedByB = await getTask(task.id);
+
+          resume();
+          await vi.advanceTimersByTimeAsync(1000);
+
+          expect(await getTask(task.id)).toEqual(ownedByB);
+        } finally {
+          resume();
+          await workerA.stopWorker();
+        }
+      },
+    );
   });
 
   describe("seedPeriodicTasks", () => {

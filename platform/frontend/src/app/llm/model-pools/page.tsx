@@ -6,8 +6,7 @@ import {
   type SupportedProvider,
 } from "@archestra/shared";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
-import { Layers, Pencil, Plus, Server, Trash2 } from "lucide-react";
-import { notFound } from "next/navigation";
+import { Layers, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -32,15 +31,16 @@ import {
 import { TableRowActions } from "@/components/table-row-actions";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
+import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { PermissionButton } from "@/components/ui/permission-button";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useBulkRangeSelectionController } from "@/lib/bulk-range-selection-context";
-import { useFeature } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useBulkCardSelection } from "@/lib/hooks/use-bulk-card-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import {
@@ -73,28 +73,28 @@ const EMPTY_MESSAGE =
   "No model pools yet. Create one to serve a model from several provider keys.";
 
 export default function ModelPoolsPage() {
-  // Model pools are a beta feature: while this deployment has them off, the
-  // page is not there, as their API is not.
-  const enabled = useFeature("llmModelPoolsEnabled");
-  if (enabled === false) notFound();
-  if (enabled !== true) return null;
-  return <ModelPools />;
-}
-
-function ModelPools() {
   // Benched members come back within a minute, so the list stays fresh.
   const query = useModelPools({ refetchInterval: 5_000, toastOnError: false });
   const pools = query.data ?? [];
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const { searchParams, setFilters } = useDataTableQueryParams();
   const search = (searchParams.get("search") ?? "").trim().toLowerCase();
   const providerFilter = searchParams.get("provider") ?? "all";
   const statusFilter = searchParams.get("status") ?? "all";
 
   const [creating, setCreating] = useState(false);
-  const [editing, setEditing] = useState<{
-    pool: ModelPool;
-    section: PoolDialogSection;
-  } | null>(null);
+  const [section, setSection] = useState<PoolDialogSection>("pool");
+  // `?edit=<id>` opens that pool's dialog, so a link can land on it.
+  const editId = searchParams.get("edit");
+  const {
+    entity: editing,
+    open: openPoolDialog,
+    close: closePoolDialog,
+  } = useDialogUrlParam<ModelPool>({
+    paramName: "edit",
+    entityFromUrl: editId
+      ? (pools.find((pool) => pool.id === editId) ?? null)
+      : null,
+  });
   const [deleting, setDeleting] = useState<ModelPool | null>(null);
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
   const deletePool = useDeleteModelPool();
@@ -104,22 +104,26 @@ function ModelPools() {
   const clearSelection = useCallback(() => setRowSelection({}), []);
   const providerCatalog = useModelProviderCatalog();
 
-  const { data: canReadProviders } = useHasPermissions({
+  const readProviderPermission = useHasPermissions({
     llmProviderApiKey: ["read"],
   });
+  const canReadProviders = readProviderPermission.data;
   const providerKeys = useLlmProviderApiKeys({
     enabled: canReadProviders === true,
     toastOnError: false,
   });
-  const needsFirstProvider =
+  const { data: session } = useSession();
+  const hasNoUsableProvider =
     canReadProviders === true &&
     providerKeys.isSuccess &&
-    // Only shared keys on a provider a pool can serve are of use here.
+    // Shared connections and the signed-in user's personal subscriptions.
     !providerKeys.data.some(
-      (key) => key.userId === null && isModelPoolProvider(key.provider),
-    ) &&
-    query.isSuccess &&
-    pools.length === 0;
+      (key) =>
+        (key.userId === null || key.userId === session?.user.id) &&
+        isModelPoolProvider(key.provider),
+    );
+  const needsFirstProvider =
+    hasNoUsableProvider && query.isSuccess && pools.length === 0;
 
   const visible = pools.filter(
     (pool) =>
@@ -132,18 +136,40 @@ function ModelPools() {
   );
   const hasActiveFilters =
     Boolean(search) || providerFilter !== "all" || statusFilter !== "all";
+  const addProviderPermission = useHasPermissions({
+    llmProviderApiKey: ["create"],
+  });
+  const createPoolPermission = useHasPermissions({ llmModel: ["update"] });
+  const firstUsePermission = needsFirstProvider
+    ? addProviderPermission
+    : createPoolPermission;
+  const isResolvingProvider =
+    readProviderPermission.isPending ||
+    (canReadProviders === true && providerKeys.isPending);
+  const isResolvingFirstUseAction =
+    firstUsePermission.isPending || isResolvingProvider;
+  const firstUseDescription = isResolvingProvider
+    ? "A pool serves one model from several provider keys."
+    : needsFirstProvider
+      ? "A pool serves one model from several provider keys. Start by connecting your first provider."
+      : "A pool serves one model, such as claude-sonnet-5-5, from several provider keys. If one fails, the next takes over.";
+  // Nothing to list and nothing filtered: the page explains pools instead of
+  // showing an empty table.
+  const isFirstUse = query.isSuccess && pools.length === 0 && !hasActiveFilters;
   const clearFilters = useCallback(
-    () => updateQueryParams({ search: null, provider: null, status: null }),
-    [updateQueryParams],
+    () => setFilters({ search: null, provider: null, status: null }),
+    [setFilters],
   );
   const providers = [
     ...new Set(pools.flatMap((pool) => pool.members.map((m) => m.provider))),
   ].sort();
   const editingPool = editing
-    ? (pools.find((pool) => pool.id === editing.pool.id) ?? editing.pool)
+    ? (pools.find((pool) => pool.id === editing.id) ?? editing)
     : null;
-  const openPool = (pool: ModelPool, section: PoolDialogSection = "pool") =>
-    setEditing({ pool, section });
+  const openPool = (pool: ModelPool, opensOn: PoolDialogSection = "pool") => {
+    setSection(opensOn);
+    openPoolDialog(pool);
+  };
   const rangeSelection = useBulkRangeSelectionController();
   const cardSelection = useBulkCardSelection({
     rows: visible,
@@ -223,16 +249,18 @@ function ModelPools() {
     },
   ];
 
-  const createButton = needsFirstProvider ? null : (
-    <PermissionButton
-      size="sm"
-      permissions={{ llmModel: ["update"] }}
-      onClick={() => setCreating(true)}
-    >
-      <Plus />
-      <span>Create pool</span>
-    </PermissionButton>
-  );
+  const createButton =
+    pools.length === 0 &&
+    (isResolvingProvider || hasNoUsableProvider) ? null : (
+      <PermissionButton
+        size="sm"
+        permissions={{ llmModel: ["update"] }}
+        onClick={() => setCreating(true)}
+      >
+        <Plus />
+        <span>Create pool</span>
+      </PermissionButton>
+    );
 
   return (
     <PageLayout
@@ -246,20 +274,43 @@ function ModelPools() {
           description={query.error?.message}
           onRetry={() => query.refetch()}
         />
-      ) : needsFirstProvider ? (
+      ) : isFirstUse ? (
+        // One headline for both first-use states: the outcome is the same
+        // whether or not a provider exists yet. Only the last sentence and
+        // the button switch to the step that has to come first.
         <EmptyState
-          icon={Server}
-          title="Connect your first model provider"
-          description="A pool serves a model from shared provider keys. Add one, then create a pool."
+          variant="firstUse"
+          icon={Layers}
+          title="Keep your models answering when a provider fails"
+          description={firstUseDescription}
+          canAct={
+            isResolvingFirstUseAction ? undefined : firstUsePermission.data
+          }
+          readerMessage={
+            needsFirstProvider
+              ? "An admin needs to connect a model provider first."
+              : "Your admins haven't created a model pool yet."
+          }
           action={
-            <PermissionButton
-              size="sm"
-              permissions={{ llmProviderApiKey: ["create"] }}
-              onClick={() => setProviderDialogOpen(true)}
+            needsFirstProvider ? (
+              <Button size="sm" onClick={() => setProviderDialogOpen(true)}>
+                <Plus />
+                <span>Add model provider</span>
+              </Button>
+            ) : (
+              <Button size="sm" onClick={() => setCreating(true)}>
+                <Plus />
+                <span>Create a pool</span>
+              </Button>
+            )
+          }
+          secondaryAction={
+            <ExternalDocsLink
+              href={getFrontendDocsUrl(DocsPage.PlatformLlmProxyModelPools)}
+              className="text-sm"
             >
-              <Plus />
-              <span>Add model provider</span>
-            </PermissionButton>
+              How model pools work
+            </ExternalDocsLink>
           }
         />
       ) : (
@@ -281,7 +332,7 @@ function ModelPools() {
               <FilterSelect
                 value={providerFilter}
                 onValueChange={(value) =>
-                  updateQueryParams({
+                  setFilters({
                     provider: value === "all" ? null : value,
                   })
                 }
@@ -298,7 +349,7 @@ function ModelPools() {
               <FilterSelect
                 value={statusFilter}
                 onValueChange={(value) =>
-                  updateQueryParams({ status: value === "all" ? null : value })
+                  setFilters({ status: value === "all" ? null : value })
                 }
                 placeholder="Filter by status"
                 showSearch={false}
@@ -363,6 +414,7 @@ function ModelPools() {
             }
             table={
               <DataTable
+                urlPagination
                 columns={columns}
                 flexibleColumnIds={["name"]}
                 fixedWidthColumnIds={["members", "status"]}
@@ -392,7 +444,7 @@ function ModelPools() {
         open={providerDialogOpen}
         onOpenChange={setProviderDialogOpen}
         title="Add model provider"
-        description="Add a provider API key or a self-hosted endpoint"
+        description="Add a provider API key, subscription, or self-hosted endpoint"
         onSuccess={() => setCreating(true)}
       />
       {creating ? (
@@ -401,20 +453,15 @@ function ModelPools() {
           onOpenChange={(open) => {
             if (!open) setCreating(false);
           }}
-          // Like a new virtual key, a new pool opens on how to call it.
-          onCreated={(created) => {
-            setCreating(false);
-            openPool(created, "connect");
-          }}
         />
       ) : null}
-      {editing && editingPool ? (
+      {editingPool ? (
         <PoolDialog
           key={editingPool.id}
           pool={editingPool}
-          initialSection={editing.section}
+          initialSection={section}
           onOpenChange={(open) => {
-            if (!open) setEditing(null);
+            if (!open) closePoolDialog();
           }}
         />
       ) : null}

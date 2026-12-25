@@ -15,7 +15,6 @@ import {
   type ContextualRetrievalMode,
   DocsPage,
   getDocsUrl,
-  isProviderApiKeyOptional,
   OCR_PDF_INPUT_PROVIDERS,
 } from "@archestra/shared";
 import { formatDistanceToNow } from "date-fns/formatDistanceToNow";
@@ -31,9 +30,7 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import {
   EmbeddingModelImageSupportNotice,
@@ -42,15 +39,10 @@ import {
 import { ConnectorTypeIcon } from "@/app/knowledge/knowledge-bases/_parts/connector-icons";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
-import { FormDialog } from "@/components/form-dialog";
+import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
-import {
-  LLM_PROVIDER_API_KEY_PLACEHOLDER,
-  LlmProviderApiKeyForm,
-  type LlmProviderApiKeyFormValues,
-  PROVIDER_CONFIG,
-} from "@/components/llm-provider-api-key-form";
+import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 import { LoadingWrapper } from "@/components/loading";
 import { QueryLoadError } from "@/components/query-load-error";
 import { WithPermissions } from "@/components/roles/with-permissions";
@@ -68,11 +60,6 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
-import {
-  DialogBody,
-  DialogForm,
-  DialogStickyFooter,
-} from "@/components/ui/dialog";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -92,10 +79,7 @@ import {
   useLlmModels,
   useModelsWithApiKeys,
 } from "@/lib/llm-models.query";
-import {
-  useAvailableLlmProviderApiKeys,
-  useCreateLlmProviderApiKey,
-} from "@/lib/llm-provider-api-keys.query";
+import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import {
   useDropEmbeddingConfig,
   useKeywordRankingStatus,
@@ -106,33 +90,13 @@ import {
   useUpdateKnowledgeSettings,
 } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
+import { AddKnowledgeKeyDialog } from "./_parts/add-knowledge-key-dialog";
 import {
   type ConnectionStatus,
   type SectionStatus,
   saveResultStatuses,
 } from "./knowledge-validation";
 
-const DEFAULT_FORM_VALUES: LlmProviderApiKeyFormValues = {
-  name: "",
-  provider: "openai",
-  apiKey: null,
-  baseUrl: null,
-  inferenceBaseUrl: null,
-  extraHeaders: [],
-  // An organization embedding/reranking key belongs to no one.
-  shared: true,
-
-  isPrimary: true,
-  bedrockAuthMethod: "api-key",
-  awsAccessKeyId: null,
-  awsSecretAccessKey: null,
-  awsSessionToken: null,
-  authMethod: "api-key",
-};
-
-const EMBEDDING_DEFAULT_FORM_VALUES: LlmProviderApiKeyFormValues = {
-  ...DEFAULT_FORM_VALUES,
-};
 const KNOWLEDGE_MODEL_POPOVER_CLASS =
   "w-max min-w-[var(--radix-popover-trigger-width)] max-w-[min(32rem,calc(100vw-2rem))]";
 const KNOWLEDGE_MODEL_POPOVER_LIST_CLASS =
@@ -159,125 +123,6 @@ function CardRow({
       <Label className="text-sm text-muted-foreground">{label}</Label>
       <div className="min-w-0">{children}</div>
     </div>
-  );
-}
-
-function AddApiKeyDialog({
-  open,
-  onOpenChange,
-  forEmbedding = false,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  forEmbedding?: boolean;
-}) {
-  const createMutation = useCreateLlmProviderApiKey();
-
-  const azureOpenAiEntraIdEnabled = useFeature("azureOpenAiEntraIdEnabled");
-  const anthropicKeylessAuthEnabled = useFeature("anthropicKeylessAuthEnabled");
-  const bedrockIamAuthEnabled = useFeature("bedrockIamAuthEnabled");
-  const geminiVertexAiEnabled = useFeature("geminiVertexAiEnabled");
-
-  const defaults = forEmbedding
-    ? EMBEDDING_DEFAULT_FORM_VALUES
-    : DEFAULT_FORM_VALUES;
-
-  const form = useForm<LlmProviderApiKeyFormValues>({
-    defaultValues: defaults,
-  });
-
-  useEffect(() => {
-    if (open) {
-      form.reset(defaults);
-    }
-  }, [open, form, defaults]);
-
-  const formValues = form.watch();
-  const isValid =
-    formValues.apiKey !== LLM_PROVIDER_API_KEY_PLACEHOLDER &&
-    formValues.name &&
-    (isProviderApiKeyOptional({
-      provider: formValues.provider,
-      azureEntraIdEnabled: azureOpenAiEntraIdEnabled === true,
-      anthropicKeylessAuthEnabled: anthropicKeylessAuthEnabled === true,
-    }) ||
-      formValues.apiKey);
-
-  const handleCreate = form.handleSubmit(async (values) => {
-    const isBedrockSigV4 =
-      values.provider === "bedrock" && values.bedrockAuthMethod === "sigv4";
-    try {
-      await createMutation.mutateAsync({
-        name: values.name,
-        provider: values.provider,
-        apiKey: isBedrockSigV4 ? undefined : values.apiKey || undefined,
-        baseUrl: values.baseUrl || undefined,
-        inferenceBaseUrl: values.inferenceBaseUrl || undefined,
-        shared: true,
-        isPrimary: values.isPrimary,
-
-        awsAccessKeyId: isBedrockSigV4
-          ? values.awsAccessKeyId || undefined
-          : undefined,
-        awsSecretAccessKey: isBedrockSigV4
-          ? values.awsSecretAccessKey || undefined
-          : undefined,
-        awsSessionToken: isBedrockSigV4
-          ? values.awsSessionToken || undefined
-          : undefined,
-      });
-      onOpenChange(false);
-    } catch {
-      // Error handled by mutation
-    }
-  });
-
-  return (
-    <FormDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Add LLM Provider Key"
-      description={
-        forEmbedding
-          ? "Add an API key for knowledge base embeddings."
-          : "Add an LLM provider API key for knowledge base reranking."
-      }
-      size="small"
-    >
-      <DialogForm
-        onSubmit={handleCreate}
-        className="flex min-h-0 flex-1 flex-col"
-      >
-        <DialogBody className="space-y-4">
-          <LlmProviderApiKeyForm
-            mode="full"
-            showConsoleLink={false}
-            form={form}
-            isPending={createMutation.isPending}
-            bedrockIamAuthEnabled={bedrockIamAuthEnabled}
-            geminiVertexAiEnabled={geminiVertexAiEnabled}
-            hideScopeAndPrimary
-            forEmbedding={forEmbedding}
-            allowPersonalSubscriptions={false}
-          />
-        </DialogBody>
-        <DialogStickyFooter className="mt-0">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={!isValid || createMutation.isPending}>
-            {createMutation.isPending && (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            )}
-            <span>Test & Create</span>
-          </Button>
-        </DialogStickyFooter>
-      </DialogForm>
-    </FormDialog>
   );
 }
 
@@ -352,7 +197,7 @@ function ApiKeySelector({
               <Plus className="h-3 w-3 mr-1" />
               Add LLM Provider Key
             </Button>
-            <AddApiKeyDialog
+            <AddKnowledgeKeyDialog
               open={showAddDialog}
               onOpenChange={setShowAddDialog}
               forEmbedding={forEmbedding}
@@ -887,22 +732,18 @@ function KnowledgeSettingsContent() {
   // typed here in the meantime.
   const savedBm25K1 = organization?.kbBm25K1 ?? null;
   const savedBm25B = organization?.kbBm25B ?? null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the saved values are the trigger, not a read
   useEffect(() => {
     setBm25K1Text(null);
     setBm25BText(null);
   }, [savedBm25K1, savedBm25B]);
 
   // Changing a section's key/model invalidates its last connection result.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on config change only
   useEffect(() => {
     setEmbeddingStatus({ status: "untested", error: null });
   }, [embeddingChatApiKeyId, embeddingModel]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on config change only
   useEffect(() => {
     setRerankerStatus({ status: "untested", error: null });
   }, [rerankerChatApiKeyId, rerankerModel]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on config change only
   useEffect(() => {
     setOcrStatus({ status: "untested", error: null });
   }, [ocrChatApiKeyId, ocrModel]);

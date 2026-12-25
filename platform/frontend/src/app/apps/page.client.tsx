@@ -2,7 +2,6 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import { AppWindow, Plus, Trash2 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EmptyState } from "@/components/empty-state";
@@ -12,6 +11,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import {
   LabelFilterBadges,
   LabelKeyRowBase,
@@ -24,7 +24,6 @@ import { AppSettingsDialog } from "@/components/mcp-app/app-settings-dialog";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { ResourceAccessFilter } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
 import { EmptyTableSection } from "@/components/table-section-heading";
@@ -39,10 +38,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  APPS_FIRST_PAGE,
+  useAllApps,
   useAppLabelKeys,
   useAppLabelValues,
-  useApps,
   useBulkDeleteApps,
 } from "@/lib/app.query";
 import { sortAppsPinnedFirst } from "@/lib/apps/app-sort";
@@ -54,10 +52,11 @@ import { reportBulkOutcome } from "@/lib/bulk-action";
 import { BulkRangeSelectionScope } from "@/lib/bulk-range-selection-context";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { getAppRowKey } from "@/lib/hooks/use-open-app";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { AppCreateDialog } from "./_parts/app-create-dialog";
 import { AppPinnedTiles } from "./_parts/app-pinned-tiles";
 import { AppsTable } from "./_parts/apps-table";
-import { getAppRowKey } from "./_parts/use-open-app";
 
 type AppListItem = archestraApiTypes.GetAppsResponses["200"]["data"][number];
 type OwnedApp = Extract<AppListItem, { source: "owned" }>;
@@ -80,9 +79,8 @@ export default function AppsPage() {
   const parsedLabels = parseLabelsParam(labelsFromUrl);
   const { data: labelKeys } = useAppLabelKeys();
 
-  const { data, isPending, isFetching, isLoadingError, refetch } = useApps(
+  const { data, isPending, isFetching, isLoadingError, refetch } = useAllApps(
     {
-      ...APPS_FIRST_PAGE,
       search: search || undefined,
       scope,
       authorIds,

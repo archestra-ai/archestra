@@ -37,8 +37,7 @@ interface SingleSelectComboboxProps {
 }
 
 /**
- * Searchable single-select matching {@link MultiSelectCombobox}'s look —
- * Command + Popover with optional per-option icons. Use this instead of the
+ * Searchable single-select with optional per-option icons. Use this instead of the
  * plain `Select` when the list is long enough to want search or the options
  * carry icons.
  */

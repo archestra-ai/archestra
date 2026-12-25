@@ -7,7 +7,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 120
+          value: 150
 
   - it: accepts a longer deployment shutdown budget
     documentIndex: 1
@@ -50,7 +50,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "21"
+            value: "9"
 
   - it: preserves a declared bulk database pool override
     documentIndex: 1
@@ -90,7 +90,7 @@ tests:
           path: metadata.name
           pattern: -archestra-platform$
 
-  - it: should expose backend port 9000
+  - it: should keep the deprecated API port 9000, on the same server
     documentIndex: 0
     asserts:
       - contains:
@@ -98,7 +98,7 @@ tests:
           content:
             name: backend
             port: 9000
-            targetPort: backend
+            targetPort: http
             protocol: TCP
 
   - it: should expose frontend port 3000
@@ -109,7 +109,7 @@ tests:
           content:
             name: frontend
             port: 3000
-            targetPort: frontend
+            targetPort: http
             protocol: TCP
 
   - it: should expose metrics port 9050
@@ -177,7 +177,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "13"
+            value: "1"
 
   - it: should use HPA max replicas when sizing the database pool
     documentIndex: 1
@@ -185,13 +185,13 @@ tests:
       archestra.horizontalPodAutoscaler.enabled: true
       archestra.horizontalPodAutoscaler.maxReplicas: 10
       archestra.worker.enabled: false
-      archestra.database.connectionBudget: 400
+      archestra.database.connectionBudget: 600
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "5"
+            value: "2"
 
   - it: should preserve an explicit database pool environment override
     documentIndex: 1
@@ -225,7 +225,7 @@ tests:
       archestra.database.connectionBudget: 8
     asserts:
       - failedTemplate:
-          errorMessage: "Configuration error: archestra.database.connectionBudget (8) must provide at least 13 connections (1 query, 10 cache, 2 listeners) for each of the 16 peak backend pods."
+          errorMessage: "Configuration error: archestra.database.connectionBudget (8) must provide at least 25 connections (1 query, 10 cache, 2 listeners, 12 Guardrails) for each of the 16 peak backend pods."
 
   - it: budgets Kubernetes default surge when no deployment strategy is provided
     documentIndex: 1
@@ -239,7 +239,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "16"
+            value: "4"
 
   - it: preserves zero surge and reserves terminating replicas
     documentIndex: 1
@@ -253,7 +253,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "21"
+            value: "9"
 
   - it: does not reserve overlapping replicas for Recreate
     documentIndex: 1
@@ -267,7 +267,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "38"
+            value: "26"
 
   - it: caps a large connection budget at the backend supported maximum
     documentIndex: 1
@@ -298,13 +298,13 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "188"
+            value: "176"
 
   - it: should not have replicas field when HPA is enabled
     documentIndex: 1
     set:
       archestra.horizontalPodAutoscaler.enabled: true
-      archestra.database.connectionBudget: 400
+      archestra.database.connectionBudget: 650
     asserts:
       - isNull:
           path: spec.replicas
@@ -367,7 +367,17 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: archestra/platform:test-version
+          value: archestra/platform:test-version-slim
+
+  - it: should run the full image when the variant is cleared
+    documentIndex: 1
+    set:
+      archestra.imageTag: "1.6.0"
+      archestra.imageVariant: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: archestra/platform:1.6.0
 
   # Image helper tests - ensures backward compatibility with existing deployments
   # that set the full image:tag in archestra.image
@@ -389,7 +399,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: registry.io:5000/archestra/platform:1.0.0
+          value: registry.io:5000/archestra/platform:1.0.0-slim
 
   - it: should use image as-is when registry has port and image has tag
     documentIndex: 1
@@ -410,27 +420,21 @@ tests:
           path: spec.template.spec.containers[0].imagePullPolicy
           value: Always
 
-  - it: should expose backend, metrics, and frontend ports
+  - it: should expose the server port, metrics, and the deprecated API port
     documentIndex: 1
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].ports[0].name
-          value: backend
-      - equal:
-          path: spec.template.spec.containers[0].ports[0].containerPort
-          value: 9000
-      - equal:
-          path: spec.template.spec.containers[0].ports[1].name
-          value: metrics
-      - equal:
-          path: spec.template.spec.containers[0].ports[1].containerPort
-          value: 9050
-      - equal:
-          path: spec.template.spec.containers[0].ports[2].name
-          value: frontend
-      - equal:
-          path: spec.template.spec.containers[0].ports[2].containerPort
-          value: 3000
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+            - name: metrics
+              containerPort: 9050
+              protocol: TCP
+            - name: api-deprecated
+              containerPort: 9000
+              protocol: TCP
 
   - it: should set ARCHESTRA_DATABASE_URL to internal postgres when external_database_url is null
     documentIndex: 1
@@ -509,7 +513,7 @@ tests:
           value: wait-for-postgres
       - equal:
           path: spec.template.spec.initContainers[1].image
-          value: docker.io/library/busybox:1.36
+          value: docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
 
   - it: gives wait-for-postgres the envFrom sources that supply the database URL
     documentIndex: 1
@@ -525,6 +529,97 @@ tests:
           value:
             - secretRef:
                 name: external-db-env
+
+  - it: gives wait-for-postgres only the bundled database URL, never the platform's other secrets
+    documentIndex: 1
+    set:
+      archestra.env:
+        ARCHESTRA_AUTH_ADMIN_PASSWORD: example-admin-password
+        ARCHESTRA_ANALYTICS: disabled
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-postgres")].env
+          value:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: RELEASE-NAME-archestra-platform-postgresql
+                  key: password
+            - name: ARCHESTRA_DATABASE_URL
+              value: postgresql://archestra:$(PGPASSWORD)@RELEASE-NAME-archestra-platform-postgresql:5432/archestra_dev
+
+  - it: gives wait-for-postgres a secret-sourced database URL but not its sibling secrets
+    documentIndex: 1
+    set:
+      postgresql.enabled: false
+      postgresql.external_database_url: null
+      archestra.envFrom:
+        - secretRef:
+            name: platform-runtime
+      archestra.envFromSecrets:
+        - name: ARCHESTRA_SECRETS_ENCRYPTION_SECRET
+          secretName: platform-runtime
+          secretKey: ARCHESTRA_SECRETS_ENCRYPTION_SECRET
+        - name: ARCHESTRA_DATABASE_URL
+          secretName: platform-db
+          secretKey: url
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-postgres")].env
+          value:
+            - name: ARCHESTRA_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: platform-db
+                  key: url
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-postgres")].envFrom
+
+  - it: gives wait-for-postgres the variables a literal database URL expands
+    documentIndex: 1
+    set:
+      postgresql.enabled: false
+      postgresql.external_database_url: null
+      archestra.env:
+        ARCHESTRA_DATABASE_URL: postgresql://app:$(DB_PASSWORD)@db.example.com:5432/archestra
+      archestra.envFromSecrets:
+        - name: DB_PASSWORD
+          secretName: platform-db
+          secretKey: password
+        - name: ARCHESTRA_AUTH_SECRET
+          secretName: platform-runtime
+          secretKey: auth
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-postgres")].env
+          value:
+            - name: ARCHESTRA_DATABASE_URL
+              value: postgresql://app:$(DB_PASSWORD)@db.example.com:5432/archestra
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: platform-db
+                  key: password
+
+  - it: pins the default busybox digest when busyboxImage is blanked
+    documentIndex: 1
+    set:
+      archestra.initContainers.busyboxImage: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-postgres")].image
+          value: docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+  - it: pins the default pre-pull bootstrap digest when bootstrapImage is blanked
+    documentIndex: 1
+    set:
+      archestra.orchestrator.mcpImagePrepull.bootstrapImage: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_ORCHESTRATOR_MCP_IMAGE_PREPULL_BOOTSTRAP_IMAGE
+            value: "docker.io/library/busybox:1.36-musl@sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213"
 
   - it: should allow overriding the wait-for-postgres image
     documentIndex: 1
@@ -694,7 +789,7 @@ tests:
             name: CUSTOM_VAR
             value: "custom-value"
 
-  - it: should set code runtime enabled env var but no runner host by default
+  - it: should set code runtime enabled env var by default
     documentIndex: 1
     asserts:
       - contains:
@@ -702,15 +797,8 @@ tests:
           content:
             name: ARCHESTRA_CODE_RUNTIME_ENABLED
             value: "true"
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
 
-  # "false" is the backend kill switch, so it must be emitted rather than omitted
-  # — otherwise a runner host supplied through archestra.env would re-enable the
-  # sandbox that archestra.codeRuntime.enabled=false was meant to turn off.
+  # "false" is the backend kill switch, so it is emitted rather than omitted.
   - it: should emit the code runtime kill switch when disabled
     documentIndex: 1
     set:
@@ -721,67 +809,20 @@ tests:
           content:
             name: ARCHESTRA_CODE_RUNTIME_ENABLED
             value: "false"
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
 
-  - it: should keep the kill switch when a runner host comes from archestra.env
-    documentIndex: 1
-    set:
-      archestra.codeRuntime.enabled: false
-      archestra.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST: tcp://byo:1234
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_ENABLED
-            value: "false"
-
-  # Bring-your-own engine is now expressed through archestra.env rather than a
-  # typed values key; the chart just passes it to the backend.
-  - it: should pass a bring-your-own Dagger runner host from archestra.env
-    documentIndex: 1
+  - it: should refuse an external Dagger engine set through archestra.env
     set:
       archestra.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST: tcp://dagger-runtime.custom.svc.cluster.local:1234
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-            value: tcp://dagger-runtime.custom.svc.cluster.local:1234
+      - failedTemplate:
+          errorPattern: "an external Dagger engine is not supported"
 
-  # Back-compat shim: a bring-your-own pointer left at the removed
-  # codeRuntime.dagger.runnerHost key still reaches the backend, so an upgrade
-  # keeps routing to that engine instead of silently provisioning in-cluster.
-  - it: should carry a leftover codeRuntime.dagger.runnerHost into the env var
-    documentIndex: 1
+  - it: should refuse a leftover codeRuntime.dagger.runnerHost
     set:
       archestra.codeRuntime.dagger.runnerHost: tcp://legacy-engine:1234
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-            value: tcp://legacy-engine:1234
-
-  - it: should let an explicit archestra.env runner host win over the leftover key
-    documentIndex: 1
-    set:
-      archestra.codeRuntime.dagger.runnerHost: tcp://legacy-engine:1234
-      archestra.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST: tcp://explicit:1234
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-            value: tcp://explicit:1234
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-            value: tcp://legacy-engine:1234
+      - failedTemplate:
+          errorPattern: "an external Dagger engine is not supported"
 
   - it: should include ARCHESTRA_DATABASE_URL alongside custom env vars
     documentIndex: 1
@@ -889,10 +930,39 @@ tests:
         version: "1.6.0"
         images:
           platform: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          platform-slim: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "archestra/platform:1.6.0-slim@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+  - it: should pin the full platform image to its own release digest
+    documentIndex: 1
+    set:
+      archestra.imageTag: "1.6.0"
+      archestra.imageVariant: ""
+      archestra.releaseImageDigests:
+        version: "1.6.0"
+        images:
+          platform: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          platform-slim: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
           value: "archestra/platform:1.6.0@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+  - it: should not pin the slim image to the full image's digest
+    documentIndex: 1
+    set:
+      archestra.imageTag: "1.6.0"
+      archestra.releaseImageDigests:
+        version: "1.6.0"
+        images:
+          platform: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "archestra/platform:1.6.0-slim"
 
   - it: should use another platform image or tag as configured despite a release digest
     documentIndex: 1
@@ -906,7 +976,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: "registry.example.com/archestra/platform:1.6.0"
+          value: "registry.example.com/archestra/platform:1.6.0-slim"
 
   - it: should not pin the platform image when its tag differs from the released version
     documentIndex: 1
@@ -919,7 +989,37 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: "archestra/platform:1.6.1"
+          value: "archestra/platform:1.6.1-slim"
+
+  - it: should pass the bootstrap service accounts as JSON
+    documentIndex: 1
+    set:
+      archestra.bootstrap.serviceAccounts:
+        - id: 6f1d7d2e-4a52-4c3e-9c1f-0d5b8a7e2b10
+          name: crossplane
+          roles:
+            - fixed:agents:reader
+            - fixed:skills:writer
+          federatedCredentials:
+            - name: crossplane provider
+              issuer: https://oidc.example.com
+              audience: https://archestra.example.com
+              subject: system:serviceaccount:crossplane-system:provider-archestra
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP
+            value: '[{"federatedCredentials":[{"audience":"https://archestra.example.com","issuer":"https://oidc.example.com","name":"crossplane provider","subject":"system:serviceaccount:crossplane-system:provider-archestra"}],"id":"6f1d7d2e-4a52-4c3e-9c1f-0d5b8a7e2b10","name":"crossplane","roles":["fixed:agents:reader","fixed:skills:writer"]}]'
+
+  - it: should not set ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP by default
+    documentIndex: 1
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP
+          any: true
 
   - it: should not set ARCHESTRA_RELEASE_IMAGE_DIGESTS for a chart built outside a release
     documentIndex: 1
@@ -1197,7 +1297,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_ORCHESTRATOR_MCP_IMAGE_PREPULL_BOOTSTRAP_IMAGE
-            value: "docker.io/library/busybox:1.36-musl"
+            value: "docker.io/library/busybox:1.36-musl@sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213"
 
   - it: should let an explicit static pre-pull bootstrap image win
     documentIndex: 1
@@ -1266,10 +1366,10 @@ tests:
     set:
       archestra.orchestrator.kubernetes.kubeconfig.enabled: false
     asserts:
-      - isNull:
-          path: spec.template.spec.containers[0].volumeMounts
-      - isNull:
-          path: spec.template.spec.volumes
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "kubeconfig")]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "kubeconfig")]
 
   - it: should not mount kubeconfig volume when secretName is empty
     documentIndex: 1
@@ -1277,10 +1377,10 @@ tests:
       archestra.orchestrator.kubernetes.kubeconfig.enabled: true
       archestra.orchestrator.kubernetes.kubeconfig.secretName: ""
     asserts:
-      - isNull:
-          path: spec.template.spec.containers[0].volumeMounts
-      - isNull:
-          path: spec.template.spec.volumes
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "kubeconfig")]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "kubeconfig")]
 
   - it: should mount kubeconfig volume when kubeconfig is enabled
     documentIndex: 1
@@ -1314,6 +1414,8 @@ tests:
 
   - it: should not mount extra volumes or volume mounts by default
     documentIndex: 1
+    set:
+      archestra.readOnlyRootFilesystem: false
     asserts:
       - isNull:
           path: spec.template.spec.containers[0].volumeMounts
@@ -1451,14 +1553,14 @@ tests:
   # what the backend can actually use. Without the reservation the granted heap
   # plus the co-located processes exceed the limit, and the cgroup kills the
   # container before V8 ever reaches its own ceiling.
-  - it: should reserve memory for the co-located frontend on the web container
+  - it: should reserve memory for the co-located supervisor on the web container
     documentIndex: 1
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_NODE_MEMORY_RESERVED_MIB
-            value: "384"
+            value: "128"
 
   - it: should omit the reservation when it is set to zero
     documentIndex: 1
@@ -2216,7 +2318,7 @@ tests:
           value: /health
       - equal:
           path: spec.template.spec.containers[0].startupProbe.httpGet.port
-          value: backend
+          value: http
       - equal:
           path: spec.template.spec.containers[0].startupProbe.initialDelaySeconds
           value: 5
@@ -2240,7 +2342,7 @@ tests:
           value: /health
       - equal:
           path: spec.template.spec.containers[0].livenessProbe.httpGet.port
-          value: backend
+          value: http
       - equal:
           path: spec.template.spec.containers[0].livenessProbe.periodSeconds
           value: 10
@@ -2261,7 +2363,7 @@ tests:
           value: /ready
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet.port
-          value: backend
+          value: http
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.periodSeconds
           value: 10
@@ -2329,10 +2431,21 @@ tests:
           value: "4Gi"
 
   # Pod annotations tests
-  - it: should not have pod annotations when archestra.podAnnotations is empty
+  - it: should have only the auth Secret checksum when archestra.podAnnotations is empty
     documentIndex: 1
     set:
       archestra.podAnnotations: {}
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations
+          value:
+            checksum/auth-secret: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+
+  - it: should not have pod annotations when archestra.podAnnotations is empty and an external auth Secret is used
+    documentIndex: 1
+    set:
+      archestra.podAnnotations: {}
+      archestra.authSecret.existingSecretName: my-auth
     asserts:
       - isNull:
           path: spec.template.metadata.annotations
@@ -3134,7 +3247,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].image
-          value: archestra/platform:1.0.37
+          value: archestra/platform:1.0.37-slim
 
   - it: should pass existing env vars to vault-secrets init container
     documentIndex: 1
@@ -3282,7 +3395,8 @@ tests:
             mountPath: /vault/secrets
             readOnly: true
 
-  - it: should wrap main container command to source vault secrets
+  # The Kubernetes image has no shell, so the wrapper is Node.
+  - it: should load vault secrets into the main container through the Node wrapper
     documentIndex: 1
     set:
       archestra.initContainers.vaultSecrets.enabled: true
@@ -3293,13 +3407,38 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].command
-          value: ["/bin/sh", "-c"]
-      - matchRegex:
-          path: spec.template.spec.containers[0].args[0]
-          pattern: "/vault/secrets/env"
-      - matchRegex:
-          path: spec.template.spec.containers[0].args[0]
-          pattern: "exec /docker-entrypoint.sh"
+          value: ["node", "/app/with-vault-env.mjs"]
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["node", "/app/entrypoint.mjs"]
+
+  - it: should map the old /docker-entrypoint.sh default to the Node entrypoint
+    documentIndex: 1
+    set:
+      archestra.initContainers.vaultSecrets.enabled: true
+      archestra.initContainers.vaultSecrets.entrypoint: /docker-entrypoint.sh
+      archestra.initContainers.vaultSecrets.secrets:
+        - envVar: DATABASE_URL
+          path: secret/data/team/database_url
+          key: url
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["node", "/app/entrypoint.mjs"]
+
+  - it: should run a custom entrypoint under vault secrets
+    documentIndex: 1
+    set:
+      archestra.initContainers.vaultSecrets.enabled: true
+      archestra.initContainers.vaultSecrets.entrypoint: node /app/custom.mjs --flag
+      archestra.initContainers.vaultSecrets.secrets:
+        - envVar: DATABASE_URL
+          path: secret/data/team/database_url
+          key: url
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["node", "/app/custom.mjs", "--flag"]
 
   - it: should not wrap main container command when vault secrets is disabled
     documentIndex: 1
@@ -3415,6 +3554,57 @@ tests:
           content:
             name: ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES
             value: "staging,prod-ns"
+
+  - it: should inject ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES from rbac.retiredNamespaces
+    documentIndex: 1
+    set:
+      archestra.orchestrator.kubernetes.rbac.retiredNamespaces:
+        - mcp-old
+        - runtimes-old
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES
+            value: "mcp-old,runtimes-old"
+
+  - it: should inject ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE from agentRuntimeNamespace
+    documentIndex: 1
+    set:
+      archestra.orchestrator.kubernetes.agentRuntimeNamespace: agent-runtimes
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE
+            value: agent-runtimes
+
+  - it: should not inject ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE by default
+    documentIndex: 1
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE
+          any: true
+
+  - it: should inject ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE from codeRuntimeNamespace
+    documentIndex: 1
+    set:
+      archestra.orchestrator.kubernetes.codeRuntimeNamespace: code-sandbox
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE
+            value: code-sandbox
+
+  - it: should name the renamed daggerRuntimeNamespace value
+    set:
+      archestra.orchestrator.kubernetes.daggerRuntimeNamespace: code-sandbox
+    asserts:
+      - failedTemplate:
+          errorPattern: "renamed to archestra.orchestrator.kubernetes.codeRuntimeNamespace"
 
   - it: should inject ARCHESTRA_ORCHESTRATOR_K8S_CLUSTER_DNS_IPS from clusterDnsIps
     documentIndex: 1
@@ -3590,6 +3780,23 @@ tests:
                     audience: sts.amazonaws.com
                     expirationSeconds: 3600
                     path: token
+
+  - it: references ARCHESTRA_ANTHROPIC_IDENTITY_TOKEN from the auth Secret instead of plaintext
+    documentIndex: 1
+    set:
+      archestra.env:
+        ARCHESTRA_ANTHROPIC_IDENTITY_TOKEN: example-identity-token
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_ANTHROPIC_IDENTITY_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: RELEASE-NAME-archestra-platform-auth
+                key: archestra-anthropic-identity-token
+                # The pre-upgrade migration Job runs before the Secret gains this key.
+                optional: true
 
   - it: references AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN from auth Secret instead of plaintext
     documentIndex: 1

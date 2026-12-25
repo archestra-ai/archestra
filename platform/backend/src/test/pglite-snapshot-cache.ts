@@ -197,7 +197,7 @@ function errorCode(error: unknown): string | undefined {
 /** The installed PGlite's version, read from the package.json above its entry. */
 function pgliteVersion(): string {
   const entry = createRequire(import.meta.url).resolve("@electric-sql/pglite");
-  for (let dir = path.dirname(entry); dir !== path.dirname(dir); ) {
+  for (let dir = path.dirname(entry); dir !== path.dirname(dir);) {
     const manifest = path.join(dir, "package.json");
     if (fs.existsSync(manifest)) {
       const pkg = JSON.parse(fs.readFileSync(manifest, "utf8")) as {

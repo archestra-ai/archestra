@@ -5,14 +5,22 @@ import {
   getModelReadableMimeTypes,
   INLINE_TEXT_MAX_BYTES,
   type InteractionSource,
+  isGeminiImageGenerationModel,
   isInlineableTextMimeType,
   type ModelSelection,
   PLAYWRIGHT_MCP_CATALOG_ID,
   requiresOpenAiResponsesApi,
   type SubagentModelTier,
   type SupportedProvider,
+  TOOL_RUN_COMMAND_SHORT_NAME,
 } from "@archestra/shared";
-import type { ModelMessage, UIMessage, UIMessageChunk, UserContent } from "ai";
+import type {
+  ModelMessage,
+  OnToolCallFinishEvent,
+  UIMessage,
+  UIMessageChunk,
+  UserContent,
+} from "ai";
 import {
   consumeStream as consumeReadableStream,
   convertToModelMessages,
@@ -22,11 +30,20 @@ import {
   type streamText,
   type ToolSet,
 } from "ai";
+import { resolveRunLlmSelection } from "@/agents/a2a/llm-selection";
 import { authorizeA2AModel } from "@/agents/a2a/oauth-model";
 import { resolveAgentMaxOutputTokens } from "@/agents/agent-output-budget";
 import { MAX_AGENT_STEPS, runAgentStream } from "@/agents/agent-run-stream";
-import { buildAgentSystemPrompt } from "@/agents/agent-system-prompt";
+import {
+  buildAgentSystemPrompt,
+  type FileDelivery,
+} from "@/agents/agent-system-prompt";
 import { DelegationLoopError } from "@/agents/errors";
+import {
+  type GeneratedImageSink,
+  keepGeneratedImages,
+  LiveImageFilter,
+} from "@/agents/generated-images";
 import { MIN_IMAGE_ATTACHMENT_SIZE } from "@/agents/incoming-email/constants";
 import {
   isOpenAiReasoningSummaryMarkedUnsupported,
@@ -35,10 +52,12 @@ import {
 } from "@/agents/openai-reasoning-summary";
 import { createStepContextGuard } from "@/agents/step-context-guard";
 import { subagentRunTracker } from "@/agents/subagent-run-tracker";
-import { resolveSubagentTierSelection } from "@/agents/subagent-tiers";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { canUseAgent } from "@/auth/permission-gated";
+import { agentAutoRouterId } from "@/auto-routing/organization-default";
 import { closeChatMcpClient, getChatMcpTools } from "@/clients/chat-mcp-client";
-import { createLLMModelForAgent } from "@/clients/llm-client";
+import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
+import { createLLMModelForAgent, type LLMModel } from "@/clients/llm-client";
 import mcpClient from "@/clients/mcp-client";
 import type { SubagentToolStreamBridge } from "@/clients/subagent-tool-stream";
 import {
@@ -55,6 +74,7 @@ import {
   ModelModel,
 } from "@/models";
 import type { SubagentBinding } from "@/openappa/subagent-binding";
+import { errorMessage } from "@/routes/chat/error-message";
 import {
   formatUnavailableToolErrorDetails,
   getUnavailableToolErrorDetails,
@@ -66,18 +86,25 @@ import { usesStepPromptCache } from "@/routes/chat/normalization/apply-prompt-ca
 import { chatAttachmentInlineByteLimit } from "@/routes/chat/normalization/enforce-request-size-limit";
 import { prepareMessagesForProvider } from "@/routes/chat/normalization/prepare-for-provider";
 import { buildOllamaNativeProviderOptions } from "@/routes/chat/ollama-native-params";
-import { createToolCallRepair } from "@/routes/chat/tool-call-repair";
+import {
+  createInvalidToolInputTracker,
+  createToolCallRepair,
+} from "@/routes/chat/tool-call-repair";
 import {
   type A2AOAuthExecution,
   authorizeA2AOAuthExecution,
 } from "@/routes/mcp-gateway/utils";
 import { assertCallerMayStartTurn } from "@/services/agent-credential-readiness";
+import { compactionTranscriptToolOutput } from "@/services/compaction-llm";
+import {
+  createCompactionSummarizer,
+  generateInContextSummary,
+} from "@/services/context-compaction";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { executionSandboxRegistry } from "@/skills-sandbox/execution-sandbox-registry";
+import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import type { ChatMessage } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
-import { resolveForkParentSelection } from "@/utils/llm-resolution";
 import {
   stripThinkingBlocks,
   THINKING_ONLY_NOTICE,
@@ -181,6 +208,13 @@ interface A2AExecuteParamsBase {
   scheduleTriggerRunId?: string;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container or chat. */
   runId?: string;
+  /**
+   * The A2A run this execution's LLM calls and tool executions are recorded
+   * under (`run_id` on both log tables), so usage can be read back per run.
+   * Set by the A2A protocol surface and inherited by delegated subagents;
+   * unlike `runId` it may name a send that has no task.
+   */
+  usageRunId?: string;
 
   /**
    * History of UI messages needed for persistance at new UIMessage generation
@@ -203,6 +237,12 @@ interface A2AExecuteParamsBase {
    * `subagentToolStream`.
    */
   delegationToolCallId?: string;
+  /**
+   * Collects the images a model draws in this run and in every subagent it
+   * delegates to; one sink is shared down the chain. A ChatOps run posts them
+   * into the thread.
+   */
+  generatedImages?: GeneratedImageSink;
 
   /**
    * When provided, invoked with each incremental text delta as the model
@@ -218,6 +258,12 @@ interface A2AExecuteParamsBase {
 
   /** Persist live chat events for a background run, including tool activity. */
   onUiMessageChunk?: (chunk: UIMessageChunk) => Promise<void>;
+
+  /**
+   * Shows the run's ordinary ask_user questions to the person it answers, as
+   * buttons in their Slack thread. Absent where no one can answer one.
+   */
+  questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
 }
 
 /** @public — exported for testability */
@@ -256,6 +302,7 @@ export async function executeA2AMessage(
     scheduleTriggerRunId,
     subagentToolStream,
     delegationToolCallId,
+    generatedImages,
   } = params;
 
   // Isolation key scoping per-run state (browser tabs, MCP client
@@ -347,6 +394,8 @@ export async function executeA2AMessage(
     await assertCallerMayStartTurn({ agentId, userId });
   }
 
+  // An agent set to a pool runs on it; a fork runs on its parent's model.
+  const modelPoolId = params.selfFork ? null : agent.modelPoolId;
   const {
     modelId: resolvedModelId,
     selectedModel,
@@ -356,19 +405,20 @@ export async function executeA2AMessage(
     agent,
     organizationId,
     userId,
+    selfFork: params.selfFork,
     ...(params.selfFork && { parentLlm: params.parentLlm, tier: params.tier }),
   });
   // Run on the key that was selected with the model (the agent's own, or the
   // organization default's). Without it, key lookup prefers the caller's
   // personal key and the run sends a key the selection never chose.
   const llmApiKeyId = resolvedApiKeyId ?? agent.llmApiKeyId;
-  // An agent set to a pool runs on it; a fork runs on its parent's model.
-  const modelPoolId = params.selfFork ? null : agent.modelPoolId;
   // A fork that asked for fast or smart runs on it, never auto routed; one on
   // normal follows its parent's routing.
-  const autoRoutable =
+  const autoRouterId =
     !modelPoolId &&
-    !(params.selfFork && (params.tier === "fast" || params.tier === "smart"));
+    !(params.selfFork && (params.tier === "fast" || params.tier === "smart"))
+      ? await agentAutoRouterId(agent, organizationId)
+      : null;
 
   // Track subagent run so the browser preview can skip screenshots
   // while subagents are active (prevents flickering from tab switching).
@@ -400,6 +450,8 @@ export async function executeA2AMessage(
       abortSignal,
       scheduleTriggerRunId,
       runId: params.runId,
+      usageRunId: params.usageRunId,
+      generatedImages,
       // Forward the same bridge so a nested delegation's tool calls surface too,
       // attributed to the nested delegation call (recursion through the chain).
       subagentToolStream,
@@ -408,6 +460,7 @@ export async function executeA2AMessage(
       parentLlm: resolvedModelId
         ? { modelId: resolvedModelId, apiKeyId: resolvedApiKeyId }
         : undefined,
+      questionElicitation: params.questionElicitation,
       // A delegated run's pause would never reach whoever answers the root.
       openappaReviewPause:
         params.openappaReviewPause === true &&
@@ -423,6 +476,8 @@ export async function executeA2AMessage(
       oauthClientId: params.oauthExecution?.clientId,
       agentId: agent.id,
       isFork: params.selfFork === true,
+      canAskChoiceQuestions: params.questionElicitation !== undefined,
+      fileDelivery: fileDeliveryForSource(source),
     });
 
     logger.info(
@@ -454,14 +509,13 @@ export async function executeA2AMessage(
       model: selectedModel,
       provider,
       sessionId,
+      runId: params.usageRunId,
       source,
       externalAgentId: delegationChain,
       agentLlmApiKeyId: llmApiKeyId,
       modelPoolId,
-      autoRoutable,
+      autoRouterId,
       appaSubagentToken: params.appaSubagent?.token,
-      // A Scheduled task run has no person to answer approvals.
-      unattended: scheduleTriggerRunId !== undefined,
     });
     const authorizeModel = (model: typeof providerModel) =>
       authorizeA2AModel({
@@ -560,7 +614,7 @@ export async function executeA2AMessage(
     });
 
     // Send the per-model generation parameters (num_ctx,
-    // num_predict, top_k, think, …) on native Ollama turns, mirroring the
+    // num_predict, top_k, …) on native Ollama turns, mirroring the
     // interactive chat route. Ollama reads the output cap from
     // `options.num_predict`; the top-level `maxOutputTokens` above is discarded
     // by the native endpoint, so the budget has to be folded in here too.
@@ -594,14 +648,51 @@ export async function executeA2AMessage(
         openAiReasoningSummaryKey,
       ));
 
+    const contextLength = modelRow
+      ? ModelModel.resolveEffectiveContextLength(modelRow)
+      : null;
+    // Summaries run in the run's own session as `a2a:compaction`: the proxy
+    // governs the tool results they repeat and never takes one for the run's
+    // turn or a child's answer.
+    let compactionModel: Promise<LLMModel> | undefined;
+    const summaryModel = () =>
+      (compactionModel ??= createLLMModelForAgent({
+        organizationId,
+        userId,
+        agentId: agent.id,
+        model: selectedModel,
+        provider,
+        sessionId,
+        runId: params.usageRunId,
+        source: "a2a:compaction",
+        externalAgentId: delegationChain,
+        agentLlmApiKeyId: llmApiKeyId,
+        modelPoolId,
+        autoRouterId,
+        appaSubagentToken: params.appaSubagent?.token,
+      }).then((created) => authorizeModel(created.model)));
     const stepContextGuard = createStepContextGuard({
-      model,
-      contextLength: modelRow
-        ? ModelModel.resolveEffectiveContextLength(modelRow)
-        : null,
+      contextLength,
       systemPrompt,
       abortSignal,
       logContext: { agentId: agent.id, sessionId },
+      transcriptToolOutput: compactionTranscriptToolOutput,
+      summarizeMessages: async ({ messages, hasPreviousSummary }) =>
+        generateInContextSummary({
+          model: await summaryModel(),
+          systemPrompt,
+          messages,
+          tools: mcpTools,
+          hasPreviousSummary,
+          contextLength,
+          abortSignal,
+          logFields: { agentId: agent.id, sessionId, provider },
+        }),
+      summarizeTranscript: async (transcript) =>
+        createCompactionSummarizer({
+          model: await summaryModel(),
+          abortSignal,
+        })(transcript),
       ...(usesStepPromptCache({ provider, anthropicNativeEndpoint }) && {
         promptCache: {
           provider,
@@ -610,19 +701,45 @@ export async function executeA2AMessage(
         },
       }),
     });
+    // Gemini's image models return an image only when asked to, as in chat.
+    const geminiImageOptions: Parameters<
+      typeof streamText
+    >[0]["providerOptions"] =
+      provider === "gemini" && isGeminiImageGenerationModel(selectedModel)
+        ? { google: { responseModalities: ["TEXT", "IMAGE"] } }
+        : undefined;
+    const invalidToolInput = createInvalidToolInputTracker();
+    // Errors thrown by a tool's execute (an MCP timeout, an upstream 5xx)
+    // reach toUIMessageStream's onError like stream errors do; tracking them
+    // lets that handler return them as tool-level errors, as chat does,
+    // instead of failing the run.
+    const toolExecutionErrors = new Set<unknown>();
     const baseConfig = {
       model,
       system: systemPrompt,
-      tools: mcpTools,
+      experimental_transform: invalidToolInput.transform,
+      experimental_onToolCallFinish: (event: OnToolCallFinishEvent) => {
+        if (!event.success) {
+          toolExecutionErrors.add(event.error);
+        }
+      },
+      // Omit tools for a model that can't take them (Gemini's image models),
+      // as chat does, instead of letting the provider reject the turn. An
+      // unknown capability is assumed supported.
+      ...(modelRow?.supportsToolCalling !== false && { tools: mcpTools }),
       stopWhen: [
         stepCountIs(MAX_AGENT_STEPS),
         repeatCeilingStopCondition(repeatTracker),
       ],
-      // Feeds the repeat ceiling above the one call shape it cannot otherwise
-      // see: a tool that is not in the tool list never reaches an execute
-      // wrapper, so nothing fingerprints it.
-      onStepFinish: (step: StepResult<ToolSet>) =>
-        recordUnavailableToolCallStep(repeatTracker, step),
+      // Feeds the repeat ceiling the call shapes it cannot otherwise see: a
+      // tool that is not in the tool list, and arguments that stay invalid
+      // after repair, never reach an execute wrapper, so nothing fingerprints
+      // them. Without this a model resending the same bad arguments loops
+      // until the step limit.
+      onStepFinish: (step: StepResult<ToolSet>) => {
+        recordUnavailableToolCallStep(repeatTracker, step);
+        repeatTracker.recordInvalidInputStep(step.toolCalls);
+      },
       abortSignal,
       // A malformed tool call is a model mistake, not a caller mistake, so it
       // must not end the run. Headless surfaces (ChatOps, scheduled runs,
@@ -645,11 +762,12 @@ export async function executeA2AMessage(
                 model: selectedModel,
                 provider,
                 sessionId,
+                runId: params.usageRunId,
                 source: "a2a:tool_call_repair",
                 externalAgentId: delegationChain,
                 agentLlmApiKeyId: llmApiKeyId,
                 modelPoolId,
-                autoRoutable,
+                autoRouterId,
                 appaSubagentToken: params.appaSubagent?.token,
               })
             ).model,
@@ -673,9 +791,6 @@ export async function executeA2AMessage(
         ? {
             maxOutputTokens,
             providerOptions: ollamaTurn.providerOptions,
-            // Carries the explicit-thinking marker to the fetch wrapper, which
-            // strips it before the request leaves this process.
-            ...(ollamaTurn.headers ? { headers: ollamaTurn.headers } : {}),
           }
         : provider === "openai" && !requiresOpenAiResponsesApi(selectedModel)
           ? {
@@ -698,12 +813,14 @@ export async function executeA2AMessage(
                   }
                 : {}),
             }),
+      // No other branch above sets providerOptions for Gemini.
+      ...(geminiImageOptions && { providerOptions: geminiImageOptions }),
       // Per-step context guard: cap oversized tool results and keep the
       // accumulated step history inside the model's context window, compacting
       // the older prefix into an LLM summary when it overflows. Overrides only
       // what each step sends to the model — the loop's own state (and the
       // persisted/streamed UIMessage) keeps the full tool outputs.
-      prepareStep: async (step: { messages: ModelMessage[] }) => {
+      prepareStep: async (step: Parameters<typeof stepContextGuard>[0]) => {
         await authorizeOAuthExecution();
         const prepared = await stepContextGuard(step);
         await authorizeOAuthExecution();
@@ -764,6 +881,7 @@ export async function executeA2AMessage(
               parentToolCallId: delegationToolCallId,
             })
           : undefined;
+      const liveImages = new LiveImageFilter();
 
       const uiMessageStreamConsumption = consumeReadableStream({
         stream: stream
@@ -774,6 +892,16 @@ export async function executeA2AMessage(
               responseUiMessage = responseMessage;
             },
             onError: (error) => {
+              // Arguments no repair could fix: the SDK already reports them to
+              // the model as a tool error and continues, so this must not end
+              // the run. Headless runs have no one to retry by hand.
+              if (invalidToolInput.isInvalidToolInput(error)) {
+                logger.info(
+                  { agentId: agent.id, error: errorMessage(error) },
+                  "Returning invalid tool input as tool-level error in A2A execution",
+                );
+                return errorMessage(error);
+              }
               // a nonexistent-tool call is recoverable: the SDK already feeds the
               // tool-error back to the model and continues the loop, so return the
               // recovery text as the part's errorText instead of killing the run
@@ -786,6 +914,20 @@ export async function executeA2AMessage(
                 );
                 return formatUnavailableToolErrorDetails(unavailableToolError);
               }
+              // A tool's execute threw: the SDK already gave the model a
+              // tool-error result and continues, so the run must go on. A
+              // ProviderError (a subagent's model failed) is rethrown by the
+              // delegation tool to fail this run, so it stays fatal.
+              if (
+                toolExecutionErrors.has(error) &&
+                !(error instanceof ProviderError)
+              ) {
+                logger.info(
+                  { agentId: agent.id, error: errorMessage(error) },
+                  "Returning tool execution error as tool-level error in A2A execution",
+                );
+                return errorMessage(error);
+              }
               logger.error(
                 { agentId: agent.id, error },
                 "Error stream.toUIMessageStream when parsing A2A execution response",
@@ -797,7 +939,10 @@ export async function executeA2AMessage(
             new TransformStream<UIMessageChunk, UIMessageChunk>({
               async transform(chunk, controller) {
                 emitLiveSubagentToolCall?.(chunk);
-                await params.onUiMessageChunk?.(chunk);
+                // A live view gets each drawn image once, like the reply.
+                for (const live of liveImages.filter(chunk)) {
+                  await params.onUiMessageChunk?.(live);
+                }
                 controller.enqueue(chunk);
               },
             }),
@@ -873,6 +1018,29 @@ export async function executeA2AMessage(
         }
       }
 
+      // Images the model drew become the user's files, delivered with the run.
+      const images = await keepGeneratedImages({
+        message: responseUiMessage,
+        organizationId,
+        userId,
+        agentName: agent.name,
+        runId: params.runId,
+        sink: generatedImages,
+      });
+      // A delegating agent reads only this text, so say the image is on its way
+      // rather than let it tell the person no image was made.
+      if (images.length > 0 && parentDelegationChain) {
+        finalText = [
+          finalText.trim(),
+          ...images.map(
+            (image) =>
+              `[The image ${image.filename} is attached to the reply for the person.]`,
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+      }
+
       // Surface this run's tool calls on the caller's conversation, attributed
       // to the delegation call that invoked this agent. Nested delegations'
       // tool calls are emitted by their own runs (which share this bridge), so
@@ -922,12 +1090,15 @@ export async function executeA2AMessage(
         }
         throw new ProviderError(
           mapProviderError(capturedStreamError, provider),
+          { model: selectedModel },
         );
       }
       if (streamError instanceof SubagentProviderError) {
         throw streamError;
       }
-      throw new ProviderError(mapProviderError(streamError, provider));
+      throw new ProviderError(mapProviderError(streamError, provider), {
+        model: selectedModel,
+      });
     }
 
     logger.info(
@@ -1007,6 +1178,18 @@ export function createLiveSubagentToolCallEmitter(params: {
   const calls = new Map<string, { toolName: string; input: unknown }>();
   return (chunk) => {
     switch (chunk.type) {
+      case "tool-input-error": {
+        const call = { toolName: chunk.toolName, input: chunk.input };
+        calls.set(chunk.toolCallId, call);
+        bridge.emit({
+          parentToolCallId,
+          toolCallId: chunk.toolCallId,
+          ...call,
+          state: "output-error",
+          errorText: chunk.errorText,
+        });
+        return;
+      }
       case "tool-input-available": {
         const call = { toolName: chunk.toolName, input: chunk.input };
         calls.set(chunk.toolCallId, call);
@@ -1277,9 +1460,12 @@ export async function buildUserContent(
     ...new Map(stagedPointers.map((p) => [p.path, p])).values(),
   ];
   if (uniquePointers.length > 0) {
+    const runCommand = archestraMcpBranding.getToolName(
+      TOOL_RUN_COMMAND_SHORT_NAME,
+    );
     note += `\n\n[Note: ${uniquePointers.length} attachment(s) were placed in your sandbox: ${uniquePointers
       .map((p) => `"${p.name}" at ${p.path}`)
-      .join(", ")}. Use the run_command tool to read or process them.]`;
+      .join(", ")}. Use the ${runCommand} tool to read or process them.]`;
   }
 
   const rejectedSummary = rejected.map((r) => ({
@@ -1325,37 +1511,6 @@ export async function buildUserContent(
 // ============================================================================
 // Internal helper functions
 // ============================================================================
-
-/**
- * A fork starts from its parent's model, moved to its tier when one is asked
- * for; any other run resolves from the agent's own configuration.
- */
-async function resolveRunLlmSelection(params: {
-  agent: {
-    llmApiKeyId: string | null;
-    modelId: string | null;
-  };
-  organizationId: string;
-  userId: string;
-  parentLlm?: ModelSelection;
-  tier?: SubagentModelTier;
-}) {
-  const { llmApiKeyId, modelId } = params.agent;
-  const base = await resolveForkParentSelection({
-    agent: { llmApiKeyId, modelId },
-    organizationId: params.organizationId,
-    userId: params.userId,
-    parentLlm: params.parentLlm,
-  });
-  return params.tier
-    ? resolveSubagentTierSelection({
-        tier: params.tier,
-        parent: base,
-        organizationId: params.organizationId,
-        userId: params.userId,
-      })
-    : base;
-}
 
 /** Estimate decoded byte size from base64 length: every 4 chars = 3 bytes. */
 function estimateAttachmentBytes(att: A2AAttachment): number {
@@ -1422,9 +1577,8 @@ async function cleanupBrowserTab(params: {
 
   try {
     // Close the browser tab via the feature service
-    const { browserStreamFeature } = await import(
-      "@/features/browser-stream/services/browser-stream.feature"
-    );
+    const { browserStreamFeature } =
+      await import("@/features/browser-stream/services/browser-stream.feature");
 
     if (browserStreamFeature.isEnabled()) {
       await browserStreamFeature.closeTab(agentId, isolationKey, {
@@ -1469,4 +1623,18 @@ async function cleanupBrowserTab(params: {
       );
     }
   }
+}
+
+/**
+ * Where a file the run saves reaches the user. A ChatOps run's files are
+ * posted under its reply only where the provider can post them
+ * (`postRunFiles`: Slack); other chat platforms cannot show them. Every other
+ * runner keeps the default, the Files panel.
+ */
+function fileDeliveryForSource(
+  source: InteractionSource | undefined,
+): FileDelivery {
+  if (source === "chatops:slack") return "chat-thread";
+  if (source?.startsWith("chatops:")) return "unavailable";
+  return "files-panel";
 }

@@ -13,7 +13,7 @@ import {
   Plus,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { SettingsLink } from "@/components/settings-link";
+import { SettingsLink } from "@/components/kit/settings-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field-description";
@@ -92,9 +92,7 @@ export function GitAccessStep({
         <InlineNotice variant="error">
           <AlertTriangle aria-hidden />
           <span className="font-medium">Couldn't load credentials</span>
-          <InlineNoticeText className="flex-1">
-            {credentials.error.message}
-          </InlineNoticeText>
+          <InlineNoticeText>{credentials.error.message}</InlineNoticeText>
         </InlineNotice>
       ) : null}
       <RadioGroup

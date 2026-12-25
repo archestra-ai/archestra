@@ -38,6 +38,21 @@ export class FakeS3Client {
     });
   }
 
+  /** The stored body of an object, as text, if it exists. */
+  read(key: string): string | undefined {
+    return this.objects.get(key)?.body.toString("utf8");
+  }
+
+  /** The stored body of an object, as bytes, if it exists. */
+  readBytes(key: string): Buffer | undefined {
+    return this.objects.get(key)?.body;
+  }
+
+  /** Every stored key, sorted. */
+  keys(): string[] {
+    return [...this.objects.keys()].sort();
+  }
+
   // === internal ===
 
   private put(input: { Key?: string; Body?: unknown; IfNoneMatch?: string }) {

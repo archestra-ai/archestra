@@ -12,5 +12,8 @@ export default defineConfig({
   test: {
     ...vitestLogPolicy,
     ...(maxWorkers === undefined ? {} : { maxWorkers }),
+    // Mocks keep their recorded calls between tests unless a test clears
+    // them, as before Vitest 5 made clearing the default.
+    clearMocks: false,
   },
 });

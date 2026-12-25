@@ -12,6 +12,7 @@ import {
 } from "@/components/table-row-actions";
 import type { useProfilesPaginated } from "@/lib/agent.query";
 import { ACTION_LABEL, notYoursToChange } from "@/lib/design/resource-lexicon";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 
 // Infer Gateway type from the API response
@@ -50,7 +51,7 @@ type McpGatewayActionsProps = {
  */
 export function McpGatewayActions({
   agent,
-  canModify,
+  canModify: canModifyByAccess,
   onEdit,
   onDelete,
   onRestore,
@@ -61,6 +62,13 @@ export function McpGatewayActions({
   variant = "row",
 }: McpGatewayActionsProps) {
   const admin = useIsGlobalAdmin();
+  // A gateway managed as code changes only through that code, whatever the
+  // caller's grants; the reason replaces "not yours" on every refusal.
+  const lockedReason = useIacManagedLockReason(agent.labels);
+  const canModify = canModifyByAccess && !lockedReason;
+  const refusalReason =
+    lockedReason ??
+    notYoursToChange({ resource: "mcp_gateway", scope: agent.scope });
   const actionModel = getAgentActionModel({ kind: "mcp_gateway", agent });
   const connectAction = agentAction(actionModel, "connect");
   const editAction = agentAction(actionModel, "edit");
@@ -80,10 +88,7 @@ export function McpGatewayActions({
             label: ACTION_LABEL.restore,
             permissions: deleteAction.permissions,
             disabled: !canModify,
-            disabledTooltip: notYoursToChange({
-              resource: "mcp_gateway",
-              scope: agent.scope,
-            }),
+            disabledTooltip: refusalReason,
             onClick: () => onRestore(agent.id),
           },
         ]}
@@ -103,10 +108,7 @@ export function McpGatewayActions({
       label: editAction.label,
       permissions: editAction.permissions,
       disabled: !canModify,
-      disabledTooltip: notYoursToChange({
-        resource: "mcp_gateway",
-        scope: agent.scope,
-      }),
+      disabledTooltip: refusalReason,
       onClick: () => onEdit(agent),
       testId: `${E2eTestId.EditAgentButton}-${agent.name}`,
     },
@@ -149,10 +151,7 @@ export function McpGatewayActions({
       disabled: isBuiltIn || !canModify,
       disabledTooltip: isBuiltIn
         ? "Built-in MCP gateways cannot be deleted"
-        : notYoursToChange({
-            resource: "mcp_gateway",
-            scope: agent.scope,
-          }),
+        : refusalReason,
       variant: "destructive",
       onClick: () => onDelete(agent.id),
       testId: `${E2eTestId.DeleteAgentButton}-${agent.name}`,

@@ -1,21 +1,29 @@
 "use client";
 
-import type { archestraApiTypes } from "@archestra/shared";
-import { AlertTriangle, ExternalLink, GitBranch } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import {
+  type archestraApiTypes,
+  DocsPage,
+  getDocsUrl,
+  type gitWebUrls,
+} from "@archestra/shared";
+import { AlertTriangle, GitBranch } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import { ExternalDocsLink } from "@/components/external-docs-link";
 import {
   GitSourceBranch,
   GitSourceCard,
   GitSourceError,
   GitSourceNotice,
+  GitSourceSchedule,
 } from "@/components/git/git-source-card";
+import { ClickPath } from "@/components/github-app-setup/click-path";
 import { OpenAppaGithubAppRequirements } from "@/components/openappa-github-app-requirements";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RuntimeCredentialConnectionDialog } from "@/components/runtime-credential-connection-dialog";
 import { RuntimeCredentialIcon } from "@/components/runtime-credential-icon";
+import { DeploymentSettingRow } from "@/components/settings/deployment-setting-row";
 import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
 import { SettingsBlock } from "@/components/settings/settings-block";
 import { StandardFormDialog } from "@/components/standard-dialog";
@@ -39,32 +47,55 @@ import {
 } from "@/components/ui/tooltip";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { getVisibleDocsUrl } from "@/lib/docs/docs";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { OPENAPPA_GITHUB_CREDENTIAL_INITIAL_VALUES } from "@/lib/openappa-github-credential";
 import {
+  useAppaGithubAppGrants,
   useAppaGithubSync,
+  useAppaGithubSyncing,
+  useAppaRepositoryProtection,
   useConfigureAppaGithubSync,
   useUpdateAppaGithubSync,
 } from "@/lib/openappa-github-sync.query";
 import { useRuntimeCredentials } from "@/lib/runtime-credentials.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
-import { appaGitHost } from "./appa-git-host";
-import { GithubSyncSetupDialog } from "./github-sync-setup-dialog";
+import {
+  appaGitHost,
+  isAccessRefusal,
+  shownFailure,
+  UNEXPLAINED_REFUSAL,
+} from "./appa-git-host";
+import {
+  FinishSetupHost,
+  FinishSetupNotice,
+  useFinishSetupPieces,
+  useRefusalHold,
+} from "./finish-setup-dialog";
+import {
+  DEFAULT_SYNC_INTERVAL,
+  GithubSyncSetupDialog,
+  SYNC_INTERVAL_LABELS,
+  SyncScheduleSelect,
+} from "./github-sync-setup-dialog";
+import { SelfServiceSetupDialog } from "./self-service-setup-dialog";
 
-type Source = NonNullable<
+export type Source = NonNullable<
   archestraApiTypes.GetAppaGithubSyncResponses["200"]["source"]
 >;
-const intervals = {
-  "15m": "Every 15 minutes",
-  "1h": "Every hour",
-  "1d": "Once a day",
-};
 
 export function AppaGithubSyncPanel() {
   const query = useAppaGithubSync();
   const update = useUpdateAppaGithubSync();
+  const syncing = useAppaGithubSyncing();
   const { data: canManage } = useHasPermissions({
     organizationSettings: ["update"],
   });
+  const pieces = useFinishSetupPieces();
+  const { syncError, refusalHeld } = useShownFailures(
+    query.data?.source,
+    pieces,
+  );
   const [editing, setEditing] = useState(false);
   const [creating, setCreating] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -91,10 +122,19 @@ export function AppaGithubSyncPanel() {
         className="mb-6 h-auto"
       />
     );
-  const { source, enabled, hasPolicy, validationDirectory, githubWebUrl } =
-    query.data;
+  const {
+    source,
+    enabled,
+    hasPolicy,
+    validationDirectory,
+    githubWebUrl,
+    selfService,
+  } = query.data;
   const git = appaGitHost(query.data);
   const urls = source?.repo ? git.urls(source.repo) : null;
+  const filesRefused =
+    !!source?.githubAppConfigId &&
+    isAccessRefusal(query.data.templateFiles?.detail);
   const lastChecked = source?.lastSyncedAt
     ? `Last checked ${formatRelativeTimeFromNow(source.lastSyncedAt).toLowerCase()}`
     : source?.interval
@@ -158,7 +198,12 @@ export function AppaGithubSyncPanel() {
                 details={
                   <>
                     <GitSourceBranch branch={source.ref} />
-                    <span className="font-mono">{source.path}</span>
+                    {/* The repository link opens the policy file: only a
+                        file kept elsewhere than appa.toml at the root is
+                        named here. */}
+                    {source.path !== "appa.toml" ? (
+                      <span className="font-mono">{source.path}</span>
+                    ) : null}
                     {source.sourceCommit ? (
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -176,17 +221,20 @@ export function AppaGithubSyncPanel() {
                     ) : (
                       <span>{lastChecked}</span>
                     )}
+                    {source.interval ? (
+                      <GitSourceSchedule
+                        schedule={SYNC_INTERVAL_LABELS[source.interval]}
+                      />
+                    ) : null}
                   </>
                 }
                 sync={
                   connected && canManage
                     ? {
                         onClick: () => update.mutate({ action: "sync" }),
-                        pending:
-                          update.isPending &&
-                          update.variables?.action === "sync",
+                        pending: syncing,
                         tooltip: source.interval
-                          ? `Checks ${intervals[source.interval].toLowerCase()}. ${lastChecked}.`
+                          ? `Checks ${SYNC_INTERVAL_LABELS[source.interval].toLowerCase()}. ${lastChecked}.`
                           : `${lastChecked}.`,
                       }
                     : undefined
@@ -207,7 +255,7 @@ export function AppaGithubSyncPanel() {
                         onClick={() => setEditing(true)}
                       >
                         <span>
-                          {connected ? "Edit source" : `Reconnect ${git.label}`}
+                          {connected ? "Edit" : `Reconnect ${git.label}`}
                         </span>
                       </Button>
                       {connected && (
@@ -223,37 +271,64 @@ export function AppaGithubSyncPanel() {
                   ) : undefined
                 }
               >
-                {connected && source.setupPullRequestNumber && (
+                {connected && pieces ? (
                   <GitSourceNotice>
-                    <InlineNotice variant="info">
-                      <GitBranch aria-hidden />
-                      <span className="font-medium">
-                        Merge your initial policy
-                      </span>
-                      <InlineNoticeText className="flex-1">
-                        Your current policy stays active until it merges.
-                      </InlineNoticeText>
-                      <a
-                        href={urls?.changeRequest(
-                          source.setupPullRequestNumber,
-                        )}
-                        target="_blank"
-                        rel="noreferrer"
-                        data-slot="inline-notice-action"
-                        className="ml-auto inline-flex shrink-0 items-center gap-0.5 font-medium underline-offset-4 hover:underline"
-                      >
-                        <span>Review and merge {git.changeRequestShort}</span>
-                        <ExternalLink className="size-3" aria-hidden />
-                      </a>
-                    </InlineNotice>
+                    <FinishSetupNotice pieces={pieces} />
                   </GitSourceNotice>
-                )}
-                {source.lastSyncError ? (
+                ) : null}
+                {syncError ? (
                   <GitSourceError
                     title="Could not sync policy"
-                    message={source.lastSyncError}
+                    message={syncError}
                   />
                 ) : null}
+                {connected &&
+                // GitHub refusing the App for a permission it lacks is the
+                // Finish setup notice's to say; a refusal nothing explains
+                // shows in plain words, once: the failed sync above says it
+                // already when the sync was refused too.
+                ((query.data.templateFiles?.state === "unavailable" &&
+                  !(
+                    filesRefused &&
+                    (refusalHeld || syncError === UNEXPLAINED_REFUSAL)
+                  )) ||
+                  // An access token has no App to grant it Workflows: what
+                  // it lacks shows here, not as a Finish setup step.
+                  (!source.githubAppConfigId &&
+                    (query.data.templateFiles?.state === "needs_permission" ||
+                      !!query.data.templateFiles?.withheld?.length))) ? (
+                  <GitSourceNotice>
+                    <InlineNotice variant="warning">
+                      <AlertTriangle aria-hidden />
+                      <span className="font-medium">
+                        {query.data.templateFiles.state === "unavailable"
+                          ? "Repository files could not be checked"
+                          : "Repository files could not be updated"}
+                      </span>
+                      <InlineNoticeText>
+                        {(filesRefused
+                          ? UNEXPLAINED_REFUSAL
+                          : query.data.templateFiles.detail) ??
+                          "Try again at the next sync."}
+                      </InlineNoticeText>
+                    </InlineNotice>
+                  </GitSourceNotice>
+                ) : null}
+                {connected &&
+                !source.setupPullRequestNumber &&
+                source.githubAppConfigId ? (
+                  <GitSourceNotice>
+                    <AutoMergeStatus autoMerge={query.data.autoMerge} />
+                  </GitSourceNotice>
+                ) : null}
+                {connected && !source.setupPullRequestNumber && (
+                  <SelfServiceRow
+                    source={source}
+                    urls={urls}
+                    selfService={selfService}
+                    canManage={canManage === true}
+                  />
+                )}
               </GitSourceCard>
             ) : null}
           </div>
@@ -275,9 +350,12 @@ export function AppaGithubSyncPanel() {
               repo: source.repo,
               ref: source.ref,
               path: source.path,
-              interval: source.interval ?? "1h",
+              interval: source.interval ?? DEFAULT_SYNC_INTERVAL,
               validationDirectory,
               webUrl: githubWebUrl,
+              selfService: source.selfService,
+              selfServiceDirectory: source.selfServiceDirectory,
+              selfServiceAutoMerge: source.selfServiceAutoMerge,
             }}
           />
         ) : (
@@ -297,6 +375,444 @@ export function AppaGithubSyncPanel() {
           setDisconnecting(false);
         }}
       />
+      {/* The card stays when its notice goes, so the wizard lives here. */}
+      <FinishSetupHost />
+    </>
+  );
+}
+
+export type Protection = NonNullable<
+  archestraApiTypes.GetAppaRepositoryProtectionResponses["200"]
+>;
+
+/**
+ * MCP Guardrails Self-Service as a part of the source's settings: whether
+ * each MCP server's editors change its own rules through pull requests, the
+ * folder their files live in, and whether the GitHub App merges those pull
+ * requests. Off for a source without a GitHub App, which posts no check.
+ * Locked while an environment variable sets it.
+ */
+function SelfServiceRow({
+  source,
+  urls,
+  selfService,
+  canManage,
+}: {
+  source: Source;
+  /** Browser links into the repository, for the branch and the folder. */
+  urls: ReturnType<typeof gitWebUrls> | null;
+  selfService: archestraApiTypes.GetAppaGithubSyncResponses["200"]["selfService"];
+  canManage: boolean;
+}) {
+  const eligible = !!source.githubAppConfigId;
+  const [setup, setSetup] = useState(false);
+  const protection = useAppaRepositoryProtection(selfService.enabled);
+  const data = selfService.enabled ? (protection.data ?? null) : null;
+  const state = setupState(data);
+  const heading = (() => {
+    if (!selfService.enabled)
+      return (
+        <span>
+          MCP Guardrails Self-Service is{" "}
+          <strong className="font-bold">Disabled</strong>
+        </span>
+      );
+    if (state === "unfinished")
+      return <span>MCP Guardrails Self-Service is ready to be Enabled</span>;
+    // The repository's state decides the word; until it is read, none.
+    if (state === "unread") return <span>MCP Guardrails Self-Service</span>;
+    return (
+      <span>
+        MCP Guardrails Self-Service is{" "}
+        <strong className="font-bold">Enabled</strong>
+      </span>
+    );
+  })();
+  const description = (
+    <>
+      {eligible
+        ? "Lets MCP owners manage their MCPs' Guardrails."
+        : "Connect the policy repository through a GitHub App so MCP owners can manage MCP Guardrails."}{" "}
+      <SelfServiceDocsLink />
+    </>
+  );
+  const policyPath = source.path ?? "appa.toml";
+  const folderUrl =
+    data?.include.state === "included"
+      ? urls?.tree(
+          source.ref ?? "HEAD",
+          policyFolderOf(policyPath, selfService.directory),
+        )
+      : null;
+  return (
+    <GitSourceNotice>
+      <div className="space-y-3">
+        {selfService.environment ? (
+          <DeploymentSettingRow
+            compact
+            title="MCP Guardrails Self-Service"
+            heading={heading}
+            description={description}
+            value={selfService.enabled ? "enabled" : "disabled"}
+            disabled
+            environmentVariable={selfService.environment.variable}
+            options={[
+              { value: "enabled", label: "On" },
+              { value: "disabled", label: "Off" },
+            ]}
+            onChange={() => {}}
+          />
+        ) : (
+          <div className="flex items-start justify-between gap-6">
+            <div className="min-w-0 space-y-1">
+              <h3 className="text-sm font-medium leading-5">{heading}</h3>
+              <p className="text-sm leading-5 text-muted-foreground">
+                {description}
+              </p>
+            </div>
+            {/* Once on, Edit on the card changes or turns it off. */}
+            {!selfService.enabled && canManage && eligible ? (
+              <Button
+                size="xs"
+                variant="outline"
+                type="button"
+                className="shrink-0"
+                onClick={() => setSetup(true)}
+              >
+                <span>Enable</span>
+              </Button>
+            ) : null}
+          </div>
+        )}
+        {selfService.enabled ? (
+          <p className="text-sm leading-5 text-muted-foreground">
+            Each MCP server policy file goes to{" "}
+            {folderUrl ? (
+              hostLink(folderUrl, `${selfService.directory}/`)
+            ) : (
+              <strong className="font-medium text-foreground">
+                {selfService.directory}/
+              </strong>
+            )}
+            .
+          </p>
+        ) : null}
+        {selfService.leftoverRule ? (
+          <p className="text-sm leading-5 text-muted-foreground">
+            {hostLink(selfService.leftoverRule.url, "Ruleset")} still requires
+            the{" "}
+            {hostLink(
+              getVisibleDocsUrl(
+                getDocsUrl(DocsPage.PlatformAiToolGuardrailsGitSync),
+              ),
+              "guardrails check",
+            )}
+            .
+          </p>
+        ) : null}
+        {data ? (
+          <RepositoryState
+            data={data}
+            state={state}
+            policyPath={policyPath}
+            branchUrl={urls?.tree(source.ref ?? "HEAD") ?? null}
+          />
+        ) : null}
+      </div>
+      {setup ? (
+        <SelfServiceSetupDialog
+          open
+          onOpenChange={setSetup}
+          policyPath={policyPath}
+          directory={selfService.directory}
+          alreadyOn={selfService.enabled}
+        />
+      ) : null}
+    </GitSourceNotice>
+  );
+}
+
+/**
+ * Whether the GitHub App merges each policy pull request Archestra opens once
+ * its checks pass, in either state. The setting lives in the wizard's
+ * Repository step; the card says only what holds, and which variable holds
+ * it.
+ */
+function AutoMergeStatus({
+  autoMerge,
+}: {
+  autoMerge: archestraApiTypes.GetAppaGithubSyncResponses["200"]["autoMerge"];
+}) {
+  return (
+    <p className="text-sm leading-5 text-muted-foreground">
+      Auto-merge is{" "}
+      <strong className="font-medium text-foreground">
+        {autoMerge.enabled ? "Enabled" : "Disabled"}
+      </strong>
+      .{" "}
+      {autoMerge.enabled
+        ? "Admitted Guardrails pull requests merge automatically."
+        : "Guardrails pull requests have to be merged manually."}
+      {autoMerge.environment ? (
+        <span>
+          {" "}
+          Set with{" "}
+          <code className="font-mono">{autoMerge.environment.variable}</code>.
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
+/**
+ * What the card prints for a failure: the failed sync's message
+ * (`syncError`, null for nothing), and whether a refusal of the App is held
+ * back for now (`refusalHeld`), which the repository files warning goes by
+ * as well.
+ *
+ * A failure that is not GitHub refusing the App (a policy that does not
+ * validate, a missing file) always shows: no setup step explains it.
+ *
+ * GitHub refusing the App is never printed in GitHub's words. While a
+ * permission the App lacks waits, the Finish setup notice is the one notice
+ * and the refusal is its to say; until GitHub's answer on the permissions
+ * is in, nothing is known and nothing shows, so no error flashes ahead of
+ * that notice. The syncs that fail right after a grant are held back too,
+ * since GitHub takes a moment to honour it. A refusal past all of that has
+ * no explanation on the page, and shows as a plain sentence.
+ */
+export function useShownFailures(
+  source: Source | null | undefined,
+  pieces: ReturnType<typeof useFinishSetupPieces>,
+): { syncError: string | null; refusalHeld: boolean } {
+  const connected = !!source?.interval;
+  const viaApp = connected && !!source?.githubAppConfigId;
+  const grants = useAppaGithubAppGrants(viaApp);
+  const hold = useRefusalHold(source, pieces);
+  const error = source?.lastSyncError ?? null;
+  const failedAt = error ? (source?.lastSyncedAt ?? "") : null;
+  const refusal = viaApp && isAccessRefusal(error);
+  // When this failure was first seen here.
+  const [seen, setSeen] = useState<{ failedAt: string; at: number } | null>(
+    null,
+  );
+  if (failedAt !== null && seen?.failedAt !== failedAt)
+    setSeen({ failedAt, at: Date.now() });
+  // GitHub's answer on the permissions, read after the failure was seen;
+  // a read that failed counts, since nothing more can be learned.
+  const answeredAt = Math.max(grants.dataUpdatedAt, grants.errorUpdatedAt);
+  const stale = refusal && failedAt !== null && !!seen && answeredAt < seen.at;
+  const { refetch, isFetching } = grants;
+  useEffect(() => {
+    if (stale && !isFetching) void refetch();
+  }, [stale, isFetching, refetch]);
+  // The refusal seen while permissions waited or settled, by when its sync
+  // ran: it stays unshown afterwards, until a later sync reports.
+  const [excused, setExcused] = useState<string | null>(null);
+  if (
+    refusal &&
+    (hold.waits || hold.settling) &&
+    failedAt !== null &&
+    excused !== failedAt
+  )
+    setExcused(failedAt);
+  const refusalHeld = hold.held;
+  if (failedAt === null) return { syncError: null, refusalHeld };
+  if (!refusal) return { syncError: error, refusalHeld };
+  return {
+    syncError: shownFailure(
+      source,
+      error,
+      refusalHeld || excused === failedAt || stale,
+    ),
+    refusalHeld,
+  };
+}
+
+/** How self-service works, on the Git sync docs page; the row says only what it is. */
+function SelfServiceDocsLink() {
+  const href = getVisibleDocsUrl(
+    getDocsUrl(
+      DocsPage.PlatformAiToolGuardrailsGitSync,
+      "mcp-guardrails-self-service",
+    ),
+  );
+  if (!href) return null;
+  return (
+    <ExternalDocsLink
+      href={href}
+      showIcon={false}
+      className="text-primary underline underline-offset-2 hover:text-primary/80"
+    >
+      Learn more
+    </ExternalDocsLink>
+  );
+}
+
+/** A folder beside the policy file, as a repository path. */
+export function policyFolderOf(policyPath: string, folder: string): string {
+  const slash = policyPath.lastIndexOf("/");
+  return slash < 0 ? folder : `${policyPath.slice(0, slash)}/${folder}`;
+}
+
+/**
+ * How far the repository's side of self-service is: `unread` until GitHub
+ * answers, and while it cannot say; `unfinished` while the ruleset, the
+ * App's Checks permission or the include still waits, which the Finish
+ * setup notice lists; `complete` once the ruleset holds and the include is
+ * merged.
+ */
+export type SetupState = "unread" | "unfinished" | "complete";
+
+export function setupState(data: Protection | null): SetupState {
+  if (!data) return "unread";
+  const { branchRules, include } = data;
+  if (
+    branchRules.state === "unavailable" ||
+    branchRules.state === "error" ||
+    include.state === "unknown"
+  )
+    return "unread";
+  return branchRules.state !== "active" ||
+    branchRules.checkRule === "unposted" ||
+    include.state !== "included"
+    ? "unfinished"
+    : "complete";
+}
+
+/**
+ * The repository's state under the settings. Complete: the ruleset that
+ * holds. Unfinished: only what the heading and Finish setup do not say, a
+ * rule that holds pull requests and the include's pull request. Unread:
+ * what could not be read.
+ */
+export function RepositoryState({
+  data,
+  state,
+  policyPath,
+  branchUrl,
+}: {
+  data: Protection;
+  state: SetupState;
+  policyPath: string;
+  /** The synced branch on the host, for the ruleset sentence. */
+  branchUrl: string | null;
+}) {
+  const policyFile = policyPath.slice(policyPath.lastIndexOf("/") + 1);
+  const rules = data.branchRules;
+  const lines = [
+    state === "complete" ||
+    rules.checkRule === "unposted" ||
+    rules.state === "unavailable" ||
+    rules.state === "error"
+      ? protectionSentence(rules, branchUrl, data.app)
+      : null,
+    includeSentence(data.include, policyFile),
+  ].filter((line) => line != null);
+  if (lines.length === 0) return null;
+  return (
+    <div className="space-y-1 text-sm leading-5 text-muted-foreground">
+      {lines.map((line, index) => (
+        // oxlint-disable-next-line react/no-array-index-key -- two fixed sentences
+        <p key={index}>{line}</p>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One sentence on the include that makes the servers' files apply: the pull
+ * request that adds the line, or that it could not be read. Included, the
+ * folder sentence already says where the files go; missing, the heading and
+ * Finish setup say so.
+ */
+function includeSentence(
+  include: Protection["include"],
+  policyFile: string,
+): ReactNode {
+  const entry = <code>{`${include.folder}/*.toml`}</code>;
+  switch (include.state) {
+    case "pull_open":
+      return (
+        <span>
+          <a
+            href={include.pull?.url}
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium text-foreground underline underline-offset-4 hover:text-foreground/80"
+          >
+            Pull request #{include.pull?.number}
+          </a>{" "}
+          adds {entry} to {policyFile}.{" "}
+          <ClickPath steps={appaGitHost(null).mergePath} />, then{" "}
+          <span className="font-medium text-foreground">Sync now</span>.
+        </span>
+      );
+    case "unknown":
+      return (
+        <span>
+          Could not read the policy repository to tell whether {policyFile}{" "}
+          includes {entry}. Try again in a moment.
+        </span>
+      );
+    default:
+      return null;
+  }
+}
+
+/** A link into the repository on its host, or the text alone without one. */
+export function hostLink(
+  href: string | null | undefined,
+  text: string,
+): ReactNode {
+  return href ? (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="font-medium text-foreground underline underline-offset-4 hover:text-foreground/80"
+    >
+      {text}
+    </a>
+  ) : (
+    <span>{text}</span>
+  );
+}
+
+/**
+ * One sentence on the ruleset: that it holds, that it holds pull requests
+ * until the App can post the check, or that it could not be read. The
+ * heading and Finish setup cover every other state.
+ */
+function protectionSentence(
+  rules: Protection["branchRules"],
+  branchUrl: string | null,
+  app: Protection["app"],
+): ReactNode {
+  if (rules.checkRule === "unposted")
+    return (
+      <>
+        The Self-service branch protection {hostLink(rules.url, "ruleset")}{" "}
+        holds pull requests until the{" "}
+        {app ? <>{hostLink(app.url, app.name)} App</> : <span>GitHub App</span>}{" "}
+        can post the check.
+      </>
+    );
+  if (rules.state !== "active")
+    return (
+      <>
+        The Self-service branch protection ruleset could not be checked
+        {rules.detail && !isAccessRefusal(rules.detail) ? (
+          <span>: {rules.detail}</span>
+        ) : (
+          <span>.</span>
+        )}
+      </>
+    );
+  return (
+    <>
+      {hostLink(rules.url, "Ruleset")} protects the policy on the{" "}
+      {hostLink(branchUrl, "branch")}
     </>
   );
 }
@@ -332,6 +848,7 @@ export function OpenAppaSourceForm({
       repo: source?.repo ?? "",
       ref: source?.ref ?? "",
       path: source?.path ?? "appa.toml",
+      interval: source?.interval ?? DEFAULT_SYNC_INTERVAL,
       credential: source?.githubPatId
         ? `pat:${source.githubPatId}`
         : source?.githubAppConfigId
@@ -347,9 +864,9 @@ export function OpenAppaSourceForm({
         repo: values.repo.trim(),
         ref: values.ref.trim() || null,
         path: values.path.trim(),
-        // Validations stay in the source's folder (traces by default), and the
-        // sync interval is changed on the panel, so neither is asked here.
-        interval: source?.interval ?? "1h",
+        // Validations stay in the source's folder (traces by default), so
+        // they are not asked here.
+        interval: values.interval,
         githubPatId: values.credential.startsWith("pat:")
           ? values.credential.slice(4)
           : null,
@@ -421,6 +938,16 @@ export function OpenAppaSourceForm({
               {...form.register("path", { required: true })}
             />
           </div>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="appa-interval">Sync schedule</Label>
+          <SyncScheduleSelect
+            id="appa-interval"
+            value={form.watch("interval")}
+            onValueChange={(value) =>
+              form.setValue("interval", value, { shouldDirty: true })
+            }
+          />
         </div>
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-3">

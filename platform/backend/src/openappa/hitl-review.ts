@@ -3,7 +3,11 @@ import { TimeInMs } from "@archestra/shared";
 import { dump as dumpYaml } from "js-yaml";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import logger from "@/logging";
-import { parseWorkloadPrincipal } from "@/services/agent-runtime/runtime-identity";
+import {
+  parseWorkloadPrincipal,
+  runtimeWorkspaceOfSession,
+} from "@/services/agent-runtime/runtime-identity";
+import type { AgentWorkspace } from "@/types/agent-workspace";
 import { sessionCallerId } from "./actor";
 import { isCommandExecutionTool } from "./command-normalization";
 import { withoutProxyCopies } from "./derived-arguments";
@@ -11,16 +15,20 @@ import {
   type HitlReviewCard,
   hitlInspectionDigest,
   hitlReviewCard,
+  hitlReviewForm,
+  hitlReviewInspectionResult,
   renderHitlReviewText,
   toolDescriptionLine,
 } from "./hitl-review-overview";
 import { summarizeHitlReview } from "./hitl-review-summary";
 import {
+  acceptedScope,
   displayedReview,
   formatArgumentLines,
   parseReviewedArguments,
   reviewedToolLabel,
 } from "./review-display";
+import type { ReviewScopeItem } from "./review-scope";
 import type { OpenAppaSession } from "./service";
 
 type HitlRuling = "approve" | "deny" | "none";
@@ -33,6 +41,7 @@ type HitlClosureReason =
 
 export type HitlReviewOutcome =
   | "review_required"
+  | "review_pending"
   | "review_declined"
   | "review_unanswered"
   | "review_cancelled"
@@ -43,7 +52,7 @@ export type HitlReviewOutcome =
 /** Outcomes after which no further question about the review is opened. */
 export type ClosedHitlReviewOutcome = Exclude<
   HitlReviewOutcome,
-  "review_required" | "answer_not_recorded"
+  "review_required" | "review_pending" | "answer_not_recorded"
 >;
 
 /** Why the answer to the last approval question ruled nothing. */
@@ -51,6 +60,7 @@ export type HitlAnswerNotRecordedReason =
   | "question_not_issued"
   | "stale_card"
   | "review_expired"
+  | "answer_unreadable"
   | "record_failed";
 
 const HITL_ANSWER_NOT_RECORDED_CAUSES = {
@@ -59,6 +69,7 @@ const HITL_ANSWER_NOT_RECORDED_CAUSES = {
   stale_card:
     "The answer came from an approval card that no longer matched the review.",
   review_expired: "The answer arrived after the review expired.",
+  answer_unreadable: "The answer could not be read.",
   record_failed:
     "The review changed or closed before the answer could be recorded.",
 } as const satisfies Record<HitlAnswerNotRecordedReason, string>;
@@ -77,6 +88,10 @@ function isHitlAnswerNotRecordedReason(
   );
 }
 
+/** What an agent reads while its run's owner has not answered a review yet. */
+export const RUNTIME_REVIEW_PENDING_MESSAGE =
+  "The run's owner has to approve this call on the run's page in the platform, and has been notified. No answer yet, so the call stays blocked. Call execute_remedy_plan again with the same offer_id and plan to keep waiting. The answer cannot be given in this session: do not call ask_user or a question tool for it.";
+
 /** The execute_remedy_plan result for a review whose last answer ruled nothing. */
 export function hitlAnswerNotRecordedResult(
   offerId: string,
@@ -93,6 +108,7 @@ export function hitlAnswerNotRecordedResult(
 
 const HITL_REVIEW_OUTCOMES = [
   "review_required",
+  "review_pending",
   "review_declined",
   "review_unanswered",
   "review_cancelled",
@@ -160,6 +176,13 @@ export function closureFromReviewOutcome(
 type PendingHitlReview = {
   offerId: string;
   text: string;
+  /**
+   * What approving accepts, `null` when unknown. Absent only on a review
+   * staged before scope was stored, whose coverage is read from `text`.
+   */
+  scope?: ReviewScopeItem[] | null;
+  /** The ruling authority's own hint to the reviewer. */
+  hint?: string;
   tool?: string;
   arguments?: string;
   remedyArguments?: Record<string, unknown>;
@@ -194,6 +217,10 @@ const HITL_REVIEW_TTL_MS = 10 * TimeInMs.Minute;
  * context for as long as the ruling can be spent.
  */
 export const HITL_QUESTION_TTL_MS = 30 * TimeInMs.Minute;
+
+/** What a background subagent reads when its review closes as unavailable. */
+export const BACKGROUND_CHILD_REVIEW_MESSAGE =
+  "This call needs the user's approval, which this background subagent cannot show. Keep the call blocked: do not retry it or ask again. Finish your task and report the blocked call to your parent.";
 // Replay facts outlive live review claims, but abandoned history is not permanent.
 const HITL_HISTORY_TTL_MS = 30 * TimeInMs.Day;
 const HITL_RULINGS: readonly HitlRuling[] = ["approve", "none", "deny"];
@@ -498,20 +525,52 @@ export async function peekHitlDecision(params: {
 export async function getHitlAskUserArguments(params: {
   session: OpenAppaSession;
   offerIds: readonly string[];
+  /** Some MCP form renderers discard every line break in the message. */
+  presentation?: "form";
 }): Promise<HitlAskUserArguments | undefined> {
   if (params.offerIds.length !== 1) return undefined;
   const offerId = params.offerIds[0];
   const review = await getHitlReview({ session: params.session, offerId });
   if (!review) return undefined;
-  return buildHitlAskUserCard(review);
+  const card = buildHitlAskUserCard(review);
+  if (params.presentation !== "form" || !review.tool) return card;
+  const shown = displayedReview(review);
+  const args = parseReviewedArguments(shown.arguments);
+  const accepted = acceptedOf(shown);
+  // Grok's MCP form removes line breaks and renders Markdown literally.
+  // Flow YAML keeps complete typed values (including multiline strings) on a
+  // single logical line, while the client wraps to the actual terminal width.
+  return {
+    ...card,
+    question: [
+      card.shortQuestion ?? "Approve this call?",
+      ...(args
+        ? [
+            `Arguments: ${dumpYaml(withoutProxyCopies(shown.tool ?? "", args), { flowLevel: 0, lineWidth: -1, noRefs: true }).trimEnd()}`,
+          ]
+        : shown.arguments
+          ? [`Arguments (unparsed): ${JSON.stringify(shown.arguments)}`]
+          : []),
+      ...(accepted
+        ? accepted.map((line) => `Also accepts: ${JSON.stringify(line)}`)
+        : [
+            `Policy review: ${JSON.stringify(formatReviewQuestion(shown.text))}`,
+          ]),
+      ...(shown.summary
+        ? [
+            `Generated summary (may omit details): ${JSON.stringify(shown.summary)}`,
+          ]
+        : []),
+      "Approve allows only this exact call. Deny keeps it blocked.",
+    ].join("  •  "),
+  };
 }
 
 /**
  * The review as one card: the call by the name the user knows it under, its
  * arguments as named values, and what an approval accepts besides the
- * person's attention, such as a wider audience. Where the coverage is not in
- * the shape read here, the full text is shown and nothing it covers is left
- * out.
+ * person's attention, such as a wider audience. Where the coverage is
+ * unknown, the full text is shown and nothing it covers is left out.
  */
 function buildHitlAskUserCard(staged: PendingHitlReview): HitlAskUserArguments {
   const review = displayedReview(staged);
@@ -544,7 +603,7 @@ function buildHitlAskUserCard(staged: PendingHitlReview): HitlAskUserArguments {
     };
   }
   const args = withoutProxyCopies(review.tool, parsed ?? {});
-  const accepted = acceptedCoverage(review.text);
+  const accepted = acceptedOf(review);
   const called = callPreview(review.tool, args);
   // A call that says nothing about itself shows its tool's description.
   const described =
@@ -564,7 +623,28 @@ function buildHitlAskUserCard(staged: PendingHitlReview): HitlAskUserArguments {
         "\n\n",
       ),
     shortQuestion: `Approve the ${preview.subject}?`,
-    callPreview: previewText({ preview, accepted, summary: review.summary }),
+    callPreview: previewText({
+      preview,
+      accepted,
+      summary: review.summary,
+      // A review staged before scope was stored keeps the preview it had.
+      ...(review.scope === null
+        ? { reviewText: formatReviewQuestion(review.text) }
+        : {}),
+    }),
+    // Grok's preview is plain text and wraps to the actual terminal width.
+    // Generate it from the reviewed data; stripping Markdown from the other
+    // preview would also strip literal payload characters and retain its wraps.
+    plainCallPreview: [
+      ...(accepted
+        ? acceptedBlock(accepted)
+        : [formatReviewQuestion(review.text)]),
+      ...summaryBlock(review.summary),
+      Object.keys(args).length
+        ? `Full arguments (YAML, not summarized):\n${dumpYaml(args, { lineWidth: -1, noRefs: true })}`
+        : "This call has no arguments.",
+      "Approve lets this exact call run. Deny keeps it blocked.",
+    ].join("\n\n"),
     header: "Approval",
     options,
     allowMultiple: false,
@@ -580,6 +660,19 @@ function buildHitlAskUserCard(staged: PendingHitlReview): HitlAskUserArguments {
  * very card comes back. Returns undefined when the review is already ruled
  * on, so the caller falls back to the ordinary card.
  */
+/**
+ * What ask_user returns after an Inspect answer on a form: the complete
+ * review of the live offer, for the agent to print in the chat. Undefined
+ * when the review is gone.
+ */
+export async function getHitlInspectionResult(params: {
+  session: OpenAppaSession;
+  offerId: string;
+}): Promise<string | undefined> {
+  const review = await getHitlReview(params);
+  return review ? hitlReviewInspectionResult(review) : undefined;
+}
+
 export async function getHitlInspectableAskUserArguments(params: {
   session: OpenAppaSession;
   offerIds: readonly string[];
@@ -587,17 +680,18 @@ export async function getHitlInspectableAskUserArguments(params: {
   emit?: boolean;
   /** The card being read was issued with the complete review text above it. */
   carriedReviewText?: boolean;
+  /**
+   * A form whose message is one paragraph, on a client that cannot be handed
+   * assistant text: the complete review reaches the chat as the asking
+   * tool's result, so `reviewText` here only says an inspection is pending.
+   */
+  presentation?: "form";
 }): Promise<
   | {
       card: HitlAskUserArguments;
       /** The staged payload this card is issued from; rides its claim. */
       digest: string;
       reviewText?: string;
-      /**
-       * The questions the previous card layout asked for this review, so an
-       * answer to a card issued before a deploy can still be read.
-       */
-      previousQuestions: string[];
     }
   | undefined
 > {
@@ -643,7 +737,9 @@ export async function getHitlInspectableAskUserArguments(params: {
       : undefined;
   // A card that carries the complete text, or follows its delivery, may offer
   // Allow even when it cannot show the whole call itself.
-  const { card } = hitlReviewCard({
+  const { card } = (
+    params.presentation === "form" ? hitlReviewForm : hitlReviewCard
+  )({
     base,
     review,
     inspected:
@@ -655,11 +751,6 @@ export async function getHitlInspectableAskUserArguments(params: {
     card,
     digest,
     ...(reviewText ? { reviewText } : {}),
-    // The previous layout asked the plain card's short question, or this
-    // fixed one when that question did not fit its compact card.
-    previousQuestions: [
-      ...new Set([base.shortQuestion ?? base.question, "Approve this call?"]),
-    ],
   };
 }
 
@@ -685,6 +776,8 @@ export async function resolveHitlInspectableAnswer(params: {
   carriedReviewText: boolean;
   /** The payload digest the answered card was issued with. */
   claimDigest: string;
+  /** The answer came from the one-paragraph form, read against its limits. */
+  presentation?: "form";
 }): Promise<
   | { status: "recorded"; ruling: "approve" | "deny" }
   | { status: "inspect-pending" | "inspect-shown" }
@@ -692,6 +785,8 @@ export async function resolveHitlInspectableAnswer(params: {
   | { status: "closed" }
 > {
   const { session, offerId } = params;
+  if (params.answer === "approve" && (await refusesClientApproval(session)))
+    return { status: "closed" };
   const outcome = await cacheManager.withLock(
     stagePresenceKey(session, offerId),
     async (cache) => {
@@ -739,6 +834,18 @@ export async function resolveHitlInspectableAnswer(params: {
           { offerId, digest, status: "pending" as const },
           HITL_REVIEW_TTL_MS,
         );
+        if (params.presentation === "form") {
+          // Reading the complete review takes time the review window did not
+          // plan for: a native card renews its review when it is issued, and
+          // a form does when its reviewer asks to inspect.
+          const lifetime = HITL_QUESTION_TTL_MS + HITL_REVIEW_TTL_MS;
+          const pending = await cache.get<PendingHitlReview>(
+            reviewKey(session, offerId),
+          );
+          await cache.set(stagePresenceKey(session, offerId), staged, lifetime);
+          if (pending?.offerId === offerId)
+            await cache.set(reviewKey(session, offerId), pending, lifetime);
+        }
         return { status: "inspect-pending" as const };
       }
       // No approval while a requested inspection has not been delivered:
@@ -750,7 +857,7 @@ export async function resolveHitlInspectableAnswer(params: {
       // reviewer received this payload's complete review text, offers Allow.
       if (
         params.answer === "approve" &&
-        !hitlReviewCard({
+        !(params.presentation === "form" ? hitlReviewForm : hitlReviewCard)({
           base: buildHitlAskUserCard(staged),
           review: staged,
           inspected: inspection?.status === "delivered",
@@ -777,6 +884,14 @@ export async function resolveHitlInspectableAnswer(params: {
         await cache.delete(rulingKey(session, offerId, "none"));
       } else {
         await cache.delete(rulingKey(session, offerId, "none"));
+        // A form's review was not renewed when it was shown: it lives as
+        // long as the approval, which the remedy call is spent with.
+        if (params.presentation === "form")
+          await cache.set(
+            stagePresenceKey(session, offerId),
+            staged,
+            HITL_REVIEW_TTL_MS,
+          );
       }
       return { status: "recorded" as const, ruling: params.answer };
     },
@@ -799,7 +914,21 @@ export async function recordHitlRuling(params: {
   offerId: string;
   ruling: HitlRuling;
   closure?: HitlClosureReason;
+  /**
+   * `person`: the platform authenticated the person who answered. `client`:
+   * the answer came through the agent's client, which cannot approve for an
+   * Agent Runtime run.
+   */
+  answeredBy?: "person" | "client";
+  /** The review as the person saw it; one staged since then rules nothing. */
+  digest?: string;
 }): Promise<boolean> {
+  if (
+    params.ruling === "approve" &&
+    params.answeredBy !== "person" &&
+    (await refusesClientApproval(params.session))
+  )
+    return false;
   const recorded = await cacheManager.withLock(
     stagePresenceKey(params.session, params.offerId),
     async (cache) => {
@@ -808,6 +937,8 @@ export async function recordHitlRuling(params: {
         stagePresenceKey(params.session, params.offerId),
       );
       if (issued?.offerId !== params.offerId) return false;
+      if (params.digest && params.digest !== hitlInspectionDigest(issued))
+        return false;
       const existing = await readLockedRulings(
         cache,
         params.session,
@@ -875,6 +1006,35 @@ export async function recordHitlRuling(params: {
     params.ruling === "none"
       ? "OpenAPPA review closed without a human ruling"
       : "OpenAPPA human-review ruling recorded",
+  );
+  return true;
+}
+
+/** The run a review belongs to, or null when no Agent Runtime opened it. */
+export function runtimeWorkspaceOfReview(
+  session: OpenAppaSession,
+): Promise<AgentWorkspace | null> {
+  return runtimeWorkspaceOfSession({
+    organizationId: session.organization_id,
+    sessionId: session.session_id,
+    parentId: session.parent_id,
+  });
+}
+
+/**
+ * An Agent Runtime run's client runs beside the model's shell, which can read
+ * its credentials and drive its terminal. An approval that arrives through
+ * the client is therefore not a person's. A denial only keeps the call
+ * blocked, so it stands.
+ */
+async function refusesClientApproval(
+  session: OpenAppaSession,
+): Promise<boolean> {
+  const workspace = await runtimeWorkspaceOfReview(session);
+  if (!workspace) return false;
+  logger.warn(
+    { sessionId: session.session_id, workspaceId: workspace.id },
+    "OpenAPPA refused an approval that came from inside an Agent Runtime run",
   );
   return true;
 }
@@ -1121,10 +1281,14 @@ function approvalQuestion(params: {
 
 /**
  * What an approval accepts besides the person's attention, or undefined when
- * the review text's coverage is not in the shape read here.
+ * that is unknown and the review text must be shown.
  */
-function acceptedCoverage(text: string): string[] | undefined {
-  return reviewCoverage(text)?.filter(
+function acceptedOf(review: PendingHitlReview): string[] | undefined {
+  if (review.scope !== undefined)
+    return acceptedScope(review.scope ?? undefined);
+  // A review staged before scope was stored: its card, still answerable for
+  // HITL_QUESTION_TTL_MS after a deploy, read the coverage from the text.
+  return reviewCoverage(review.text)?.filter(
     (line) => !line.startsWith("attention: "),
   );
 }
@@ -1175,6 +1339,8 @@ function previewText(params: {
   preview: CallPreview;
   accepted: string[] | undefined;
   summary?: string;
+  /** The whole review, for a review whose coverage is unknown. */
+  reviewText?: string;
 }): string {
   const { subject, summary, body } = params.preview;
   const accepted = params.accepted ?? [];
@@ -1188,6 +1354,9 @@ function previewText(params: {
     heading.join("\n"),
     ...summaryBlock(params.summary).map(escapeMarkdown),
     ...body,
+    ...(params.reviewText === undefined
+      ? []
+      : [`Policy review:\n${codeBlock(wrapCode(params.reviewText))}`]),
     ...(accepted.length > 0
       ? [
           [
@@ -1402,7 +1571,7 @@ function formatReviewQuestion(text: string): string {
   // Native question renderers fold/indent rows independently, breaking pixel art.
   // Replace only the runtime's decorative prefix, never the reviewed payload.
   return text.startsWith(PIXEL_REVIEW_HEADING)
-    ? `[OpenAPPA] Approve this call?\n${text.slice(PIXEL_REVIEW_HEADING.length)}`
+    ? `Approve this call?\n${text.slice(PIXEL_REVIEW_HEADING.length)}`
     : text;
 }
 

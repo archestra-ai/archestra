@@ -34,7 +34,7 @@ jobs:
     name: Publish prebuilt dev addons
     # Forks and the private mirror cannot write the public org's packages.
     if: github.repository == 'archestra-ai/archestra'
-    runs-on: ubuntu-24.04-16core
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 45
     permissions:
       contents: read # Check out the addon sources.
@@ -43,7 +43,7 @@ jobs:
       REPOSITORY: ghcr.io/archestra-ai/ci/napi-dev-cache
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
@@ -52,7 +52,7 @@ jobs:
         run: echo "value=$(node platform/scripts/napi-prebuilt.mjs --key)" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -71,12 +71,12 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # The agent image takes Rust from the same rust:1.93.0-bookworm image.
+      # The agent image takes Rust from the same rust:1.97.1-bookworm image.
       - name: Build the addons on Debian bookworm
         if: steps.published.outputs.exists != 'true'
         run: |
           docker build --tag "napi-dev-builder:${GITHUB_RUN_ID}" - <<'EOF'
-          FROM rust:1.93.0-bookworm@sha256:d0a4aa3ca2e1088ac0c81690914a0d810f2eee188197034edf366ed010a2b382 AS rust
+          FROM rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97 AS rust
           FROM node:24-bookworm@sha256:e7add2a490bb17d97b485b8641bd88455fff7839ade0f5eba493c3508124d413
           COPY --from=rust /usr/local/cargo /usr/local/cargo
           COPY --from=rust /usr/local/rustup /usr/local/rustup
@@ -91,8 +91,8 @@ jobs:
               corepack enable
               rustup show active-toolchain
               pnpm install --frozen-lockfile --filter "./archestra-rs/**"
-              pnpm --filter @archestra/app-runtime-rs --filter @archestra/image-rs --filter @archestra/openappa-rs \
-                --filter @archestra/router-rs --filter @archestra/sandbox-rs build:dev
+              pnpm --filter @archestra/app-runtime-rs --filter @archestra/nocturne-rs --filter @archestra/image-rs --filter @archestra/openappa-rs \
+                --filter @archestra/router-rs build:dev
               node scripts/napi-prebuilt.mjs --pack /out
             '
 

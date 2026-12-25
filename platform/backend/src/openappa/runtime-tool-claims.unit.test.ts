@@ -34,7 +34,6 @@ function verify(
     organizationId: session.organization_id,
     callerId: session.caller_id,
     action: request.action,
-    arguments: request.arguments,
     secret: request.secret,
     ...overrides,
   });
@@ -43,7 +42,7 @@ function verify(
 describe("runtime tool origin proofs", () => {
   it("retains the native child source instead of the gateway's root", () => {
     expect(verify()).toEqual({
-      session,
+      session: { ...session, presenter: "delegated" },
       toolCallId: "call-start",
       spawn: true,
     });
@@ -57,11 +56,10 @@ describe("runtime tool origin proofs", () => {
         organizationId: session.organization_id,
         callerId: session.caller_id,
         action: request.action,
-        arguments: request.arguments,
         secret: request.secret,
       }),
     ).toEqual({
-      session,
+      session: { ...session, presenter: "delegated" },
       toolCallId: "call-start",
       spawn: false,
       observed: true,
@@ -80,44 +78,15 @@ describe("runtime tool origin proofs", () => {
     expect(verify({ proof: forged })).toBeNull();
   });
 
-  it("tolerates key ordering but binds all nested attachment bytes", () => {
-    expect(
-      verify({
-        arguments: {
-          attachments: [{ text: "private input", filename: "input.txt" }],
-          prompt: "Prepare a report",
-          agent_id: "worker",
-        },
-      }),
-    ).not.toBeNull();
-    expect(
-      verify({
-        arguments: {
-          ...request.arguments,
-          attachments: [{ filename: "input.txt", text: "substituted" }],
-        },
-      }),
-    ).toBeNull();
-  });
-
   it.each([
     { organizationId: "another-org" },
     { callerId: "user:another-owner" },
     { callerId: undefined },
     { action: "write_workspace_file" },
     { secret: "another-key" },
-    { arguments: { ...request.arguments, agent_id: "another-worker" } },
     { proof: "malformed" },
-  ])("refuses a proof replayed with different authority or data: %j", (change) => {
+  ])("refuses a proof replayed with different authority: %j", (change) => {
     expect(verify(change)).toBeNull();
-  });
-
-  it("cannot authorize modified arguments beyond a log truncation boundary", () => {
-    const prefix = "x".repeat(200_000);
-    const args = { prompt: `${prefix}A` };
-    const proof = signRuntimeToolProof({ ...request, arguments: args });
-    expect(verify({ proof, arguments: args })).not.toBeNull();
-    expect(verify({ proof, arguments: { prompt: `${prefix}B` } })).toBeNull();
   });
 
   it("does not sign missing keys or recursively cyclic arguments", () => {
@@ -129,7 +98,7 @@ describe("runtime tool origin proofs", () => {
     ).toBeUndefined();
   });
 
-  it("refuses expired and future proofs even when authority and arguments match", () => {
+  it("refuses expired and future proofs even when authority matches", () => {
     const proof = signRuntimeToolProof({ ...request, now: 1_000 });
     expect(verify({ proof, now: 1_299 })).not.toBeNull();
     expect(verify({ proof, now: 1_300 })).toBeNull();

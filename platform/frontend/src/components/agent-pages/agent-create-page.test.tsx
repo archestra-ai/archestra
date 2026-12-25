@@ -1,13 +1,17 @@
-import { E2eTestId, getAgentCatalogImages } from "@archestra/shared";
+import {
+  AGENT_CATALOG_IDS,
+  E2eTestId,
+  getAgentCatalogImages,
+} from "@archestra/shared";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentFormProps } from "@/components/agent-form";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useK8sCapabilities } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { makeOrganization } from "@/mocks/data/organization";
 import { AgentCreatePage } from "./agent-create-page";
@@ -21,8 +25,23 @@ vi.mock("@/lib/agent-runtime-templates.query", () => ({
     refetch: vi.fn(),
   }),
   useResolveRuntimeTemplate: () => ({ isPending: false, mutate: vi.fn() }),
+  useBuiltInRuntimeDefaults: () => () => undefined,
+  useAgentRuntimeAccess: () => runtimeAccess.current,
+  useAgentRuntimePermissions: () => ({ canChange: true, readOnlyBy: null }),
 }));
-vi.mock("next/navigation");
+const runtimeAccess = vi.hoisted(() => ({
+  current: {} as {
+    data?: {
+      runtimes: { id: string; canUse: boolean; canConfigure: boolean }[];
+      canConfigureAny: boolean;
+    };
+    isPending: boolean;
+    isFetching: boolean;
+    isError: boolean;
+    refetch: () => void;
+  },
+}));
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
@@ -95,6 +114,20 @@ function renderAgentCreatePage({
 
 describe("AgentCreatePage", () => {
   beforeEach(() => {
+    runtimeAccess.current = {
+      data: {
+        runtimes: AGENT_CATALOG_IDS.map((id) => ({
+          id,
+          canUse: true,
+          canConfigure: true,
+        })),
+        canConfigureAny: true,
+      },
+      isPending: false,
+      isFetching: false,
+      isError: false,
+      refetch: vi.fn(),
+    };
     vi.clearAllMocks();
     vi.mocked(useOrganization).mockReturnValue({
       data: makeOrganization(),
@@ -112,17 +145,10 @@ describe("AgentCreatePage", () => {
     } as unknown as ReturnType<typeof useRouter>);
   });
 
-  it.each([
-    false,
-    true,
-  ])("lists only enabled messaging channels (Jira and email enabled: %s)", (enabled) => {
+  it("names the enabled messengers, and leaves Jira and email out even when they are enabled", () => {
     vi.mocked(useOrganization).mockReturnValue({
       data: makeOrganization({
-        messagingChannelOverrides: {
-          telegram: { hidden: true },
-          jira: { hidden: !enabled },
-          email: { hidden: !enabled },
-        },
+        messagingChannelOverrides: { telegram: { hidden: true } },
       }),
     } as ReturnType<typeof useOrganization>);
     vi.mocked(useK8sCapabilities).mockReturnValue({
@@ -130,23 +156,20 @@ describe("AgentCreatePage", () => {
     } as unknown as ReturnType<typeof useK8sCapabilities>);
     renderAgentCreatePage();
 
+    expect(screen.getByText("Your messenger")).toBeInTheDocument();
     expect(screen.getByText("Slack")).toBeInTheDocument();
     expect(screen.getByText("MS Teams")).toBeInTheDocument();
-    expect(screen.queryByText("Telegram")).not.toBeInTheDocument();
-    for (const label of ["Jira", "Email"]) {
-      if (enabled) expect(screen.getByText(label)).toBeInTheDocument();
-      else expect(screen.queryByText(label)).not.toBeInTheDocument();
-    }
+    for (const label of ["Telegram", "Jira", "Email"])
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
   });
 
-  it("greys out Popular agents and explains how to enable them when the cluster lacks the Agent Sandbox controller", async () => {
+  it("greys out Popular agents and explains how to enable them when Agent Runtime is unavailable", async () => {
     const user = userEvent.setup();
     vi.mocked(useK8sCapabilities).mockReturnValue({
       data: {
         agentSandbox: {
           installed: false,
-          missingResources: ["sandboxes.agents.x-k8s.io"],
-          message: "not installed",
+          message: "Configure the orchestrator to enable it.",
         },
       },
     } as unknown as ReturnType<typeof useK8sCapabilities>);
@@ -164,9 +187,9 @@ describe("AgentCreatePage", () => {
       screen.getByRole("button", { name: "Show details" }),
     ).toHaveAttribute("aria-expanded", "false");
     await user.click(screen.getByRole("button", { name: "Show details" }));
-    expect(screen.getByText(/Missing API resources/)).toHaveTextContent(
-      "sandboxes.agents.x-k8s.io",
-    );
+    expect(
+      screen.getByText("Configure the orchestrator to enable it."),
+    ).toBeInTheDocument();
     for (const name of [
       "Claude Code",
       "Codex",
@@ -179,9 +202,7 @@ describe("AgentCreatePage", () => {
     ]) {
       const card = screen.getByRole("button", { name: new RegExp(name, "i") });
       expect(card).toBeDisabled();
-      expect(card).toHaveAccessibleDescription(
-        "Requires the Agent Sandbox controller.",
-      );
+      expect(card).toHaveAccessibleDescription("Requires Agent Runtime.");
     }
     await user.click(screen.getByRole("button", { name: /claude code/i }));
     expect(formProps).not.toHaveBeenCalled();
@@ -222,41 +243,35 @@ describe("AgentCreatePage", () => {
     }
   });
 
-  it.each([
-    false,
-    undefined,
-  ])("hides runtime choices until Configure runtime is granted (%s)", (allowed) => {
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: permissions.agent?.includes("configure-runtime")
-            ? allowed
-            : true,
-          isPending:
-            permissions.agent?.includes("configure-runtime") &&
-            allowed === undefined,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    renderAgentCreatePage();
-    expect(
-      screen.getByRole("button", { name: /^archestra built into/i }),
-    ).toBeEnabled();
-    expect(
-      screen.getByRole("button", { name: /connect via a2a/i }),
-    ).toBeEnabled();
-    for (const name of [/claude code/i, /codex/i, /custom image/i]) {
-      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
-    }
-    expect(
-      screen.queryByText("Configure runtime permission required"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Some agent options are unavailable."),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("status", { name: "Loading Agent Runtimes" }),
-    ).not.toBeInTheDocument();
-  });
+  it.each([false, undefined])(
+    "hides runtime choices until a runtime may be used (%s)",
+    (allowed) => {
+      runtimeAccess.current = {
+        ...runtimeAccess.current,
+        data:
+          allowed === undefined
+            ? undefined
+            : { runtimes: [], canConfigureAny: false },
+        isPending: allowed === undefined,
+      };
+      renderAgentCreatePage();
+      expect(
+        screen.getByRole("button", { name: /^archestra built into/i }),
+      ).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: /connect via a2a/i }),
+      ).toBeEnabled();
+      for (const name of [/claude code/i, /codex/i, /custom image/i]) {
+        expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      }
+      expect(
+        screen.queryByText("Some agent options are unavailable."),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("status", { name: "Loading Agent Runtimes" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("offers maintained Agent templates and prefills the existing create wizard", async () => {
     const user = userEvent.setup();
@@ -318,7 +333,7 @@ describe("AgentCreatePage", () => {
 
     expect(formProps).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        onChangeRuntimeTemplate: expect.any(Function),
+        runtimeSelectedFromCatalog: true,
         initialValues: expect.objectContaining({
           name: "Codex",
           icon: "/model-logos/openai.svg",
@@ -348,12 +363,41 @@ describe("AgentCreatePage", () => {
 
     expect(formProps).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        onChangeRuntimeTemplate: expect.any(Function),
+        runtimeSelectedFromCatalog: true,
         initialValues: {
           runtime: expect.objectContaining({ image: "", command: null }),
         },
       }),
     );
+
+    // The form seeds itself again whenever its initial values change
+    // identity, so a new object per render would discard every keystroke.
+    const seeded = formProps.mock.lastCall?.[0].initialValues;
+    await user.click(screen.getByRole("button", { name: "make dirty" }));
+    expect(formProps.mock.calls.length).toBeGreaterThan(1);
+    expect(formProps.mock.lastCall?.[0].initialValues).toBe(seeded);
+  });
+
+  it("leaves Custom image out of the catalog once an administrator removes it", () => {
+    vi.mocked(useFeature).mockImplementation((feature) =>
+      feature === "agentRuntime"
+        ? true
+        : feature === "agentRuntimeCatalogImages"
+          ? getAgentCatalogImages({ registry: "archestra.local", tag: "dev" })
+          : undefined,
+    );
+    vi.mocked(useOrganization).mockReturnValue({
+      data: makeOrganization({
+        popularAgentOverrides: { "custom-image": { hidden: true } },
+      }),
+    } as ReturnType<typeof useOrganization>);
+
+    renderAgentCreatePage();
+
+    expect(screen.getByRole("button", { name: /codex/i })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /custom image/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("prefills OpenCode with its maintained Responses runtime", async () => {
@@ -477,6 +521,37 @@ describe("AgentCreatePage", () => {
     expect(formProps).toHaveBeenLastCalledWith(
       expect.objectContaining({ activeSection: "tools", submitEnabled: false }),
     );
+  });
+
+  // The form renders the channel editor only for a reader of the org's channel
+  // bindings. A custom role without that read was still walked through a
+  // "Triggers & Channels" step with nothing on it.
+  it("skips Triggers & Channels for a role that cannot read the org's channel bindings", async () => {
+    vi.mocked(useHasPermissions).mockImplementation(
+      (permissions) =>
+        ({
+          data: !("organizationSettings" in permissions),
+          isPending: false,
+        }) as unknown as ReturnType<typeof useHasPermissions>,
+    );
+    vi.mocked(useK8sCapabilities).mockReturnValue({
+      data: undefined,
+    } as unknown as ReturnType<typeof useK8sCapabilities>);
+    const user = userEvent.setup();
+    renderAgentCreatePage();
+    await user.click(
+      screen.getByRole("button", { name: /^archestra built into/i }),
+    );
+
+    expect(
+      screen.queryByTestId(`${E2eTestId.AgentSetupStep}-messaging`),
+    ).toBeNull();
+    const next = () => screen.getByTestId(E2eTestId.AgentSetupNextButton);
+    await user.click(next());
+    expect(formProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ activeSection: "tools" }),
+    );
+    expect(next()).toHaveTextContent("Advanced");
   });
 
   it("names the create action after what opening the agent starts", async () => {
@@ -657,7 +732,7 @@ describe("AgentCreatePage", () => {
       screen.queryByRole("button", { name: /connect via a2a/i }),
     ).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(
       screen.getByRole("button", { name: /connect via a2a/i }),
     ).toBeInTheDocument();
@@ -674,7 +749,7 @@ describe("AgentCreatePage", () => {
     await user.click(screen.getByRole("link", { name: "Agents" }));
     expect(push).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: /discard changes/i }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(push).not.toHaveBeenCalled();
     expect(
       screen.getByRole("button", { name: /connect via a2a/i }),

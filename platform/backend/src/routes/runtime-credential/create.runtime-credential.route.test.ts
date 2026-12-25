@@ -194,4 +194,17 @@ describe("POST /api/credentials", () => {
     );
     expect(await listedKeys(otherMember)).toContain("team-token");
   });
+
+  test("an organization credential created without grants stays with its creator", async () => {
+    caller = editor;
+    const created = await create({
+      ...personal,
+      key: "org-token",
+      allowPersonal: false,
+      allowOrganization: true,
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    expect(await listedKeys(editor)).toContain("org-token");
+    expect(await listedKeys(otherMember)).not.toContain("org-token");
+  });
 });

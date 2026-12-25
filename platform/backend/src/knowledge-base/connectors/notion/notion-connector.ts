@@ -2,7 +2,6 @@ import { NOTION_WORKSPACE_MEMBERS_GROUP_ID_PREFIX } from "@archestra/shared";
 import type {
   BlockObjectResponse,
   ListBlockChildrenResponse,
-  PartialBlockObjectResponse,
 } from "@notionhq/client/build/src/api-endpoints/blocks";
 import type {
   PageObjectResponse,
@@ -28,11 +27,22 @@ import {
   buildCheckpoint,
   extractErrorMessage,
 } from "../base-connector";
+import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
+import {
+  CONTAINER_BLOCK_TYPES,
+  INDENTED_CHILDREN_BLOCK_TYPES,
+  indent,
+  renderBlock,
+  renderPageProperties,
+  renderTableRows,
+} from "./notion-content";
 
 const NOTION_API_BASE = "https://api.notion.com/v1";
 const NOTION_API_VERSION = "2022-06-28";
 const DEFAULT_BATCH_SIZE = 50;
-const MAX_BLOCK_DEPTH = 3;
+// Nesting levels of page content to index. Layout containers (columns,
+// synced blocks) do not use up a level; see CONTAINER_BLOCK_TYPES.
+const MAX_BLOCK_DEPTH = 10;
 // The single top-level permission container: Notion's public API cannot say
 // who can see an individual page, so the whole synced corpus shares one
 // workspace-wide audience (see syncPermissionSnapshot). The key needs no
@@ -116,29 +126,57 @@ export class NotionConnector extends BaseConnector {
       "Starting Notion sync",
     );
 
+    // Specific pages and databases are several independent listings under one
+    // cursor, which moves only once all of them are ingested; see
+    // runGroupedPass. A configured start time stands in for a missing cursor.
+    const passCheckpoint = { ...checkpoint, lastSyncedAt: syncFrom };
+    const flush = () => ({
+      failures: this.flushFailures(),
+      skipped: this.flushSkipped(),
+    });
+
     // Specific pages: always re-fetch the listed IDs, skip block content if
     // the page has not changed since the last sync.
     if (parsed.pageIds && parsed.pageIds.length > 0) {
-      yield* this.syncSpecificPages(
-        parsed,
-        params.credentials,
-        checkpoint,
-        syncFrom,
-        batchSize,
-      );
+      const chunks: { key: string; pageIds: string[] }[] = [];
+      for (let i = 0; i < parsed.pageIds.length; i += batchSize) {
+        const pageIds = parsed.pageIds.slice(i, i + batchSize);
+        chunks.push({ key: pageIds.join(","), pageIds });
+      }
+      yield* runGroupedPass({
+        type: "notion",
+        checkpoint: passCheckpoint,
+        groups: chunks,
+        syncGroup: (chunk, { updatedAfter }) =>
+          this.syncSpecificPages(
+            chunk.pageIds,
+            params.credentials,
+            updatedAfter,
+          ),
+        flush,
+      });
       return;
     }
 
     // Database IDs: use Notion's database query endpoint which supports
     // server-side filtering by last_edited_time — true incremental sync.
     if (parsed.databaseIds && parsed.databaseIds.length > 0) {
-      yield* this.syncFromDatabases(
-        parsed,
-        params.credentials,
-        checkpoint,
-        syncFrom,
-        batchSize,
-      );
+      yield* runGroupedPass({
+        type: "notion",
+        checkpoint: passCheckpoint,
+        groups: parsed.databaseIds.map((databaseId) => ({
+          key: databaseId,
+          databaseId,
+        })),
+        syncGroup: ({ databaseId }, { updatedAfter }) =>
+          this.queryDatabase({
+            databaseId,
+            credentials: params.credentials,
+            syncFrom: updatedAfter,
+            batchSize,
+          }),
+        flush,
+      });
       return;
     }
 
@@ -280,115 +318,56 @@ export class NotionConnector extends BaseConnector {
 
   // ===== Private methods =====
 
+  /** One chunk of the configured page IDs, as a single batch. */
   private async *syncSpecificPages(
-    config: NotionConfig,
+    pageIds: string[],
     credentials: ConnectorCredentials,
-    checkpoint: NotionCheckpoint,
-    syncFrom: string | undefined,
-    batchSize: number,
-  ): AsyncGenerator<ConnectorSyncBatch> {
-    const pageIds = config.pageIds ?? [];
-    const safetyBufferedSyncFrom = syncFrom
-      ? subtractSafetyBuffer(syncFrom)
-      : undefined;
-    let batchIndex = 0;
+    /** Pages last edited at or before this are unchanged (overlap already applied). */
+    updatedAfter: string | undefined,
+  ): AsyncGenerator<GroupedPassBatch> {
+    const documents: ConnectorDocument[] = [];
 
-    for (let i = 0; i < pageIds.length; i += batchSize) {
-      const batch = pageIds.slice(i, i + batchSize);
-      const documents: ConnectorDocument[] = [];
+    for (const pageId of pageIds) {
+      await this.rateLimit();
+      const result = await this.safeItemFetch({
+        fetch: async () => {
+          const page = await this.fetchPage(pageId, credentials);
+          if (!page) return null;
 
-      for (const pageId of batch) {
-        await this.rateLimit();
-        const result = await this.safeItemFetch({
-          fetch: async () => {
-            const page = await this.fetchPage(pageId, credentials);
-            if (!page) return null;
+          // Skip pages that haven't changed since the last sync entirely.
+          // Returning null avoids re-indexing the page with only its title
+          // (no body), which would overwrite the previously-stored full
+          // content in the knowledge base.
+          const isUnchanged =
+            updatedAfter && page.last_edited_time <= updatedAfter;
+          if (isUnchanged) return null;
 
-            // Skip pages that haven't changed since the last sync entirely.
-            // Returning null avoids re-indexing the page with only its title
-            // (no body), which would overwrite the previously-stored full
-            // content in the knowledge base.
-            const isUnchanged =
-              safetyBufferedSyncFrom &&
-              page.last_edited_time <= safetyBufferedSyncFrom;
-            if (isUnchanged) return null;
-
-            const content = await this.fetchPageContent(pageId, credentials);
-            return pageToDocument(page, content);
-          },
-          fallback: null,
-          itemId: pageId,
-          resource: "page",
-          itemUnavailable: true,
-        });
-        if (result) documents.push(result);
-      }
-
-      const hasMore = i + batchSize < pageIds.length;
-      const lastDoc = documents[documents.length - 1];
-
-      batchIndex++;
-      this.log.debug(
-        { batchIndex, documentCount: documents.length, hasMore },
-        "Specific pages batch done",
-      );
-
-      yield {
-        documents,
-        failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "notion",
-          itemUpdatedAt: lastDoc?.updatedAt,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore,
-      };
-    }
-  }
-
-  private async *syncFromDatabases(
-    config: NotionConfig,
-    credentials: ConnectorCredentials,
-    checkpoint: NotionCheckpoint,
-    syncFrom: string | undefined,
-    batchSize: number,
-  ): AsyncGenerator<ConnectorSyncBatch> {
-    const databaseIds = config.databaseIds ?? [];
-    const safetyBufferedSyncFrom = syncFrom
-      ? subtractSafetyBuffer(syncFrom)
-      : undefined;
-
-    for (let dbIndex = 0; dbIndex < databaseIds.length; dbIndex++) {
-      const databaseId = databaseIds[dbIndex];
-      const isLastDb = dbIndex === databaseIds.length - 1;
-
-      yield* this.queryDatabase({
-        databaseId,
-        credentials,
-        checkpoint,
-        syncFrom: safetyBufferedSyncFrom,
-        batchSize,
-        isLastDb,
+          return this.buildDocument(page, credentials);
+        },
+        fallback: null,
+        itemId: pageId,
+        resource: "page",
+        itemUnavailable: true,
       });
+      if (result) documents.push(result);
     }
+
+    this.log.debug(
+      { pageCount: pageIds.length, documentCount: documents.length },
+      "Specific pages batch done",
+    );
+
+    yield { documents, failures: this.flushFailures() };
   }
 
   private async *queryDatabase(params: {
     databaseId: string;
     credentials: ConnectorCredentials;
-    checkpoint: NotionCheckpoint;
+    /** Lower bound on `last_edited_time` (overlap already applied). */
     syncFrom: string | undefined;
     batchSize: number;
-    isLastDb: boolean;
-  }): AsyncGenerator<ConnectorSyncBatch> {
-    const {
-      databaseId,
-      credentials,
-      checkpoint,
-      syncFrom,
-      batchSize,
-      isLastDb,
-    } = params;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { databaseId, credentials, syncFrom, batchSize } = params;
     let cursor: string | undefined;
     let hasMore = true;
     let batchIndex = 0;
@@ -434,10 +413,7 @@ export class NotionConnector extends BaseConnector {
 
           const pageId = item.id;
           const doc = await this.safeItemFetch({
-            fetch: async () => {
-              const content = await this.fetchPageContent(pageId, credentials);
-              return pageToDocument(item, content);
-            },
+            fetch: () => this.buildDocument(item, credentials),
             fallback: null,
             itemId: pageId,
             resource: "page",
@@ -447,8 +423,6 @@ export class NotionConnector extends BaseConnector {
         }
 
         cursor = result.next_cursor ?? undefined;
-        // Only set hasMore=true when there are more pages AND it's this DB,
-        // so the outer loop can yield the final batch with hasMore=false.
         const dbHasMore = result.has_more === true && !!cursor;
         hasMore = dbHasMore;
 
@@ -473,13 +447,8 @@ export class NotionConnector extends BaseConnector {
         yield {
           documents,
           failures: this.flushFailures(),
-          checkpoint: buildCheckpoint({
-            type: "notion",
-            itemUpdatedAt: lastEditedAt,
-            previousLastSyncedAt: checkpoint.lastSyncedAt,
-            extra: { lastEditedAt: lastEditedAt ?? checkpoint.lastEditedAt },
-          }),
-          hasMore: dbHasMore || !isLastDb,
+          // Results ascend by last_edited_time (see buildDatabaseQueryBody).
+          lastItemUpdatedAt: lastEditedAt,
         };
       } catch (error) {
         this.log.error(
@@ -548,10 +517,7 @@ export class NotionConnector extends BaseConnector {
 
           const pageId = item.id;
           const doc = await this.safeItemFetch({
-            fetch: async () => {
-              const content = await this.fetchPageContent(pageId, credentials);
-              return pageToDocument(item, content);
-            },
+            fetch: () => this.buildDocument(item, credentials),
             fallback: null,
             itemId: pageId,
             resource: "page",
@@ -622,14 +588,104 @@ export class NotionConnector extends BaseConnector {
     return (await response.json()) as PageObjectResponse;
   }
 
+  /**
+   * The page as a document: its properties and its block content. Blocks the
+   * connector cannot convert are named on the sync run's log, so a page that
+   * indexes with less than Notion shows is visible there.
+   */
+  private async buildDocument(
+    page: PageObjectResponse,
+    credentials: ConnectorCredentials,
+  ): Promise<ConnectorDocument> {
+    const unconverted: UnconvertedBlocks = {};
+    const content = await this.fetchPageContent(page.id, credentials, {
+      depth: 0,
+      unconverted,
+    });
+    const document = pageToDocument(page, content.replace(/^\n+|\n+$/g, ""));
+    if (Object.keys(unconverted).length > 0) {
+      this.log.warn(
+        { pageId: page.id, title: document.title, unconverted },
+        "Notion page has blocks the connector could not convert; their content is not indexed",
+      );
+    }
+    return document;
+  }
+
   private async fetchPageContent(
     blockId: string,
     credentials: ConnectorCredentials,
-    depth = 0,
+    context: { depth: number; unconverted: UnconvertedBlocks },
   ): Promise<string> {
-    if (depth >= MAX_BLOCK_DEPTH) return "";
-
     const parts: string[] = [];
+    let listNumber = 0;
+
+    for (const block of await this.fetchBlockChildren(blockId, credentials)) {
+      // Consecutive numbered items form one list; any other block ends it.
+      listNumber = block.type === "numbered_list_item" ? listNumber + 1 : 0;
+
+      if (block.type === "table") {
+        // Blank lines around it, so a table after a paragraph still parses.
+        const table = await this.renderTable(block, credentials);
+        if (table) parts.push(`\n${table}\n`);
+        continue;
+      }
+
+      const text = renderBlock(block, { listNumber });
+      if (text === null) {
+        countUnconverted(context.unconverted, block.type);
+      } else if (text) {
+        parts.push(text);
+      }
+
+      if (!block.has_children) continue;
+      const childDepth = CONTAINER_BLOCK_TYPES.has(block.type)
+        ? context.depth
+        : context.depth + 1;
+      if (childDepth >= MAX_BLOCK_DEPTH) {
+        countUnconverted(
+          context.unconverted,
+          `nested deeper than ${MAX_BLOCK_DEPTH} levels`,
+        );
+        continue;
+      }
+      const childContent = await this.fetchPageContent(block.id, credentials, {
+        depth: childDepth,
+        unconverted: context.unconverted,
+      });
+      if (childContent) {
+        parts.push(
+          INDENTED_CHILDREN_BLOCK_TYPES.has(block.type)
+            ? indent(childContent)
+            : childContent,
+        );
+      }
+    }
+
+    return parts.join("\n");
+  }
+
+  /** A table's rows are its children; it is rendered whatever its depth. */
+  private async renderTable(
+    table: Extract<BlockObjectResponse, { type: "table" }>,
+    credentials: ConnectorCredentials,
+  ): Promise<string> {
+    if (!table.has_children) return "";
+    const rows = await this.fetchBlockChildren(table.id, credentials);
+    return renderTableRows(
+      rows.flatMap((row) =>
+        row.type === "table_row" ? [row.table_row.cells] : [],
+      ),
+      table.table.table_width,
+    );
+  }
+
+  /** Every child block of a page or block, across all result pages. */
+  private async fetchBlockChildren(
+    blockId: string,
+    credentials: ConnectorCredentials,
+  ): Promise<BlockObjectResponse[]> {
+    const blocks: BlockObjectResponse[] = [];
     let cursor: string | undefined;
     let hasMore = true;
 
@@ -652,31 +708,15 @@ export class NotionConnector extends BaseConnector {
       }
 
       const result = (await response.json()) as ListBlockChildrenResponse;
-
       for (const block of result.results) {
-        const text = extractBlockText(block);
-        if (text) parts.push(text);
-
-        if (
-          block.object === "block" &&
-          "has_children" in block &&
-          block.has_children &&
-          depth < MAX_BLOCK_DEPTH - 1
-        ) {
-          const childContent = await this.fetchPageContent(
-            block.id,
-            credentials,
-            depth + 1,
-          );
-          if (childContent) parts.push(childContent);
-        }
+        if ("type" in block) blocks.push(block);
       }
 
       cursor = result.next_cursor ?? undefined;
       hasMore = result.has_more === true && !!cursor;
     }
 
-    return parts.join("\n");
+    return blocks;
   }
 
   /**
@@ -727,6 +767,13 @@ export class NotionConnector extends BaseConnector {
  * which case a new group id (and fail-close of the old audience) is exactly
  * right.
  */
+/** Count of blocks left out of a page's document, by block type or reason. */
+type UnconvertedBlocks = Record<string, number>;
+
+function countUnconverted(unconverted: UnconvertedBlocks, key: string): void {
+  unconverted[key] = (unconverted[key] ?? 0) + 1;
+}
+
 function workspaceMembersGroupId(workspaceId: string): string {
   return `${NOTION_WORKSPACE_MEMBERS_GROUP_ID_PREFIX}${workspaceId}`;
 }
@@ -834,40 +881,6 @@ function extractPageTitle(page: PageObjectResponse): string {
   return "Untitled";
 }
 
-function extractBlockText(
-  block: BlockObjectResponse | PartialBlockObjectResponse,
-): string {
-  if (!("type" in block)) return "";
-
-  const type = block.type;
-  // Access the block-type-specific content by its discriminant key
-  type BlockContent = { rich_text?: Array<RichTextItemResponse> };
-  const blockData = (block as unknown as Record<string, BlockContent>)[type];
-  if (!blockData?.rich_text) return "";
-
-  const text = blockData.rich_text.map((rt) => rt.plain_text).join("");
-  if (!text.trim()) return "";
-
-  switch (type) {
-    case "heading_1":
-      return `# ${text}`;
-    case "heading_2":
-      return `## ${text}`;
-    case "heading_3":
-      return `### ${text}`;
-    case "bulleted_list_item":
-      return `- ${text}`;
-    case "numbered_list_item":
-      return `1. ${text}`;
-    case "quote":
-      return `> ${text}`;
-    case "code":
-      return `\`\`\`\n${text}\n\`\`\``;
-    default:
-      return text;
-  }
-}
-
 function pageToDocument(
   page: PageObjectResponse,
   content: string,
@@ -875,7 +888,12 @@ function pageToDocument(
   const id = page.id;
   const title = extractPageTitle(page);
 
-  const fullContent = content ? `# ${title}\n\n${content}` : `# ${title}`;
+  // Database rows keep most of their facts in properties; a standalone page
+  // has only its title, so this adds nothing for one.
+  const properties = renderPageProperties(page.properties);
+  const fullContent = [`# ${title}`, properties, content]
+    .filter(Boolean)
+    .join("\n\n");
 
   return {
     id,

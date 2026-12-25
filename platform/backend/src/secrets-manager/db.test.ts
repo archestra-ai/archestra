@@ -24,6 +24,49 @@ describe("DbSecretsManager", () => {
     }
   });
 
+  test("getSecrets reads cache misses in one query and caches them", async ({
+    makeSecret,
+  }) => {
+    const first = await makeSecret({ secret: { token: "first" } });
+    const second = await makeSecret({ secret: { token: "second" } });
+    const cached = await makeSecret({ secret: { token: "cached" } });
+    const manager = new DbSecretsManager();
+    await manager.getSecret(cached.id);
+    const batchReads = vi.spyOn(SecretModel, "findByIds");
+    const singleReads = vi.spyOn(SecretModel, "findById");
+    try {
+      const secrets = await manager.getSecrets([
+        first.id,
+        second.id,
+        cached.id,
+        first.id,
+        "00000000-0000-4000-8000-000000000000",
+      ]);
+      expect(
+        Object.fromEntries(
+          [...secrets].map(([id, secret]) => [id, secret.secret.token]),
+        ),
+      ).toEqual({
+        [first.id]: "first",
+        [second.id]: "second",
+        [cached.id]: "cached",
+      });
+      expect(batchReads).toHaveBeenCalledTimes(1);
+      expect(batchReads.mock.calls[0][0].sort()).toEqual(
+        [first.id, second.id, "00000000-0000-4000-8000-000000000000"].sort(),
+      );
+
+      // The batch populated the cache for later single reads.
+      expect((await manager.getSecret(second.id))?.secret).toEqual({
+        token: "second",
+      });
+      expect(singleReads).not.toHaveBeenCalled();
+    } finally {
+      batchReads.mockRestore();
+      singleReads.mockRestore();
+    }
+  });
+
   test("fresh reads bypass in-flight reads and observe a later rotation", async ({
     makeSecret,
   }) => {

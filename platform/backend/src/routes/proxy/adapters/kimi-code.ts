@@ -14,16 +14,16 @@ import config from "@/config";
 import { metrics } from "@/observability";
 import type { CreateClientOptions } from "@/types";
 import { fetchWithAbortSignal } from "@/utils/client-disconnect-signal";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { createOpenAiCompatibleAdapterFactory } from "./openai-compatible-adapter";
+import { withSystemForDeveloperRole } from "./openai-translator-utils";
 import { PROXY_SDK_MAX_RETRIES } from "./sdk-retry-policy";
-
-// The shape of a Kimi Code sign-in token: opaque, no dots, no spaces.
-const KIMI_CODE_SIGN_IN_TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 
 export const kimiCodeAdapterFactory = createOpenAiCompatibleAdapterFactory({
   provider: "kimi-code",
   interactionType: "kimi-code:chatCompletions",
   getBaseUrl: () => config.llm["kimi-code"].baseUrl,
+  prepareRequest: withSystemForDeveloperRole,
   // A Kimi Code key (sk-kimi-…) or a Kimi Code sign-in token draws on the
   // membership plan's quota, not per-token billing. Kimi Code 2.3.3 signs in
   // with an opaque token of letters, digits, `-` and `_` (21 characters in
@@ -42,6 +42,8 @@ export const kimiCodeAdapterFactory = createOpenAiCompatibleAdapterFactory({
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
+    assertProviderApiKey(apiKey, "kimi-code");
+
     const customFetch = options.agent
       ? metrics.llm.getObservableFetch(
           "kimi-code",
@@ -59,3 +61,8 @@ export const kimiCodeAdapterFactory = createOpenAiCompatibleAdapterFactory({
     });
   },
 });
+
+// =============================================================================
+
+// The shape of a Kimi Code sign-in token: opaque, no dots, no spaces.
+const KIMI_CODE_SIGN_IN_TOKEN = /^[A-Za-z0-9_-]{16,64}$/;

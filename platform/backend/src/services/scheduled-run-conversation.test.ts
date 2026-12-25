@@ -326,7 +326,7 @@ test("backfillRunConversationMessages strips inline <thinking> blocks from the r
   const assistant = messages.find((m) => m.role === "assistant");
   const parts = (
     assistant?.content as { parts?: { type: string; text?: string }[] }
-  ).parts;
+  )?.parts;
   const text = (parts ?? [])
     .filter((p) => p.type === "text")
     .map((p) => p.text ?? "")
@@ -415,7 +415,7 @@ test("backfillRunConversationMessages substitutes a notice for a thinking-only a
   const assistant = messages.find((m) => m.role === "assistant");
   const parts = (
     assistant?.content as { parts?: { type: string; text?: string }[] }
-  ).parts;
+  )?.parts;
   const text = (parts ?? [])
     .filter((p) => p.type === "text")
     .map((p) => p.text ?? "")

@@ -962,9 +962,7 @@ describe("recomputing past costs", () => {
     // Cheap in total, but what the cache saved overflows: $0.10 cost against
     // $1,999.90 saved at a $20,000 input price.
     const cached = (await ModelModel.update(
-      (
-        await makeAnthropicModel({ input: "20000", output: "1" })
-      ).id,
+      (await makeAnthropicModel({ input: "20000", output: "1" })).id,
       { customPricePerMillionCacheRead: "1" },
     )) as Model;
     await makeInteraction(agent.id, {
@@ -1216,6 +1214,14 @@ describe("previewing a recompute", () => {
       externalId: "openai/team-chat",
       provider: "openai",
       modelId: "team-chat",
+      // A catalog tier must not fill cache rates absent from the selected instance.
+      syncedLongContextPricing: {
+        threshold: 100,
+        pricePerMillionInput: "20",
+        pricePerMillionOutput: "80",
+        pricePerMillionCacheRead: "10",
+        pricePerMillionCacheWrite: "20",
+      },
       inputModalities: ["text"],
       outputModalities: ["text"],
     });

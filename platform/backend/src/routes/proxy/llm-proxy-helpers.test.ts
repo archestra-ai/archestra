@@ -51,6 +51,7 @@ import {
   handleError,
   isRetryableUpstreamConnectionFailure,
   normalizeToolCallsForPolicy,
+  pickSessionAffinityHeaders,
   planDispatchModeToolCallRewrites,
   recordBlockedToolCallMetrics,
   shouldForwardAnthropicBeta,
@@ -114,22 +115,21 @@ describe("planDispatchModeToolCallRewrites", () => {
 
   // A call to a tool without parameters can stream no argument text, or only
   // whitespace: it is re-addressed with empty tool_args like any other call.
-  test.each([
-    "",
-    " ",
-    "\n",
-  ])("re-addresses a direct call with argument text %j as empty tool_args", (text) => {
-    const result = planDispatchModeToolCallRewrites({
-      toolCalls: [{ id: "call_1", name: "gh__list", arguments: text }],
-      enabledToolNames: DISPATCH_PAIR,
-    });
+  test.each(["", " ", "\n"])(
+    "re-addresses a direct call with argument text %j as empty tool_args",
+    (text) => {
+      const result = planDispatchModeToolCallRewrites({
+        toolCalls: [{ id: "call_1", name: "gh__list", arguments: text }],
+        enabledToolNames: DISPATCH_PAIR,
+      });
 
-    expect(result?.[0].name).toBe("archestra__run_tool");
-    expect(JSON.parse(result?.[0].arguments ?? "")).toEqual({
-      tool_name: "gh__list",
-      tool_args: {},
-    });
-  });
+      expect(result?.[0].name).toBe("archestra__run_tool");
+      expect(JSON.parse(result?.[0].arguments ?? "")).toEqual({
+        tool_name: "gh__list",
+        tool_args: {},
+      });
+    },
+  );
 
   test("rewrites only the direct calls in a mixed batch, keeping order", () => {
     const result = planDispatchModeToolCallRewrites({
@@ -282,28 +282,31 @@ describe("planDispatchModeToolCallRewrites", () => {
   test.each([
     [{ name: "mcp__gw__archestra__run_tool" }],
     [{ name: "archestra__run_tool", namespace: "mcp__gw" }],
-  ])("addresses the rewrite to run_tool as the client declared it (%o)", (spelling) => {
-    const result = planDispatchModeToolCallRewrites({
-      toolCalls: [{ id: "a", name: "gh__read", arguments: '{"n":1}' }],
-      enabledToolNames: DISPATCH_PAIR,
-      toolIdentity: {
-        canonicalize: (name) => name,
-        spellingOf: (canonicalName) =>
-          canonicalName === "archestra__run_tool" ? spelling : undefined,
-        attestationOf: () => undefined,
-      },
-    });
-    expect(result).toEqual([
-      {
-        id: "a",
-        ...spelling,
-        arguments: JSON.stringify({
-          tool_name: "gh__read",
-          tool_args: { n: 1 },
-        }),
-      },
-    ]);
-  });
+  ])(
+    "addresses the rewrite to run_tool as the client declared it (%o)",
+    (spelling) => {
+      const result = planDispatchModeToolCallRewrites({
+        toolCalls: [{ id: "a", name: "gh__read", arguments: '{"n":1}' }],
+        enabledToolNames: DISPATCH_PAIR,
+        toolIdentity: {
+          canonicalize: (name) => name,
+          spellingOf: (canonicalName) =>
+            canonicalName === "archestra__run_tool" ? spelling : undefined,
+          attestationOf: () => undefined,
+        },
+      });
+      expect(result).toEqual([
+        {
+          id: "a",
+          ...spelling,
+          arguments: JSON.stringify({
+            tool_name: "gh__read",
+            tool_args: { n: 1 },
+          }),
+        },
+      ]);
+    },
+  );
 
   test("returns null when the request's run_tool spelling is ambiguous", () => {
     expect(
@@ -360,35 +363,38 @@ describe("planDispatchModeToolCallRewrites", () => {
       { name: "archestra__run_tool", namespace: "mcp__gw" },
       { name: "github__list_repos", namespace: "mcp__gw" },
     ],
-  ])("hands run_tool a decorated direct call without the client's proven decoration (%s)", async (_client, runTool, call) => {
-    const identity = await attestedIdentity([
-      attested(runTool, "archestra__run_tool"),
-      attested(
+  ])(
+    "hands run_tool a decorated direct call without the client's proven decoration (%s)",
+    async (_client, runTool, call) => {
+      const identity = await attestedIdentity([
+        attested(runTool, "archestra__run_tool"),
+        attested(
+          {
+            ...runTool,
+            name: runTool.name.replace("run_tool", "search_tools"),
+          },
+          "archestra__search_tools",
+        ),
+      ]);
+
+      const result = planDispatchModeToolCallRewrites({
+        toolCalls: [{ id: "a", ...call, arguments: '{"owner":"acme"}' }],
+        enabledToolNames: DISPATCH_PAIR,
+        toolIdentity: identity,
+      });
+
+      expect(result).toEqual([
         {
+          id: "a",
           ...runTool,
-          name: runTool.name.replace("run_tool", "search_tools"),
+          arguments: JSON.stringify({
+            tool_name: "github__list_repos",
+            tool_args: { owner: "acme" },
+          }),
         },
-        "archestra__search_tools",
-      ),
-    ]);
-
-    const result = planDispatchModeToolCallRewrites({
-      toolCalls: [{ id: "a", ...call, arguments: '{"owner":"acme"}' }],
-      enabledToolNames: DISPATCH_PAIR,
-      toolIdentity: identity,
-    });
-
-    expect(result).toEqual([
-      {
-        id: "a",
-        ...runTool,
-        arguments: JSON.stringify({
-          tool_name: "github__list_repos",
-          tool_args: { owner: "acme" },
-        }),
-      },
-    ]);
-  });
+      ]);
+    },
+  );
 
   test("strips only the decoration the attested run_tool carries", async () => {
     const identity = await attestedIdentity([
@@ -1518,13 +1524,55 @@ describe("handleError", () => {
   test("forwards the upstream Retry-After header before headers commit", () => {
     const { reply, headers, sent } = makeReply(false);
     const error = makeStreamedOverloadError(
-      new Headers({ "retry-after": "30" }),
+      new Headers({ "retry-after": "5" }),
     );
 
     handleError(error, reply, extractMessage, true, () => undefined);
 
     expect(sent.statusCode).toBe(529);
-    expect(headers["retry-after"]).toBe("30");
+    expect(headers["retry-after"]).toBe("5");
+  });
+
+  test("caps an overload's Retry-After so a client does not park for minutes", () => {
+    // OpenAI's server_is_overloaded asks for 345 s, which Codex honors as is.
+    const { reply, headers } = makeReply(false);
+    const error = Object.assign(
+      new Error(
+        "Our servers are currently overloaded. Please try again later.",
+      ),
+      {
+        status: 503,
+        code: "server_is_overloaded",
+        headers: new Headers({ "retry-after": "345" }),
+      },
+    );
+
+    expect(throwErrorFor(error, reply).statusCode).toBe(503);
+    expect(headers["retry-after"]).toBe("10");
+  });
+
+  test("caps an overload's Retry-After given as an HTTP date", () => {
+    const { reply, headers } = makeReply(false);
+    const error = makeStreamedOverloadError(
+      new Headers({
+        "retry-after": new Date(Date.now() + 600_000).toUTCString(),
+      }),
+    );
+
+    handleError(error, reply, extractMessage, true, () => undefined);
+
+    expect(headers["retry-after"]).toBe("10");
+  });
+
+  test("keeps a rate limit's Retry-After as the provider sent it", () => {
+    const { reply, headers } = makeReply(false);
+    const error = Object.assign(new Error("rate limited"), {
+      status: 429,
+      headers: new Headers({ "retry-after": "345" }),
+    });
+
+    expect(throwErrorFor(error, reply).statusCode).toBe(429);
+    expect(headers["retry-after"]).toBe("345");
   });
 
   test("synthesizes Retry-After from a Kimi RPM error body when the header is missing", () => {
@@ -1540,18 +1588,21 @@ describe("handleError", () => {
     expect(headers["retry-after"]).toBe("1");
   });
 
-  test("keeps the retry guidance an Archestra error carries", () => {
-    const { reply } = makeReply(false);
-    const error = new ApiError(500, "OpenAPPA refused the policy");
-    error.shouldRetry = false;
-    error.retryAfterSeconds = 7;
+  test.each([7, (retryCount: number) => 5 * (retryCount + 1)])(
+    "keeps the retry guidance an Archestra error carries",
+    (guidance) => {
+      const { reply } = makeReply(false);
+      const error = new ApiError(500, "OpenAPPA refused the policy");
+      error.shouldRetry = false;
+      error.retryAfterSeconds = guidance;
 
-    const thrown = throwErrorFor(error, reply);
+      const thrown = throwErrorFor(error, reply);
 
-    expect(thrown.statusCode).toBe(500);
-    expect(thrown.shouldRetry).toBe(false);
-    expect(thrown.retryAfterSeconds).toBe(7);
-  });
+      expect(thrown.statusCode).toBe(500);
+      expect(thrown.shouldRetry).toBe(false);
+      expect(thrown.retryAfterSeconds).toBe(guidance);
+    },
+  );
 
   test("preserves the internal failure cause without putting it in the client message", () => {
     const { reply } = makeReply(false);
@@ -2026,3 +2077,30 @@ async function attestedIdentity(declarations: GatewayToolDeclaration[]) {
   expect(identity.mode).toBe("attested");
   return identity;
 }
+
+describe("pickSessionAffinityHeaders", () => {
+  test("picks only the session-affinity headers", () => {
+    expect(
+      pickSessionAffinityHeaders({
+        "x-claude-code-session-id": "cc-session-1",
+        "x-session-affinity": "affinity-1",
+        authorization: "Bearer secret",
+        "x-api-key": "secret",
+        "x-archestra-virtual-key": "secret",
+        "user-agent": "claude-cli/2.0.0",
+      }),
+    ).toEqual({
+      "x-claude-code-session-id": "cc-session-1",
+      "x-session-affinity": "affinity-1",
+    });
+  });
+
+  test("skips empty and repeated (array) values", () => {
+    expect(
+      pickSessionAffinityHeaders({
+        "x-claude-code-session-id": "",
+        "x-session-affinity": ["a", "b"],
+      }),
+    ).toEqual({});
+  });
+});

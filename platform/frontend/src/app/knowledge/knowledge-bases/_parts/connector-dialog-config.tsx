@@ -41,6 +41,7 @@ import { ServiceNowConfigFields } from "./servicenow-config-fields";
 import { SharePointConfigFields } from "./sharepoint-config-fields";
 import { joinIfArray } from "./transform-config-array-fields";
 import { WebCrawlerConfigFields } from "./web-crawler-config-fields";
+import { ZendeskConfigFields } from "./zendesk-config-fields";
 
 export type ConnectorType =
   archestraApiTypes.CreateConnectorData["body"]["connectorType"];
@@ -71,7 +72,7 @@ type ConnectorOption = {
   description: string;
 };
 
-// biome-ignore lint/suspicious/noExplicitAny: connector config field components accept generic react-hook-form instances
+// oxlint-disable-next-line typescript/no-explicit-any -- connector config field components accept generic react-hook-form instances
 type ConnectorForm = UseFormReturn<any>;
 
 type AdvancedConfigFieldsProps = {
@@ -96,6 +97,7 @@ const CONNECTOR_DISPLAY_LABELS: Record<ConnectorType, string> = {
   web_crawler: CONNECTOR_TYPE_LABELS.web_crawler,
   perforce: CONNECTOR_TYPE_LABELS.perforce,
   mfiles: CONNECTOR_TYPE_LABELS.mfiles,
+  zendesk: CONNECTOR_TYPE_LABELS.zendesk,
 };
 
 const CONNECTOR_DOC_ANCHORS: Partial<Record<ConnectorType, string>> = {
@@ -191,6 +193,11 @@ export const CONNECTOR_OPTIONS: ConnectorOption[] = [
     label: CONNECTOR_DISPLAY_LABELS.mfiles,
     description: "Sync documents and permissions from an M-Files vault",
   },
+  {
+    type: "zendesk",
+    label: CONNECTOR_DISPLAY_LABELS.zendesk,
+    description: "Sync tickets and Help Center articles from Zendesk",
+  },
 ];
 
 const CONNECTOR_URL_CONFIGS: Record<ConnectorType, ConnectorUrlConfig | null> =
@@ -275,6 +282,12 @@ const CONNECTOR_URL_CONFIGS: Record<ConnectorType, ConnectorUrlConfig | null> =
     // everything in the connection workflow, so its section must sit above
     // the URL field — outside the shared slot's reach.
     mfiles: null,
+    zendesk: {
+      fieldName: "config.zendeskUrl",
+      label: "Zendesk URL",
+      placeholder: "https://your-subdomain.zendesk.com",
+      description: "Your Zendesk account URL.",
+    },
   };
 
 const CREATE_ADVANCED_CONFIG_FIELDS: Record<
@@ -302,6 +315,7 @@ const CREATE_ADVANCED_CONFIG_FIELDS: Record<
   web_crawler: ({ form }) => <WebCrawlerConfigFields form={form} />,
   perforce: ({ form }) => <PerforceConfigFields form={form} />,
   mfiles: ({ form }) => <MFilesConfigFields form={form} />,
+  zendesk: ({ form }) => <ZendeskConfigFields form={form} />,
 };
 
 const EDIT_ADVANCED_CONFIG_FIELDS: Record<
@@ -749,6 +763,7 @@ export function getDefaultConnectorConfig(
       oauthAuthConfig: "Technical Credentials",
       oauthAuthConfigScope: "technical",
     },
+    zendesk: { type },
   };
 
   return { ...defaultConfigs[type] };
@@ -774,7 +789,7 @@ export function getConnectorCredentialConfig(params: {
   instanceUrl?: string;
 }): ConnectorCredentialConfig {
   // In individual mode the credential arrives from Google, so there is nothing
-  // to type — the field is dropped the same way web_crawler drops it.
+  // to type — the field is dropped.
   const gdriveUsesOAuth =
     params.type === "gdrive" && params.authMode === "oauth";
   const jiraConfluenceApiTokenLabel = params.emailRequired
@@ -817,9 +832,10 @@ export function getConnectorCredentialConfig(params: {
     salesforce: salesforceUsesLegacy
       ? "Password + Security Token"
       : "Consumer Secret",
-    web_crawler: undefined,
+    web_crawler: "Password (optional)",
     perforce: "Login Ticket",
     mfiles: mfilesUsesOAuth ? "Client Secret" : "Password",
+    zendesk: "Client Secret",
   };
 
   const createApiTokenPlaceholders: Record<ConnectorType, string | undefined> =
@@ -844,11 +860,12 @@ export function getConnectorCredentialConfig(params: {
       salesforce: salesforceUsesLegacy
         ? "Your Salesforce password followed by your security token"
         : "Your Salesforce OAuth consumer secret",
-      web_crawler: undefined,
+      web_crawler: "Basic authentication password",
       perforce: "Ticket from p4 login -a -p",
       mfiles: mfilesUsesOAuth
         ? "Your Application Account client secret"
         : "Your M-Files service account password",
+      zendesk: "Your Zendesk OAuth client secret",
     };
 
   const editApiTokenPlaceholders: Record<ConnectorType, string | undefined> = {
@@ -872,11 +889,12 @@ export function getConnectorCredentialConfig(params: {
     linear: "Leave empty to keep existing token",
     asana: "Leave empty to keep existing token",
     onedrive: "Leave empty to keep existing token",
-    web_crawler: undefined,
+    web_crawler: "Leave empty to keep the existing password",
     perforce: "Leave empty to keep existing credentials",
     mfiles: mfilesUsesOAuth
       ? "Leave empty to keep existing client secret"
       : "Leave empty to keep existing password",
+    zendesk: "Leave empty to keep existing secret",
   };
 
   const apiTokenRequiredMessages: Record<ConnectorType, string | undefined> = {
@@ -905,6 +923,7 @@ export function getConnectorCredentialConfig(params: {
     mfiles: mfilesUsesOAuth
       ? "Client secret is required"
       : "Password is required",
+    zendesk: "Client secret is required",
   };
 
   const apiTokenHelpText = getApiTokenHelpText({
@@ -1104,6 +1123,30 @@ function getApiTokenHelpText(params: {
         execution user. Use the app's consumer secret, not a password or
         security token.
       </span>
+    );
+  }
+
+  if (type === "zendesk") {
+    const clientsUrl = workspaceSettingsUrl(
+      params.instanceUrl,
+      "/admin/apps-integrations/apis/oauth-clients",
+    );
+    const where = clientsUrl ? (
+      <UpstreamConsoleLink href={clientsUrl}>
+        Admin Center &rarr; Apps and integrations &rarr; APIs &rarr; OAuth
+        clients
+      </UpstreamConsoleLink>
+    ) : (
+      <strong>
+        Admin Center &rarr; Apps and integrations &rarr; APIs &rarr; OAuth
+        clients
+      </strong>
+    );
+    return (
+      <>
+        The secret of a confidential OAuth client, created by a Zendesk admin
+        under {where}. Zendesk shows it once, when you save the client.
+      </>
     );
   }
 
@@ -1352,7 +1395,7 @@ const INLINE_CONFIG_FIELDS: Record<
       )}
     />
   ),
-  notion: () => <></>,
+  notion: () => null,
   sharepoint: ({ form, mode }) => (
     <>
       <FormField
@@ -1412,7 +1455,7 @@ const INLINE_CONFIG_FIELDS: Record<
       authModeDescription={autoSyncRequirement}
     />
   ),
-  dropbox: () => <></>,
+  dropbox: () => null,
   asana: ({ form, mode }) =>
     mode === "create" ? (
       <FormField
@@ -1521,30 +1564,73 @@ const INLINE_CONFIG_FIELDS: Record<
       />
     </>
   ),
-  outline: () => <></>,
-  web_crawler: ({ form }) => (
-    <FormField
-      control={form.control}
-      name="config.allowPrivateNetwork"
-      render={({ field }) => (
-        <FormItem className="flex items-center justify-between rounded-lg border p-3">
-          <div className="space-y-0.5">
-            <FormLabel>Allow internal network addresses</FormLabel>
+  outline: () => null,
+  web_crawler: ({ form, mode }) => (
+    <>
+      <FormField
+        control={form.control}
+        name="config.allowPrivateNetwork"
+        render={({ field }) => (
+          <FormItem className="flex items-center justify-between rounded-lg border p-3">
+            <div className="space-y-0.5">
+              <FormLabel>Allow internal network addresses</FormLabel>
+              <FormDescription>
+                By default the crawler refuses hosts that resolve to private or
+                internal addresses. Enable to crawl an internal site reachable
+                from the workers.
+              </FormDescription>
+            </div>
+            <FormControl>
+              <Switch
+                checked={(field.value as boolean) ?? false}
+                onCheckedChange={field.onChange}
+              />
+            </FormControl>
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={form.control}
+        name="email"
+        rules={{
+          validate: (value, values) => {
+            const username = typeof value === "string" ? value : "";
+            if (username.includes(":")) {
+              return "The username cannot contain ':'";
+            }
+            // In edit mode an empty username keeps the stored one.
+            if (mode === "create" && !username && values.apiToken) {
+              return "Enter the username for this password";
+            }
+            return true;
+          },
+        }}
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>Username (optional)</FormLabel>
             <FormDescription>
-              By default the crawler refuses hosts that resolve to private or
-              internal addresses. Enable to crawl an internal site reachable
-              from the workers.
+              {mode === "create"
+                ? "For sites behind HTTP Basic authentication. Sent only to the start URL's origin."
+                : "Leave empty to keep existing credentials unchanged. Sent only to the start URL's origin."}
             </FormDescription>
-          </div>
-          <FormControl>
-            <Switch
-              checked={(field.value as boolean) ?? false}
-              onCheckedChange={field.onChange}
-            />
-          </FormControl>
-        </FormItem>
-      )}
-    />
+            <FormControl>
+              <Input
+                placeholder={
+                  mode === "create"
+                    ? "Basic authentication username"
+                    : "Leave empty to keep existing credentials"
+                }
+                autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
+                {...field}
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+    </>
   ),
   salesforce: ({ form, mode }) =>
     form.watch("config.authMethod") === "soap_legacy" ? (
@@ -1659,6 +1745,30 @@ const INLINE_CONFIG_FIELDS: Record<
     </>
   ),
   mfiles: ({ form, mode }) => <MFilesInlineFields form={form} mode={mode} />,
+  zendesk: ({ form }) => (
+    <FormField
+      control={form.control}
+      name="config.clientId"
+      rules={{ required: "Client ID is required" }}
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>Client ID</FormLabel>
+          <FormDescription>
+            The unique identifier of your Zendesk OAuth client.
+          </FormDescription>
+          <FormControl>
+            <Input
+              placeholder="archestra"
+              autoComplete="off"
+              {...field}
+              value={field.value ?? ""}
+            />
+          </FormControl>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  ),
 };
 
 export function ConnectorInlineConfigFields({

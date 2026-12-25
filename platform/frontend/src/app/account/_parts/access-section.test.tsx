@@ -3,9 +3,14 @@ import { render as rtlRender, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useAllPermissions, useSession } from "@/lib/auth/auth.query";
+import {
+  useAllPermissions,
+  useScopedCapabilities,
+  useSession,
+} from "@/lib/auth/auth.query";
 import { usePermissionSources } from "@/lib/auth/permission-sources.query";
 import { useActiveMemberRole } from "@/lib/organization.query";
+import { teamEditGrants } from "@/lib/teams/team-access.test-data";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { AccessSection } from "./access-section";
 
@@ -62,6 +67,7 @@ function mockSession(activeOrganizationId: string | null) {
 
 describe("AccessSection", () => {
   beforeEach(() => {
+    vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants());
     vi.clearAllMocks();
     mockSession("org-1");
     mockRole("member");
@@ -108,20 +114,19 @@ describe("AccessSection", () => {
     expect(within(roleRow).getByText("None")).toBeVisible();
   });
 
-  it("lists each team with its role and member count", () => {
+  it("lists each team with its member count and marks the ones you can edit", () => {
+    vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants("t1"));
     mockMyTeams({
       data: [
         {
           id: "t1",
           name: "Platform",
           description: "Core platform team",
-          myRole: "admin",
           memberCount: 2,
         },
         {
           id: "t2",
           name: "Design",
-          myRole: "member",
           memberCount: 1,
         },
       ] as unknown as ReturnType<typeof useMyTeams>["data"],
@@ -134,10 +139,12 @@ describe("AccessSection", () => {
     // marker that says so.
     const platform = within(teams).getByText("Platform").closest("li");
     expect(
-      within(platform as HTMLElement).getByText("Team admin"),
+      within(platform as HTMLElement).getByText("You manage this team"),
     ).toBeInTheDocument();
     const design = within(teams).getByText("Design").closest("li");
-    expect(within(design as HTMLElement).queryByText("Team admin")).toBeNull();
+    expect(
+      within(design as HTMLElement).queryByText("You manage this team"),
+    ).toBeNull();
     expect(teams).not.toHaveTextContent("member");
   });
 

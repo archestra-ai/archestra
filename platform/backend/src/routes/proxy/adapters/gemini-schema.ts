@@ -1,3 +1,5 @@
+import { mapJsonSchemaChildren } from "./json-schema-children";
+
 // Gemini's tool/function schema validation only permits `enum` on string-typed
 // fields. JSON schemas produced upstream (zod `z.literal(1)` / `z.literal(true)`,
 // `@ai-sdk/google` rewriting `const: true` into `enum: [true]`) can carry
@@ -63,39 +65,6 @@ const STRING_KEYWORDS = [
 ] as const;
 const NUMBER_KEYWORDS = ["minimum", "maximum", "multipleOf"] as const;
 
-// keywords whose value is a single subschema (recurse only when it is an object)
-const SINGLE_SUBSCHEMA_KEYS = [
-  "additionalProperties",
-  "unevaluatedProperties",
-  "propertyNames",
-  "contains",
-  "not",
-  "if",
-  "then",
-  "else",
-  "unevaluatedItems",
-] as const;
-
-// keywords whose value is a map of named subschemas
-const SUBSCHEMA_MAP_KEYS = [
-  "properties",
-  "patternProperties",
-  "$defs",
-  "definitions",
-  "dependentSchemas",
-  // draft-07 `dependencies` may hold subschemas (or property-name arrays, which
-  // pass through the walk unchanged)
-  "dependencies",
-] as const;
-
-// keywords whose value is an array of subschemas
-const SUBSCHEMA_ARRAY_KEYS = [
-  "anyOf",
-  "oneOf",
-  "allOf",
-  "prefixItems",
-] as const;
-
 export function sanitizeGeminiToolSchema(
   schema: unknown,
   options: { anyValue?: AnyValueStyle } = {},
@@ -115,7 +84,14 @@ function sanitizeNode(schema: unknown, anyValue: AnyValueStyle): unknown {
   normalizeConst(result);
   normalizeEnum(result);
   normalizeExclusiveBounds(result);
-  recurseSubschemas(result, anyValue);
+  mapJsonSchemaChildren(result, (child, key) =>
+    // An unconstrained map value stays open rather than becoming an object.
+    anyValue === "any" &&
+    (key === "additionalProperties" || key === "unevaluatedProperties") &&
+    acceptsAnyValue(child)
+      ? true
+      : sanitizeNode(child, anyValue),
+  );
   ensureNodeType(result, anyValue);
   return result;
 }
@@ -279,51 +255,6 @@ function normalizeExclusiveBound(params: {
     node.description,
     `Value must be ${comparison} \`${bound}\`.`,
   );
-}
-
-function recurseSubschemas(node: SchemaObject, anyValue: AnyValueStyle): void {
-  const sanitize = (sub: unknown) => sanitizeNode(sub, anyValue);
-  for (const key of SUBSCHEMA_MAP_KEYS) {
-    const map = node[key];
-    if (map !== null && typeof map === "object" && !Array.isArray(map)) {
-      const sanitized: SchemaObject = {};
-      for (const [name, sub] of Object.entries(map)) {
-        sanitized[name] = sanitize(sub);
-      }
-      node[key] = sanitized;
-    }
-  }
-
-  for (const key of SUBSCHEMA_ARRAY_KEYS) {
-    const arr = node[key];
-    if (Array.isArray(arr)) {
-      node[key] = arr.map(sanitize);
-    }
-  }
-
-  // `items` and `additionalItems` may be a single subschema or an array of them
-  for (const key of ["items", "additionalItems"] as const) {
-    const value = node[key];
-    if (Array.isArray(value)) {
-      node[key] = value.map(sanitize);
-    } else if (value !== null && typeof value === "object") {
-      node[key] = sanitize(value);
-    }
-  }
-
-  for (const key of SINGLE_SUBSCHEMA_KEYS) {
-    const value = node[key];
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-      // A map whose values may be anything says so with `true`, which every
-      // model reads, and which needs no type: it is not a schema node.
-      const mapValue =
-        key === "additionalProperties" || key === "unevaluatedProperties";
-      node[key] =
-        anyValue === "any" && mapValue && acceptsAnyValue(value)
-          ? true
-          : sanitize(value);
-    }
-  }
 }
 
 // Infer a single JSON-schema type for a dropped non-string enum. `string` is the

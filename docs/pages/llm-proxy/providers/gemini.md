@@ -2,10 +2,10 @@
 title: Google Gemini
 description: Connect Gemini using Google AI Studio or Vertex AI.
 order: 4
-lastUpdated: 2026-11-03
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Use Gemini through Google AI Studio with an API key, or through Vertex AI with no key. On GKE, Archestra signs in to Vertex AI with Workload Identity.
 
@@ -32,6 +32,16 @@ To use Vertex AI instead of Google AI Studio, configure these environment variab
 | [`ARCHESTRA_GEMINI_VERTEX_AI_PROJECT`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_PROJECT)          | Yes      | Your GCP project ID                    |
 | [`ARCHESTRA_GEMINI_VERTEX_AI_LOCATION`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_LOCATION)         | No       | GCP region (default: `us-central1`)    |
 | [`ARCHESTRA_GEMINI_VERTEX_AI_CREDENTIALS_FILE`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_CREDENTIALS_FILE) | No       | Path to service account JSON key file  |
+
+In Vertex AI mode the proxy serves these Gemini API methods on Vertex AI, in the Gemini API's format, so the Gemini SDKs work unchanged:
+
+- `generateContent` and `streamGenerateContent`
+- `countTokens`
+- `embedContent` and `batchEmbedContents`
+- `predict` and `predictLongRunning`, for example Veo video generation. Polling the returned operation (`GET /v1beta/{operation}`) is served too, and a finished Veo operation carries its videos in the Gemini API's `generateVideoResponse`.
+- The OpenAI-compatible `/embeddings` route
+
+Other Gemini API methods, such as `cachedContents`, file uploads or batch jobs, return `400`, unless the caller sends its own Gemini API key, which is forwarded to the Gemini API.
 
 Vertex AI mode also gives Knowledge access to Vertex's multimodal embedding model (`multimodalembedding@001`) — see [Image Embedding](/docs/knowledge/settings#image-embedding).
 
@@ -113,11 +123,32 @@ For non-GKE environments, Vertex AI supports several authentication methods thro
 
 See the [Vertex AI authentication guide](https://cloud.google.com/vertex-ai/docs/authentication) for detailed setup instructions for each environment.
 
+### Several Google Cloud Projects
+
+A keyless Gemini connection can use its own project instead of the deployment's. Under **Advanced**, set any of:
+
+- **Project ID** and **Location**: where its requests run.
+- **Workload identity provider**: sign in through Workload Identity Federation instead of the deployment's credentials.
+- **Service account**: one to impersonate after that sign-in (optional).
+
+Empty fields fall back to the deployment's settings. **Test & Create** makes a real call, so an identity without Vertex AI access in the project is refused.
+
+Workload Identity Federation exchanges the OIDC token in [`ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE), such as a Kubernetes projected service account token. Grant `roles/aiplatform.user` in the project to the federated principal, or to the service account it impersonates. See [Workload Identity Federation with Kubernetes](https://cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes).
+
+## Live API
+
+The Gemini SDKs' `live.connect()` works through the proxy. Point the SDK's base URL at `https://<archestra-host>/v1/gemini` (or `/v1/gemini/<llm-proxy-id>`) and use a virtual key as the API key. The session's `setup` names the model, and Archestra opens the session on the Gemini API with the virtual key's connection, or on Vertex AI in Vertex AI mode. Frames pass unchanged in both directions.
+
+Each session appears under **Logs → LLM Proxy** when it ends, with its setup, the text or transcript it returned, and the tokens Gemini reported. Live sessions are not priced, so a hard spend limit refuses them, as do throughput limits and enforced Guardrails.
+
 ## Prompt Caching
 
-For models that support explicit context caching, pass the provider-created cache name in `cachedContent` when calling the native `generateContent` or `streamGenerateContent` endpoint. Archestra forwards the reference and records provider-reported cached input tokens, including implicit cache hits.
+Cache a long system prompt or tool list once, and every request that references it bills its input at Gemini's cached rate.
 
-It does not create cache objects or manage their storage lifetime. Model eligibility and cache storage charges follow [Gemini’s caching rules](https://ai.google.dev/gemini-api/docs/caching).
+1. Create the cache through Archestra with your Google SDK's caches API, such as `client.caches.create(...)`. Use the same base URL and key as for generation.
+2. Pass the returned cache name in `cachedContent` when calling `generateContent` or `streamGenerateContent`.
+
+Archestra records provider-reported cached input tokens, including implicit cache hits. Cache lifetime, model eligibility, and storage charges follow [Gemini’s caching rules](https://ai.google.dev/gemini-api/docs/caching).
 
 The [Unified Model API](/docs/llm-proxy/unified-model) also accepts `cachedContent` alongside Chat Completions or Responses input when targeting Gemini. Reference a cache created for that Gemini model, and follow Google's restrictions on supplying system instructions or tools alongside cached content.
 

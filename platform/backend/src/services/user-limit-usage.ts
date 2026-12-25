@@ -15,6 +15,7 @@ import type {
   UserLimitUsageQuery,
   UserLimitUsageSummary,
 } from "@/types";
+import { sumMoney } from "@/utils/billable-usage";
 import { limitReadCleanup } from "./limit";
 
 /**
@@ -156,7 +157,7 @@ export async function listUserLimitUsage(params: {
       return {
         ...base,
         ...closestCustomLimit({ limits: custom, totals: customTotals, now }),
-        fallbackSpent: roundCents(Number.isFinite(fallback) ? fallback : 0),
+        fallbackSpent: Number.isFinite(fallback) ? fallback : 0,
       };
     }
 
@@ -241,6 +242,7 @@ export async function listUserLimitUsage(params: {
   // default when there is one, otherwise no limit at all.
   const idleCount = Math.max(0, memberCount - rows.length);
   const idleSource = globalDefault ? "organization_default" : "none";
+  const idleFilter = globalDefault ? "default" : "none";
 
   const summary: UserLimitUsageSummary = {
     total: rows.length + idleCount,
@@ -253,13 +255,19 @@ export async function listUserLimitUsage(params: {
     organizationDefault:
       rows.filter((row) => row.source === "organization_default").length +
       (idleSource === "organization_default" ? idleCount : 0),
+    organizationDefaultAt: rows.filter(
+      (row) => row.source === "organization_default" && row.status === "at",
+    ).length,
+    organizationDefaultNear: rows.filter(
+      (row) => row.source === "organization_default" && row.status === "near",
+    ).length,
     environmentDefault: rows.filter(
       (row) => row.source === "environment_default",
     ).length,
     flaggedCustom: rows.filter(
       (row) => row.source === "custom" && row.status !== "ok",
     ).length,
-    spent: roundCents(rows.reduce((sum, row) => sum + row.spent, 0)),
+    spent: Number(sumMoney(rows.map((row) => row.spent.toFixed(10)))),
     spenders: rows.filter((row) => row.spent > 0).length,
     resetsAt: globalDefault
       ? (calendarWindow(
@@ -295,8 +303,7 @@ export async function listUserLimitUsage(params: {
   const matching = rows.filter((row) => matchesStatus(row, query.status));
   const idleMatches =
     idleCount > 0 &&
-    (query.status === undefined ||
-      (query.status === "none" && idleSource === "none"));
+    (query.status === undefined || query.status === idleFilter);
   // Rows that rank like an idle member (nothing spent, same percent) sort among
   // them by name; everyone else ranks above them.
   const idlePercent = idleSource === "none" ? -1 : 0;
@@ -431,6 +438,8 @@ function matchesStatus(
       return row.status === status;
     case "custom":
       return row.source === "custom";
+    case "default":
+      return row.source === "organization_default";
     case "none":
       return row.source === "none";
     default:
@@ -464,19 +473,17 @@ function closestCustomLimit(params: {
   totals: Map<string, Usage>;
   now: Date;
 }) {
-  const candidates = params.limits.map(
-    (limit): Candidate => ({
-      source: "custom",
-      limitValue: limit.limitValue,
-      cleanupInterval: limit.cleanupInterval ?? "calendar_month",
-      models: limit.model ?? null,
-      usage: params.totals.get(limit.id) ?? { cost: 0, estimated: false },
-      environmentId: null,
-      environmentName: null,
-      customLimitId: limit.id,
-      customReason: limit.reason ?? null,
-    }),
-  );
+  const candidates = params.limits.map((limit): Candidate => ({
+    source: "custom",
+    limitValue: limit.limitValue,
+    cleanupInterval: limit.cleanupInterval ?? "calendar_month",
+    models: limit.model ?? null,
+    usage: params.totals.get(limit.id) ?? { cost: 0, estimated: false },
+    environmentId: null,
+    environmentName: null,
+    customLimitId: limit.id,
+    customReason: limit.reason ?? null,
+  }));
   return describeLimit({
     ...candidates.sort(byPercentDesc)[0],
     now: params.now,
@@ -489,7 +496,7 @@ function describeLimit(candidate: Candidate & { now: Date }) {
       ? (candidate.usage.cost / candidate.limitValue) * 100
       : 100;
   const window = calendarWindow(candidate.cleanupInterval, candidate.now);
-  const spent = roundCents(candidate.usage.cost);
+  const spent = candidate.usage.cost;
   return {
     source: candidate.source,
     environmentId: candidate.environmentId,
@@ -569,11 +576,7 @@ function projectSpend(params: {
   const elapsed = params.now.getTime() - params.window.start.getTime();
   const total = params.window.end.getTime() - params.window.start.getTime();
   if (elapsed < 60 * 60 * 1000 || params.spent <= 0) return null;
-  return roundCents((params.spent / elapsed) * total);
-}
-
-function roundCents(value: number) {
-  return Math.round(value * 100) / 100;
+  return (params.spent / elapsed) * total;
 }
 
 function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {

@@ -1,10 +1,10 @@
 import { render, screen } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import McpCatalogLayout from "./layout";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 
@@ -66,13 +66,13 @@ describe("McpCatalogLayout", () => {
 
     render(
       <McpCatalogLayout>
-        <h1>Add MCP Server to the Private Registry</h1>
+        <h1>Add MCP Server</h1>
       </McpCatalogLayout>,
     );
 
     expect(
       screen.getByRole("heading", {
-        name: "Add MCP Server to the Private Registry",
+        name: "Add MCP Server",
       }),
     ).toBeInTheDocument();
     expect(

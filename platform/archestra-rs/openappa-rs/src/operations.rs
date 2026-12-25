@@ -1,7 +1,7 @@
 use crate::{
     Sql, adapter,
-    errors::{held_elsewhere, invalid_input, receipt_failure, sql_failure},
-    input::{Input, OfferInput, OfferOwner, TrajectoryStamp, required},
+    errors::{held_elsewhere, invalid_input, receipt_failure, sql_failure, storage},
+    input::{DeclaredReturn, Input, OfferInput, OfferOwner, TrajectoryStamp, required},
     lease,
     remedy::decision_text,
     sealed,
@@ -13,7 +13,7 @@ use appa_eventlog::{
     encryption::{StorageCipher, field_context},
 };
 use appa_runtime_api::{Actor, CanonicalTool, ProposedCall, TrajectoryId};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(crate) const UNRELEASED_CALL_CODE: &str = "unreleased_call";
@@ -37,6 +37,111 @@ pub(crate) enum OperationState {
         context: Option<Value>,
     },
     Complete(CompletedOperation),
+}
+
+/// Where the runtime released a call under a result's id, when not in the session the result
+/// arrived in. Logged by the host, never shown to the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UnreleasedCall {
+    /// Another trajectory of this family (its parent, a child, a sibling) released it.
+    OtherTrajectory,
+    /// A session up this family's fork line released it, and had not processed its result
+    /// before the fork.
+    ForkOrigin,
+    /// Neither this family nor its fork line released a call under this id.
+    Unknown,
+}
+
+/// Why a result found no released call: read only on that path, so a withheld result
+/// costs these lookups and a released one none.
+pub(crate) fn unreleased_call(
+    pg: &Sql<'_>,
+    input: &Input,
+    root: &str,
+    call_id: &str,
+) -> napi::Result<UnreleasedCall> {
+    let (organization_id, session_id, root, operation_id) = (
+        input.organization_id.clone(),
+        input.session_id.clone(),
+        root.to_owned(),
+        format!("call:{call_id}"),
+    );
+    pg.with_client(move |client| {
+        let in_family = client
+            .query_one(
+                "SELECT EXISTS (SELECT 1 FROM openappa_sessions s JOIN openappa_operations o \
+                   ON o.organization_id = s.organization_id AND o.session_id = s.session_id \
+                   WHERE s.organization_id = $1 AND s.root = $2 AND s.session_id <> $3 \
+                   AND o.operation_id = $4)",
+                &[&organization_id, &root, &session_id, &operation_id],
+            )?
+            .get::<_, bool>(0);
+        if in_family {
+            return Ok(UnreleasedCall::OtherTrajectory);
+        }
+        let mut current = session_id;
+        for _ in 0..crate::remedy::MAX_FORK_DEPTH {
+            let Some(origin) = client
+                .query_opt(
+                    "SELECT COALESCE(forked_from, parent_id) FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&current)],
+                )?
+                .and_then(|row| row.get::<_, Option<String>>(0))
+            else {
+                break;
+            };
+            let released = client
+                .query_one(
+                    "SELECT EXISTS (SELECT 1 FROM openappa_operations \
+                       WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3)",
+                    &[&organization_id, &origin, &operation_id],
+                )?
+                .get::<_, bool>(0);
+            if released {
+                return Ok(UnreleasedCall::ForkOrigin);
+            }
+            current = origin;
+        }
+        Ok(UnreleasedCall::Unknown)
+    })
+    .map_err(sql_failure)
+}
+
+/// Whether neither a call under `operation` nor a processed result under `result` was ever
+/// recorded, read without claiming anything.
+pub(crate) fn result_untracked(
+    pg: &Sql<'_>,
+    result: &ProcessedResultKey,
+    operation: &OperationKey,
+) -> napi::Result<bool> {
+    let (organization_id, result_session, call_id) = (
+        result.session.organization_id.clone(),
+        result.session.session_id.clone(),
+        result.tool_call_id.clone(),
+    );
+    let (operation_session, operation_id) = (
+        operation.session.session_id.clone(),
+        operation.operation_id.clone(),
+    );
+    pg.with_client(move |client| {
+        Ok(client
+            .query_one(
+                "SELECT NOT EXISTS (SELECT 1 FROM openappa_processed_results \
+                   WHERE organization_id = $1 AND session_id = $2 AND tool_call_id = $3) \
+                 AND NOT EXISTS (SELECT 1 FROM openappa_operations \
+                   WHERE organization_id = $1 AND session_id = $4 AND operation_id = $5)",
+                &[
+                    &organization_id,
+                    &result_session,
+                    &call_id,
+                    &operation_session,
+                    &operation_id,
+                ],
+            )?
+            .get::<_, bool>(0))
+    })
+    .map_err(sql_failure)
 }
 
 pub(crate) fn read_operation_state(
@@ -190,8 +295,10 @@ pub(crate) fn remedy_binding(caller_id: &Option<String>) -> ReceiptBinding {
     }
 }
 
+/// A declared return is part of the call, so a retry under the same id that declares
+/// another return is another request. Absent, it is omitted so older rows keep their shape.
 pub(crate) fn operation_semantic(input: &Input) -> Value {
-    json!({
+    let mut semantic = json!({
         "event": input.event,
         "tool": input.tool,
         "arguments": input.arguments,
@@ -199,7 +306,35 @@ pub(crate) fn operation_semantic(input: &Input) -> Value {
         "output": input.output,
         "spawn_call_id": input.spawn_call_id,
         "child_native_id": input.child_native_id,
-    })
+    });
+    if input.fan_out_spawn {
+        semantic["fan_out_spawn"] = Value::Bool(true);
+    }
+    if input.fan_out_keyed {
+        semantic["fan_out_keyed"] = Value::Bool(true);
+    }
+    if let Some(declares) = &input.declares {
+        semantic["declares"] = json!(declares);
+    }
+    if input.clears_ahead {
+        semantic["clears_ahead"] = Value::Bool(true);
+    }
+    semantic
+}
+
+/// Whether a recorded spawn call carries an explicit inline contract that clears an unspent ahead declaration.
+pub(crate) fn recorded_clears_ahead(semantic: &Value) -> bool {
+    semantic.get("clears_ahead").and_then(Value::as_bool) == Some(true)
+}
+
+/// The return a recorded call declared, read back from its semantic request.
+pub(crate) fn recorded_declaration(semantic: &Value) -> napi::Result<Option<DeclaredReturn>> {
+    semantic
+        .get("declares")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| storage("recorded call carries an unreadable return declaration"))
 }
 
 /// Host retry text lives beside the call, not in the idempotency key. Absent
@@ -211,6 +346,16 @@ pub(crate) fn tool_call_context(input: &Input) -> Value {
         "spawn": input.spawn,
         "presentation": input.presentation,
     });
+    // Recovery reads it back, so a re-driven spawn is released under the same naming.
+    if !input.spawn_naming.is_unnamed() {
+        context["spawn_naming"] = json!(input.spawn_naming);
+    }
+    if input.fan_out_spawn {
+        context["fan_out_spawn"] = Value::Bool(true);
+    }
+    if input.fan_out_keyed {
+        context["fan_out_keyed"] = Value::Bool(true);
+    }
     if let Some(spelling) = &input.spelling {
         context["spelling"] = Value::String(spelling.clone());
     }
@@ -225,7 +370,37 @@ pub(crate) struct CallPresentation {
     pub(crate) tool: Option<String>,
     pub(crate) spelling: Option<String>,
     pub(crate) dispatch: Option<String>,
+    pub(crate) arguments: Option<Value>,
+    /// The operation that blocked the call. Every offer for the call leads back to it, so a host
+    /// can tell that two offers are alternatives.
+    pub(crate) operation: Option<String>,
 }
+
+impl CallPresentation {
+    /// The blocked call as a remedy's receipt holds it, beside the offers and reviews its answer
+    /// opened: that receipt's own input is the remedy call. Reads back through
+    /// [`presentation_from_context`].
+    pub(crate) fn context(&self) -> Value {
+        let mut context = json!({});
+        for (field, value) in [
+            ("tool", &self.tool),
+            ("spelling", &self.spelling),
+            ("dispatch", &self.dispatch),
+            ("operation", &self.operation),
+        ] {
+            if let Some(value) = value {
+                context[field] = json!(value);
+            }
+        }
+        if let Some(arguments) = &self.arguments {
+            context["arguments"] = arguments.clone();
+        }
+        context
+    }
+}
+
+/// The decision field that holds [`CallPresentation::context`].
+pub(crate) const BLOCKED_CALL: &str = "blocked_call";
 
 pub(crate) fn presentation_from_context(context: Option<&Value>) -> CallPresentation {
     let Some(context) = context else {
@@ -235,6 +410,8 @@ pub(crate) fn presentation_from_context(context: Option<&Value>) -> CallPresenta
         tool: json_string(context, "tool"),
         spelling: json_string(context, "spelling"),
         dispatch: json_string(context, "dispatch"),
+        arguments: context.get("arguments").cloned(),
+        operation: json_string(context, "operation"),
     }
 }
 
@@ -273,21 +450,17 @@ pub(crate) fn encrypted_receipts(
     pg: &Sql<'_>,
     organization_id: &str,
     session_id: &str,
-) -> napi::Result<Vec<(Value, Value)>> {
+) -> napi::Result<Vec<sealed::OpenedReceipt>> {
     let (organization_id, session_id) = (organization_id.to_owned(), session_id.to_owned());
     let cipher = pg.0.cipher().clone();
     pg.with_client(move |client| {
-        let receipts = sealed::read(
+        sealed::read(
             client,
             &cipher,
             sealed::Receipts::All,
             "o.organization_id=$1 AND o.session_id=$2",
             &[&organization_id, &session_id],
-        )?;
-        Ok(receipts
-            .into_iter()
-            .map(|receipt| (receipt.input, receipt.decision))
-            .collect())
+        )
     })
     .map_err(sql_failure)
 }
@@ -300,7 +473,7 @@ pub(crate) fn recorded_call_presentation(
 ) -> napi::Result<CallPresentation> {
     if pg.0.cipher().is_encrypted() {
         let receipts = encrypted_receipts(pg, organization_id, session_id)?;
-        return Ok(presentation_in(receipts, offer_id).unwrap_or_default());
+        return Ok(presentation_in(identified(receipts), offer_id).unwrap_or_default());
     }
     let (organization_id, session_id, offer_id) = (
         organization_id.to_owned(),
@@ -311,7 +484,9 @@ pub(crate) fn recorded_call_presentation(
         .with_client(move |client| {
             let row = client.query_opt(
                 &format!(
-                    "SELECT o.input->'context' AS context, \
+                    "SELECT o.operation_id, \
+                     COALESCE(o.decision->'{BLOCKED_CALL}', o.input->'context') AS context, \
+                     COALESCE(o.input->'semantic'->'arguments', o.input->'arguments') AS arguments, \
                      COALESCE(o.input->'context'->>'tool', o.input->'semantic'->>'tool', o.input->>'tool') AS tool, \
                      COALESCE(o.input->'semantic'->>'event', o.input->>'event') AS event \
                      FROM openappa_operations o \
@@ -331,11 +506,14 @@ pub(crate) fn recorded_call_presentation(
             )?;
             if let Some(row) = row {
                 let context: Option<Value> = row.get("context");
-                return Ok(Some(presentation_from_receipt(
+                let mut presentation = presentation_from_receipt(
                     context.as_ref(),
                     row.get("tool"),
                     row.get::<_, Option<String>>("event").as_deref(),
-                )));
+                );
+                presentation.arguments = presentation.arguments.or(row.get("arguments"));
+                presentation.operation = presentation.operation.or(row.get("operation_id"));
+                return Ok(Some(presentation));
             }
             let opened = sealed::read(
                 client,
@@ -344,43 +522,52 @@ pub(crate) fn recorded_call_presentation(
                 "o.organization_id=$1 AND o.session_id=$2",
                 &[&organization_id, &session_id],
             )?;
-            Ok(presentation_in(
-                opened.into_iter().map(|receipt| (receipt.input, receipt.decision)),
-                &offer_id,
-            ))
+            Ok(presentation_in(identified(opened), &offer_id))
         })
         ?;
     Ok(presentation.unwrap_or_default())
 }
 
+fn identified(
+    receipts: Vec<sealed::OpenedReceipt>,
+) -> impl Iterator<Item = (String, Value, Value)> {
+    receipts
+        .into_iter()
+        .map(|receipt| (receipt.operation_id, receipt.input, receipt.decision))
+}
+
 /// The presentation of the call whose receipt offered or reviewed `offer_id`,
 /// among a session's receipts, newest first.
-fn presentation_in(
-    receipts: impl IntoIterator<Item = (Value, Value)>,
+pub(crate) fn presentation_in(
+    receipts: impl IntoIterator<Item = (String, Value, Value)>,
     offer_id: &str,
 ) -> Option<CallPresentation> {
-    receipts.into_iter().find_map(|(input, decision)| {
-        let matches = ["offers", "review"].iter().any(|field| {
-            decision[*field].as_array().is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|entry| entry["offer_id"].as_str() == Some(offer_id))
-            })
-        });
-        if !matches {
-            return None;
-        }
-        let semantic = input.get("semantic").unwrap_or(&input);
-        Some(presentation_from_receipt(
-            input.get("context"),
-            input
-                .get("context")
-                .and_then(|v| v["tool"].as_str())
-                .or_else(|| semantic["tool"].as_str())
-                .map(str::to_owned),
-            semantic["event"].as_str(),
-        ))
-    })
+    receipts
+        .into_iter()
+        .find_map(|(operation_id, input, decision)| {
+            let matches = ["offers", "review"].iter().any(|field| {
+                decision[*field].as_array().is_some_and(|entries| {
+                    entries
+                        .iter()
+                        .any(|entry| entry["offer_id"].as_str() == Some(offer_id))
+                })
+            });
+            if !matches {
+                return None;
+            }
+            let semantic = input.get("semantic").unwrap_or(&input);
+            let context = decision.get(BLOCKED_CALL).or_else(|| input.get("context"));
+            let mut presentation = presentation_from_receipt(
+                context,
+                semantic["tool"].as_str().map(str::to_owned),
+                semantic["event"].as_str(),
+            );
+            presentation.arguments = presentation
+                .arguments
+                .or_else(|| semantic.get("arguments").cloned());
+            presentation.operation = presentation.operation.or(Some(operation_id));
+            Some(presentation)
+        })
 }
 
 pub(crate) fn routing_owner(pg: &Sql<'_>, input: &OfferInput) -> napi::Result<Option<OfferOwner>> {
@@ -545,6 +732,9 @@ pub(crate) fn finish_operation(
 pub(crate) struct YellArguments {
     pub(crate) message: String,
     pub(crate) with_trajectory: bool,
+    /// The session the report is about, as the model named it.
+    #[serde(default)]
+    pub(crate) session_id: Option<String>,
 }
 
 #[cfg(test)]
@@ -553,7 +743,7 @@ mod tests {
     fn an_anonymous_remedy_omits_the_spender_and_a_foreign_version_is_invalid() {
         let anonymous = serde_json::from_str::<crate::input::OfferInput>(
             r#"{
-                "organization_id": "organization",
+                "presenter": "attended", "organization_id": "organization",
                 "trajectory": {"v": 1, "session_id": "session", "parent_id": null},
                 "arguments": {"offer_id": "0123456789abcdef"},
                 "execution_mode": "untracked",
@@ -616,7 +806,7 @@ mod tests {
     #[test]
     fn retry_fields_stay_in_context_and_out_of_the_idempotency_key() {
         let input: crate::input::Input = serde_json::from_value(serde_json::json!({
-            "organization_id": "organization",
+            "presenter": "attended", "organization_id": "organization",
             "session_id": "session",
             "event": "tool_call",
             "tool": "read_untrusted",
@@ -633,7 +823,7 @@ mod tests {
         assert_eq!(context["dispatch"], "my_gateway_archestra__run_tool");
 
         let legacy: crate::input::Input = serde_json::from_value(serde_json::json!({
-            "organization_id": "organization",
+            "presenter": "attended", "organization_id": "organization",
             "session_id": "session",
             "event": "tool_call",
             "tool": "read_untrusted",
@@ -645,5 +835,131 @@ mod tests {
         assert!(old.get("dispatch").is_none());
         assert!(crate::remedy::recorded_call(Some(context), serde_json::json!({})).is_ok());
         assert!(crate::remedy::recorded_call(Some(old), serde_json::json!({})).is_ok());
+    }
+
+    #[test]
+    fn a_spawn_naming_is_kept_beside_its_call_and_read_back_for_recovery() {
+        let call = |event: &str, spawn: bool, naming: Option<&str>| {
+            let mut input = serde_json::json!({
+                "presenter": "attended", "organization_id": "organization",
+                "session_id": "session",
+                "event": event,
+                "operation_id": "call:spawn",
+                "tool": "Agent",
+                "arguments": {"prompt": "go"},
+                "spawn": spawn,
+            });
+            if let Some(naming) = naming {
+                input["spawn_naming"] = serde_json::json!(naming);
+            }
+            serde_json::from_value::<crate::input::Input>(input).unwrap()
+        };
+        let named = call("tool_call", true, Some("named"));
+        assert!(crate::input::validate(&named).is_ok());
+        let context = crate::operations::tool_call_context(&named);
+        let recovered = crate::remedy::recorded_call(Some(context), serde_json::json!({})).unwrap();
+        assert_eq!(
+            crate::input::spawn_kind(
+                recovered.spawn,
+                recovered.spawn_naming,
+                recovered.fan_out_spawn,
+            ),
+            Some(appa_runtime_api::SpawnKind::Single(
+                appa_runtime_api::SpawnNaming::Named
+            ))
+        );
+
+        let unnamed = crate::operations::tool_call_context(&call("tool_call", true, None));
+        assert!(
+            unnamed.get("spawn_naming").is_none(),
+            "an old row keeps its shape"
+        );
+        let recovered = crate::remedy::recorded_call(Some(unnamed), serde_json::json!({})).unwrap();
+        assert_eq!(
+            crate::input::spawn_kind(
+                recovered.spawn,
+                recovered.spawn_naming,
+                recovered.fan_out_spawn,
+            ),
+            Some(appa_runtime_api::SpawnKind::Single(
+                appa_runtime_api::SpawnNaming::Unnamed
+            ))
+        );
+
+        assert!(crate::input::validate(&call("tool_call", false, Some("named"))).is_err());
+        assert!(crate::input::validate(&call("prompt", true, Some("named"))).is_err());
+    }
+
+    #[test]
+    fn a_declared_return_is_keyed_with_its_call_and_read_back_for_recovery() {
+        let spawn = |declares: Option<serde_json::Value>| -> crate::input::Input {
+            let mut input = serde_json::json!({
+                "presenter": "attended", "organization_id": "organization",
+                "session_id": "session",
+                "event": "tool_call",
+                "operation_id": "call:spawn",
+                "tool": "subagent",
+                "arguments": {"prompt": "go"},
+                "spawn": true,
+            });
+            if let Some(declares) = declares {
+                input["declares"] = declares;
+            }
+            serde_json::from_value(input).unwrap()
+        };
+        let attested = serde_json::json!({"label": {}, "return_schema": {"type": "object"}});
+        let semantic = crate::operations::operation_semantic(&spawn(Some(attested)));
+        assert_ne!(
+            crate::operations::operation_semantic(&spawn(Some(serde_json::json!({"label": {}})))),
+            semantic,
+            "another declaration under the same call id is another request"
+        );
+        let recovered = crate::operations::recorded_declaration(&semantic)
+            .unwrap()
+            .map(appa_runtime_api::DeclaredReturn::from);
+        assert_eq!(
+            recovered,
+            Some(appa_runtime_api::DeclaredReturn::Arguments(
+                appa_runtime_api::DeclaredArguments {
+                    label: Some(appa_runtime_api::LabelSpelling::default()),
+                    return_schema: Some(serde_json::json!({"type": "object"})),
+                    no_return: false,
+                }
+            ))
+        );
+        let deferred = serde_json::json!({"deferred": true});
+        let semantic = crate::operations::operation_semantic(&spawn(Some(deferred.clone())));
+        assert_eq!(semantic["declares"], deferred);
+        assert!(semantic.get("clears_ahead").is_none());
+        assert!(!crate::operations::recorded_clears_ahead(&semantic));
+        assert_eq!(
+            crate::operations::recorded_declaration(&semantic)
+                .unwrap()
+                .map(appa_runtime_api::DeclaredReturn::from),
+            Some(appa_runtime_api::DeclaredReturn::Deferred)
+        );
+
+        let mut inline_deferred = spawn(Some(deferred));
+        inline_deferred.clears_ahead = true;
+        let inline_semantic = crate::operations::operation_semantic(&inline_deferred);
+        assert_ne!(
+            inline_semantic, semantic,
+            "an inline deferred override is distinct from a default deferred declaration"
+        );
+        assert_eq!(
+            inline_semantic["clears_ahead"],
+            serde_json::Value::Bool(true)
+        );
+        assert!(crate::operations::recorded_clears_ahead(&inline_semantic));
+
+        let undeclared = crate::operations::operation_semantic(&spawn(None));
+        assert!(undeclared.get("declares").is_none());
+        assert_eq!(
+            crate::operations::recorded_declaration(&undeclared).unwrap(),
+            None
+        );
+        assert!(
+            crate::operations::recorded_declaration(&serde_json::json!({"declares": {}})).is_err()
+        );
     }
 }

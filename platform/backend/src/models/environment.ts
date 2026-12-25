@@ -296,6 +296,106 @@ class EnvironmentModel {
     return row?.count ?? 0;
   }
 
+  static async listAssignedCatalogItems(environmentId: string) {
+    return db
+      .select({
+        id: schema.internalMcpCatalogTable.id,
+        name: schema.internalMcpCatalogTable.name,
+        organizationId: schema.internalMcpCatalogTable.organizationId,
+        authorId: schema.internalMcpCatalogTable.authorId,
+        serverType: schema.internalMcpCatalogTable.serverType,
+        serverUrl: schema.internalMcpCatalogTable.serverUrl,
+        toolPrefix: schema.internalMcpCatalogTable.toolPrefix,
+        localConfig: schema.internalMcpCatalogTable.localConfig,
+        userConfig: schema.internalMcpCatalogTable.userConfig,
+      })
+      .from(schema.internalMcpCatalogTable)
+      .where(
+        and(
+          eq(schema.internalMcpCatalogTable.environmentId, environmentId),
+          notDeleted(schema.internalMcpCatalogTable),
+          isNull(schema.internalMcpCatalogTable.parentCatalogItemId),
+        ),
+      )
+      .orderBy(asc(schema.internalMcpCatalogTable.name));
+  }
+
+  /**
+   * Agents and MCP gateways that run in the environment. The LLM proxy is
+   * left out: it has its own settings page and falls back to Default.
+   */
+  static async listAssignedAgents(environmentId: string) {
+    return db
+      .select({
+        id: schema.agentsTable.id,
+        name: schema.agentsTable.name,
+        agentType: schema.agentsTable.agentType,
+        networkPolicy: schema.agentsTable.networkPolicy,
+      })
+      .from(schema.agentsTable)
+      .where(
+        and(
+          eq(schema.agentsTable.environmentId, environmentId),
+          notDeleted(schema.agentsTable),
+          inArray(schema.agentsTable.agentType, [
+            "agent",
+            "profile",
+            "mcp_gateway",
+          ]),
+        ),
+      )
+      .orderBy(asc(schema.agentsTable.name));
+  }
+
+  /** Skills limited to the environment (among others, possibly). */
+  static async listAssignedSkills(environmentId: string) {
+    return db
+      .select({ id: schema.skillsTable.id, name: schema.skillsTable.name })
+      .from(schema.skillEnvironmentsTable)
+      .innerJoin(
+        schema.skillsTable,
+        eq(schema.skillEnvironmentsTable.skillId, schema.skillsTable.id),
+      )
+      .where(
+        and(
+          eq(schema.skillEnvironmentsTable.environmentId, environmentId),
+          notDeleted(schema.skillsTable),
+        ),
+      )
+      .orderBy(asc(schema.skillsTable.name));
+  }
+
+  /** Knowledge connectors, including knowledge bases' upload connectors. */
+  static async listAssignedConnectors(environmentId: string) {
+    return db
+      .select({
+        id: schema.knowledgeBaseConnectorsTable.id,
+        name: schema.knowledgeBaseConnectorsTable.name,
+      })
+      .from(schema.knowledgeBaseConnectorsTable)
+      .where(
+        and(
+          eq(schema.knowledgeBaseConnectorsTable.environmentId, environmentId),
+          notDeleted(schema.knowledgeBaseConnectorsTable),
+        ),
+      )
+      .orderBy(asc(schema.knowledgeBaseConnectorsTable.name));
+  }
+
+  /** Usage limits set on the environment itself; they go away with it. */
+  static async countUsageLimits(environmentId: string): Promise<number> {
+    const [row] = await db
+      .select({ count: count(schema.limitsTable.id) })
+      .from(schema.limitsTable)
+      .where(
+        and(
+          eq(schema.limitsTable.entityType, "environment"),
+          eq(schema.limitsTable.entityId, environmentId),
+        ),
+      );
+    return row?.count ?? 0;
+  }
+
   /**
    * Count top-level catalog items with no environment assigned — these
    * implicitly belong to the org's default environment. Mirrors what's counted

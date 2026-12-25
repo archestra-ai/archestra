@@ -35,5 +35,5 @@
   route helper from `@/test/route-test-app`. Do not import `@/server` from a test
   or re-export route helpers through the general `@/test` barrel.
 - Before adding a database-free test, run `pnpm --dir backend check:test-imports`
-  from `platform/`. Biome enforces direct imports; dependency-cruiser checks
+  from `platform/`. oxlint enforces direct imports; dependency-cruiser checks
   transitive runtime imports in `*.unit.test.ts` files.

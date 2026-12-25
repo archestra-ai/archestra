@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
@@ -182,19 +182,61 @@ describe("tool assignment tool execution", () => {
       memberContext,
     );
 
-    expect(result.isError).toBe(false);
-    const parsed = JSON.parse((result.content[0] as any).text);
-    expect(parsed.failed).toEqual([
-      {
-        agentId: protectedAgent.id,
-        toolId: tool.id,
-        error: "You do not have permission to modify this resource",
-      },
-    ]);
-    expect(parsed.succeeded).toEqual([]);
+    // As on the bulk-assign route, the whole batch is refused.
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain(
+      "You do not have permission to modify this resource",
+    );
   });
 
-  test("bulk_assign_tools_to_agents preserves structured validation error metadata", async ({
+  test("bulk_assign_tools_to_agents resolves an enterprise-managed catalog's tools that way, as the route does", async ({
+    makeAgent,
+    makeIdentityProvider,
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const identityProvider = await makeIdentityProvider(
+      mockContext.userId as string,
+    );
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: contextOrgId,
+      serverType: "remote",
+      enterpriseManagedConfig: {
+        identityProviderId: identityProvider.id,
+        requestedCredentialType: "bearer_token",
+        tokenInjectionMode: "authorization_bearer",
+      },
+    });
+    const agent = await makeAgent({ organizationId: contextOrgId });
+    const tool = await makeTool({ catalogId: catalog.id });
+
+    const result = await executeArchestraTool(
+      AGENTS_TOOL,
+      {
+        assignments: [
+          { agentId: agent.id, toolId: tool.id, resolveAtCallTime: true },
+        ],
+      },
+      mockContext,
+    );
+
+    expect(result.isError, JSON.stringify(result.content)).toBe(false);
+    const [assignment] = await db
+      .select({
+        credentialResolutionMode:
+          schema.agentToolsTable.credentialResolutionMode,
+      })
+      .from(schema.agentToolsTable)
+      .where(
+        and(
+          eq(schema.agentToolsTable.agentId, agent.id),
+          eq(schema.agentToolsTable.toolId, tool.id),
+        ),
+      );
+    expect(assignment?.credentialResolutionMode).toBe("enterprise_managed");
+  });
+
+  test("bulk_assign_tools_to_agents reports validation errors per assignment", async ({
     makeAgent,
   }) => {
     const agent = await makeAgent({
@@ -222,8 +264,6 @@ describe("tool assignment tool execution", () => {
         agentId: agent.id,
         toolId: "00000000-0000-4000-8000-000000000099",
         error: "Tool with ID 00000000-0000-4000-8000-000000000099 not found",
-        errorCode: "not_found",
-        errorType: "not_found",
       },
     ]);
   });
@@ -284,8 +324,6 @@ describe("tool assignment tool execution", () => {
       {
         agentId: agent.id,
         toolId: tool.id,
-        errorCode: "validation_error",
-        errorType: "validation_error",
       },
     ]);
     expect(parsed.failed[0].error).toContain("dynamic credential resolution");

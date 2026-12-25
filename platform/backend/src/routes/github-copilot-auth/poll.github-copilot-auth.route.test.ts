@@ -24,9 +24,8 @@ describe("POST /api/github-copilot-auth/device/poll", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: githubCopilotAuthRoutes } = await import(
-      "./github-copilot-auth.routes"
-    );
+    const { default: githubCopilotAuthRoutes } =
+      await import("./github-copilot-auth.routes");
     await app.register(githubCopilotAuthRoutes);
   });
 

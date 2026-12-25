@@ -1,13 +1,15 @@
 ---
-title: Webhook (A2A)
+title: A2A API
 description: Call an agent over HTTP with the A2A protocol
 order: 1
-lastUpdated: 2026-10-14
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Run an agent from your own code. Every agent has an HTTP endpoint. Send it a message, and read the reply. It speaks [A2A](https://a2a-protocol.org/) 1.0, so A2A SDKs and other agent platforms work too.
+
+To start an agent from another app's webhook, use a [webhook trigger](/docs/agents/triggers-and-channels/webhook-triggers) instead: most apps can sign a webhook, but can't send your token.
 
 To start, open the agent's **A2A** tab. It shows the endpoint, your token, and `curl` examples for that agent.
 
@@ -20,6 +22,7 @@ To start, open the agent's **A2A** tab. It shows the endpoint, your token, and `
 | `POST` | `/v2/a2a/{agentId}` | Send messages and manage tasks (JSON-RPC) |
 | `GET` | `/v2/a2a/{agentId}/.well-known/agent-card.json` | The agent's AgentCard: name, description, and capabilities |
 | `GET` | `/v2/a2a/agents` | The AgentCards of every agent your token can reach |
+| `GET` | `/v2/a2a/{agentId}/tasks/{taskId}/files/{fileId}` | A file a task produced, linked from its `agent-response` artifact |
 
 Give clients the full AgentCard URL. The card lives under each agent, not at the domain root. A request to `/.well-known/agent-card.json` on the host gets a `401`, which looks like a token problem.
 
@@ -30,15 +33,16 @@ Send a bearer token in the `Authorization` header of every request. A2A takes th
 | Credential | Where to get it | Runs as |
 | --- | --- | --- |
 | Personal token | Click your name in the sidebar to open **Personal Settings** | You |
-| Team token | **Settings → Teams**, then the team's token | The team |
-| Organization token | **Settings → Auth** | The organization |
+| Legacy team or organization token | Its migrated account in **Settings → Service Accounts** | The migrated service account |
 | Service account API key | **Settings → Service Accounts**, then the account's API key | The account |
 | OAuth access token | An [OAuth client](/docs/mcp/authentication/applications) with **A2A** enabled that lists the agent | The client, or the signed-in user |
 | Identity provider JWT | Bind the agent to an [identity provider](/docs/admin/identity) | The user in the JWT |
 
 For OAuth, request `scope=a2a` when obtaining the token. Other enabled capabilities can share the same client credentials.
 
-Use a service account API key for automations. Team and organization tokens get no code sandbox: the agent cannot run commands, attached files it cannot read inline are dropped, and large tool results are truncated.
+Client-credentials tokens can invoke in-process agents, but cannot start or continue dedicated Agent Runtime runs. Binding the OAuth client to a service account does not remove this restriction. A service-account API key or a user authorization-code token is a different credential, subject to that account's agent, runtime and model access.
+
+Use a service account API key for automations. Legacy team and organization tokens run as their migrated service account, with the same sandbox behavior as other service-account keys.
 
 What to know:
 
@@ -83,7 +87,61 @@ The reply is the agent's message:
 }
 ```
 
-**Some calls return a task, not a message:** an agent with a [dedicated runtime](/docs/agents/runtime), a tool call that needs approval, or a background run. A finished task holds the answer in its text artifact `agent-response`. `messageId` is optional.
+**Some calls return a task, not a message:** an agent with a [dedicated runtime](/docs/agents/runtime), a tool call that needs approval, or a background run. A finished task holds the answer in its text artifact `agent-response`. `messageId` is optional. Set it when you need to [retry a submission](#retrying-a-submission) safely.
+
+## Sending Files
+
+Add a file part next to the text to give the agent a screenshot or a PDF to work from. A part carries the file in one of two ways:
+
+- **Inline:** `raw` holds the file as base64.
+- **By link:** `url` points at the file, and Archestra downloads it. Use this for large files.
+
+```json
+"message": {
+  "role": "ROLE_USER",
+  "parts": [
+    { "text": "What does this screenshot show, and does the invoice match it?" },
+    { "raw": "iVBORw0KGgo...", "mediaType": "image/png", "filename": "screenshot.png" },
+    { "url": "https://files.example.com/invoice.pdf" }
+  ]
+}
+```
+
+The agent's model reads the file types listed in `defaultInputModes` on its AgentCard, such as images and PDFs. A file of any other type goes to the agent's [code sandbox](/docs/agents#code-sandbox) when it has one, where its tools can open it. An agent with a [dedicated runtime](/docs/agents/runtime) gets every file in its container.
+
+What to know:
+
+- A link must be a public `https` URL that needs no sign-in, such as a presigned link. Archestra sends no credentials with the download.
+- A message takes up to 20 files. Each one must fit [`ARCHESTRA_CHAT_ATTACHMENT_STORAGE_BYTES_LIMIT`](/docs/admin/deployment/configuration#ARCHESTRA_CHAT_ATTACHMENT_STORAGE_BYTES_LIMIT).
+- Task history names an inline file but does not return its content. Send the file again when a later turn needs it.
+
+## Receiving Files
+
+When the agent saves a file during a task, such as a report it wrote or a chart its sandbox drew, the task's `agent-response` artifact carries it as a file part after the text:
+
+```json
+"parts": [
+  { "text": "The report is ready." },
+  {
+    "url": "https://archestra.example.com/v2/a2a/<agentId>/tasks/<taskId>/files/<fileId>",
+    "filename": "q3-report.pdf",
+    "mediaType": "application/pdf"
+  }
+]
+```
+
+Download it with the same `Authorization: Bearer` header you used for the task:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -o q3-report.pdf "<url>"
+```
+
+What to know:
+
+- Only a caller who can read the task can download its files.
+- The file parts arrive when the task completes. When streaming, they are in the last `artifactUpdate`, the one with `lastChunk: true`.
+- Files come back on tasks only. A plain `SendMessage` that answers with a message has no file parts. Set `returnImmediately` or use `SendStreamingMessage` to get a task.
+- The link works until the file is deleted or the task expires (see [`ARCHESTRA_A2A_TASK_RETENTION_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_A2A_TASK_RETENTION_DAYS)).
 
 ## Continuing a Conversation
 
@@ -117,6 +175,33 @@ The result is a task in `TASK_STATE_SUBMITTED`. Poll it with `GetTask` until its
 ```
 
 `historyLength: 0` leaves out the history. A failed task gives the reason in `status.message`. A dropped connection does not stop a task. Only `CancelTask` does.
+
+## Retrying a Submission
+
+If the reply is lost after Archestra accepts your message, you hold no task ID, and sending again would start a second run. Give the message a `messageId` and send the same request again:
+
+```json
+"params": {
+  "message": {
+    "messageId": "6f1c2a9e-3b7d-4c55-9a40-0d2f8e1b7c33",
+    "role": "ROLE_USER",
+    "parts": [{ "text": "Audit every open PR." }]
+  },
+  "configuration": { "returnImmediately": true }
+}
+```
+
+Every request with that `messageId` returns the same task, in whatever state it has reached. Nothing runs twice, even when two copies arrive together or Archestra restarts in between.
+
+The retry must come from the same caller, go to the same agent, and carry the same `role` and `parts`. It may leave out `contextId`. Anything else fails with `-32602` and `A message with the given ID already exists`, and nothing runs. Send changed content under a new `messageId`.
+
+- Use a random UUID for each submission.
+- Only sends that create a task are covered: `returnImmediately`, `SendStreamingMessage`, and sends to an agent with a [dedicated runtime](/docs/agents/runtime). A plain `SendMessage` that answers with a message fails on a repeat and does not run again.
+- A retry returns at once, so poll the task with `GetTask`. A streaming retry follows the original run's events.
+- A failed or canceled task is returned as it is. To run the work again, use a new `messageId`.
+- The task is returned for as long as it exists: [`ARCHESTRA_A2A_TASK_RETENTION_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_A2A_TASK_RETENTION_DAYS) after it finishes, 90 days by default. After that the `messageId` stays refused.
+
+This prevents duplicate runs, not duplicate tool effects. A run that failed halfway may already have sent an email, and a new run may send it again.
 
 ## Streaming
 
@@ -179,6 +264,10 @@ What to know:
 - An approval lets the agent continue only when the policy allows it. A decline keeps the action blocked.
 - Answer within 24 hours. After that the task is canceled and the action stays blocked.
 
+## Reading Usage
+
+Every model and tool call a run makes is logged under a run ID: the task ID, or the `messageId` you sent when the reply came back without a task. Pass it as `runId` to [`GET /api/llm-proxy-logs/sessions`](/docs/reference/api/llm-proxy/logs#tag/llm-proxy-logs/GET/api/llm-proxy-logs/sessions) to get that run's requests, tokens, cost, and tool outcomes. A service account API key with the [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) permission reads its own runs this way without seeing prompts or responses.
+
 ## Other Methods
 
 | Method | Params | What it does |
@@ -189,6 +278,10 @@ What to know:
 | `CreateTaskPushNotificationConfig` | `taskId`, `pushNotificationConfig.url` | POSTs each status change of the task to your `https` URL |
 
 Push URLs must be public `https` addresses. A delivery can arrive twice, so your receiver must handle repeats. Manage push configs with `GetTaskPushNotificationConfig`, `ListTaskPushNotificationConfigs`, and `DeleteTaskPushNotificationConfig`.
+
+## Tracing
+
+Each run is traced under its session, with `contextId` as `gen_ai.conversation.id`, and its agent span links to the span named by the request's `traceparent`. An OAuth client can instead have the run's spans join the trace named by the `traceparent` header of its request. See [Continue a Caller's Trace](/docs/admin/observability/tracing#continue-a-callers-trace).
 
 ## SDKs
 
@@ -208,7 +301,10 @@ Errors come back with HTTP status `200` and a JSON-RPC `error` object. Only Agen
 | `-32602` Failed to resolve actor from token | The token is invalid or cannot reach this agent |
 | `-32601` Method not found | A method name from another A2A version, such as `message/send` |
 | `-32600` Invalid Request | The params do not match the schema. `data` names the field, for example a `role` that is not `ROLE_USER` |
+| `-32602` Invalid file part | A file is empty, too large, or its `url` could not be downloaded. The message names the file and the reason |
 | `-32602` Context not found | A `contextId` that Archestra did not create, or that belongs to someone else |
+| `-32602` A message with the given ID already exists | The `messageId` was already used, and this request is not a retry Archestra can answer. See [Retrying a Submission](#retrying-a-submission) |
 | `-32004` the task is in a terminal state | A message sent to a finished task. Send `contextId` without `taskId` |
+| `-32004` OAuth applications cannot use Agent Runtime | A client-credentials token targets a dedicated-runtime agent. Use an in-process agent or a permitted service-account API key or user credential. |
 | `-32009` Unsupported A2A-Version | An `A2A-Version` header other than `0.3` or `1.0` |
 | `-32603` Internal error | The run failed, for example at the LLM provider. `data.reason` has the provider's message |

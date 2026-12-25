@@ -2,7 +2,6 @@ import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { getMcpCatalogPermissionChecker } from "@/auth/mcp-catalog-permissions";
-import config from "@/config";
 import { AgentModel, ExternalMcpSkillUsageEventModel } from "@/models";
 import {
   canReadExternalMcpSkillUsage,
@@ -30,14 +29,20 @@ const externalMcpSkillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         description:
           "List Skills dynamically projected from the caller's accessible MCP server installations.",
         tags: ["Skills"],
-        querystring: z.object({ environmentId: UuidIdSchema.optional() }),
+        querystring: z.object({
+          environmentId: z
+            .union([UuidIdSchema, z.literal("default")])
+            .optional()
+            .describe(
+              "Restrict to installations in this environment. Use `default` for the Default environment; omit for every environment.",
+            ),
+        }),
         response: constructResponseSchema(
           z.array(ExternalMcpSkillListItemSchema),
         ),
       },
     },
     async ({ user, organizationId, query }, reply) => {
-      assertEnabled();
       const { isAdmin: isMcpServerAdmin } =
         await getMcpCatalogPermissionChecker({
           userId: user.id,
@@ -48,7 +53,8 @@ const externalMcpSkillRoutes: FastifyPluginAsyncZod = async (fastify) => {
           userId: user.id,
           organizationId,
           isMcpServerAdmin,
-          environmentId: query.environmentId,
+          environmentId:
+            query.environmentId === "default" ? null : query.environmentId,
           includeUsage: true,
         }),
       );
@@ -71,7 +77,6 @@ const externalMcpSkillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ query, user, organizationId }, reply) => {
-      assertEnabled();
       const { isAdmin: isMcpServerAdmin } =
         await getMcpCatalogPermissionChecker({
           userId: user.id,
@@ -111,7 +116,6 @@ const externalMcpSkillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params, query, user, organizationId }, reply) => {
-      assertEnabled();
       const { isAdmin: isMcpServerAdmin } =
         await getMcpCatalogPermissionChecker({
           userId: user.id,
@@ -143,11 +147,5 @@ const externalMcpSkillRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 };
-
-function assertEnabled(): void {
-  if (!config.mcpGateway.skillsEnabled) {
-    throw new ApiError(404, "Skills over MCP is not enabled");
-  }
-}
 
 export default externalMcpSkillRoutes;

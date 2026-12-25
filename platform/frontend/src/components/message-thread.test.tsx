@@ -14,10 +14,6 @@ vi.mock("@/components/ai-elements/conversation", () => ({
   ConversationScrollButton: () => null,
 }));
 
-vi.mock("@/components/ai-elements/loader", () => ({
-  Loader: () => null,
-}));
-
 vi.mock("@/components/ai-elements/message", () => ({
   Message: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="message-bubble">{children}</div>
@@ -96,8 +92,8 @@ vi.mock("@/components/chat/message-actions", () => ({
   MessageActions: () => null,
 }));
 
-vi.mock("@/components/divider", () => ({
-  default: () => null,
+vi.mock("@/components/ui/separator", () => ({
+  Separator: () => null,
 }));
 
 vi.mock("@/lib/organization.query");

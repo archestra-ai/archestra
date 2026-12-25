@@ -7,7 +7,6 @@ import {
   type ScopedResource,
 } from "@archestra/shared";
 import { Check, ChevronDown, Users } from "lucide-react";
-import { usePathname, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { filterControlClass } from "@/components/filter-bar";
 import {
@@ -32,13 +31,14 @@ import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import type { QueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
  * The access filters of a grant-governed list, as three boxes:
  *
  * 1. Access: how the viewer reaches an object, labelled with the picked
- *    options ("Mine · Shared with me"). Mine and Shared
+ *    options ("Mine, Shared with me"). Mine and Shared
  *    with me are on by default. "Admin access" (objects nobody shared with the
  *    viewer) is off, and offered only to a viewer who reads every object of
  *    the type through a `*` grant, because nobody else can see such objects.
@@ -441,8 +441,9 @@ function CheckboxRow({
         <span className="shrink-0 font-medium">{label}</span>
         {badge && (
           <Badge
+            size="xs"
             variant="outline"
-            className="h-4 shrink-0 self-center px-1 text-[10px] font-normal"
+            className="h-4 shrink-0 self-center px-1 font-normal"
           >
             {badge}
           </Badge>
@@ -475,5 +476,5 @@ function summarize({
       ACCESS_OPTIONS[id].relations.some((relation) => selected.has(relation)),
   )
     .map((id) => ACCESS_OPTIONS[id].label)
-    .join(" · ");
+    .join(", ");
 }

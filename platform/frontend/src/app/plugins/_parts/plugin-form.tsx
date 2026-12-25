@@ -28,9 +28,10 @@ export function PluginForm({
   readOnly = false,
   pluginSlug,
   isGithubPlugin = false,
-  isCreate = false,
   pluginId,
+  savedLabels,
   activeSection,
+  nameTaken = null,
 }: {
   draft: PluginDraft;
   onChange: (patch: Partial<PluginDraft>) => void;
@@ -44,8 +45,6 @@ export function PluginForm({
    * the page edits the source that owns it instead.
    */
   isGithubPlugin?: boolean;
-  /** Client type is part of a plugin's identity, so it is set once, at create. */
-  isCreate?: boolean;
   /**
    * The saved plugin whose access policy this form edits.
    *
@@ -54,7 +53,11 @@ export function PluginForm({
    * visibility fields, which nothing reads once the plugin has converted.
    */
   pluginId?: string;
+  /** The saved plugin's labels, for the IaC-managed lock on its access. */
+  savedLabels?: ReadonlyArray<{ key: string; value: string }>;
   activeSection: "general" | "permissions";
+  /** Whose visible plugin for the same client carries this name, if any. */
+  nameTaken?: "own" | "other" | null;
 }) {
   return (
     <>
@@ -70,9 +73,13 @@ export function PluginForm({
               onIconChange={(icon) => onChange({ icon })}
               description={draft.description}
               onDescriptionChange={(description) => onChange({ description })}
-              clientType={isCreate ? draft.clientType : undefined}
+              // A Git plugin's client is the one its repository was imported
+              // for; any other plugin's can be changed, as its platforms can.
+              clientType={isGithubPlugin ? undefined : draft.clientType}
               onClientTypeChange={
-                isCreate ? (clientType) => onChange({ clientType }) : undefined
+                isGithubPlugin
+                  ? undefined
+                  : (clientType) => onChange({ clientType })
               }
               pluginSlug={pluginSlug}
               platforms={draft.supportedPlatforms}
@@ -83,6 +90,7 @@ export function PluginForm({
               onFilesChange={(files) => onChange({ files })}
               readOnly={readOnly}
               locked={isGithubPlugin}
+              nameTaken={nameTaken}
             />
           </SettingsSection>
 
@@ -103,15 +111,14 @@ export function PluginForm({
           </SettingsSection>
         </SettingsSectionGroup>
       ) : (
-        <fieldset disabled={readOnly}>
-          <ResourceAccessSection
-            resource="plugin"
-            id={pluginId}
-            grants={draft.initialGrants}
-            onGrantsChange={(initialGrants) => onChange({ initialGrants })}
-            standalone
-          />
-        </fieldset>
+        <ResourceAccessSection
+          resource="plugin"
+          id={pluginId}
+          labels={savedLabels}
+          grants={draft.initialGrants}
+          onGrantsChange={(initialGrants) => onChange({ initialGrants })}
+          standalone
+        />
       )}
     </>
   );

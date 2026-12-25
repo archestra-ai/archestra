@@ -1,7 +1,6 @@
 "use client";
 
 import { ArrowLeft, CircleAlert, ExternalLink } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { SetupStepper } from "@/components/git/git-setup-chrome";
 import { AccessNote } from "@/components/github-app-setup/access-summary";
@@ -25,14 +24,11 @@ import { ManifestRow } from "@/components/github-app-setup/manifest-row";
 import type { PrivateKeyStatus } from "@/components/github-app-setup/private-key-drop";
 import { shortGithubAppError } from "@/components/github-app-setup/short-error";
 import { GitHubConnectButton } from "@/components/github-connect-button";
+import Link from "@/components/link";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -41,6 +37,7 @@ import {
   useConnectCopilotGithubAppCredential,
   useConnectExistingCopilotGithubApp,
   useCopilotGithubAppKeySummary,
+  useCopilotGithubOrganizationName,
   useDiscardCopilotGithubApp,
   useInstallCopilotGithubApp,
   usePendingCopilotGithubApp,
@@ -48,10 +45,12 @@ import {
   useValidateExistingCopilotGithubApp,
 } from "@/lib/github-copilot-app.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import {
   useLlmProviderApiKey,
   useUpdateLlmProviderApiKey,
 } from "@/lib/llm-provider-api-keys.query";
+import { organizationSubscriptionName } from "@/lib/organization-subscription";
 import { useRuntimeCredentials } from "@/lib/runtime-credentials.query";
 import {
   COPILOT_GITHUB_TAB,
@@ -90,6 +89,8 @@ export function CopilotOrganizationConnectDialog({
     id: string;
     name: string;
     organization: string | null;
+    /** The name GitHub shows for the organization, when known. */
+    organizationName?: string | null;
     reconnect?: boolean;
   } | null;
 }) {
@@ -115,8 +116,12 @@ export function CopilotOrganizationConnectDialog({
   // The key this session connected; going back from Access reconnects it.
   const [connectedKeyId, setConnectedKeyId] = useState<string | null>(null);
   const [keyFields, setKeyFields] = useState<AppKeyFields | null>(null);
-  // Optional, as on any provider key: empty means the default name.
-  const [nameDraft, setNameDraft] = useState(manage?.name ?? "");
+  // Optional, as on any provider key: empty means the default name. A plan
+  // still named as an earlier release named it by default shows empty too,
+  // so it is offered today's default.
+  const [nameDraft, setNameDraft] = useState(() =>
+    manage && !isDefaultPlanName(manage) ? manage.name : "",
+  );
 
   const check = useCheckCopilotGithubOrganization();
   const pending = usePendingCopilotGithubApp(open && !!canCreateCredentials);
@@ -151,11 +156,32 @@ export function CopilotOrganizationConnectDialog({
   const defaultLogin = replaceKeyId
     ? organization
     : account.account?.login || organizationInput.trim();
-  const defaultName = defaultLogin
-    ? `GitHub Copilot (${defaultLogin})`
-    : "GitHub Copilot";
-  // Empty falls back to the default.
-  const name = nameDraft.trim() || defaultName;
+  // A new plan is named after the name GitHub shows for its organization.
+  // While it is typed, ask GitHub once the typing stops; GitHub may tell it
+  // only once an App is connected, and then the login stands in here while
+  // the saved plan still gets the name.
+  const lookupInput = useDebouncedValue(
+    open && !replaceKeyId && account.account ? account.input : null,
+    500,
+  );
+  const lookedUpName = useCopilotGithubOrganizationName(
+    lookupInput === account.input ? lookupInput : null,
+  );
+  const organizationName = replaceKeyId
+    ? (keyDetail.data?.githubOrganizationName ??
+      manage?.organizationName ??
+      null)
+    : lookedUpName;
+  const defaultName = organizationSubscriptionName(
+    {
+      githubOrganization: defaultLogin || null,
+      githubOrganizationName: organizationName,
+    },
+    "GitHub Copilot",
+  );
+  // Empty falls back to the default. A new plan leaves it to the server,
+  // which reads the organization's name as the App.
+  const typedName = nameDraft.trim() || undefined;
   const apps =
     credentials.data?.filter(
       (credential) =>
@@ -264,7 +290,7 @@ export function CopilotOrganizationConnectDialog({
   function checkInstall() {
     // The return tab can report the install twice; one check is enough.
     if (install.isPending) return;
-    install.mutate(replaceKeyId ? { replaceKeyId } : { name }, {
+    install.mutate(replaceKeyId ? { replaceKeyId } : { name: typedName }, {
       onSuccess: (installed) => {
         if (installed?.status === "installed") connected(installed);
       },
@@ -277,7 +303,11 @@ export function CopilotOrganizationConnectDialog({
     fromCredential.mutate(
       replaceKeyId
         ? { credentialId: pickedId, replaceKeyId }
-        : { credentialId: pickedId, organization: account.input, name },
+        : {
+            credentialId: pickedId,
+            organization: account.input,
+            name: typedName,
+          },
       {
         onSuccess: (answer) => {
           if (answer?.status === "installed") connected(answer);
@@ -304,9 +334,13 @@ export function CopilotOrganizationConnectDialog({
   }
 
   function done() {
-    if (!replaceKeyId || name === keyName) return onOpenChange(false);
+    // Nothing typed: a plan connected here already has its default name, and
+    // a managed one takes today's default once its organization's name is read.
+    const next = typedName ?? (manage && keyDetail.data ? defaultName : null);
+    if (!replaceKeyId || next === null || next === keyName)
+      return onOpenChange(false);
     update.mutate(
-      { id: replaceKeyId, data: { name } },
+      { id: replaceKeyId, data: { name: next } },
       { onSuccess: () => onOpenChange(false) },
     );
   }
@@ -326,42 +360,46 @@ export function CopilotOrganizationConnectDialog({
   const keyTarget = replaceKeyId
     ? { replaceKeyId }
     : { organization: account.input };
-  // A new key is created with the name from the Organization step.
-  const connectTarget = replaceKeyId ? keyTarget : { ...keyTarget, name };
+  // A new key is created with the name typed on the Organization step.
+  const connectTarget = replaceKeyId
+    ? keyTarget
+    : { ...keyTarget, name: typedName };
   // Messages for the whole step, not one field: they sit at the bottom of
   // the step and grow up into free space, so nothing above them moves.
   const stepMessage =
     step === "app" && mode === "pick" && needsPermission ? (
-      <InlineNotice variant="warning">
-        <CircleAlert aria-hidden />
-        <InlineNoticeBody>
-          <span className="font-medium">
-            {`${needsPermission.appName} can't make Copilot requests yet.`}
-          </span>
-          <InlineNoticeText>
-            {`Add Copilot Requests (Read-only) in its settings. An owner of ${needsPermission.organization} must approve the change.`}
-          </InlineNoticeText>
-        </InlineNoticeBody>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <Button variant="outline" size="xs" asChild>
-            <a
-              href={needsPermission.settingsUrl}
-              target="_blank"
-              rel="noreferrer"
+      <InlineNotice
+        variant="warning"
+        action={
+          <>
+            <Button variant="outline" size="xs" asChild>
+              <a
+                href={needsPermission.settingsUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <span>Open settings</span>
+                <ExternalLink className="size-3" />
+              </a>
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={fromCredential.isPending}
+              onClick={usePicked}
             >
-              <span>Open settings</span>
-              <ExternalLink className="size-3" />
-            </a>
-          </Button>
-          <Button
-            variant="ghost"
-            size="xs"
-            disabled={fromCredential.isPending}
-            onClick={usePicked}
-          >
-            <span>Check again</span>
-          </Button>
-        </div>
+              <span>Check again</span>
+            </Button>
+          </>
+        }
+      >
+        <CircleAlert aria-hidden />
+        <span className="font-medium">
+          {`${needsPermission.appName} can't make Copilot requests yet.`}
+        </span>
+        <InlineNoticeText>
+          {`Add Copilot Requests (Read-only) in its settings. An owner of ${needsPermission.organization} must approve the change.`}
+        </InlineNoticeText>
       </InlineNotice>
     ) : step === "app" && mode === "pick" && fromCredential.error ? (
       <ErrorNotice
@@ -420,7 +458,11 @@ export function CopilotOrganizationConnectDialog({
             </Button>
           ) : null}
           {step === "access" ? (
-            <Button type="button" disabled={update.isPending} onClick={done}>
+            <Button
+              type="button"
+              disabled={update.isPending || keyDetail.isLoading}
+              onClick={done}
+            >
               <span>{update.isPending ? "Saving..." : "Done"}</span>
             </Button>
           ) : (
@@ -564,10 +606,10 @@ export function CopilotOrganizationConnectDialog({
           <AccessNote>
             {`The App can only make Copilot requests, billed to ${organization}. Set a spending cap in `}
             <Link
-              href="/llm/costs"
+              href="/llm/limits"
               className="underline underline-offset-4 hover:text-foreground"
             >
-              Costs & Limits
+              Cost Management
             </Link>
             .
           </AccessNote>
@@ -705,6 +747,27 @@ const STEPS: { id: Step; label: string }[] = [
   { id: "app", label: "GitHub App" },
   { id: "access", label: "Access" },
 ];
+
+/**
+ * Whether a plan still has a name it got by default: today's, after its
+ * organization's name or login, or an earlier release's
+ * "GitHub Copilot (<login>)".
+ */
+function isDefaultPlanName(plan: {
+  name: string;
+  organization: string | null;
+  organizationName?: string | null;
+}): boolean {
+  const name = plan.name.trim().toLowerCase();
+  const login = plan.organization?.toLowerCase();
+  const defaults = [
+    ...(login ? [`github copilot (${login})`, `github copilot ${login}`] : []),
+    ...(plan.organizationName
+      ? [`github copilot ${plan.organizationName.trim().toLowerCase()}`]
+      : []),
+  ];
+  return defaults.includes(name);
+}
 
 function ErrorNotice({ message }: { message: string }) {
   return (

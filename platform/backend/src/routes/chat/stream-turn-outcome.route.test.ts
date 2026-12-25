@@ -9,15 +9,31 @@ import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { ChatErrorCode, TURN_NOTICE_PART_TYPE } from "@archestra/shared";
-import { jsonSchema, simulateReadableStream, tool, type UIMessage } from "ai";
+import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-http";
+import {
+  LoggerProvider,
+  SimpleLogRecordProcessor,
+} from "@opentelemetry/sdk-logs";
+import {
+  InvalidToolInputError,
+  jsonSchema,
+  simulateReadableStream,
+  tool,
+  type UIMessage,
+} from "ai";
 import { MockLanguageModelV3 } from "ai/test";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { vi } from "vitest";
+import { z } from "zod";
 import config from "@/config";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
+import logger from "@/logging";
+import { createLogger } from "@/logging/create-logger";
+import { createLogObserverStream } from "@/logging/observer-stream";
 import { ModelModel } from "@/models";
+import ConversationChatErrorModel from "@/models/conversation-chat-error";
 import MessageModel from "@/models/message";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { ApiError, type User } from "@/types";
@@ -78,7 +94,10 @@ function textReply(text: string, reason: FinishReason): DoStreamResult {
   };
 }
 
-function toolCallReply(toolName: string): DoStreamResult {
+function toolCallReply(
+  toolName: string,
+  input = JSON.stringify({ path: "/tmp/a.txt" }),
+): DoStreamResult {
   return {
     stream: simulateReadableStream<ModelStreamPart>({
       chunks: [
@@ -87,7 +106,7 @@ function toolCallReply(toolName: string): DoStreamResult {
           type: "tool-call",
           toolCallId: "call_1",
           toolName,
-          input: JSON.stringify({ path: "/tmp/a.txt" }),
+          input,
         },
         finish("tool-calls"),
       ],
@@ -221,6 +240,131 @@ describe("POST /api/chat turn outcome", () => {
     return run?.status;
   }
 
+  test.each(["metadata_only", "full"] as const)(
+    "%s logs a failed assistant insert without changing the streamed answer",
+    async (contentMode) => {
+      const marker = "synthetic-private-failed-chat-insert";
+      const stdout: string[] = [];
+      const exported: string[] = [];
+      const retained: Record<string, unknown>[] = [];
+      const collector = createServer((request, response) => {
+        let body = "";
+        request.setEncoding("utf8");
+        request.on("data", (chunk) => {
+          body += chunk;
+        });
+        request.on("end", () => {
+          exported.push(body);
+          response.writeHead(200, { "Content-Type": "application/json" });
+          response.end("{}");
+        });
+      });
+      await new Promise<void>((resolve) =>
+        collector.listen(0, "127.0.0.1", resolve),
+      );
+      const { port } = collector.address() as AddressInfo;
+      const provider = new LoggerProvider({
+        processors: [
+          new SimpleLogRecordProcessor({
+            exporter: new OTLPLogExporter({
+              url: `http://127.0.0.1:${port}/v1/logs`,
+            }),
+          }),
+        ],
+      });
+      const capturingLogger = createLogger({
+        contentMode,
+        level: "error",
+        streams: [
+          { stream: { write: (record) => stdout.push(record) } },
+          {
+            stream: createLogObserverStream({
+              logger: provider.getLogger("pino"),
+              retain: (record) => retained.push(record),
+            }),
+          },
+        ],
+      });
+      const log = vi
+        .spyOn(logger, "error")
+        .mockImplementation(capturingLogger.error.bind(capturingLogger));
+      // Real PostgreSQL constraint rejection in this test's disposable PGlite.
+      // The user write succeeds; only the streamed assistant's final insert fails.
+      useModel(
+        new MockLanguageModelV3({
+          doStream: async () => textReply(marker, "stop"),
+        }),
+      );
+      try {
+        await db.execute(
+          sql`ALTER TABLE messages ADD CONSTRAINT synthetic_assistant_insert_failure CHECK (role <> 'assistant')`,
+        );
+        const chunks = await sendTurn("Synthetic user prompt");
+        expect(chunks).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ type: "text-delta", delta: marker }),
+          ]),
+        );
+        await expect
+          .poll(() =>
+            retained.some(
+              (record) =>
+                record.msg === "Failed to persist messages during onFinish",
+            ),
+          )
+          .toBe(true);
+        await provider.forceFlush();
+        await expect.poll(() => exported.length).toBe(retained.length);
+        expect(exported.length).toBeGreaterThan(0);
+        expect(retained).toEqual(stdout.map((record) => JSON.parse(record)));
+        const record = retained.find(
+          (entry) => entry.msg === "Failed to persist messages during onFinish",
+        );
+        expect(record).toMatchObject({ conversationId });
+        const rows = await MessageModel.findByConversation(conversationId);
+        expect(rows.some((row) => row.role === "user")).toBe(true);
+        expect(rows.some((row) => row.role === "assistant")).toBe(false);
+        if (contentMode === "metadata_only") {
+          expect(JSON.stringify([stdout, retained, exported])).not.toContain(
+            marker,
+          );
+          expect(record).toMatchObject({
+            error: {
+              statement: "INSERT",
+              parameterCount: expect.any(Number),
+              cause: {
+                code: "23514",
+                severity: "ERROR",
+                constraint: "synthetic_assistant_insert_failure",
+              },
+            },
+          });
+          expect(exported.join("")).toContain("23514");
+          expect(exported.join("")).toContain("INSERT");
+        } else {
+          expect(stdout.join("")).toContain(marker);
+          expect(exported.join("")).toContain(marker);
+        }
+      } finally {
+        log.mockRestore();
+        try {
+          await db.execute(
+            sql`ALTER TABLE messages DROP CONSTRAINT IF EXISTS synthetic_assistant_insert_failure`,
+          );
+        } finally {
+          try {
+            await provider.shutdown();
+          } finally {
+            collector.closeAllConnections();
+            await new Promise<void>((resolve) =>
+              collector.close(() => resolve()),
+            );
+          }
+        }
+      }
+    },
+  );
+
   test("keeps the assistant reply when a tool's execute throws", async () => {
     mockGetChatMcpTools.mockResolvedValue({
       read_file: tool({
@@ -270,38 +414,193 @@ describe("POST /api/chat turn outcome", () => {
   });
 
   test.each([
-    "length",
-    "other",
-  ] as const)("persists a notice with a reply that finished with %s", async (reason) => {
+    ["malformed JSON", '{"path">"/tmp/a.txt"}'],
+    ["invalid schema", '{"path":42}'],
+  ])(
+    "recovers from %s tool arguments without failing the turn",
+    async (_label, input) => {
+      const execute = vi.fn(
+        async (_input: { path: string }) => "synthetic file contents",
+      );
+      mockGetChatMcpTools.mockResolvedValue({
+        read_file: tool({
+          description: "Read a file from disk",
+          inputSchema: z.object({ path: z.string() }),
+          execute,
+        }),
+      });
+      let calls = 0;
+      useModel(
+        new MockLanguageModelV3({
+          doGenerate: async () => {
+            throw new Error("Synthetic repair unavailable");
+          },
+          doStream: async ({ prompt }) => {
+            calls++;
+            if (calls === 1) {
+              return {
+                stream: simulateReadableStream<ModelStreamPart>({
+                  chunks: [
+                    { type: "stream-start", warnings: [] },
+                    {
+                      type: "tool-call",
+                      toolCallId: "invalid_call",
+                      toolName: "read_file",
+                      input,
+                    },
+                    finish("tool-calls"),
+                  ],
+                }),
+              };
+            }
+            if (calls === 2) {
+              expect(execute).not.toHaveBeenCalled();
+              expect(JSON.stringify(prompt)).toContain(
+                "Invalid input for tool read_file",
+              );
+              return toolCallReply("read_file");
+            }
+            return textReply(
+              "The file was read after correcting the arguments.",
+              "stop",
+            );
+          },
+        }),
+      );
+
+      const chunks = await sendTurn("Read /tmp/a.txt");
+
+      expect(calls).toBe(3);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(execute.mock.calls[0]?.[0]).toEqual({ path: "/tmp/a.txt" });
+      expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
+      expect(
+        chunks.find((chunk) => chunk.type === "tool-input-error"),
+      ).toMatchObject({
+        toolCallId: "invalid_call",
+        errorText: expect.stringContaining("Invalid input for tool read_file"),
+      });
+      expect(
+        chunks.find((chunk) => chunk.type === "tool-output-available"),
+      ).toMatchObject({
+        toolCallId: "call_1",
+        output: "synthetic file contents",
+      });
+      expect(await persistedAssistantParts()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            toolCallId: "invalid_call",
+            state: "output-error",
+          }),
+          expect.objectContaining({
+            type: "text",
+            text: "The file was read after correcting the arguments.",
+          }),
+        ]),
+      );
+      await expect.poll(runStatus).toBe("completed");
+      expect(
+        await ConversationChatErrorModel.findByConversation(conversationId),
+      ).toEqual([]);
+    },
+  );
+
+  test("keeps an upstream failure fatal even when it resembles invalid tool input", async () => {
     useModel(
       new MockLanguageModelV3({
-        doStream: async () => textReply("Here is the first half", reason),
+        doStream: async () => {
+          throw new InvalidToolInputError({
+            toolName: "read_file",
+            toolInput: "{}",
+            cause: new Error("Synthetic upstream failure"),
+          });
+        },
       }),
     );
 
-    const chunks = await sendTurn("Write a long answer");
+    const chunks = await sendTurn("Read /tmp/a.txt");
 
-    const notice = chunks.find((chunk) => chunk.type === TURN_NOTICE_PART_TYPE);
-    expect(notice).toMatchObject({
-      data: { code: ChatErrorCode.IncompleteResponse, isRetryable: false },
-    });
-    expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
-
-    const parts = await persistedAssistantParts();
-    expect(parts).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "text",
-          text: "Here is the first half",
-        }),
-        expect.objectContaining({
-          type: TURN_NOTICE_PART_TYPE,
-          data: notice?.data,
-        }),
-      ]),
-    );
-    await expect.poll(runStatus).toBe("completed");
+    expect(chunks.filter((chunk) => chunk.type === "error")).toHaveLength(1);
+    await expect.poll(runStatus).toBe("failed");
   });
+
+  test("keeps a later upstream failure fatal when it repeats a tool-input error message", async () => {
+    const execute = vi.fn(async (_input: { path: string }) => "file contents");
+    mockGetChatMcpTools.mockResolvedValue({
+      read_file: tool({
+        description: "Read a file",
+        inputSchema: z.object({ path: z.string() }),
+        execute,
+      }),
+    });
+    let calls = 0;
+    useModel(
+      new MockLanguageModelV3({
+        doGenerate: async () => {
+          throw new Error("Synthetic repair unavailable");
+        },
+        doStream: async ({ prompt }) => {
+          if (calls++ === 0) {
+            return toolCallReply("read_file", '{"path">"/tmp/a.txt"}');
+          }
+          const result = prompt
+            .flatMap((message) =>
+              message.role === "tool" ? message.content : [],
+            )
+            .find((part) => part.type === "tool-result");
+          if (result?.output.type !== "error-text") {
+            throw new Error("Expected an invalid tool result");
+          }
+          throw new Error(result.output.value);
+        },
+      }),
+    );
+
+    const chunks = await sendTurn("Read /tmp/a.txt");
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(chunks.filter((chunk) => chunk.type === "error")).toHaveLength(1);
+    await expect.poll(runStatus).toBe("failed");
+    expect(
+      await ConversationChatErrorModel.findByConversation(conversationId),
+    ).toHaveLength(1);
+  });
+
+  test.each(["length", "other"] as const)(
+    "persists a notice with a reply that finished with %s",
+    async (reason) => {
+      useModel(
+        new MockLanguageModelV3({
+          doStream: async () => textReply("Here is the first half", reason),
+        }),
+      );
+
+      const chunks = await sendTurn("Write a long answer");
+
+      const notice = chunks.find(
+        (chunk) => chunk.type === TURN_NOTICE_PART_TYPE,
+      );
+      expect(notice).toMatchObject({
+        data: { code: ChatErrorCode.IncompleteResponse, isRetryable: false },
+      });
+      expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
+
+      const parts = await persistedAssistantParts();
+      expect(parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "text",
+            text: "Here is the first half",
+          }),
+          expect.objectContaining({
+            type: TURN_NOTICE_PART_TYPE,
+            data: notice?.data,
+          }),
+        ]),
+      );
+      await expect.poll(runStatus).toBe("completed");
+    },
+  );
 
   test("adds no notice to a reply that finished cleanly", async () => {
     useModel(

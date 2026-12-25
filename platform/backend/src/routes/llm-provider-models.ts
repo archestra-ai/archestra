@@ -13,20 +13,25 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { getEmbeddingClientInputModalities } from "@/knowledge-base/embedding-clients";
 import logger from "@/logging";
 import {
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
-  ModelLabelModel,
+  modelLabelsFor,
   ModelModel,
   ModelTeamModel,
   ModelUserModel,
-  OrganizationModel,
   TeamModel,
 } from "@/models";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
-import { classifyAzureModelCapabilities } from "@/services/azure-model-capabilities";
+import { withListedAzureEvidence } from "@/services/azure-model-capabilities";
+import {
+  deleteLlmModel,
+  requireEditableModel,
+  updateLlmModel,
+} from "@/services/llm-model";
 import { modelCostBackfillService } from "@/services/model-cost-backfill";
 import { withDistinctDisplayNames } from "@/services/model-sync";
 import { syncModelsForVisibleApiKeys } from "@/services/model-sync-schedule";
@@ -63,6 +68,8 @@ export const LlmModelSchema = z.object({
   createdAt: z.string().optional(),
   capabilities: ModelCapabilitiesSchema.optional(),
   isBest: z.boolean().optional(),
+  /** Credentials available to the caller that serve this model. */
+  apiKeyIds: z.array(z.string()).optional(),
   /** True when the provider charges nothing for this model (both prices are zero). */
   isFree: z.boolean(),
   embeddingDimensions: EmbeddingDimensionsSchema.nullable().optional(),
@@ -93,7 +100,7 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     basePath: "/api/llm-provider-models",
     tag: "LLM Models",
     entityNamePlural: "models",
-    model: ModelLabelModel,
+    model: modelLabelsFor,
     keysOperationId: RouteId.GetLlmProviderModelLabelKeys,
     valuesOperationId: RouteId.GetLlmProviderModelLabelValues,
   });
@@ -235,7 +242,7 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           : await Promise.all([
               ModelTeamModel.getTeamDetailsForModels(enrichedModelIds),
               ModelUserModel.getUserDetailsForModels(enrichedModelIds),
-              ModelLabelModel.getLabelsForMany(enrichedModelIds),
+              modelLabelsFor(organizationId).getLabelsForMany(enrichedModelIds),
             ]);
 
       const enriched = [
@@ -419,7 +426,12 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
       const [objectGrants, wildcard] = await Promise.all([
-        ResourcePermissions.resolveAll(permissionContext),
+        // `resources`, not the `resource` the wildcard lookup takes: without
+        // it this read loaded the caller's grants on every resource.
+        ResourcePermissions.resolveAll({
+          ...permissionContext,
+          resources: [permissionContext.resource],
+        }),
         ResourcePermissions.getEffective({ ...permissionContext, scope: "*" }),
       ]);
       // SPDX-SnippetEnd
@@ -427,6 +439,7 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const outcome = await runBulk({
         ids: request.body.ids,
+        uuidIds: true,
         logLabel: "models bulk update",
         notFoundMessage: "Model not found",
         unexpectedMessage: "Could not update this model",
@@ -449,6 +462,11 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
               403,
               "You do not have permission to modify this model",
             );
+          await assertNotManaged({
+            organizationId: request.organizationId,
+            kind: "model",
+            ids: [model.id],
+          });
         },
         // The row's own name, as the pickers show it.
         describe: (model) => model.modelId,
@@ -481,35 +499,7 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, user, organizationId }, reply) => {
-      // Object-scoped edit grants must not authorize global catalog deletion.
-      if (
-        !(await userHasPermission(
-          user.id,
-          organizationId,
-          "llmModel",
-          "update",
-        ))
-      ) {
-        throw new ApiError(
-          403,
-          "Deleting models requires organization-wide model management permission",
-        );
-      }
-      const result = await ModelModel.deleteUnused(id);
-      if (result.status === "not_found")
-        throw new ApiError(404, "Model not found");
-      if (result.status === "ineligible") {
-        throw new ApiError(
-          409,
-          "Only unconfigured entries observed in requests can be removed. Models with saved pricing, provider links, settings or sharing changes are protected.",
-        );
-      }
-      if (result.status === "in_use") {
-        throw new ApiError(
-          409,
-          `This model is used by ${result.reason} and cannot be removed.`,
-        );
-      }
+      await deleteLlmModel({ id, organizationId, userId: user.id });
       return reply.send({ success: true });
     },
   );
@@ -530,131 +520,9 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, body, user, organizationId }, reply) => {
-      const existing = await requireEditableModel({
-        id,
-        userId: user.id,
-        organizationId,
-      });
-
-      // Validated here rather than in the body schema, which carries neither the
-      // provider nor the context length. The route gate (`llmModel:update`) is
-      // the only permission check: model rows are global, but so are the pricing
-      // and `ignored` fields an editor can already write, so singling out
-      // generation parameters bought a 403 class without a matching guarantee.
-      if (
-        body.configuredParameters !== undefined &&
-        existing.provider !== "ollama-native"
-      ) {
-        throw new ApiError(
-          400,
-          `Generation parameters are only supported for Ollama (Native) models, not "${existing.provider}"`,
-        );
-      }
-
-      // Checked against the post-patch state, and on either field changing:
-      // lowering the custom context window below an already-configured num_ctx
-      // is the same inconsistency as raising num_ctx above the window, and only
-      // one of the two arrives in any given request.
-      const numCtx =
-        body.configuredParameters !== undefined
-          ? body.configuredParameters?.num_ctx
-          : existing.configuredParameters?.num_ctx;
-      const contextCeiling = ModelModel.resolveArchitecturalContextLength({
-        contextLength: existing.contextLength,
-        customContextLength:
-          body.customContextLength !== undefined
-            ? body.customContextLength
-            : existing.customContextLength,
-      });
-      if (
-        (body.configuredParameters !== undefined ||
-          body.customContextLength !== undefined) &&
-        numCtx !== undefined &&
-        contextCeiling !== null &&
-        numCtx > contextCeiling
-      ) {
-        throw new ApiError(
-          400,
-          `num_ctx (${numCtx}) exceeds the model's context length of ${contextCeiling}`,
-        );
-      }
-
-      // The knowledge base reads embedding dimensions from this row at embed
-      // time, so changing them — or clearing them, which turns the model back
-      // into a chat model — while an organization's embedding config points
-      // here would silently corrupt the existing index. Mirror the
-      // knowledge-settings lock: force changes through the drop-embedding flow.
-      const existingInputModalities = new Set(existing.inputModalities ?? []);
-      const requestedInputModalities = new Set(body.inputModalities ?? []);
-      const inputModalitiesChanged =
-        body.inputModalities !== undefined &&
-        ((body.inputModalities === null) !==
-          (existing.inputModalities === null) ||
-          requestedInputModalities.size !== existingInputModalities.size ||
-          [...requestedInputModalities].some(
-            (modality) => !existingInputModalities.has(modality),
-          ));
-      const embeddingConfigurationChanged =
-        (body.embeddingDimensions !== undefined &&
-          body.embeddingDimensions !== existing.embeddingDimensions) ||
-        inputModalitiesChanged;
-      if (
-        embeddingConfigurationChanged &&
-        (await OrganizationModel.isKnowledgeEmbeddingModel({
-          provider: existing.provider,
-          modelId: existing.modelId,
-        }))
-      ) {
-        throw new ApiError(
-          400,
-          "This model is used as the knowledge base embedding model, so its dimensions and input modalities cannot be changed. Drop the embedding configuration in Knowledge settings first — all documents will need to be re-embedded.",
-          "embedding_validation_failed",
-        );
-      }
-
-      // An embedding model can only be marked image-capable when the embedding
-      // client can actually send images to it — otherwise connectors would
-      // ingest images that fail at embed time. Checked on the post-patch state
-      // so setting embedding dimensions on an image-capable chat model is
-      // caught too.
-      const effectiveEmbeddingDimensions =
-        body.embeddingDimensions !== undefined
-          ? body.embeddingDimensions
-          : existing.embeddingDimensions;
-      const effectiveInputModalities =
-        body.inputModalities !== undefined
-          ? body.inputModalities
-          : existing.inputModalities;
-      if (
-        effectiveEmbeddingDimensions !== null &&
-        effectiveInputModalities?.includes("image")
-      ) {
-        const clientModalities = getEmbeddingClientInputModalities(
-          existing.provider,
-          existing.modelId,
-        );
-        if (clientModalities !== null && !clientModalities.includes("image")) {
-          throw new ApiError(
-            400,
-            `Embedding for "${existing.modelId}" is text-only: the ${existing.provider} embedding client cannot send images to this model, so it cannot accept the image input modality while configured as an embedding model.`,
-            "embedding_validation_failed",
-          );
-        }
-      }
-
-      const { labels, ...modelUpdates } = body;
-      const updated = await ModelModel.update(id, modelUpdates);
-      if (!updated) {
-        throw new ApiError(500, "Failed to update model");
-      }
-
-      // Only touch labels when the caller sent them, so an update that omits
-      // the field leaves existing labels alone.
-      if (labels !== undefined) {
-        await ModelLabelModel.syncLabels(id, labels);
-      }
-
-      return reply.send(updated);
+      return reply.send(
+        await updateLlmModel({ id, body, organizationId, userId: user.id }),
+      );
     },
   );
 
@@ -846,48 +714,10 @@ export async function getAvailableLlmModels(params: {
     await LlmProviderApiKeyModelLinkModel.findCapabilitiesForApiKeyModels(
       apiKeyIds,
     );
-  filteredModels = filteredModels.map((entry) => {
-    if (entry.model.provider !== "azure") return entry;
-    const modelLinks = azureLinks
-      .filter((link) => link.model.id === entry.model.id)
-      .map(classifyAzureModelCapabilities);
-    const known = modelLinks.filter((evidence) => evidence.status === "known");
-    const signature = (evidence: (typeof known)[number]) =>
-      JSON.stringify([
-        evidence.kind,
-        evidence.operations,
-        evidence.inputModalities,
-        evidence.outputModalities,
-        evidence.supportsToolCalling,
-      ]);
-    if (
-      known.length > 0 &&
-      (known.length !== modelLinks.length ||
-        known.some((evidence) => signature(evidence) !== signature(known[0])))
-    ) {
-      // One unscoped alias cannot describe conflicting resources. The key-filtered
-      // picker and request resolver retain each resource's exact evidence.
-      return {
-        ...entry,
-        model: {
-          ...entry.model,
-          azureCapabilities: null,
-          inputModalities: null,
-          outputModalities: null,
-          supportsToolCalling: null,
-          embeddingDimensions: null,
-        },
-      };
-    }
-    const evidence = known[0];
-    return {
-      ...entry,
-      model: {
-        ...entry.model,
-        azureCapabilities: evidence?.status === "known" ? evidence : null,
-      },
-    };
-  });
+  filteredModels = filteredModels.map((entry) => ({
+    ...entry,
+    model: withListedAzureEvidence({ model: entry.model, links: azureLinks }),
+  }));
 
   // Filter by embedding status if requested
   if (isEmbedding !== undefined) {
@@ -902,13 +732,14 @@ export async function getAvailableLlmModels(params: {
     .filter(({ model }) =>
       isEmbedding ? true : ModelModel.supportsTextChat(model),
     )
-    .map(({ model, isBest, recommendedForAgents }) => ({
+    .map(({ model, isBest, recommendedForAgents, apiKeyIds }) => ({
       id: model.modelId,
       dbId: model.id,
       displayName: model.description || model.modelId,
       provider: model.provider,
       capabilities: ModelModel.toCapabilities(model, recommendedForAgents),
       isBest,
+      apiKeyIds,
       isFree: isFreeModel(model),
       embeddingDimensions: model.embeddingDimensions,
     }));
@@ -1040,6 +871,7 @@ async function getPerUserProviderModels(params: {
           isBest,
           isFree: isFreeModel(model),
           embeddingDimensions: model.embeddingDimensions,
+          apiKeyIds: [],
           requiresUserConnection: true,
           isConnected,
         }));
@@ -1076,6 +908,8 @@ function toModelWithApiKeysResponse(params: {
     // when Ollama enforces a smaller window, so the resolved one rides along.
     effectiveContextLength: capabilities.contextLength,
     embeddingClientImageCapable: embeddingClientImageCapable(model),
+    defaultReasoningEffortLevels:
+      ModelModel.defaultReasoningEffortLevels(model),
     pricePerMillionInput: capabilities.pricePerMillionInput,
     pricePerMillionOutput: capabilities.pricePerMillionOutput,
     isCustomPrice: capabilities.isCustomPrice,
@@ -1139,32 +973,4 @@ async function filterReadableModels<T extends { id: string }>(params: {
         (grant.scope === "*" || grant.scope === model.id),
     ),
   );
-}
-
-/**
- * The model, if the caller may edit it. Recomputing past costs is part of
- * editing a model's prices, so the cost backfill routes share this gate with
- * the PATCH that sets them.
- */
-async function requireEditableModel(params: {
-  id: string;
-  userId: string;
-  organizationId: string;
-}): Promise<Model> {
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  await ResourcePermissions.require({
-    organizationId: params.organizationId,
-    userId: params.userId,
-    resource: "llmModel",
-    scope: params.id,
-    action: "update",
-  });
-  // SPDX-SnippetEnd
-  const model = await ModelModel.findById(params.id);
-  if (!model) {
-    throw new ApiError(404, "Model not found");
-  }
-  return model;
 }

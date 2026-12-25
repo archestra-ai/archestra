@@ -3,12 +3,18 @@ import {
   MEMBER_ROLE_NAME,
   topResourcePermissionPreset,
 } from "@archestra/shared";
+import { eq } from "drizzle-orm";
+import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
+import { registerAuditLogHook } from "@/middleware/audit-log-hook";
+import AutoRouterModel from "@/models/auto-router";
+import ModelPoolModel from "@/models/model-pool";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { ensureAutoRouter } from "@/test/auto-routing";
 import { grantEverywhere, grantRoleEverywhere } from "@/test/wildcard-grants";
 import type { User } from "@/types";
 
@@ -36,9 +42,8 @@ describe("POST /api/llm-virtual-keys", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: virtualApiKeysRoutes } = await import(
-      "./virtual-api-key.routes"
-    );
+    const { default: virtualApiKeysRoutes } =
+      await import("./virtual-api-key.routes");
     await app.register(virtualApiKeysRoutes);
   });
 
@@ -418,7 +423,103 @@ describe("POST /api/llm-virtual-keys", () => {
     });
   });
 
-  test("POST /api/llm-virtual-keys rejects keys without provider mappings", async () => {
+  test("creates and audits a pool-only key while enforcing pool grants", async ({
+    makeUser,
+    makeMember,
+    makeOrganization,
+    makeLlmProviderApiKey,
+  }) => {
+    const member = user;
+    user = await makeUser();
+    await makeMember(user.id, organizationId, { role: "admin" });
+    registerAuditLogHook(app);
+    const credential = await makeLlmProviderApiKey(organizationId, null, {
+      provider: "github-copilot",
+      userId: user.id,
+    });
+    const pool = await ModelPoolModel.create({
+      organizationId,
+      input: {
+        name: "subscription-pool",
+        members: [
+          {
+            providerApiKeyId: credential.id,
+            modelId: "gpt-4.1",
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+    });
+    const create = (payload: Record<string, unknown> = {}) =>
+      app.inject({
+        method: "POST",
+        url: "/api/llm-virtual-keys",
+        payload: {
+          name: "pool-only key",
+          providerApiKeys: [],
+          modelPoolIds: [pool.id],
+          ...payload,
+        },
+      });
+    const response = await create();
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
+      authorId: user.id,
+      keyType: "standard",
+      providerApiKeys: [],
+      includeFutureProviders: false,
+    });
+    const id = response.json().id;
+    expect(
+      (await ModelPoolModel.findById({ organizationId, id: pool.id }))
+        ?.virtualApiKeyIds,
+    ).toEqual([id]);
+    const [audit] = await db
+      .select()
+      .from(schema.auditLogsTable)
+      .where(eq(schema.auditLogsTable.resourceId, id));
+    expect(audit).toMatchObject({
+      action: "virtualApiKey.created",
+      before: null,
+      after: { name: "pool-only key", providerApiKeyIds: [] },
+    });
+    expect(JSON.stringify(audit)).not.toContain(response.json().value);
+
+    expect((await create({ keyType: "passthrough" })).statusCode).toBe(400);
+    expect(
+      (await create({ modelPoolIds: [crypto.randomUUID()] })).statusCode,
+    ).toBe(400);
+    const foreignOrganization = await makeOrganization();
+    const foreignCredential = await makeLlmProviderApiKey(
+      foreignOrganization.id,
+      null,
+      { provider: "openai" },
+    );
+    const foreignPool = await ModelPoolModel.create({
+      organizationId: foreignOrganization.id,
+      input: {
+        name: "foreign-pool",
+        members: [
+          {
+            providerApiKeyId: foreignCredential.id,
+            modelId: "gpt-4.1",
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+    });
+    expect((await create({ modelPoolIds: [foreignPool.id] })).statusCode).toBe(
+      400,
+    );
+    user = member;
+    expect((await create()).statusCode).toBe(403);
+  });
+
+  test("POST /api/llm-virtual-keys rejects keys without provider mappings or pools", async () => {
     grantEverywhere(["llmVirtualKey"]);
 
     const response = await app.inject({
@@ -432,8 +533,36 @@ describe("POST /api/llm-virtual-keys", () => {
 
     expect(response.statusCode).toBe(400);
     expect(response.json().error.message).toContain(
-      "At least one provider API key is required",
+      "At least one provider API key, model pool or auto router is required",
     );
+  });
+
+  test("POST /api/llm-virtual-keys creates a key that reaches only an auto router", async () => {
+    grantEverywhere(["llmVirtualKey"]);
+    // Adding a router takes llmProxy:update.
+    await db
+      .update(schema.membersTable)
+      .set({ role: "admin" })
+      .where(eq(schema.membersTable.userId, user.id));
+    const router = await ensureAutoRouter(organizationId);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/llm-virtual-keys",
+      payload: {
+        name: "router-only",
+        providerApiKeys: [],
+        autoRouterIds: [router.id],
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(
+      await AutoRouterModel.hasVirtualApiKeyGrant(
+        router.id,
+        response.json().id,
+      ),
+    ).toBe(true);
   });
 
   test("POST /api/llm-virtual-keys rejects duplicate model router provider mappings", async ({
@@ -881,9 +1010,8 @@ describe("scoped virtual key grants", () => {
     app.addHook("onRequest", async (request) => {
       Object.assign(request, { organizationId, user });
     });
-    const { default: virtualApiKeysRoutes } = await import(
-      "./virtual-api-key.routes"
-    );
+    const { default: virtualApiKeysRoutes } =
+      await import("./virtual-api-key.routes");
     await app.register(virtualApiKeysRoutes);
   });
 

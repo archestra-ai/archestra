@@ -127,3 +127,47 @@ export function parseJsonObject(raw: unknown): Record<string, unknown> {
 
   return {};
 }
+
+/**
+ * Rewrites Chat Completions `role: "developer"` messages to `role: "system"`
+ * without mutating the caller's request object, for OpenAI-compatible
+ * endpoints (such as Kimi Code and xAI Chat Completions) that reject
+ * `developer` with HTTP 400.
+ */
+export function withSystemForDeveloperRole<T extends { messages?: unknown }>(
+  request: T,
+): T {
+  if (!Array.isArray(request.messages)) return request;
+  if (
+    !request.messages.some(
+      (message) => (message as { role?: string } | null)?.role === "developer",
+    )
+  ) {
+    return request;
+  }
+  return {
+    ...request,
+    messages: request.messages.map((message) =>
+      (message as { role?: string } | null)?.role === "developer"
+        ? {
+            ...(message as Record<string, unknown>),
+            role: "system",
+          }
+        : message,
+    ),
+  };
+}
+
+/**
+ * Thinking-token budgets for an OpenAI `reasoning_effort`, for models that take
+ * a numeric budget instead of a level (Gemini 2.5, Claude extended thinking).
+ * Gemini's own OpenAI compatibility layer uses these numbers; 1024 is also
+ * Claude's minimum budget.
+ * https://ai.google.dev/gemini-api/docs/openai#thinking
+ */
+export const REASONING_EFFORT_THINKING_BUDGET_TOKENS = {
+  minimal: 1024,
+  low: 1024,
+  medium: 8192,
+  high: 24576,
+} as const;

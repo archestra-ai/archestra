@@ -16,7 +16,7 @@ import { NEW_CHAT_DRAFT_STORAGE_KEY } from "@/lib/chat/chat-utils";
 
 const {
   mockUseChatPlaceholder,
-  mockUseSkillsPaginated,
+  mockUseSkillsList,
   mockTextInputSetInput,
   mockTextInputClear,
   mockControllerState,
@@ -27,7 +27,7 @@ const {
   mockConversationState,
 } = vi.hoisted(() => ({
   mockUseChatPlaceholder: vi.fn(),
-  mockUseSkillsPaginated: vi.fn(),
+  mockUseSkillsList: vi.fn(),
   mockTextInputSetInput: vi.fn(),
   mockTextInputClear: vi.fn(),
   mockControllerState: { value: "", files: [] as { url: string }[] },
@@ -136,24 +136,6 @@ vi.mock("@/components/ai-elements/prompt-input", () => ({
       {children}
     </form>
   ),
-  PromptInputActionAddAttachments: ({ label }: { label: string }) => (
-    <span>{label}</span>
-  ),
-  PromptInputActionMenu: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="action-menu">{children}</div>
-  ),
-  PromptInputActionMenuContent: ({
-    children,
-  }: {
-    children: React.ReactNode;
-  }) => <div>{children}</div>,
-  PromptInputActionMenuTrigger: ({
-    children,
-    "data-testid": testId,
-  }: {
-    children: React.ReactNode;
-    "data-testid"?: string;
-  }) => <span data-testid={testId}>{children}</span>,
   PromptInputAttachment: () => <div />,
   PromptInputAttachments: () => <div />,
   PromptInputBody: ({ children }: { children: React.ReactNode }) => (
@@ -194,9 +176,6 @@ vi.mock("@/components/ai-elements/prompt-input", () => ({
     <div>{children}</div>
   ),
   PromptInputFooter: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  PromptInputHeader: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
   PromptInputProvider: ({
@@ -353,7 +332,7 @@ vi.mock("@/lib/chat/use-chat-placeholder", () => ({
 }));
 
 vi.mock("@/lib/skills/skill.query", () => ({
-  useSkillsPaginated: (...args: unknown[]) => mockUseSkillsPaginated(...args),
+  useSkillsList: (...args: unknown[]) => mockUseSkillsList(...args),
 }));
 
 vi.mock("@/lib/auth/auth.query");
@@ -444,7 +423,7 @@ describe("ArchestraPromptInput", () => {
       placeholder: "Animated placeholder",
       isAnimating: true,
     });
-    mockUseSkillsPaginated.mockReturnValue({
+    mockUseSkillsList.mockReturnValue({
       data: undefined,
       isLoading: false,
     });
@@ -798,11 +777,11 @@ describe("ArchestraPromptInput", () => {
       expect(tooltip).toHaveTextContent("Enable in settings");
       expect(screen.getByRole("link")).toHaveAttribute(
         "href",
-        "/settings/agents",
+        "/settings/files",
       );
       expect(screen.getByRole("link")).toHaveAttribute(
         "aria-label",
-        "Enable file uploads in Chat settings",
+        "Enable file uploads in File settings",
       );
     });
 
@@ -1260,19 +1239,20 @@ describe("ArchestraPromptInput", () => {
       expect(onEncryptedChatChange).toHaveBeenLastCalledWith(true);
     });
 
-    it("leaves the handshake event unclaimed while chatting in a conversation", () => {
+    it("leaves the handshake event unclaimed in a conversation that cannot become encrypted", () => {
       mockFeatureState.encryptedChatEnabled = true;
-      const onEncryptedChatChange = vi.fn();
 
       render(
         <ArchestraPromptInput
           {...defaultProps}
           conversationId="conversation-1"
           allowFileUploads={true}
-          onEncryptedChatChange={onEncryptedChatChange}
         />,
       );
 
+      expect(
+        screen.queryByTestId(E2eTestId.EncryptedChatToggle),
+      ).not.toBeInTheDocument();
       let unclaimed: boolean | undefined;
       act(() => {
         unclaimed = window.dispatchEvent(
@@ -1282,7 +1262,24 @@ describe("ArchestraPromptInput", () => {
 
       // Unclaimed → the global handler proceeds to navigate to a fresh draft.
       expect(unclaimed).toBe(true);
-      expect(onEncryptedChatChange).not.toHaveBeenCalled();
+    });
+
+    it("offers the lock in a conversation the page can still reopen encrypted", () => {
+      mockFeatureState.encryptedChatEnabled = true;
+      const onEncryptedChatChange = vi.fn();
+
+      render(
+        <ArchestraPromptInput
+          {...defaultProps}
+          conversationId="conversation-1"
+          allowFileUploads={true}
+          encryptedChat={false}
+          onEncryptedChatChange={onEncryptedChatChange}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId(E2eTestId.EncryptedChatToggle));
+      expect(onEncryptedChatChange).toHaveBeenCalledWith(true);
     });
   });
 
@@ -1519,8 +1516,8 @@ describe("ArchestraPromptInput", () => {
         data: { skillToolsEnabled: true },
         isLoading: false,
       } as unknown as ReturnType<typeof useOrganization>);
-      mockUseSkillsPaginated.mockReturnValue({
-        data: { data: [skill] },
+      mockUseSkillsList.mockReturnValue({
+        data: [skill],
         isLoading: false,
       });
     });
@@ -1530,8 +1527,8 @@ describe("ArchestraPromptInput", () => {
 
       render(<ArchestraPromptInput {...defaultProps} />);
 
-      expect(mockUseSkillsPaginated).toHaveBeenCalledWith(
-        { limit: 100, forAgentId: defaultProps.agentId, includeContent: false },
+      expect(mockUseSkillsList).toHaveBeenCalledWith(
+        { forAgentId: defaultProps.agentId, includeContent: false },
         { enabled: false },
       );
     });
@@ -1542,8 +1539,8 @@ describe("ArchestraPromptInput", () => {
       render(<ArchestraPromptInput {...defaultProps} />);
 
       // The command menu needs names and descriptions, never SKILL.md bodies.
-      expect(mockUseSkillsPaginated).toHaveBeenCalledWith(
-        { limit: 100, forAgentId: defaultProps.agentId, includeContent: false },
+      expect(mockUseSkillsList).toHaveBeenCalledWith(
+        { forAgentId: defaultProps.agentId, includeContent: false },
         { enabled: true },
       );
     });
@@ -1652,12 +1649,10 @@ describe("ArchestraPromptInput", () => {
         data: { skillToolsEnabled: true },
         isLoading: false,
       } as unknown as ReturnType<typeof useOrganization>);
-      mockUseSkillsPaginated.mockReturnValue({
-        data: {
-          data: [
-            { id: "local-skill", name: "Local Skill", description: "Local" },
-          ],
-        },
+      mockUseSkillsList.mockReturnValue({
+        data: [
+          { id: "local-skill", name: "Local Skill", description: "Local" },
+        ],
         isLoading: false,
       });
       mockControllerState.value = "/local-skill do the thing";
@@ -1687,16 +1682,14 @@ describe("ArchestraPromptInput", () => {
         data: { skillToolsEnabled: true },
         isLoading: false,
       } as unknown as ReturnType<typeof useOrganization>);
-      mockUseSkillsPaginated.mockReturnValue({
-        data: {
-          data: [
-            {
-              id: "local-collision",
-              name: "TTRPG Helper Fallout RPG",
-              description: "Local collision",
-            },
-          ],
-        },
+      mockUseSkillsList.mockReturnValue({
+        data: [
+          {
+            id: "local-collision",
+            name: "TTRPG Helper Fallout RPG",
+            description: "Local collision",
+          },
+        ],
         isLoading: false,
       });
       mockControllerState.value = "/ttrpg-helper-fallout-rpg-2 local task";
@@ -1835,17 +1828,17 @@ describe("ArchestraPromptInput", () => {
     // an agent switch); the agentId prop below no longer affects the key.
     const draftKey = NEW_CHAT_DRAFT_STORAGE_KEY;
 
-    it.each([
-      "null",
-      "undefined",
-    ])("discards a serialized %s sentinel instead of painting it into the composer", (sentinel) => {
-      localStorage.setItem(draftKey, sentinel);
+    it.each(["null", "undefined"])(
+      "discards a serialized %s sentinel instead of painting it into the composer",
+      (sentinel) => {
+        localStorage.setItem(draftKey, sentinel);
 
-      render(<ArchestraPromptInput {...defaultProps} agentId={agentId} />);
+        render(<ArchestraPromptInput {...defaultProps} agentId={agentId} />);
 
-      expect(mockTextInputSetInput).toHaveBeenCalledWith("");
-      expect(localStorage.getItem(draftKey)).toBeNull();
-    });
+        expect(mockTextInputSetInput).toHaveBeenCalledWith("");
+        expect(localStorage.getItem(draftKey)).toBeNull();
+      },
+    );
 
     it("keeps the saved draft when the consumer rejects the submit", () => {
       const text = "draft text the user typed";

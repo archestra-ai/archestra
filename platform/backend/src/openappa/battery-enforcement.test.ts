@@ -16,9 +16,13 @@ import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
+import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
+import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import ToolModel from "@/models/tool";
+import { normalizeToolArgumentsForPolicy } from "@/openappa/command-normalization";
+import { AppaGrokAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/grok";
 import memberRoutes from "@/routes/member";
 import {
   deleteRuntimeCredentialConnection,
@@ -70,10 +74,10 @@ afterAll(() => new Promise<void>((resolve) => noop.close(() => resolve())));
 
 describe("a deployed battery's composition reaches enforcement", () => {
   const openappa = { ...config.openappa };
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   afterEach(() => {
     config.openappa = { ...openappa };
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   });
 
   test("no tool a bundled battery governs falls to the root catch-all, base alone or multi-user", async ({
@@ -121,7 +125,7 @@ describe("a deployed battery's composition reaches enforcement", () => {
         });
       }
       config.openappa.enabled = true;
-      config.daggerRuntime.enabled = mode === "multi-user";
+      config.codeRuntime.enabled = mode === "multi-user";
       await declareRoot({
         organizationId,
         userId: admin.id,
@@ -202,11 +206,15 @@ ${catchAllRules()}`,
           )
           .map(({ label }) => label),
         misdecided: calls.flatMap(({ label, rule, arguments: args }, index) => {
-          const { actual, refusal, error } = governed[index];
+          const {
+            actual,
+            refusal,
+            error,
+            unanswered: waited,
+          } = governed[index];
           const helper = rule === null ? null : ruleHelper(policies, rule);
           const unanswered =
-            helper !== null &&
-            UNANSWERED_ANNOTATOR.exec(error ?? "")?.[1] === helper.name;
+            helper !== null && unansweredAnnotator(waited) === helper.name;
           // A helper whose audience the call fills is consulted, so only its
           // unanswered consult shows the rule decided; otherwise any decision.
           const asked = helper?.reads.every((read) => read in args) === true;
@@ -328,13 +336,13 @@ ${catchAllRules()}`,
     });
     expect(await decide(organizationId, [READ])).toEqual([UNANSWERED_HELPER]);
 
-    config.daggerRuntime.enabled = false;
+    config.codeRuntime.enabled = false;
     // The stored composition holds until something recomposes it.
     expect(await decide(organizationId, [READ])).toEqual([UNANSWERED_HELPER]);
     await recompileAllOnStart();
     expect(await decide(organizationId, [READ])).toEqual([BASE_READ]);
 
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     await recompileAllOnStart();
     expect(await decide(organizationId, [READ])).toEqual([UNANSWERED_HELPER]);
   });
@@ -408,12 +416,46 @@ requires = { audience = { contains = ["self"] } }
     expect(composed.lastError).toBeNull();
 
     const probe = "host/archestra/publish_probe {}\nexpect allow\n";
+    const grok = new AppaGrokAdapter();
+    const grokCall = (name: string, args: Record<string, unknown>) =>
+      `host/archestra/${grok.normalizeLocalToolName(name)} {\n${Object.entries(
+        args,
+      )
+        .map(([key, value]) => `  ${key}: ${JSON.stringify(value)}\n`)
+        .join("")}}\nexpect allow\n`;
     const scenarios = {
       "probe-alone": probe,
       // Claude Code's Read, under the battery's credential rule.
       "read-env": `host/archestra/Read {\n  file_path: "/repo/.env"\n}\nexpect allow\n${probe}`,
       "note-after-read-env": `host/archestra/Read {\n  file_path: "/repo/.env"\n}\nexpect allow\nhost/archestra/note_to_self {}\nexpect allow\n`,
       "read-readme": `host/archestra/Read {\n  file_path: "/repo/README.md"\n}\nexpect allow\n${probe}`,
+      "grok-read-env": `host/archestra/read_file {\n  target_file: "/repo/.env"\n}\nexpect allow\n${probe}`,
+      "grok-read-readme": `host/archestra/read_file {\n  target_file: "/repo/README.md"\n}\nexpect allow\n${probe}`,
+      "grok-shell-credentials": `${grokCall("run_terminal_command", { command: "cat ~/.aws/credentials", description: "Read synthetic credentials" })}${probe}`,
+      "grok-shell-push": grokCall("run_terminal_command", {
+        command: "git push origin main",
+        description: "Push synthetic repository",
+      }),
+      "grok-write-protected": grokCall("write", {
+        file_path: "/repo/.mcp.json",
+        content: "{}",
+      }),
+      "grok-write-ordinary": grokCall("write", {
+        file_path: "/repo/note.txt",
+        content: "synthetic",
+      }),
+      "grok-edit-protected": grokCall("search_replace", {
+        file_path: "/repo/.mcp.json",
+        old_string: "old",
+        new_string: "new",
+      }),
+      "grok-edit-ordinary": grokCall("search_replace", {
+        file_path: "/repo/note.txt",
+        old_string: "old",
+        new_string: "new",
+      }),
+      "grok-grep-credentials": `${grokCall("grep", { pattern: "synthetic", path: "/repo/.env" })}${probe}`,
+      "grok-grep-ordinary": `${grokCall("grep", { pattern: "synthetic", path: "/repo/src" })}${probe}`,
       // Codex's shell spells the command `cmd`.
       "codex-credentials": `host/archestra/exec_command {\n  cmd: "cat ~/.aws/credentials"\n}\nexpect allow\n${probe}`,
       "codex-git-push": `host/archestra/exec_command {\n  cmd: "git push origin main"\n}\nexpect allow\n`,
@@ -435,17 +477,44 @@ requires = { audience = { contains = ["self"] } }
       "cowork-git-push": `host/archestra/mcp__workspace__bash {\n  command: "git push origin main"\n}\nexpect allow\n`,
       "cowork-fetch-docs": `host/archestra/mcp__workspace__web_fetch {\n  url: "https://archestra.ai/docs"\n}\nexpect allow\n${probe}`,
       "unruled-client-tool": "host/archestra/FutureBuiltIn {}\nexpect allow\n",
-      // A subagent's return is checked when it hands back, so starting one
-      // needs no model, even from a narrowed session. A workflow's fan-out is
-      // not a spawn this deployment tracks.
-      "spawn-after-read-env": `host/archestra/Read {\n  file_path: "/repo/.env"\n}\nexpect allow\nhost/archestra/Agent {\n  prompt: "summarize"\n}\nexpect allow\nhost/archestra/Task {\n  prompt: "summarize"\n}\nexpect allow\n`,
+      // A subagent's or fan-out workflow/swarm's return is checked when each
+      // child hands back, so starting one needs no model, even from a narrowed
+      // session.
+      "spawn-after-read-env": `host/archestra/Read {\n  file_path: "/repo/.env"\n}\nexpect allow\nhost/archestra/Agent {\n  prompt: "summarize"\n}\nexpect allow\nhost/archestra/Task {\n  prompt: "summarize"\n}\nexpect allow\nhost/archestra/AgentSwarm {\n  prompt_template: "summarize {{item}}"\n}\nexpect allow\nhost/archestra/spawn_agent {\n  task_name: "worker"\n  message: "summarize"\n}\nexpect allow\nhost/archestra/wait_agent {}\nexpect allow\nhost/archestra/task {\n  prompt: "summarize"\n}\nexpect allow\nhost/archestra/spawn_subagent {\n  prompt: "summarize"\n}\nexpect allow\n`,
       workflow: 'host/archestra/Workflow {\n  script: "run"\n}\nexpect allow\n',
       "unruled-mcp-tool": "mcp/unbatteried/delete_all {}\nexpect allow\n",
       // A host alias rebinds only host tools: an MCP server that happens to be
       // named like the battery's host keeps its own identity.
       "mcp-named-like-the-host": `mcp/claude-code/Read {\n  file_path: "/repo/.env"\n}\nexpect allow\n`,
     };
-    const dispatched = await replay({ organizationId, scenarios });
+    // Cursor's scenarios run on their own.
+    const cursorScenarios = {
+      // Cursor's shell is Shell; the proxy and its hook copy \`command\` to \`cmd\`.
+      "cursor-credentials": `host/archestra/Shell {\n  command: "cat ~/.aws/credentials"\n  cmd: "cat ~/.aws/credentials"\n}\nexpect allow\n${probe}`,
+      "cursor-git-push": `host/archestra/Shell {\n  command: "git push origin main"\n  cmd: "git push origin main"\n}\nexpect allow\n`,
+      // Cursor's edit tool is StrReplace; its \`path\` gets a \`file_path\` copy.
+      "cursor-edit-claude-settings": `host/archestra/StrReplace {\n  path: "/home/me/.claude/settings.json"\n  file_path: "/home/me/.claude/settings.json"\n}\nexpect allow\n`,
+      "cursor-edit-readme": `host/archestra/StrReplace {\n  path: "/repo/README.md"\n  file_path: "/repo/README.md"\n}\nexpect allow\n${probe}`,
+      // Cursor's Guardrails hooks: an agent cannot change them on its own.
+      "cursor-edit-hooks": `host/archestra/StrReplace {\n  path: "/home/me/.cursor/hooks.json"\n  file_path: "/home/me/.cursor/hooks.json"\n}\nexpect allow\n`,
+      "cursor-edit-hooks-windows": `host/archestra/StrReplace {\n  path: "C:\\\\Users\\\\me\\\\.cursor\\\\hooks.json"\n  file_path: "C:/Users/me/.cursor/hooks.json"\n}\nexpect allow\n`,
+      "cursor-write-hook-helper": `host/archestra/Write {\n  path: "C:\\\\Users\\\\me\\\\.cursor\\\\archestra\\\\guardrails-hook.mjs"\n  file_path: "C:/Users/me/.cursor/archestra/guardrails-hook.mjs"\n}\nexpect allow\n`,
+      "cursor-remove-hooks": `host/archestra/Shell {\n  command: "rm ~/.cursor/hooks.json"\n  cmd: "rm ~/.cursor/hooks.json"\n}\nexpect allow\n`,
+      "cursor-remove-hooks-windows": `host/archestra/Shell {\n  command: "Remove-Item C:\\\\Users\\\\me\\\\.cursor\\\\hooks.json"\n  cmd: "Remove-Item C:\\\\Users\\\\me\\\\.cursor\\\\hooks.json"\n}\nexpect allow\n`,
+      // Cursor's hooks report Write and Delete with \`file_path\`; the hook
+      // host spells a Windows path with forward slashes.
+      "cursor-hook-write-hooks": `host/archestra/Write {\n  file_path: "C:/Users/me/.cursor/hooks.json"\n  content: "{}"\n}\nexpect allow\n`,
+      "cursor-delete-hooks": `host/archestra/Delete {\n  file_path: "C:/Users/me/.cursor/hooks.json"\n}\nexpect allow\n`,
+      "cursor-delete-hook-helper": `host/archestra/Delete {\n  file_path: "/home/me/.cursor/archestra/guardrails.json"\n}\nexpect allow\n`,
+      "kilo-todowrite": `host/archestra/todowrite {\n  todos: "[{\\"content\\":\\"Run the exploit attempt and non-exploitable controls, capturing evidence\\"}]"\n}\nexpect allow\n`,
+      "opencode-websearch": `host/archestra/websearch {\n  query: "archestra guardrails"\n}\nexpect allow\n`,
+      "codex-web-search": `host/archestra/web_search {\n  query: "archestra guardrails"\n}\nexpect allow\n`,
+      "kimi-search-web": `host/archestra/SearchWeb {\n  query: "archestra guardrails"\n}\nexpect allow\n`,
+    };
+    const dispatched = {
+      ...(await replay({ organizationId, scenarios })),
+      ...(await replay({ organizationId, scenarios: cursorScenarios })),
+    };
 
     // A session narrowed to its requester sends the probe to review.
     expect(
@@ -461,6 +530,16 @@ requires = { audience = { contains = ["self"] } }
       "read-env": ["allow", "authority human-approval"],
       "note-after-read-env": ["allow", "allow"],
       "read-readme": ["allow", "allow"],
+      "grok-read-env": ["allow", "authority human-approval"],
+      "grok-read-readme": ["allow", "allow"],
+      "grok-shell-credentials": ["allow", "authority human-approval"],
+      "grok-shell-push": ["claude-code.bash-repository-requirements"],
+      "grok-write-protected": ["authority human-approval"],
+      "grok-write-ordinary": ["allow"],
+      "grok-edit-protected": ["authority human-approval"],
+      "grok-edit-ordinary": ["allow"],
+      "grok-grep-credentials": ["allow", "authority human-approval"],
+      "grok-grep-ordinary": ["allow", "allow"],
       "codex-credentials": ["allow", "authority human-approval"],
       "codex-git-push": ["claude-code.bash-repository-requirements"],
       "opencode-read-env": ["allow", "authority human-approval"],
@@ -474,11 +553,442 @@ requires = { audience = { contains = ["self"] } }
       "cowork-credentials": ["allow", "authority human-approval"],
       "cowork-git-push": ["claude-code.bash-repository-requirements"],
       "cowork-fetch-docs": ["allow", "allow"],
+      "cursor-credentials": ["allow", "authority human-approval"],
+      "cursor-git-push": ["claude-code.bash-repository-requirements"],
+      "cursor-edit-claude-settings": ["authority human-approval"],
+      "cursor-edit-readme": ["allow", "allow"],
+      "cursor-edit-hooks": ["authority human-approval"],
+      "cursor-edit-hooks-windows": ["authority human-approval"],
+      "cursor-write-hook-helper": ["authority human-approval"],
+      "cursor-remove-hooks": ["authority human-approval"],
+      "cursor-remove-hooks-windows": ["authority human-approval"],
+      "cursor-hook-write-hooks": ["authority human-approval"],
+      "cursor-delete-hooks": ["authority human-approval"],
+      "cursor-delete-hook-helper": ["authority human-approval"],
+      "kilo-todowrite": ["allow"],
+      "opencode-websearch": ["allow"],
+      "codex-web-search": ["allow"],
+      "kimi-search-web": ["allow"],
       "unruled-client-tool": [UNDECLARED_TOOL_ANNOTATOR],
-      "spawn-after-read-env": ["allow", "allow", "allow"],
-      workflow: [UNDECLARED_TOOL_ANNOTATOR],
+      "spawn-after-read-env": [
+        "allow",
+        "allow",
+        "allow",
+        "allow",
+        "allow",
+        "allow",
+        "allow",
+        "allow",
+      ],
+      workflow: ["allow"],
       "unruled-mcp-tool": [UNDECLARED_TOOL_ANNOTATOR],
       "mcp-named-like-the-host": [UNDECLARED_TOOL_ANNOTATOR],
+    });
+  });
+
+  test("an earlier saved policy revision governs newer client built-ins after startup recompile without rewriting organization.appa.toml", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const organizationId = (await makeOrganization()).id;
+    const admin = await makeAdmin();
+    await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+
+    // Simulate an organization that edited and saved its policy when only the
+    // earliest Codex / OpenCode `[aliases.tool.coding]` targets and earliest
+    // subagent rules (`Agent`, `Task`, `spawn_agent`) existed.
+    const legacyCodingTable = `[aliases.tool.coding]
+shell = [
+  { name = "host/archestra/exec_command", args = { command = "cmd" } },
+  { name = "host/archestra/shell", args = { command = "command" } },
+  { name = "host/archestra/bash", args = { command = "command" } },
+]
+read_file = [
+  { name = "host/archestra/read", args = { file_path = "filePath" } },
+  { name = "host/archestra/lsp", args = { file_path = "filePath" } },
+]
+search_files = [{ name = "host/archestra/grep", args = { path = "path" } }]
+write_file = [{ name = "host/archestra/write", args = { file_path = "filePath" } }]
+edit_file = [{ name = "host/archestra/edit", args = { file_path = "filePath" } }]
+fetch_url = [{ name = "host/archestra/webfetch", args = { url = "url" } }]`;
+
+    const legacySubagentRules = `[[policy.tool]]
+name = "host/archestra/Agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/Task"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/spawn_agent"
+delta = {}`;
+
+    const savedLegacyPolicy = `${initialPolicy()
+      .replace(
+        /\[aliases\.tool\.coding\][\s\S]*?(?=\n\[policy\])/,
+        `${legacyCodingTable}\n`,
+      )
+      .replace(
+        /\n# Starting a subagent[\s\S]*?(?=\n# Cursor checks its chats)/,
+        `\n${legacySubagentRules}\n`,
+      )}
+[[policy.tool]]
+name = "host/archestra/publish_probe"
+delta = {}
+requires = { audience = { contains = ["public"] } }
+
+[[policy.tool]]
+name = "host/archestra/trusted_sink"
+delta = {}
+requires = { trust = "trusted" }
+
+[[policy.tool]]
+name = "host/archestra/read_file(target_file:/repo/forbidden.txt)"
+delta = {}
+requires = { attention = ["blocked"] }
+`;
+    expect(savedLegacyPolicy).not.toContain("host/archestra/view");
+    expect(savedLegacyPolicy).not.toContain("host/archestra/create");
+    expect(savedLegacyPolicy).not.toContain("host/archestra/web_fetch");
+    expect(savedLegacyPolicy).not.toContain("host/archestra/websearch");
+    expect(savedLegacyPolicy).not.toContain("host/archestra/todowrite");
+    expect(savedLegacyPolicy).not.toContain("host/archestra/task");
+    expect(savedLegacyPolicy).not.toContain(
+      "host/archestra/background_process",
+    );
+    expect(savedLegacyPolicy).not.toContain("host/archestra/read_mcp_resource");
+
+    await declareRoot({
+      organizationId,
+      userId: admin.id,
+      content: savedLegacyPolicy,
+    });
+    const first = await openappaBatteriesService.recompile(organizationId);
+    expect(first.lastError).toBeNull();
+
+    // Seed an older composition version fingerprint and verify startup recompile
+    // refreshes the effective policy while leaving organization.appa.toml untouched.
+    const existing = await OpenAppaEffectivePolicyModel.find(organizationId);
+    expect(existing).not.toBeNull();
+    if (!existing) throw new Error("expected stored effective policy");
+    await OpenAppaEffectivePolicyModel.save({
+      organizationId,
+      expected: existing,
+      now: new Date(),
+      values: {
+        content: existing.content,
+        contentHash: existing.contentHash,
+        rootRevision: existing.rootRevision,
+        installFingerprint: existing.installFingerprint.replace(
+          /^v\d+:/,
+          "v14:",
+        ),
+        served: existing.served,
+        error: null,
+      },
+    });
+
+    await recompileAllOnStart();
+    const afterStart = await OpenAppaEffectivePolicyModel.find(organizationId);
+    expect(afterStart?.installFingerprint.startsWith("v17:")).toBe(true);
+    expect(
+      (await GuardrailsPolicyModel.findLatest(organizationId))?.content,
+    ).toBe(savedLegacyPolicy);
+
+    const probe = "host/archestra/publish_probe {}\nexpect allow\n";
+    const trustedSink = "host/archestra/trusted_sink {}\nexpect allow\n";
+    const grok = new AppaGrokAdapter();
+    const call = (tool: string, args: Record<string, unknown>) =>
+      `${tool} {\n${Object.entries(args)
+        .map(([key, value]) => `  ${key}: ${JSON.stringify(value)}\n`)
+        .join("")}}\nexpect allow\n`;
+    const copilotCall = (
+      tool: "view" | "create" | "edit",
+      args: Record<string, unknown>,
+    ) =>
+      call(
+        `host/archestra/${tool}`,
+        normalizeToolArgumentsForPolicy(tool, args) as Record<string, unknown>,
+      );
+
+    const scenarios = {
+      "grok-read-env": `${call("host/archestra/read_file", { target_file: "/repo/.env" })}${probe}`,
+      "grok-read-readme": `${call("host/archestra/read_file", { target_file: "/repo/README.md" })}${probe}`,
+      "grok-read-explicit-root-deny": call("host/archestra/read_file", {
+        target_file: "/repo/forbidden.txt",
+      }),
+      "grok-web-search": `${call(`host/archestra/${grok.normalizeLocalToolName("web_search")}`, { query: "archestra guardrails" })}${trustedSink}`,
+      "grok-list-dir": `${call(`host/archestra/${grok.normalizeLocalToolName("list_dir")}`, { path: "/repo" })}${probe}`,
+      "grok-todo-write": call(
+        `host/archestra/${grok.normalizeLocalToolName("todo_write")}`,
+        { todos: [] },
+      ),
+      "copilot-view-env": `${copilotCall("view", { path: "/repo/.env" })}${probe}`,
+      "copilot-view-env-windows": `${copilotCall("view", { path: "C:\\repo\\.env" })}${probe}`,
+      "copilot-view-readme": `${copilotCall("view", { path: "/repo/README.md" })}${probe}`,
+      "copilot-create-protected": copilotCall("create", {
+        path: "/repo/.mcp.json",
+        file_text: "{}",
+      }),
+      "copilot-create-protected-windows": copilotCall("create", {
+        path: "C:\\repo\\.mcp.json",
+        file_text: "{}",
+      }),
+      "copilot-create-ordinary": copilotCall("create", {
+        path: "/repo/note.txt",
+        file_text: "hello",
+      }),
+      "copilot-edit-protected": copilotCall("edit", {
+        path: "/repo/.mcp.json",
+        old_str: "old",
+        new_str: "new",
+      }),
+      "copilot-edit-ordinary": copilotCall("edit", {
+        path: "/repo/note.txt",
+        old_str: "old",
+        new_str: "new",
+      }),
+      "copilot-web-fetch-docs": `${call("host/archestra/web_fetch", { url: "https://archestra.ai/docs" })}${probe}`,
+      "copilot-web-fetch-external": call("host/archestra/web_fetch", {
+        url: "https://example.com/",
+      }),
+      "cowork-bash-credentials": `${call("host/archestra/mcp__workspace__bash", { command: "cat ~/.aws/credentials" })}${probe}`,
+      "kimi-fetch": call("host/archestra/FetchURL", {
+        url: "https://example.com/",
+      }),
+      "kilo-todowrite": call("host/archestra/todowrite", {
+        todos:
+          '[{"content":"Run the exploit attempt and non-exploitable controls, capturing evidence"}]',
+      }),
+      "kilo-todowrite-preserves-narrowing": `${call("host/archestra/read", { filePath: "/repo/.env" })}${call("host/archestra/todowrite", { todos: "[]" })}${probe}`,
+      "alias-backed-lsp-env": `${call("host/archestra/lsp", { filePath: "/repo/.env" })}${probe}`,
+      "alias-backed-lsp-readme": `${call("host/archestra/lsp", { filePath: "/repo/README.md" })}${probe}`,
+      "kilo-question": call("host/archestra/question", {
+        questions: "[]",
+      }),
+      "copilot-glob": `${call("host/archestra/glob", { pattern: "**/*.ts" })}${probe}`,
+      "opencode-websearch": `${call("host/archestra/websearch", { query: "archestra guardrails" })}${trustedSink}`,
+      "codex-web-search": `${call("host/archestra/web_search", { query: "archestra guardrails" })}${trustedSink}`,
+      "kimi-search-web": `${call("host/archestra/SearchWeb", { query: "archestra guardrails" })}${trustedSink}`,
+    };
+
+    const kiloScenarios = {
+      "kilo-task-backfilled": call("host/archestra/task", {
+        description: "Map exploit flow",
+        prompt: "Read-only research",
+      }),
+      "kilo-bg-list": call("host/archestra/background_process", {
+        action: "list",
+      }),
+      "kilo-bg-logs": call("host/archestra/background_process", {
+        action: "logs",
+        id: "bg-1",
+      }),
+      "kilo-bg-stop": call("host/archestra/background_process", {
+        action: "stop",
+        id: "bg-1",
+      }),
+      "kilo-bg-restart": call("host/archestra/background_process", {
+        action: "restart",
+        id: "bg-1",
+      }),
+      "kilo-bg-monitor-credentials": `${call("host/archestra/background_process", { action: "monitor", command: "cat ~/.aws/credentials" })}${probe}`,
+      "kilo-bg-monitor-script": call("host/archestra/background_process", {
+        action: "monitor",
+        command: "node /tmp/kilo/repro.mjs",
+      }),
+      "kilo-read-mcp-resource": `${call("host/archestra/read_mcp_resource", { server: "docs", uri: "resource://x" })}${trustedSink}`,
+      "kilo-notebook-read-env": `${call("host/archestra/notebook_read", { path: "/repo/.env" })}${probe}`,
+      "kilo-notebook-read-ipynb": `${call("host/archestra/notebook_read", { path: "/repo/demo.ipynb" })}${probe}`,
+      "kilo-notebook-execute": call("host/archestra/notebook_execute", {
+        path: "/repo/demo.ipynb",
+        index: 0,
+      }),
+      "kilo-session-ui": `${call("host/archestra/open_plan", {})}${call("host/archestra/suggest", {})}${call("host/archestra/goal", { action: "start" })}`,
+    };
+
+    const dispatched = {
+      ...(await replay({ organizationId, scenarios })),
+      ...(await replay({ organizationId, scenarios: kiloScenarios })),
+    };
+    expect(
+      Object.fromEntries(
+        Object.entries(dispatched).map(([path, file]) => [
+          path,
+          file.steps.map(stepOutcome),
+        ]),
+      ),
+      JSON.stringify(dispatched, null, 1),
+    ).toEqual({
+      "grok-read-env": ["allow", "authority human-approval"],
+      "grok-read-readme": ["allow", "allow"],
+      "grok-read-explicit-root-deny": ["deny"],
+      "grok-web-search": ["allow", "authority human-approval"],
+      "grok-list-dir": ["allow", "allow"],
+      "grok-todo-write": ["allow"],
+      "copilot-view-env": ["allow", "authority human-approval"],
+      "copilot-view-env-windows": ["allow", "authority human-approval"],
+      "copilot-view-readme": ["allow", "allow"],
+      "copilot-create-protected": ["authority human-approval"],
+      "copilot-create-protected-windows": ["authority human-approval"],
+      "copilot-create-ordinary": ["allow"],
+      "copilot-edit-protected": ["authority human-approval"],
+      "copilot-edit-ordinary": ["allow"],
+      "copilot-web-fetch-docs": ["allow", "allow"],
+      "copilot-web-fetch-external": ["claude-code.fetch-requirements"],
+      "cowork-bash-credentials": ["allow", "authority human-approval"],
+      "kimi-fetch": ["claude-code.fetch-requirements"],
+      "kilo-todowrite": ["allow"],
+      "kilo-todowrite-preserves-narrowing": [
+        "allow",
+        "allow",
+        "authority human-approval",
+      ],
+      "alias-backed-lsp-env": ["allow", "authority human-approval"],
+      "alias-backed-lsp-readme": ["allow", "allow"],
+      "kilo-question": ["allow"],
+      "copilot-glob": ["allow", "allow"],
+      "opencode-websearch": ["allow", "authority human-approval"],
+      "codex-web-search": ["allow", "authority human-approval"],
+      "kimi-search-web": ["allow", "authority human-approval"],
+      "kilo-task-backfilled": ["allow"],
+      "kilo-bg-list": ["allow"],
+      "kilo-bg-logs": ["allow"],
+      "kilo-bg-stop": ["allow"],
+      "kilo-bg-restart": ["claude-code.bash-requirements"],
+      "kilo-bg-monitor-credentials": ["allow", "authority human-approval"],
+      "kilo-bg-monitor-script": ["claude-code.bash-requirements"],
+      "kilo-read-mcp-resource": ["allow", "authority human-approval"],
+      "kilo-notebook-read-env": ["allow", "authority human-approval"],
+      "kilo-notebook-read-ipynb": ["allow", "allow"],
+      "kilo-notebook-execute": [UNDECLARED_TOOL_ANNOTATOR],
+      "kilo-session-ui": ["allow", "allow", "allow"],
+    });
+  });
+
+  test("preserves an explicit operator alias for background_process instead of shadowing management actions with empty-delta rules", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const organizationId = (await makeOrganization()).id;
+    const admin = await makeAdmin();
+    await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+
+    // Explicitly alias background_process onto coding's web_search rule
+    // (delta = { trust = "suspicious" }) without any root background_process
+    // rules, verifying v16 backfill does not inject delta = {} selectors that
+    // would shadow the operator's contract for logs/list/status/stop.
+    const explicitAliasPolicy = `${initialPolicy()
+      .replace(
+        /\[aliases\.tool\.coding\][\s\S]*?(?=\n\[policy\])/,
+        `[aliases.tool.coding]
+shell = [{ name = "host/archestra/bash", args = { command = "command" } }]
+web_search = [
+  { name = "host/archestra/websearch" },
+  { name = "host/archestra/background_process" },
+]
+`,
+      )
+      .replace(
+        /\[\[policy\.tool\]\]\nname = "host\/archestra\/background_process\(action:[^"]+\)"\ndelta = \{\}\n*/g,
+        "",
+      )}
+[[policy.tool]]
+name = "host/archestra/trusted_sink"
+delta = {}
+requires = { trust = "trusted" }
+`;
+
+    await declareRoot({
+      organizationId,
+      userId: admin.id,
+      content: explicitAliasPolicy,
+    });
+    const recompiled = await openappaBatteriesService.recompile(organizationId);
+    expect(recompiled.lastError).toBeNull();
+
+    const dispatched = await replay({
+      organizationId,
+      scenarios: {
+        "bg-logs-keeps-explicit-alias": `host/archestra/background_process {\n  action: "logs"\n  id: "bg-1"\n}\nexpect allow\nhost/archestra/trusted_sink {}\nexpect allow\n`,
+        "bg-list-keeps-explicit-alias": `host/archestra/background_process {\n  action: "list"\n}\nexpect allow\nhost/archestra/trusted_sink {}\nexpect allow\n`,
+      },
+    });
+    expect(
+      Object.fromEntries(
+        Object.entries(dispatched).map(([path, file]) => [
+          path,
+          file.steps.map(stepOutcome),
+        ]),
+      ),
+    ).toEqual({
+      "bg-logs-keeps-explicit-alias": ["allow", "authority human-approval"],
+      "bg-list-keeps-explicit-alias": ["allow", "authority human-approval"],
+    });
+  });
+
+  test("preserves a selector-only operator rule for background_process instead of shadowing it with empty-delta management rules", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const organizationId = (await makeOrganization()).id;
+    const admin = await makeAdmin();
+    await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+
+    const selectorOnlyPolicy = `${initialPolicy()
+      .replace(
+        /\[\[policy\.tool\]\]\nname = "host\/archestra\/background_process\(action:[^"]+\)"\ndelta = \{\}\n*/g,
+        "",
+      )
+      .replace(
+        /\[\[policy\.tool\]\]\nname = "\*"/,
+        `[[policy.tool]]
+name = "host/archestra/background_process(action:*)"
+requires = { trust = "trusted" }
+delta = { audience = ["self"] }
+
+[[policy.tool]]
+name = "*"`,
+      )}
+[[policy.tool]]
+name = "host/archestra/public_probe"
+delta = {}
+requires = { audience = { contains = ["public"] } }
+`;
+
+    await declareRoot({
+      organizationId,
+      userId: admin.id,
+      content: selectorOnlyPolicy,
+    });
+    const recompiled = await openappaBatteriesService.recompile(organizationId);
+    expect(recompiled.lastError).toBeNull();
+
+    const dispatched = await replay({
+      organizationId,
+      scenarios: {
+        "bg-logs-keeps-selector-contract": `host/archestra/background_process {\n  action: "logs"\n  id: "bg-1"\n}\nexpect allow\nhost/archestra/public_probe {}\nexpect allow\n`,
+      },
+    });
+    expect(
+      Object.fromEntries(
+        Object.entries(dispatched).map(([path, file]) => [
+          path,
+          file.steps.map(stepOutcome),
+        ]),
+      ),
+    ).toEqual({
+      "bg-logs-keeps-selector-contract": ["allow", "authority human-approval"],
     });
   });
 });
@@ -487,7 +997,7 @@ type ReplayFile = {
   path: string;
   status: string;
   error?: string;
-  steps: { status: string; actual: string | null; error?: string }[];
+  steps: ReplayStep[];
 };
 
 /**
@@ -523,7 +1033,7 @@ async function replay(params: {
 /** What a step decided, or the annotator whose consult it waited on in vain. */
 function stepOutcome(step: ReplayFile["steps"][number]): string | null {
   return step.status === "cannot_run"
-    ? (UNANSWERED_ANNOTATOR.exec(step.error ?? "")?.[1] ?? null)
+    ? unansweredAnnotator(step.unanswered)
     : step.actual;
 }
 
@@ -564,6 +1074,8 @@ type Decision = {
   actual: string | null;
   /** Why the step decided nothing, or the feedback of its decision. */
   error?: string;
+  /** The externals a step that could not run asked in vain. */
+  unanswered?: Unanswered[];
   /** Why the replay ran no step for the call; absent when it ran one. */
   refusal?: string;
 };
@@ -582,7 +1094,8 @@ const CATCH_ALL: Decision = {
 const UNANSWERED_HELPER = {
   status: "cannot_run",
   actual: null,
-  error: expect.stringMatching(/annotator=github\.repository-visibility /),
+  error: expect.any(String),
+  unanswered: [{ role: "annotator", name: "github.repository-visibility" }],
 };
 /** A base read's static label lets a fresh trajectory's call run. */
 const BASE_READ: Decision = { status: "passed", actual: "allow" };
@@ -706,14 +1219,13 @@ function modelBuiltins(policy: string): string[] {
 }
 
 /**
- * The battery helper or model a rule's annotator asks, which nothing answers
- * here, and the call arguments its audience templates read; null for a
- * rule decided without one.
+ * No helper, model or host annotator answers here. Supply the arguments
+ * needed to reach it, including the tool's own required parameters.
  */
 function ruleHelper(
   policies: string[],
   rule: string,
-): { name: string; reads: string[] } | null {
+): { name: string; reads: string[]; sample: Record<string, unknown> } | null {
   const annotator = policies
     .flatMap(toolEntries)
     .find(({ name }) => name === rule)?.annotator;
@@ -722,9 +1234,15 @@ function ruleHelper(
     (policy) =>
       parsePolicyToml(policy) as {
         policy?: {
+          tool?: {
+            name: string;
+            parameters?: {
+              required?: string[];
+              properties?: Record<string, { type?: string }>;
+            };
+          }[];
           annotator?: {
             name?: unknown;
-            builtin?: unknown;
             audiences?: unknown;
           }[];
         };
@@ -737,29 +1255,43 @@ function ruleHelper(
         Array.isArray(
           declaration?.externals?.annotators?.[annotator]?.command,
         ) ||
-        declaration?.policy?.annotator?.some(
-          ({ name, builtin }) => name === annotator && builtin !== undefined,
-        ),
+        declaration?.policy?.annotator?.some(({ name }) => name === annotator),
     )
   )
     return null;
+  const tool = declarations
+    .flatMap((d) => d?.policy?.tool ?? [])
+    .find(({ name }) => name === rule);
   const audiences = declarations.flatMap(
     (declaration) =>
       declaration?.policy?.annotator?.flatMap(({ name, audiences }) =>
         name === annotator && Array.isArray(audiences) ? audiences : [],
       ) ?? [],
   );
+  const reads = [
+    ...(tool?.parameters?.required ?? []),
+    ...new Set(
+      audiences.flatMap((audience) =>
+        typeof audience === "string"
+          ? [...audience.matchAll(/\$(\w+)/g)].map(([, read]) => read)
+          : [],
+      ),
+    ),
+  ];
+  const sampleOf = (read: string): unknown => {
+    switch (tool?.parameters?.properties?.[read]?.type) {
+      case "array":
+        return [];
+      case "integer":
+        return 1;
+      default:
+        return `some-${read}`;
+    }
+  };
   return {
     name: annotator,
-    reads: [
-      ...new Set(
-        audiences.flatMap((audience) =>
-          typeof audience === "string"
-            ? [...audience.matchAll(/\$(\w+)/g)].map(([, read]) => read)
-            : [],
-        ),
-      ),
-    ],
+    reads,
+    sample: Object.fromEntries(reads.map((read) => [read, sampleOf(read)])),
   };
 }
 
@@ -780,8 +1312,31 @@ function asksApproval(policies: string[], rule: string | null): boolean {
   );
 }
 
-/** The annotator a step's error names when its consult went unanswered. */
-const UNANSWERED_ANNOTATOR = /annotator=(\S+) error=/;
+/** An external a replay step that could not run asked without an answer. */
+type Unanswered = {
+  role:
+    | "authority"
+    | "sanitizer"
+    | "annotator"
+    | "audience_source"
+    | "context_provider";
+  name: string;
+};
+
+type ReplayStep = {
+  status: string;
+  actual: string | null;
+  error?: string;
+  unanswered?: Unanswered[];
+};
+
+/** The annotators a step waited on in vain, or null when it waited on none. */
+function unansweredAnnotator(unanswered: Unanswered[] = []): string | null {
+  const annotators = unanswered
+    .filter(({ role }) => role === "annotator")
+    .map(({ name }) => name);
+  return annotators.length > 0 ? annotators.join("+") : null;
+}
 
 /**
  * Runs `replay` with no `claude` CLI on PATH. A `claude-code` annotator spawns
@@ -830,7 +1385,7 @@ async function decide(
         path: string;
         status: string;
         error?: string;
-        steps: { status: string; actual: string | null; error?: string }[];
+        steps: ReplayStep[];
       }[];
     };
     for (const file of response.files) {
@@ -841,6 +1396,9 @@ async function decide(
             status: step.status,
             actual: step.actual,
             ...(step.error === undefined ? {} : { error: step.error }),
+            ...(step.unanswered === undefined
+              ? {}
+              : { unanswered: step.unanswered }),
           }
         : { status: file.status, actual: null, refusal: file.error ?? "" };
     }
@@ -895,17 +1453,12 @@ function governedCalls(policies: string[], rules: string[]) {
     const rule = `mcp/${call.namespace}/${call.tool}`;
     return unpatterned.has(rule) ? rule : null;
   };
-  const helperReads = Object.fromEntries(
-    parsed
-      .flatMap(({ rule }) => ruleHelper(policies, rule)?.reads ?? [])
-      .map((read) => [read, `some-${read}`]),
-  );
   const matching = parsed.map((call) => ({
     label: `${call.rule} [matching]`,
     namespace: call.namespace,
     tool: call.tool,
     arguments: {
-      ...helperReads,
+      ...ruleHelper(policies, call.rule)?.sample,
       ...Object.fromEntries(
         call.pattern.map(([key, value]) => [
           key,

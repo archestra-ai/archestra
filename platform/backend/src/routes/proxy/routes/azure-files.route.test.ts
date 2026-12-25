@@ -294,28 +294,26 @@ test("same-account callers cannot list, retrieve, download, or delete another pr
   expect(files.remote.size).toBe(1);
 });
 
-test.for([
-  "agent",
-  "virtual_key",
-] as const)("blocks unpriced file uploads under %s financial budgets", async (entityType, {
-  files,
-}) => {
-  await LimitModel.create({
-    entityType,
-    entityId: entityType === "agent" ? files.agentId : files.virtualKeyId,
-    limitType: "token_cost",
-    limitValue: 100,
-    model: [],
-    lastCleanup: new Date(),
-  });
-  await expect(
-    files.client.files.create({
-      file: await toFile(Buffer.from("fixture"), "fixture.bin"),
-      purpose: "user_data",
-    }),
-  ).rejects.toMatchObject({ status: 422 });
-  expect(files.calls).toHaveLength(0);
-});
+test.for(["agent", "virtual_key"] as const)(
+  "blocks unpriced file uploads under %s financial budgets",
+  async (entityType, { files }) => {
+    await LimitModel.create({
+      entityType,
+      entityId: entityType === "agent" ? files.agentId : files.virtualKeyId,
+      limitType: "token_cost",
+      limitValue: 100,
+      model: [],
+      lastCleanup: new Date(),
+    });
+    await expect(
+      files.client.files.create({
+        file: await toFile(Buffer.from("fixture"), "fixture.bin"),
+        purpose: "user_data",
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(files.calls).toHaveLength(0);
+  },
+);
 
 test("account configuration changes and expired handles fail before upstream reads", async ({
   files,
@@ -394,33 +392,32 @@ test("rolls back a remote upload when metadata cannot be safely registered", asy
   expect((await files.client.files.list()).data).toEqual([]);
 });
 
-test.for([
-  400, 429, 500,
-])("relays file upstream %i once and redacts credential echoes", async (status, {
-  files,
-}) => {
-  files.failure(status);
-  try {
-    await files.client.files.create({
-      file: await toFile(Buffer.from("fixture"), "fixture.bin"),
-      purpose: "user_data",
-    });
-    throw new Error("Expected failure");
-  } catch (error) {
-    expect(error).toMatchObject({ status });
-    expect(
-      (error as InstanceType<typeof OpenAI.APIError>).headers?.get(
-        "retry-after",
-      ),
-    ).toBe("3600");
-    expect(
-      JSON.stringify([error], (_key, value) =>
-        value instanceof Error ? { ...value, message: value.message } : value,
-      ),
-    ).not.toContain("fixture-file-provider-key");
-  }
-  expect(files.calls).toHaveLength(1);
-});
+test.for([400, 429, 500])(
+  "relays file upstream %i once and redacts credential echoes",
+  async (status, { files }) => {
+    files.failure(status);
+    try {
+      await files.client.files.create({
+        file: await toFile(Buffer.from("fixture"), "fixture.bin"),
+        purpose: "user_data",
+      });
+      throw new Error("Expected failure");
+    } catch (error) {
+      expect(error).toMatchObject({ status });
+      expect(
+        (error as InstanceType<typeof OpenAI.APIError>).headers?.get(
+          "retry-after",
+        ),
+      ).toBe("3600");
+      expect(
+        JSON.stringify([error], (_key, value) =>
+          value instanceof Error ? { ...value, message: value.message } : value,
+        ),
+      ).not.toContain("fixture-file-provider-key");
+    }
+    expect(files.calls).toHaveLength(1);
+  },
+);
 
 test("rejects an empty upstream upload response without inventing a handle", async ({
   files,

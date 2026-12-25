@@ -1,11 +1,11 @@
 "use client";
 
-import { AlertTriangle, Bot, CircleSlash } from "lucide-react";
+import { AlertTriangle, CircleSlash } from "lucide-react";
 import { useId } from "react";
+import { ServiceAccountSelect } from "@/components/service-account-select";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Label } from "@/components/ui/label";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useServiceAccounts } from "@/lib/service-account.query";
 
@@ -43,72 +43,41 @@ function ReadableServiceAccountField({
           ? "Choose the account whose permissions this client uses to call agents and MCP gateways. Agent sessions started through A2A belong to that account. Leave unset to manage its sessions using only tokens issued to this OAuth client."
           : "Choose the account whose permissions this client uses for LLM Proxy requests. LLM spend is attributed to that account. Leave unset to attribute spend only to this OAuth client."}
       </p>
-      <SearchableSelect
+      <ServiceAccountSelect
         id={id}
         ariaLabel="Service account"
         aria-describedby={`${id}-description`}
         className="w-full"
-        value={value ?? "none"}
-        onValueChange={(selected) =>
-          onChange(selected === "none" ? null : selected)
-        }
+        value={value}
+        onValueChange={onChange}
         disabled={isLoading || isError}
-        items={[
-          ...available.map((account) => ({
-            value: account.id,
-            label: account.name,
-            description: account.role
-              ? `Roles: ${account.role.split(",").join(", ")}`
-              : "Service account",
-            content: (
-              <span className="flex items-center gap-2">
-                <Bot className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{account.name}</span>
-              </span>
-            ),
-            selectedContent: (
-              <span className="flex items-center gap-2">
-                <Bot className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{account.name}</span>
-              </span>
-            ),
-            searchText: `${account.name} ${account.role}`,
-          })),
-          ...(value && !available.some((account) => account.id === value)
-            ? [{ value, label: "Current service account (unavailable)" }]
-            : []),
-        ]}
-        pinnedItems={[
-          {
-            value: "none",
-            label: "No service account",
-            description:
-              clientType === "mcp"
-                ? "Manage agent sessions with this OAuth client’s tokens."
-                : "LLM spend is attributed to this OAuth client.",
-            content: (
-              <span className="flex items-center gap-2">
-                <CircleSlash className="size-4 shrink-0 text-muted-foreground" />
-                <span>No service account</span>
-              </span>
-            ),
-          },
-        ]}
+        accounts={available}
         placeholder="Choose a service account"
-        searchPlaceholder="Search service accounts…"
+        noneOption={{
+          label: "No service account",
+          description:
+            clientType === "mcp"
+              ? "Manage agent sessions with this OAuth client’s tokens."
+              : "LLM spend is attributed to this OAuth client.",
+          icon: <CircleSlash className="size-3" aria-hidden />,
+        }}
       />
       {isError && (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => void refetch()}
+            >
+              Retry
+            </Button>
+          }
+        >
           <AlertTriangle />
           <InlineNoticeText>Could not load service accounts.</InlineNoticeText>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => void refetch()}
-          >
-            Retry
-          </Button>
         </InlineNotice>
       )}
     </div>

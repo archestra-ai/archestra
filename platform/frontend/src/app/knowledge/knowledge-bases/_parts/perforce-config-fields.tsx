@@ -17,7 +17,7 @@ import { joinIfArray } from "./transform-config-array-fields";
 export function PerforceConfigFields({
   form,
 }: {
-  // biome-ignore lint/suspicious/noExplicitAny: form type is generic across different form schemas
+  // oxlint-disable-next-line typescript/no-explicit-any -- form type is generic across different form schemas
   form: UseFormReturn<any>;
 }) {
   return (
@@ -84,7 +84,7 @@ export function PerforcePermissionSyncFields({
   mode,
   adminCredentialDescription,
 }: {
-  // biome-ignore lint/suspicious/noExplicitAny: form type is generic across different form schemas
+  // oxlint-disable-next-line typescript/no-explicit-any -- form type is generic across different form schemas
   form: UseFormReturn<any>;
   mode: "create" | "edit";
   /**

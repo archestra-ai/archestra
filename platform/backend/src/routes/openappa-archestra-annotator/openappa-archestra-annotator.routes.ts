@@ -1,6 +1,10 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import {
+  ANNOTATOR_HTTP_STATUS,
+  type AnnotationFailureCause,
+} from "@/openappa/annotator-status";
 import { openappaArchestraAnnotator } from "@/openappa/archestra-annotator";
 import { openappaDeclarations } from "@/openappa/declarations";
 import {
@@ -15,6 +19,9 @@ import { clientDisconnectSignal } from "@/utils/client-disconnect-signal";
 import { isLoopbackRequest } from "@/utils/network";
 
 const AnnotationRequestSchema = z.object({
+  // Which component asks. A runtime older than the field asks only for
+  // annotations.
+  kind: z.enum(["annotation", "sanitizer", "authority"]).default("annotation"),
   system: z.string(),
   input: z.string(),
   schema: z.record(z.string(), z.unknown()),
@@ -76,15 +83,35 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       switch (outcome.kind) {
         case "answered":
           return outcome.answer;
-        // A 4xx the runtime does not retry: the deployment has to change first.
+        // Non-429 4xx responses tell the runtime not to retry and preserve the
+        // failure class across its security boundary via the status code.
         case "unconfigured":
-          throw new ApiError(409, outcome.reason);
+          throw new ApiError(
+            ANNOTATOR_HTTP_STATUS.unconfigured,
+            outcome.reason,
+          );
         case "throttled":
-          throw new ApiError(429, "The LLM call was rate-limited");
+          throw new ApiError(
+            ANNOTATOR_HTTP_STATUS.throttled,
+            "The LLM call was rate-limited",
+          );
         case "failed":
-          throw new ApiError(502, outcome.reason);
+          throw new ApiError(failureStatus(outcome.cause), outcome.reason);
       }
     },
   );
 };
 export default routes;
+
+// === Internal ===
+
+/**
+ * The runtime retries a 5xx within the consult and tells the agent to retry
+ * later; any other 4xx than 429 it reports as non-retryable (`after_repair`),
+ * preserving the status code so the host can explain the exact failure class.
+ */
+function failureStatus(
+  cause: AnnotationFailureCause,
+): (typeof ANNOTATOR_HTTP_STATUS)[AnnotationFailureCause] {
+  return ANNOTATOR_HTTP_STATUS[cause];
+}

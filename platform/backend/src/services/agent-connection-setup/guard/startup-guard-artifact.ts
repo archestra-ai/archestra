@@ -31,7 +31,9 @@ const publicUrl = z
   .url()
   .max(2048)
   .refine((value) => {
-    const url = new URL(value);
+    // Refinements run even when the URL check above failed.
+    const url = URL.parse(value);
+    if (!url) return false;
     return (
       ["https:", "http:"].includes(url.protocol) &&
       !url.username &&

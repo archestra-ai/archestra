@@ -32,7 +32,6 @@ const ClaimsSchema = z
 /** A verified in-process child: its trajectory and the spawn that opened it. */
 export type SubagentBinding = {
   token: string;
-  agentId: string;
   session: OpenAppaSession & { parent_id: string };
   spawnCallId: string;
 };
@@ -47,6 +46,8 @@ export function subagentChildSession(
     ...(parent.caller_id ? { caller_id: parent.caller_id } : {}),
     session_id: childSessionId(parent.session_id, `agent:${spawnCallId}`),
     parent_id: parent.session_id,
+    // Its parent's spawn signed it into that family.
+    presenter: "delegated",
   };
 }
 
@@ -75,7 +76,6 @@ export function mintSubagentBinding(params: {
   const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
   return {
     token: `${payload}.${sign(payload)}`,
-    agentId: params.agentId,
     session: subagentChildSession(params.parent, params.spawnCallId),
     spawnCallId: params.spawnCallId,
   };
@@ -110,12 +110,12 @@ export function verifySubagentBinding(
     return null;
   return {
     token,
-    agentId: claims.agentId,
     session: subagentChildSession(
       {
         organization_id: claims.organizationId,
         ...(claims.callerId ? { caller_id: claims.callerId } : {}),
         session_id: claims.parentId,
+        presenter: "delegated",
       },
       claims.spawnCallId,
     ),

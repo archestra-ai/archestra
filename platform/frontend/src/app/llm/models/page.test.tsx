@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   afterAll,
@@ -19,6 +18,7 @@ import {
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature, useProviderBaseUrls } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { useAssignableTeams, useTeams } from "@/lib/teams/team.query";
 import ModelsPage from "./page";
@@ -37,6 +37,8 @@ const providerKey = {
   baseUrl: null,
   inferenceBaseUrl: null,
   extraHeaders: null,
+  azureIdentity: null,
+  vertexAiSettings: null,
   isSystem: false,
   isPrimary: false,
   createdAt: "2026-08-27T12:00:00.000Z",
@@ -60,6 +62,7 @@ const model = {
   supportsToolCalling: true,
   supportsReasoningEffort: false,
   supportedEndpoints: null,
+  supportedReasoningEfforts: null,
   promptPricePerToken: null,
   completionPricePerToken: null,
   cacheReadPricePerToken: null,
@@ -94,6 +97,7 @@ const model = {
   priceSource: "models_dev",
   pricePerMillionCacheRead: null,
   pricePerMillionCacheWrite: null,
+  syncedLongContextPricing: null,
   longContextThreshold: null,
   longContextPricePerMillionInput: null,
   longContextPricePerMillionOutput: null,
@@ -104,6 +108,7 @@ const model = {
   isFree: false,
   effectiveContextLength: 200_000,
   embeddingClientImageCapable: null,
+  defaultReasoningEffortLevels: [],
   labels: [],
 } satisfies archestraApiTypes.GetModelsWithApiKeysResponses["200"][number];
 
@@ -142,7 +147,7 @@ const server = setupServer(
   }),
 );
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");
@@ -150,7 +155,7 @@ vi.mock("@/lib/organization.query");
 vi.mock("@/lib/teams/team.query");
 vi.mock("sonner");
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props
@@ -518,6 +523,104 @@ describe("ModelsPage", () => {
     );
   });
 
+  it("shows synced tiers without turning inherited prices into overrides", async () => {
+    keyCreated = true;
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    const updates: archestraApiTypes.UpdateModelData["body"][] = [];
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json([
+          {
+            ...model,
+            syncedLongContextPricing: {
+              threshold: 272000,
+              pricePerMillionInput: "4",
+              pricePerMillionOutput: "18",
+              pricePerMillionCacheRead: "0.4",
+              pricePerMillionCacheWrite: null,
+            },
+          },
+        ]),
+      ),
+      http.get(`${API_ORIGIN}/api/llm-provider-models/labels/keys`, () =>
+        HttpResponse.json([]),
+      ),
+      http.get(
+        `${API_ORIGIN}/api/resource-permissions/llmModel/${model.id}`,
+        () =>
+          HttpResponse.json({
+            resource: "llmModel",
+            scope: model.id,
+            name: model.modelId,
+            ownerId: null,
+            revision: 1,
+            grants: [],
+            inheritedGrants: [],
+            effectiveActions: ["read", "update", "manage-permissions"],
+            canShareOrganizationWide: true,
+            actorSubjects: [],
+          } satisfies archestraApiTypes.GetResourcePermissionsResponses["200"]),
+      ),
+      http.patch(
+        `${API_ORIGIN}/api/llm-models/${model.id}`,
+        async ({ request }) => {
+          const body =
+            (await request.json()) as archestraApiTypes.UpdateModelData["body"];
+          updates.push(body);
+          return HttpResponse.json({ ...model, ...body });
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    // The tier is an icon beside the price; its name carries the threshold.
+    expect(
+      await screen.findByRole("button", {
+        name: /^Synced tier above 272,000 tokens/,
+      }),
+    ).toBeVisible();
+    await user.click(
+      await screen.findByRole(
+        "button",
+        { name: `Edit ${model.modelId}` },
+        { timeout: 5000 },
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Pricing" }));
+    expect(screen.getByLabelText("Above prompt tokens")).toHaveValue("");
+    expect(screen.getByLabelText("Above prompt tokens")).toHaveAttribute(
+      "placeholder",
+      "272,000",
+    );
+    expect(screen.getByLabelText("Long input")).toHaveValue("");
+    expect(screen.getByLabelText("Long input")).toHaveAttribute(
+      "placeholder",
+      "4.00",
+    );
+    expect(screen.getByLabelText("Long cache write")).toHaveAttribute(
+      "placeholder",
+      "Not reported",
+    );
+    await user.type(screen.getByLabelText("Long input"), "6");
+    await user.click(screen.getByRole("button", { name: "Use synced tier" }));
+    expect(screen.getByLabelText("Long input")).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toEqual(
+      expect.objectContaining({
+        longContextThreshold: null,
+        longContextPricePerMillionInput: null,
+        longContextPricePerMillionOutput: null,
+        longContextPricePerMillionCacheRead: null,
+        longContextPricePerMillionCacheWrite: null,
+      }),
+    );
+    expect(updates[0]).not.toHaveProperty("syncedLongContextPricing");
+  });
+
   it("opens model permissions through Edit without a duplicate row action", async () => {
     keyCreated = true;
     vi.mocked(useHasPermissions).mockReturnValue({
@@ -654,31 +757,36 @@ describe("ModelsPage", () => {
       "Sign in with Microsoft",
     ],
     ["xai", "x-premium", "SuperGrok", "Sign in with Grok"],
-  ])("opens %s reconnect in place", async (provider, subscriptionKind, name, signInLabel) => {
-    keyCreated = true;
-    server.use(
-      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
-        HttpResponse.json([
-          {
-            ...providerKey,
-            provider,
-            subscriptionKind,
-            name,
-            requiresReauthentication: true,
-          },
-        ]),
-      ),
-    );
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Reconnect" }));
-    expect(
-      await screen.findByRole("heading", { name: `Reconnect ${name}` }),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: signInLabel })).toBeVisible();
-    expect(screen.queryByText("Advanced settings")).not.toBeInTheDocument();
-    expect(routerPush).not.toHaveBeenCalled();
-  });
+  ])(
+    "opens %s reconnect in place",
+    async (provider, subscriptionKind, name, signInLabel) => {
+      keyCreated = true;
+      server.use(
+        http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
+          HttpResponse.json([
+            {
+              ...providerKey,
+              provider,
+              subscriptionKind,
+              name,
+              requiresReauthentication: true,
+            },
+          ]),
+        ),
+      );
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(
+        await screen.findByRole("button", { name: "Reconnect" }),
+      );
+      expect(
+        await screen.findByRole("heading", { name: `Reconnect ${name}` }),
+      ).toBeVisible();
+      expect(screen.getByRole("button", { name: signInLabel })).toBeVisible();
+      expect(screen.queryByText("Advanced settings")).not.toBeInTheDocument();
+      expect(routerPush).not.toHaveBeenCalled();
+    },
+  );
 
   it("adds a provider key from the empty state and loads its models", async () => {
     const user = userEvent.setup();
@@ -783,6 +891,67 @@ describe("ModelsPage", () => {
     });
   });
 
+  it("marks default-priced models and lists the ones that served requests", async () => {
+    keyCreated = true;
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("pricing=used") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    const unpriced = (id: string) => ({
+      ...model,
+      id,
+      externalId: `anthropic/${id}`,
+      modelId: id,
+      pricePerMillionInput: "50.00",
+      pricePerMillionOutput: "50.00",
+      priceSource: "default" as const,
+    });
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json([model, unpriced("router-used"), unpriced("idle")]),
+      ),
+      http.get(`${API_ORIGIN}/api/statistics/models`, () =>
+        HttpResponse.json(
+          ["router-used", model.modelId].map((name) => ({
+            model: name,
+            requests: 1234,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            totalTokens: 0,
+            cost: 0,
+            percentage: 0,
+            timeSeries: [],
+          })),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(await screen.findByText("router-used")).toBeVisible();
+    // Priced models and unpriced ones without traffic are filtered out.
+    expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
+    expect(screen.queryByText("idle")).not.toBeInTheDocument();
+
+    // The marker sits on the price's line; its details live in the tooltip.
+    const marker = screen.getByRole("button", {
+      name: "Unpriced: charged at the default estimate of $50.00 / $50.00 per 1M tokens. 1,234 requests in 30 days.",
+    });
+    await user.hover(marker);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent(
+      /default estimate of \$50\.00 \/ \$50\.00 per 1M tokens/,
+    );
+    expect(tooltip).toHaveTextContent("1,234 requests in 30 days.");
+  });
+
   it("hydrates filter state from the URL query params", async () => {
     keyCreated = true;
     // A chat model filtered to embedding-only should drop out entirely.
@@ -803,35 +972,38 @@ describe("ModelsPage", () => {
     ["gemini-2.5-flash-image", "Nano Banana", "nano banana"],
     ["gemini-2.5-flash-image", "Nano Banana", "nanobanana"],
     ["gemini-2.5-flash-image", "Nano Banana", "nano-banana"],
-    ["gemini-nano-banana-2.1", "Nano Banana 2.1", "banana 2.1"],
+    ["gemini-3-pro-image-preview", "Nano Banana Pro", "banana pro"],
     ["gemini-2.5-flash-image", "Nano Banana", "2.5-flash-image"],
-  ])("finds %s by its visible name or API id", async (modelId, description, search) => {
-    keyCreated = true;
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams({ search }) as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    server.use(
-      http.get(`${API_ORIGIN}/api/llm-models`, () =>
-        HttpResponse.json([
-          {
-            ...model,
-            id: "image-model",
-            provider: "gemini",
-            modelId,
-            description,
-          },
-          model,
-        ]),
-      ),
-    );
-    renderPage();
+  ])(
+    "finds %s by its visible name or API id",
+    async (modelId, description, search) => {
+      keyCreated = true;
+      vi.mocked(useSearchParams).mockReturnValue(
+        new URLSearchParams({ search }) as unknown as ReturnType<
+          typeof useSearchParams
+        >,
+      );
+      server.use(
+        http.get(`${API_ORIGIN}/api/llm-models`, () =>
+          HttpResponse.json([
+            {
+              ...model,
+              id: "image-model",
+              provider: "gemini",
+              modelId,
+              description,
+            },
+            model,
+          ]),
+        ),
+      );
+      renderPage();
 
-    expect(await screen.findByText(modelId)).toBeVisible();
-    expect(screen.getByText(description)).toBeVisible();
-    expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText(modelId)).toBeVisible();
+      expect(screen.getByText(description)).toBeVisible();
+      expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
+    },
+  );
 
   it("syncs the search filter to the URL query params", async () => {
     keyCreated = true;
@@ -851,7 +1023,7 @@ describe("ModelsPage", () => {
     );
   });
 
-  it("keeps a free-only deep link while the provider keys load", async () => {
+  it("keeps a free-models link, old or new, while the provider keys load", async () => {
     keyCreated = true;
     // An OpenRouter key makes the free-only filter valid — but it resolves
     // after first render, when apiKeys is still empty.
@@ -870,9 +1042,10 @@ describe("ModelsPage", () => {
 
     renderPage();
 
-    // The toggle hydrates from the URL and stays on once keys resolve...
-    const toggle = await screen.findByRole("switch", { name: /free only/i });
-    await waitFor(() => expect(toggle).toBeChecked());
+    // The price filter hydrates `freeOnly=true`, the old switch's link, as
+    // Free and keeps it once keys resolve...
+    const pricing = await screen.findByRole("combobox", { name: "Pricing" });
+    await waitFor(() => expect(pricing).toHaveTextContent("Free"));
     // ...and the deep link is never stripped while keys were loading.
     expect(routerPush).not.toHaveBeenCalled();
   });

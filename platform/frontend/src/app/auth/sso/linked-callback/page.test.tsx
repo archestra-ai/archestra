@@ -1,17 +1,18 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { completeLinkedIdentityProviderIntent } from "@/lib/auth/linked-idp";
+import { useSearchParams } from "@/lib/navigation";
 import LinkedIdentityProviderCallbackPage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/components/app-logo", () => ({
   AppLogo: () => <div data-testid="app-logo" />,
 }));
 
-vi.mock("@/lib/auth/linked-idp", () => ({
+vi.mock("@/lib/auth/linked-idp", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/linked-idp")>()),
   completeLinkedIdentityProviderIntent: vi.fn(),
 }));
 

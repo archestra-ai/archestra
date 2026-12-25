@@ -200,6 +200,7 @@ describe("resolveConversationKeyForModel", () => {
         currentModelProvider: "openai",
         agentApiKeyId: "key-agent",
         modelProvider: "openai",
+        modelApiKeyIds: ["key-openai-usable"],
         usableKeys,
       }),
     ).toBe("key-agent");
@@ -364,6 +365,22 @@ describe("agentRequiresPerUserConnect", () => {
           isConnected: false,
         },
       }),
+    ).toBe(true);
+  });
+
+  test("a pool defers credential choice to the server, but leaving it restores the direct connect gate", () => {
+    const selection = {
+      agent: perUserAgent,
+      selectedModelId: "uuid-copilot",
+      selectedModel: undefined,
+      requiresPerUserCredential: true,
+      isCredentialConnected: false,
+    };
+    expect(
+      agentRequiresPerUserConnect({ ...selection, modelPoolSelected: true }),
+    ).toBe(false);
+    expect(
+      agentRequiresPerUserConnect({ ...selection, modelPoolSelected: false }),
     ).toBe(true);
   });
 
@@ -578,6 +595,28 @@ describe("getAgentSubscriptionConnection", () => {
         userId: "viewer",
       }),
     ).toEqual({ requiresConnection: true, isConnected: true });
+  });
+
+  test("a pinned organization GitHub App Copilot key is shared: no personal connection needed", () => {
+    expect(
+      getAgentSubscriptionConnection({
+        agent: {
+          llmApiKeyId: "org-copilot-app",
+          resolvedLlmProvider: "github-copilot" as const,
+          llmProviderRequiresPerUserCredential: true,
+        },
+        credentials: [
+          {
+            id: "org-copilot-app",
+            provider: "github-copilot",
+            name: "Enterprise Copilot",
+            userId: null,
+            isGithubAppKey: true,
+          },
+        ],
+        userId: "viewer",
+      }),
+    ).toEqual({ requiresConnection: false, isConnected: undefined });
   });
 });
 

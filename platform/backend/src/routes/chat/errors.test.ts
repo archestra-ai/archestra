@@ -18,8 +18,15 @@ vi.mock("@sentry/node", () => ({
   captureException: mockSentryCaptureException,
 }));
 
-import { NoSuchToolError, UnsupportedFunctionalityError } from "ai";
+import {
+  APICallError,
+  DownloadError,
+  NoSuchToolError,
+  UnsupportedFunctionalityError,
+} from "ai";
 import { MICROSOFT_365_COPILOT_TOOLS_UNSUPPORTED_MESSAGE } from "@/routes/proxy/adapters/microsoft-365-copilot-graph-translator";
+import { ActiveChatRunShutdownError } from "@/services/active-chat-run";
+import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { GithubCopilot } from "@/types";
 import { LlmProviderAuthRequiredError } from "@/utils/llm-provider-auth-error";
 import {
@@ -58,6 +65,65 @@ describe("mapProviderError - aborted run", () => {
     );
 
     expect(result.code).not.toBe(ChatErrorCode.Aborted);
+  });
+});
+
+describe("mapProviderError - run stopped by server shutdown", () => {
+  it("maps the SDK's wrapped shutdown abort to a retryable network error without reporting it", () => {
+    const shutdown = new ActiveChatRunShutdownError();
+    // How the AI SDK surfaces it: the stream read fails after a 200 response,
+    // with the abort reason as the cause.
+    const error = new APICallError({
+      message: "Failed to process successful response",
+      url: "http://127.0.0.1:3000/v1/anthropic/agent/v1/messages",
+      requestBodyValues: {},
+      statusCode: 200,
+      cause: shutdown,
+      isRetryable: false,
+    });
+
+    const result = mapProviderError(error, "anthropic");
+
+    expect(result).toEqual({
+      code: ChatErrorCode.NetworkError,
+      message: shutdown.message,
+      isRetryable: true,
+    });
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
+  });
+
+  it("treats a queued task's shutdown abort the same way", () => {
+    // A scheduled run executes on the task queue, whose worker aborts
+    // in-flight handlers with its own error when the process shuts down.
+    const error = new APICallError({
+      message: "Failed to process successful response",
+      url: "http://127.0.0.1:3000/v1/openai/agent/responses",
+      requestBodyValues: {},
+      statusCode: 200,
+      cause: new TaskInterruptedByShutdownError(),
+      isRetryable: false,
+    });
+
+    const result = mapProviderError(error, "openai");
+
+    expect(result.code).toBe(ChatErrorCode.NetworkError);
+    expect(result.isRetryable).toBe(true);
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
+  });
+
+  it("still reports the same SDK error when another cause broke the stream", () => {
+    const error = new APICallError({
+      message: "Failed to process successful response",
+      url: "http://127.0.0.1:3000/v1/anthropic/agent/v1/messages",
+      requestBodyValues: {},
+      statusCode: 200,
+      cause: new TypeError("Cannot read properties of undefined"),
+      isRetryable: false,
+    });
+
+    mapProviderError(error, "anthropic");
+
+    expect(mockSentryCaptureException).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -175,6 +241,42 @@ describe("mapProviderError - context window exceeded", () => {
 
     expect(result.code).toBe(ChatErrorCode.ContextTooLong);
     expect(result.isRetryable).toBe(false);
+  });
+});
+
+describe("mapProviderError - attached file that could not be downloaded", () => {
+  it("tells the user why a URL on a loopback address was refused, without reporting it", () => {
+    const result = mapProviderError(
+      new DownloadError({
+        url: "http://127.0.0.1:9000/health",
+        message: "URL with IP address 127.0.0.1 is not allowed",
+      }),
+      "deepseek",
+    );
+
+    expect(result).toEqual({
+      code: ChatErrorCode.InvalidRequest,
+      message:
+        "A file attached to the message could not be downloaded: URL with IP address 127.0.0.1 is not allowed",
+      isRetryable: false,
+    });
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
+  });
+
+  it("names the failing response of a URL that answered an error", () => {
+    const result = mapProviderError(
+      new DownloadError({
+        url: "https://files.example.com/report.pdf",
+        statusCode: 404,
+        statusText: "Not Found",
+      }),
+      "openai",
+    );
+
+    expect(result.code).toBe(ChatErrorCode.InvalidRequest);
+    expect(result.message).toContain("https://files.example.com/report.pdf");
+    expect(result.message).toContain("404");
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
   });
 });
 
@@ -313,17 +415,49 @@ describe("mapProviderError - OpenAI", () => {
     });
   });
 
-  describe("403 - insufficient_quota / permission_denied", () => {
+  describe("403 - permission_denied", () => {
     it("should map to PermissionDenied", () => {
       const error = createOpenAIError(
         403,
-        OpenAIErrorTypes.PERMISSION_DENIED,
-        "You have insufficient quota for this operation",
+        "permission_denied_error",
+        "Your project does not have access to this model",
       );
       const result = mapProviderError(error, "openai");
 
       expect(result.code).toBe(ChatErrorCode.PermissionDenied);
       expect(result.isRetryable).toBe(false);
+    });
+  });
+
+  describe("429 - insufficient_quota", () => {
+    it("says the balance is too low, not that a permission is missing", () => {
+      const error = createOpenAIError(
+        429,
+        OpenAIErrorTypes.INSUFFICIENT_QUOTA,
+        "You exceeded your current quota, please check your plan and billing details.",
+        "insufficient_quota",
+      );
+      const result = mapProviderError(error, "openai");
+
+      expect(result.code).toBe(ChatErrorCode.ProviderInsufficientBalance);
+      expect(result.isRetryable).toBe(false);
+    });
+
+    it("does the same in the middle of a stream, where no status is left", () => {
+      const result = mapProviderError(
+        {
+          type: "error",
+          sequence_number: 4,
+          error: {
+            type: "insufficient_quota",
+            code: "credit_balance_exhausted",
+            message: "You have no credits remaining.",
+          },
+        },
+        "openai",
+      );
+
+      expect(result.code).toBe(ChatErrorCode.ProviderInsufficientBalance);
     });
   });
 
@@ -1864,7 +1998,7 @@ describe("mapProviderError - Fallback behavior", () => {
     expect(result.originalError?.type).toBe("api_error");
     expect(
       JSON.parse(
-        (result.originalError?.raw as { responseBody: string }).responseBody,
+        (result.originalError?.raw as { responseBody: string })?.responseBody,
       ).error,
     ).toMatchObject({
       type: "api_error",

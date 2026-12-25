@@ -393,20 +393,9 @@ class LimitModel {
     // Rows whose media cost is unavailable, found through the partial
     // interactions_media_cost_unavailable_idx instead of reading every row's
     // response: detoasting the window's payloads dominated this read.
-    const flagged = alias(interactions, "media_cost_flagged");
-    const mediaCostUnavailable = db
-      .select({ id: flagged.id })
-      .from(flagged)
-      .where(
-        and(
-          sql`${flagged.response}->'__mediaUsage'->>'costAvailable' = 'false'`,
-          buildUsagePeriodStartCondition(
-            params.cleanupInterval,
-            flagged.createdAt,
-          ),
-        ),
-      )
-      .as("media_cost_unavailable");
+    const mediaCostUnavailable = buildMediaCostUnavailableSubquery(
+      params.cleanupInterval,
+    );
     const costUnavailable = sql`(${mediaCostUnavailable.id} IS NOT NULL)`;
     const conditions: SQL[] = [
       isNotNull(interactions.userId),
@@ -1947,7 +1936,7 @@ export class LimitValidationService {
             params.unmeteredOperation
               ? "This pass-through operation reports no cost the gateway can count, so it cannot run while a budget applies."
               : params.unpricedModel
-                ? "This vLLM model has unknown token prices and cannot run while a spend budget applies. Configure input and output token prices (including explicit zero for a free model) in Costs & Limits."
+                ? "This vLLM model has unknown token prices and cannot run while a spend budget applies. Configure input and output token prices (including explicit zero for a free model) in the model's Pricing settings under Models."
                 : "This media operation cannot satisfy the configured budget because authoritative cost is unavailable",
           );
       }
@@ -2235,42 +2224,30 @@ export class LimitValidationService {
         `[LimitValidation] Checking limit ${limit.id} for ${entityType} ${entityId}`,
       );
 
-      // For token_cost limits, convert tokens to actual cost using token prices
+      // Only token_cost limits are prefetched: usage is the priced spend, in
+      // dollars. With no usage recorded yet, spend is $0.
       let comparisonValue = 0;
-      let limitDescription: "tokens" | "cost_dollars" = "tokens";
-      let totalTokensIn = 0;
-      let totalTokensOut = 0;
-
-      if (limit.limitType === "token_cost") {
-        const modelUsages = prefetch.usageByLimitId.get(limit.id) ?? [];
-
-        if (modelUsages.length === 0) {
-          logger.warn(
-            `[LimitValidation] No model usage records found for limit ${limit.id}`,
-          );
-        } else {
-          const usageCosts = computeModelUsageCosts(
-            modelUsages,
-            prefetch.pricingByModelId,
-          );
-
-          totalTokensIn = usageCosts.tokensIn;
-          totalTokensOut = usageCosts.tokensOut;
-          // Estimated charges count like any other: an estimate never blocks
-          // a budget on its own.
-          comparisonValue = usageCosts.cost;
-          limitDescription = "cost_dollars";
-
-          logger.debug(
-            `[LimitValidation] Total cost for limit ${limit.id}: $${usageCosts.cost.toFixed(2)} across ${modelUsages.length} models`,
-          );
-        }
+      const modelUsages = prefetch.usageByLimitId.get(limit.id) ?? [];
+      if (modelUsages.length === 0) {
+        logger.warn(
+          `[LimitValidation] No model usage records found for limit ${limit.id}`,
+        );
+      } else {
+        // Estimated charges count like any other: an estimate never blocks
+        // a budget on its own.
+        comparisonValue = computeModelUsageCosts(
+          modelUsages,
+          prefetch.pricingByModelId,
+        ).cost;
+        logger.debug(
+          `[LimitValidation] Total cost for limit ${limit.id}: $${comparisonValue.toFixed(2)} across ${modelUsages.length} models`,
+        );
       }
 
       const exceeded = comparisonValue >= limit.limitValue;
       if (observeLimitCheck(limit, exceeded, false, comparisonValue)) {
         logger.info(
-          `[LimitValidation] LIMIT EXCEEDED for ${entityType} ${entityId}: ${comparisonValue} ${limitDescription} >= ${limit.limitValue}`,
+          `[LimitValidation] LIMIT EXCEEDED for ${entityType} ${entityId}: $${comparisonValue} >= $${limit.limitValue}`,
         );
 
         return buildLimitViolationResponse({
@@ -2280,9 +2257,6 @@ export class LimitValidationService {
           entityName: await resolveLimitEntityName(entityType, entityId),
           limitValue: limit.limitValue,
           comparisonValue,
-          limitDescription,
-          totalTokensIn,
-          totalTokensOut,
           cleanupInterval: limit.cleanupInterval,
           models: limit.model,
         });
@@ -2378,9 +2352,6 @@ export class LimitValidationService {
         ),
         limitValue: defaultLimit.limitValue,
         comparisonValue: usage.cost,
-        limitDescription: "cost_dollars",
-        totalTokensIn: usage.tokensIn,
-        totalTokensOut: usage.tokensOut,
         cleanupInterval: defaultLimit.cleanupInterval,
         models: defaultLimit.model,
       });
@@ -2700,12 +2671,21 @@ async function getDefaultUserLimitUsage(params: {
     );
   }
 
+  // Summed per model in SQL. Fetching each call of the window, and with it
+  // the flag inside its response, detoasted every payload on each request the
+  // limit is checked for. Calls whose media cost is unavailable are found
+  // through the partial interactions_media_cost_unavailable_idx instead.
+  const mediaCostUnavailable = buildMediaCostUnavailableSubquery(
+    params.cleanupInterval,
+  );
+  const costUnavailable = sql`(${mediaCostUnavailable.id} IS NOT NULL)`;
   const selection = {
     model: schema.interactionsTable.model,
-    costUnavailable: sql<boolean>`${schema.interactionsTable.response}->'__mediaUsage'->>'costAvailable' = 'false'`,
-    cost: schema.interactionsTable.cost,
-    inputTokens: schema.interactionsTable.inputTokens,
-    outputTokens: schema.interactionsTable.outputTokens,
+    knownCost: sql<string>`coalesce(sum(${schema.interactionsTable.cost}) FILTER (WHERE ${schema.interactionsTable.cost} IS NOT NULL AND NOT ${costUnavailable}), 0)::text`,
+    tokensIn: sql<number>`coalesce(sum(${schema.interactionsTable.inputTokens}) FILTER (WHERE NOT ${costUnavailable}), 0)::bigint`,
+    tokensOut: sql<number>`coalesce(sum(${schema.interactionsTable.outputTokens}) FILTER (WHERE NOT ${costUnavailable}), 0)::bigint`,
+    unpricedTokensIn: sql<number>`coalesce(sum(${schema.interactionsTable.inputTokens}) FILTER (WHERE ${schema.interactionsTable.cost} IS NULL AND NOT ${costUnavailable}), 0)::bigint`,
+    unpricedTokensOut: sql<number>`coalesce(sum(${schema.interactionsTable.outputTokens}) FILTER (WHERE ${schema.interactionsTable.cost} IS NULL AND NOT ${costUnavailable}), 0)::bigint`,
   };
 
   // Environment-scoped usage filters on the environment snapshotted on the
@@ -2713,16 +2693,21 @@ async function getDefaultUserLimitUsage(params: {
   // this already scopes to the org without joining the agent — and, like the
   // incremental environment counter, it must count usage even after the
   // originating agent is deleted (no `notDeleted(agent)` join).
-  const interactions = params.environmentId
+  const groups = params.environmentId
     ? await db
         .select(selection)
         .from(schema.interactionsTable)
+        .leftJoin(
+          mediaCostUnavailable,
+          eq(mediaCostUnavailable.id, schema.interactionsTable.id),
+        )
         .where(
           and(
             ...conditions,
             eq(schema.interactionsTable.environmentId, params.environmentId),
           ),
         )
+        .groupBy(schema.interactionsTable.model)
     : await db
         .select(selection)
         .from(schema.interactionsTable)
@@ -2730,28 +2715,31 @@ async function getDefaultUserLimitUsage(params: {
           schema.agentsTable,
           eq(schema.interactionsTable.profileId, schema.agentsTable.id),
         )
+        .leftJoin(
+          mediaCostUnavailable,
+          eq(mediaCostUnavailable.id, schema.interactionsTable.id),
+        )
         .where(
           and(
             ...conditions,
             eq(schema.agentsTable.organizationId, params.organizationId),
             notDeleted(schema.agentsTable),
           ),
-        );
-
-  const modelsMissingCost = Array.from(
-    new Set(
-      interactions
-        .filter(
-          (interaction) =>
-            interaction.cost === null &&
-            interaction.model !== null &&
-            !interaction.costUnavailable,
         )
-        .map((interaction) => interaction.model as string),
+        .groupBy(schema.interactionsTable.model);
+
+  const modelEntriesByModelId = await ModelModel.findByModelIdsOnly([
+    ...new Set(
+      groups
+        .filter(
+          (group) =>
+            group.model !== null &&
+            (Number(group.unpricedTokensIn) > 0 ||
+              Number(group.unpricedTokensOut) > 0),
+        )
+        .map((group) => group.model as string),
     ),
-  );
-  const modelEntriesByModelId =
-    await ModelModel.findByModelIdsOnly(modelsMissingCost);
+  ]);
 
   const receipt = schema.interactionBillingTable;
   const componentMatches = params.models?.length
@@ -2800,30 +2788,26 @@ async function getDefaultUserLimitUsage(params: {
   let estimated = Boolean(settled?.estimated);
   let tokensIn = 0;
   let tokensOut = 0;
-  for (const interaction of interactions) {
+  for (const group of groups) {
     // Media with no cost is not counted, and no price would change that, so
-    // it is not an estimate either.
-    if (interaction.costUnavailable) continue;
-    const inputTokens = interaction.inputTokens ?? 0;
-    const outputTokens = interaction.outputTokens ?? 0;
-    tokensIn += inputTokens;
-    tokensOut += outputTokens;
+    // it is not an estimate either: the sums above leave those calls out.
+    tokensIn += Number(group.tokensIn);
+    tokensOut += Number(group.tokensOut);
+    cost = sumMoney([cost, group.knownCost]);
 
-    if (interaction.cost !== null) {
-      cost = sumMoney([cost, interaction.cost]);
+    if (!group.model) {
       continue;
     }
 
-    if (!interaction.model) {
-      continue;
-    }
-
-    const modelEntry = modelEntriesByModelId.get(interaction.model) ?? null;
     const pricing = ModelModel.getEffectivePricing(
-      modelEntry,
-      interaction.model,
+      modelEntriesByModelId.get(group.model) ?? null,
+      group.model,
     );
-    const legacy = priceLegacyTokens(inputTokens, outputTokens, pricing);
+    const legacy = priceLegacyTokens(
+      Number(group.unpricedTokensIn),
+      Number(group.unpricedTokensOut),
+      pricing,
+    );
     estimated ||= legacy.estimated;
     cost = sumMoney([cost, legacy.cost]);
   }
@@ -2836,6 +2820,28 @@ async function getDefaultUserLimitUsage(params: {
     tokensIn,
     tokensOut,
   };
+}
+
+/**
+ * The calls of the window whose media cost is unavailable, as a subquery to
+ * left join on the call's id. It reads the partial
+ * interactions_media_cost_unavailable_idx, so a spend read does not detoast
+ * every response of the window to find the few calls that carry the flag.
+ */
+function buildMediaCostUnavailableSubquery(
+  cleanupInterval: LimitCleanupInterval,
+) {
+  const flagged = alias(schema.interactionsTable, "media_cost_flagged");
+  return db
+    .select({ id: flagged.id })
+    .from(flagged)
+    .where(
+      and(
+        sql`${flagged.response}->'__mediaUsage'->>'costAvailable' = 'false'`,
+        buildUsagePeriodStartCondition(cleanupInterval, flagged.createdAt),
+      ),
+    )
+    .as("media_cost_unavailable");
 }
 
 /**
@@ -2945,10 +2951,8 @@ function buildLimitViolationResponse(params: {
   entityId: string;
   entityName?: string;
   limitValue: number;
+  /** Spend so far, in dollars. Every limit reported here is a spend limit. */
   comparisonValue: number;
-  limitDescription: "tokens" | "cost_dollars";
-  totalTokensIn: number;
-  totalTokensOut: number;
   cleanupInterval?: LimitCleanupInterval | null;
   models?: string[] | null;
 }): LimitViolationResponse {
@@ -2965,7 +2969,6 @@ function buildLimitViolationResponse(params: {
   const ruleLine = `Rule: ${scopeLabel} cost limit ($${params.limitValue.toFixed(2)}), applied to ${modelScope}${
     resetWindow ? `, resets ${resetWindow}` : ""
   }.`;
-  const totalTokens = params.totalTokensIn + params.totalTokensOut;
   const remaining = Math.max(0, params.limitValue - params.comparisonValue);
   // Human-readable description of the exact rule that fired, so both the LLM
   // (via the metadata block) and the end user (via the content message) can
@@ -2979,7 +2982,8 @@ function buildLimitViolationResponse(params: {
 <archestra-limit-source>${params.source}</archestra-limit-source>
 <archestra-limit-model-scope>${modelScope}</archestra-limit-model-scope>
 <archestra-limit-reset-window>${resetWindow ?? "n/a"}</archestra-limit-reset-window>
-<archestra-limit-current-usage>${totalTokens}</archestra-limit-current-usage>
+<archestra-limit-unit>usd</archestra-limit-unit>
+<archestra-limit-current-usage>${params.comparisonValue}</archestra-limit-current-usage>
 <archestra-limit-value>${params.limitValue}</archestra-limit-value>
 <archestra-limit-remaining>${remaining}</archestra-limit-remaining>`;
 
@@ -2992,14 +2996,9 @@ function buildLimitViolationResponse(params: {
     ? `Contact your administrator to raise the limit, or wait for the usage to reset (${resetWindow}).`
     : "Contact your administrator to raise the limit, or wait for the usage to reset.";
 
-  const usageBlock =
-    params.limitDescription === "cost_dollars"
-      ? `Current usage: $${params.comparisonValue.toFixed(2)}
+  const usageBlock = `Current usage: $${params.comparisonValue.toFixed(2)}
 Limit: $${params.limitValue.toFixed(2)}
-Remaining: $${remaining.toFixed(2)}`
-      : `Current usage: ${totalTokens.toLocaleString()} tokens
-Limit: ${params.limitValue.toLocaleString()} tokens
-Remaining: ${Math.max(0, params.limitValue - totalTokens).toLocaleString()} tokens`;
+Remaining: $${remaining.toFixed(2)}`;
 
   const contentMessage = `
 ${header}

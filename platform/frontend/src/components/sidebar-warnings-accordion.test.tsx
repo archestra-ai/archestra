@@ -1,5 +1,4 @@
 import { render, screen } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import {
@@ -9,6 +8,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { useDisableBasicAuth, useFeature } from "@/lib/config/config.query";
 import { useK8sCapabilities } from "@/lib/environment.query";
+import { useRouter } from "@/lib/navigation";
 import { SidebarWarningsAccordion } from "./sidebar-warnings-accordion";
 
 // The shell's deferral gate is released here unless a test holds it.
@@ -30,7 +30,7 @@ vi.mock("@/lib/guardrails-deployment.query", () => ({
     data: { enabled: guardrailsEnabled },
   }),
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 beforeEach(() => {
   vi.mocked(useRouter).mockReturnValue({
@@ -206,20 +206,14 @@ describe("SidebarWarningsAccordion network policy warning", () => {
     });
   });
 
-  it("links to the SSRF protection docs in a new tab", () => {
+  it("links to the Environments page in the same tab", () => {
     setup({ enforcementStatus: "verified-not-enforced" });
 
     const link = screen.getByRole("link", {
       name: /Network policy not enforced/,
     });
-    expect(link).toHaveAttribute(
-      "href",
-      expect.stringContaining(
-        "admin/deployment/networking#enforce-workload-egress",
-      ),
-    );
-    expect(link).toHaveAttribute("target", "_blank");
-    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    expect(link).toHaveAttribute("href", "/settings/environments");
+    expect(link).not.toHaveAttribute("target");
   });
 });
 

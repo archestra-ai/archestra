@@ -13,7 +13,7 @@ import {
   type ServerWebSocketMessage,
 } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
-import type { WebSocket, WebSocketServer } from "ws";
+import type { RawData, WebSocket, WebSocketServer } from "ws";
 import { WebSocket as WS, WebSocketServer as WSS } from "ws";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
@@ -27,6 +27,7 @@ import logger from "@/logging";
 import {
   AgentRunModel,
   AgentRunTranscriptModel,
+  InternalMcpCatalogModel,
   McpServerModel,
   ProjectAccessModel,
   ProjectModel,
@@ -34,6 +35,10 @@ import {
 } from "@/models";
 import ResourcePermissionAccessModel from "@/models/resource-permission-access";
 import { reportMcpDeploymentStatuses } from "@/observability/metrics/mcp";
+import {
+  isDevServerUpgrade,
+  pipeUpgradeToDevServer,
+} from "@/server/spa/dev-server-proxy";
 import { resolveAgentRuntimeBackendDriver } from "@/services/agent-runtime/backends";
 import {
   AgentRuntimeOutputCapture,
@@ -48,7 +53,19 @@ import {
 } from "@/services/agent-runtime/terminal-audit";
 import { agentRunTranscriptStore } from "@/services/agent-runtime/transcript-store";
 import { isPredefinedAdmin } from "@/services/agent-tool-assignment";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 import { projectMcpDeploymentStatuses } from "@/services/mcp-deployment-statuses";
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+import {
+  CONSOLE_WAKE_BUDGET_MS,
+  describeConsoleWakeFailure,
+  wakeMcpServerForDemand,
+} from "@/services/mcp-server-wake.ee";
+// SPDX-SnippetEnd
 import {
   createPollingNotifyHub,
   createPostgresNotifyHub,
@@ -56,11 +73,17 @@ import {
   type PgNotifyHub,
 } from "@/services/pg-notify-hub";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
 import type { AgentRunRecord } from "@/types";
 
 /** `/v1/unified-model/realtime`, the legacy `/v1/model-router/realtime`, and `/v1/openai/realtime`, with or without an agent id. */
 const REALTIME_UPGRADE_PATH =
   /^\/v1\/(?:unified-model|model-router|openai)(?:\/[0-9a-f-]{36})?\/realtime$/i;
+/** The agent bridge's host and run channels (`services/agent-bridge`). */
+const AGENT_BRIDGE_UPGRADE_PREFIX = "/api/agent-bridge/";
+/** Gemini Live API sessions, at the path the Gemini SDKs open. */
+const GEMINI_LIVE_UPGRADE_PATH =
+  /^\/v1\/gemini(?:\/[0-9a-f-]{36})?\/ws\/google\.ai\.generativelanguage\.v1(?:alpha|beta)\.GenerativeService\.BidiGenerateContent$/i;
 
 interface McpLogsSubscription {
   serverId: string;
@@ -104,6 +127,8 @@ interface McpExecSubscription {
     on: (event: string, listener: (...args: unknown[]) => void) => void;
     send: (data: Buffer | string) => void;
   };
+  /** Ends the demand an open shell holds on a local server's pod. */
+  endDemand?: () => void;
 }
 
 interface McpDeploymentStatusSubscription {
@@ -127,10 +152,15 @@ type MessageHandler = (
   clientContext: WebSocketClientContext,
 ) => Promise<void> | void;
 
+/** How long stop() lets an upgraded socket close by itself before destroying it. */
+const UPGRADED_SOCKET_CLOSE_GRACE_MS = 1000;
+
 /** @public — exported for testability (one instance per simulated replica) */
 export class WebSocketService {
   private wss: WebSocketServer | null = null;
-  private httpServer: Server | null = null;
+  private httpServers: Server[] = [];
+  /** Every socket this service took over from an HTTP server and is still open. */
+  private readonly upgradedSockets = new Set<Duplex>();
   private upgradeListener:
     | ((request: IncomingMessage, socket: Duplex, head: Buffer) => void)
     | null = null;
@@ -146,6 +176,15 @@ export class WebSocketService {
   } | null = null;
   private mcpLogsSubscriptions: Map<WebSocket, McpLogsSubscription> = new Map();
   private mcpExecSubscriptions: Map<WebSocket, McpExecSubscription> = new Map();
+  // The shell request a client is opening, from its first lookup until it has
+  // a subscription (a hibernated server's wake is the long part). Closing or
+  // re-opening the shell aborts it, so a superseded request opens nothing.
+  private mcpExecOpenings: Map<WebSocket, AbortController> = new Map();
+  // Shell open/close requests numbered in the order they arrived on each
+  // socket, before any lookup can reorder them: a request that a later one
+  // overtook while both waited on lookups is out of date.
+  private mcpExecLatestArrival: WeakMap<WebSocket, number> = new WeakMap();
+  private mcpExecArrivals: WeakMap<object, number> = new WeakMap();
   private agentRunAttachSubscriptions: Map<
     WebSocket,
     AgentRunAttachSubscription
@@ -159,6 +198,7 @@ export class WebSocketService {
   private clientContexts: Map<WebSocket, WebSocketClientContext> = new Map();
   private browserStreamContext: BrowserStreamSocketClientContext | null = null;
   private deploymentMetricsInterval: NodeJS.Timeout | null = null;
+  private softDeletedSweepInterval: NodeJS.Timeout | null = null;
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -221,11 +261,12 @@ export class WebSocketService {
     },
     subscribe_mcp_exec: (ws, message, clientContext) => {
       if (message.type !== "subscribe_mcp_exec") return;
-      return this.handleSubscribeMcpExec(
+      return this.handleSubscribeMcpExec({
         ws,
-        message.payload.serverId,
+        serverId: message.payload.serverId,
         clientContext,
-      );
+        arrival: this.mcpExecArrivals.get(message),
+      });
     },
     unsubscribe_mcp_exec: (ws) => {
       this.unsubscribeMcpExec(ws);
@@ -330,7 +371,11 @@ export class WebSocketService {
     },
   };
 
-  start(httpServer: Server) {
+  /**
+   * Serves WebSocket upgrades on every given HTTP server: the API server
+   * and, while it exists, its deprecated second port.
+   */
+  start(...httpServers: Server[]) {
     const { path } = config.websocket;
 
     // One listener dispatches upgrades by path: this server's own path and the
@@ -338,8 +383,10 @@ export class WebSocketService {
     // would answer every other path with 400 itself.
     const wss = new WSS({ noServer: true });
     this.wss = wss;
-    this.httpServer = httpServer;
+    this.httpServers = httpServers;
     this.upgradeListener = (request, socket, head) => {
+      this.upgradedSockets.add(socket);
+      socket.once("close", () => this.upgradedSockets.delete(socket));
       const pathname = (request.url ?? "").split("?")[0];
       if (pathname === path) {
         wss.handleUpgrade(request, socket, head, (ws) =>
@@ -359,12 +406,42 @@ export class WebSocketService {
         );
         return;
       }
+      if (GEMINI_LIVE_UPGRADE_PATH.test(pathname)) {
+        import("@/routes/proxy/realtime/gemini-live-proxy").then(
+          ({ handleGeminiLiveUpgrade }) =>
+            handleGeminiLiveUpgrade(request, socket, head),
+          (error) => {
+            logger.error({ error }, "Gemini Live proxy failed to load");
+            socket.destroy();
+          },
+        );
+        return;
+      }
+      if (pathname.startsWith(AGENT_BRIDGE_UPGRADE_PREFIX)) {
+        // Channels a person's computer opens to run coding harnesses for them.
+        import("@/services/agent-bridge").then(
+          ({ agentBridge }) => agentBridge.handleUpgrade(request, socket, head),
+          (error) => {
+            logger.error({ error }, "Agent bridge failed to load");
+            socket.destroy();
+          },
+        );
+        return;
+      }
+      const { devServerUrl } = config.frontend;
+      if (devServerUrl && isDevServerUpgrade(request)) {
+        // Development: the frontend dev server's hot-reload socket.
+        pipeUpgradeToDevServer(devServerUrl, request, socket, head);
+        return;
+      }
       socket.write(
         "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
       );
       socket.destroy();
     };
-    httpServer.on("upgrade", this.upgradeListener);
+    for (const httpServer of httpServers) {
+      httpServer.on("upgrade", this.upgradeListener);
+    }
     if (BrowserStreamSocketClientContext.isBrowserStreamEnabled()) {
       this.browserStreamContext = new BrowserStreamSocketClientContext({
         wss: this.wss,
@@ -380,13 +457,31 @@ export class WebSocketService {
     this.enableCrossReplicaDelivery(createCrossReplicaNotifyHub());
 
     this.startDeploymentMetricsPolling();
+    this.softDeletedSweepInterval = setInterval(() => {
+      this.closeSoftDeletedClients().catch((error) =>
+        logger.warn({ error }, "Failed to close deactivated users' WebSockets"),
+      );
+    }, SOFT_DELETED_SWEEP_INTERVAL_MS);
+    this.softDeletedSweepInterval.unref?.();
 
     this.wss.on(
       "connection",
       async (ws: WebSocket, request: IncomingMessage) => {
+        // The client sends as soon as the upgrade completes, before
+        // authentication below has resolved. Hold those messages and handle
+        // them once it has, in order: an emitter drops events nobody listens
+        // for, and a subscription lost here never streams anything.
+        const earlyMessages: RawData[] = [];
+        let handleRawMessage: ((data: RawData) => void) | null = null;
+        ws.on("message", (data: RawData) => {
+          if (handleRawMessage) handleRawMessage(data);
+          else earlyMessages.push(data);
+        });
+
         const clientContext = await this.authenticateConnection(request);
 
         if (!clientContext) {
+          earlyMessages.length = 0;
           logger.debug(
             {
               clientAddress:
@@ -410,7 +505,7 @@ export class WebSocketService {
           "WebSocket client connected",
         );
 
-        ws.on("message", async (data) => {
+        handleRawMessage = async (data) => {
           try {
             const message = JSON.parse(data.toString());
             const validatedMessage =
@@ -426,7 +521,8 @@ export class WebSocketService {
               },
             });
           }
-        });
+        };
+        for (const data of earlyMessages.splice(0)) handleRawMessage(data);
 
         ws.on("close", () => {
           this.unsubscribeMcpLogs(ws);
@@ -459,8 +555,22 @@ export class WebSocketService {
     message: ClientWebSocketMessage,
     ws: WebSocket,
   ): Promise<void> {
+    if (
+      message.type === "subscribe_mcp_exec" ||
+      message.type === "unsubscribe_mcp_exec"
+    ) {
+      const arrival = (this.mcpExecLatestArrival.get(ws) ?? 0) + 1;
+      this.mcpExecLatestArrival.set(ws, arrival);
+      this.mcpExecArrivals.set(message, arrival);
+    }
     const clientContext = this.getClientContext(ws);
     if (!clientContext) {
+      return;
+    }
+    // The connection was authenticated when it opened. A user the identity
+    // provider deactivated since then (SCIM) loses it with their next message.
+    if (await softDeletedUsers.isSoftDeleted(clientContext.userId)) {
+      this.sendUnauthorized(ws);
       return;
     }
 
@@ -1004,7 +1114,10 @@ export class WebSocketService {
         session,
         maxTranscriptBytes: RETAINED_LOG_BYTES,
         throwOnStreamError: true,
-        onTextDelta: (chunk) => stream.write(chunk),
+        // Not onTextDelta: that is a bounded preview, and a viewer that
+        // joins after it is spent would see the run's oldest output, then
+        // nothing more while the run goes on.
+        onTerminalOutput: (chunk) => stream.write(chunk),
       });
       await output.follow(abortController.signal, lines);
       stream.end();
@@ -1345,18 +1458,45 @@ export class WebSocketService {
     });
   }
 
-  private async handleSubscribeMcpExec(
-    ws: WebSocket,
-    serverId: string,
-    clientContext: WebSocketClientContext,
-  ): Promise<void> {
+  private async handleSubscribeMcpExec(params: {
+    ws: WebSocket;
+    serverId: string;
+    clientContext: WebSocketClientContext;
+    arrival?: number;
+  }): Promise<void> {
+    const { ws, serverId, clientContext, arrival } = params;
+    const overtaken =
+      arrival !== undefined && arrival !== this.mcpExecLatestArrival.get(ws);
+    // A request that a later open or close overtook must not undo it.
+    if (overtaken) return;
     this.unsubscribeMcpExec(ws);
+    const opening = new AbortController();
+    this.mcpExecOpenings.set(ws, opening);
+    // The client may have gone while this message waited behind earlier
+    // checks; its close cleanup ran before there was an opening to abort.
+    if (ws.readyState !== WS.OPEN) opening.abort();
+    try {
+      await this.openMcpExecSession({ ws, serverId, clientContext, opening });
+    } finally {
+      if (this.mcpExecOpenings.get(ws) === opening) {
+        this.mcpExecOpenings.delete(ws);
+      }
+    }
+  }
 
+  private async openMcpExecSession(params: {
+    ws: WebSocket;
+    serverId: string;
+    clientContext: WebSocketClientContext;
+    opening: AbortController;
+  }): Promise<void> {
+    const { ws, serverId, clientContext, opening } = params;
     const mcpServer = await McpServerModel.findById(
       serverId,
       clientContext.userId,
       clientContext.userIsMcpServerAdmin,
     );
+    if (opening.signal.aborted) return;
 
     if (!mcpServer) {
       this.sendToClient(ws, {
@@ -1377,6 +1517,7 @@ export class WebSocketService {
         "mcpServerInstallation",
         "update",
       ));
+    if (opening.signal.aborted) return;
     if (!mayOpenShell) {
       this.sendToClient(ws, {
         type: "mcp_exec_error",
@@ -1392,6 +1533,14 @@ export class WebSocketService {
       { serverId, userId: clientContext.userId },
       "Exec session starting",
     );
+
+    const wake = await this.wakeMcpExecServer({
+      ws,
+      serverId,
+      mcpServer,
+      signal: opening.signal,
+    });
+    if (!wake.open) return;
 
     const stdin = new PassThrough();
     const stdout = new PassThrough();
@@ -1424,12 +1573,28 @@ export class WebSocketService {
           },
         );
 
+      // The client left or re-opened the shell while the exec was attaching.
+      if (opening.signal.aborted) {
+        stdin.destroy();
+        stdout.destroy();
+        stderr.destroy();
+        if (k8sWs.readyState <= 1) k8sWs.close();
+        return;
+      }
+
       this.mcpExecSubscriptions.set(ws, {
         serverId,
         stdin,
         stdout,
         stderr,
         k8sWs,
+        endDemand:
+          mcpServer.serverType === "local"
+            ? this.holdMcpExecDemand({
+                serverId,
+                renewableCredentials: wake.renewableCredentials,
+              })
+            : undefined,
       });
 
       const command = McpServerRuntimeManager.getExecCommand(serverId);
@@ -1462,7 +1627,13 @@ export class WebSocketService {
       });
 
       // K8s WS close -> notify client
+      // A replaced session's socket closes after the new one has started; it
+      // must not end the new session.
+      const ownsSession = () =>
+        this.mcpExecSubscriptions.get(ws)?.k8sWs === k8sWs;
+
       k8sWs.on("close", () => {
+        if (!ownsSession()) return;
         const reason = describeExecFailure(execStatus, capturedOutput);
         logger.info({ serverId, reason }, "K8s exec WebSocket closed");
         if (ws.readyState === WS.OPEN) {
@@ -1476,6 +1647,7 @@ export class WebSocketService {
 
       k8sWs.on("error", (err: unknown) => {
         logger.error({ err, serverId }, "K8s exec WebSocket error");
+        if (!ownsSession()) return;
         if (ws.readyState === WS.OPEN) {
           this.sendToClient(ws, {
             type: "mcp_exec_error",
@@ -1485,10 +1657,11 @@ export class WebSocketService {
         this.unsubscribeMcpExec(ws);
       });
     } catch (error) {
-      logger.error({ error, serverId }, "Failed to start exec session");
       stdin.destroy();
       stdout.destroy();
       stderr.destroy();
+      if (opening.signal.aborted) return;
+      logger.error({ error, serverId }, "Failed to start exec session");
 
       let errorMsg = "Failed to exec into pod";
       if (error instanceof Error) {
@@ -1506,6 +1679,112 @@ export class WebSocketService {
         payload: { serverId, error: errorMsg },
       });
     }
+  }
+
+  /**
+   * Wake the server's pod before a shell attaches to it, through the same wake
+   * a tool call uses. Returns false when the shell must not open: the wake
+   * failed (the client has been told) or the client left while it waited.
+   */
+  private async wakeMcpExecServer(params: {
+    ws: WebSocket;
+    serverId: string;
+    mcpServer: { name: string; serverType: string; catalogId: string | null };
+    signal: AbortSignal;
+  }): Promise<{ open: boolean; renewableCredentials: boolean }> {
+    const { ws, serverId, mcpServer, signal } = params;
+    const closed = { open: false, renewableCredentials: false };
+    // Only a local server has a pod to wake.
+    if (mcpServer.serverType !== "local") {
+      return { open: true, renewableCredentials: false };
+    }
+    if (signal.aborted) return closed;
+
+    // A wake that has not settled this fast has real work to do, so the client
+    // is told to show it; an awake server answers well within it.
+    const wakingNotice = setTimeout(() => {
+      if (signal.aborted || ws.readyState !== WS.OPEN) return;
+      this.sendToClient(ws, {
+        type: "mcp_exec_waking",
+        payload: { serverId },
+      });
+    }, MCP_EXEC_WAKING_NOTICE_DELAY_MS);
+
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    try {
+      const catalogItem = mcpServer.catalogId
+        ? await InternalMcpCatalogModel.findById(mcpServer.catalogId, {
+            expandSecrets: false,
+          })
+        : null;
+      if (signal.aborted) return closed;
+      const renewableCredentials = Boolean(
+        catalogItem?.localConfig?.environment?.some(
+          (entry) => entry.credentialId,
+        ),
+      );
+      await wakeMcpServerForDemand({
+        mcpServerId: serverId,
+        mcpServerName: mcpServer.name,
+        hasCredentialEnvironment: renewableCredentials,
+        abortSignal: signal,
+        budgetMs: CONSOLE_WAKE_BUDGET_MS,
+      });
+      return { open: !signal.aborted, renewableCredentials };
+    } catch (error) {
+      if (signal.aborted) return closed;
+      const { message, unexpected } = describeConsoleWakeFailure(
+        error,
+        mcpServer.name,
+      );
+      logger[unexpected ? "error" : "warn"](
+        { err: error, serverId },
+        "Could not wake the MCP server for a shell",
+      );
+      this.sendToClient(ws, {
+        type: "mcp_exec_error",
+        payload: { serverId, error: message },
+      });
+      return closed;
+    } finally {
+      clearTimeout(wakingNotice);
+    }
+    // SPDX-SnippetEnd
+  }
+
+  /**
+   * An open shell is use of the server: hold its demand until the session
+   * ends, so idle hibernation does not scale the pod away under the shell.
+   * Returns the function that releases it.
+   */
+  private holdMcpExecDemand(params: {
+    serverId: string;
+    renewableCredentials: boolean;
+  }): () => void {
+    const { serverId, renewableCredentials } = params;
+    let endDemand: () => void = () => {};
+    const sessionOpen = new Promise<void>((resolve) => {
+      endDemand = resolve;
+    });
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // A server with renewable credentials also counts the shell as use of its
+    // credential, so a credential rotation elsewhere waits instead of
+    // replacing the pod under the shell, as it does for a tool call.
+    (renewableCredentials
+      ? mcpActiveUseTracker.trackCredentialUse(serverId, () => sessionOpen)
+      : mcpActiveUseTracker.trackActiveUse(serverId, () => sessionOpen)
+    ).catch((error) => {
+      logger.warn(
+        { err: error, serverId },
+        "Could not record an open shell as use of the MCP server",
+      );
+    });
+    // SPDX-SnippetEnd
+    return endDemand;
   }
 
   private handleMcpExecInput(
@@ -1537,9 +1816,12 @@ export class WebSocketService {
   }
 
   private unsubscribeMcpExec(ws: WebSocket): void {
+    this.mcpExecOpenings.get(ws)?.abort();
+    this.mcpExecOpenings.delete(ws);
     const sub = this.mcpExecSubscriptions.get(ws);
     if (!sub) return;
 
+    sub.endDemand?.();
     sub.stdin.destroy();
     sub.stdout.destroy();
     sub.stderr.destroy();
@@ -1905,9 +2187,15 @@ export class WebSocketService {
       clearInterval(this.deploymentMetricsInterval);
       this.deploymentMetricsInterval = null;
     }
+    if (this.softDeletedSweepInterval) {
+      clearInterval(this.softDeletedSweepInterval);
+      this.softDeletedSweepInterval = null;
+    }
     for (const [ws] of this.mcpLogsSubscriptions) {
       this.unsubscribeMcpLogs(ws);
     }
+    for (const opening of this.mcpExecOpenings.values()) opening.abort();
+    this.mcpExecOpenings.clear();
     for (const [ws] of this.mcpExecSubscriptions) {
       this.unsubscribeMcpExec(ws);
     }
@@ -1922,9 +2210,10 @@ export class WebSocketService {
     }
     this.clientContexts.clear();
 
-    if (this.httpServer && this.upgradeListener)
-      this.httpServer.off("upgrade", this.upgradeListener);
-    this.httpServer = null;
+    for (const httpServer of this.httpServers) {
+      if (this.upgradeListener) httpServer.off("upgrade", this.upgradeListener);
+    }
+    this.httpServers = [];
     this.upgradeListener = null;
 
     if (this.wss) {
@@ -1936,6 +2225,17 @@ export class WebSocketService {
         logger.info("WebSocket server closed");
       });
       this.wss = null;
+    }
+
+    // An upgraded socket is no longer an HTTP connection: closeAllConnections()
+    // skips it, and the HTTP server's close() waits for it. Clients get a
+    // moment to finish the close handshake; realtime sessions and peers that
+    // do not answer are cut, so shutdown is not held until its deadline.
+    const stillOpen = [...this.upgradedSockets];
+    if (stillOpen.length > 0) {
+      setTimeout(() => {
+        for (const socket of stillOpen) socket.destroy();
+      }, UPGRADED_SOCKET_CLOSE_GRACE_MS).unref();
     }
   }
 
@@ -1958,6 +2258,8 @@ export class WebSocketService {
         const { organizationId, ...user } = await UserModel.getById(
           session.user.id,
         );
+        // Deactivated in the identity provider (SCIM): no connection.
+        if (user.softDeleted) return null;
         return {
           userId: user.id,
           organizationId,
@@ -1982,6 +2284,8 @@ export class WebSocketService {
           const { organizationId, ...user } = await UserModel.getById(
             apiKeyResult.key.referenceId,
           );
+          // Deactivated in the identity provider (SCIM): no connection.
+          if (user.softDeleted) return null;
           return {
             userId: user.id,
             organizationId,
@@ -2007,6 +2311,22 @@ export class WebSocketService {
     }
 
     return context;
+  }
+
+  /**
+   * Close the connections of users the identity provider deactivated (SCIM)
+   * since they connected. Runs on a timer on every replica, so a connection
+   * that only receives, such as a log or shell stream, is closed too.
+   */
+  private async closeSoftDeletedClients(): Promise<void> {
+    const userIds = new Set(
+      [...this.clientContexts.values()].map((context) => context.userId),
+    );
+    const softDeleted = await UserModel.findSoftDeletedIds([...userIds]);
+    if (softDeleted.size === 0) return;
+    for (const [ws, context] of this.clientContexts) {
+      if (softDeleted.has(context.userId)) this.sendUnauthorized(ws);
+    }
   }
 
   private sendUnauthorized(ws: WebSocket): void {
@@ -2226,6 +2546,8 @@ export default websocketService;
 
 // Upper bound on one shared deployment-status refresh: releases the poll
 // guard even if a K8s call never settles.
+/** How often open connections are checked for users deactivated since. */
+const SOFT_DELETED_SWEEP_INTERVAL_MS = 30_000;
 const MCP_DEPLOYMENT_STATUS_REFRESH_TIMEOUT_MS = 60_000;
 /**
  * Minimum age of the last state refresh before a poll tick re-polls K8s
@@ -2237,6 +2559,10 @@ const MCP_DEPLOYMENT_STATUS_WATCH_RESYNC_MS = 60_000;
 // How much exec output we keep to diagnose why a session ended. The OCI
 // start-failure error is short and arrives first, so a small head is plenty.
 const EXEC_OUTPUT_CAPTURE_LIMIT = 4096;
+
+// A server that is already awake answers the wake at once; only a wake still
+// running after this delay is reported to the client as "waking".
+const MCP_EXEC_WAKING_NOTICE_DELAY_MS = 750;
 
 // Markers the container runtime emits when it can't start the exec'd binary
 // (i.e. the shell itself is missing). Deliberately specific — these are

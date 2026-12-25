@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
+  createPaginatedResponseSchema,
   type GitProvider,
   gitHostFromUrl,
+  PaginationQuerySchema,
   PLUGIN_MARKETPLACE_IMPORT_LIMIT,
   parseLabelsParam,
   ResourceAccessQuerySchema,
@@ -12,19 +14,18 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
+import { getPluginPermissionChecker } from "@/auth/plugin-permissions";
+import { isGlobalAdmin } from "@/auth/utils";
 import type { GitAccess } from "@/git-hosts/git-access";
 import {
   PluginLabelModel,
   PluginModel,
   PluginTeamModel,
+  PluginVersionModel,
   TaskModel,
 } from "@/models";
-import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
-import {
-  importPluginFromGithub,
-  normalizePluginRepoUrl,
-  PluginImportError,
-} from "@/plugins/github-import";
+import { importPluginFromGithub } from "@/plugins/github-import";
 import {
   discoverGithubMarketplace,
   MarketplaceDiscoveryError,
@@ -33,15 +34,24 @@ import {
   GithubMarketplaceChangedError,
   prepareGithubMarketplaceImports,
 } from "@/plugins/github-marketplace-import";
+import { findPluginNameProblem } from "@/plugins/plugin-name";
 import {
   assertPluginSourceHost,
   hasSinglePluginGitAuth,
   type PluginGitAuth,
-  pluginSourceGitHost,
   resolvePluginImportAccess,
   resolvePluginSourceAccess,
   storedCredentialId,
 } from "@/plugins/plugin-source-access";
+import {
+  createPlugin,
+  deletePlugin,
+  getPlugin,
+  listPlugins,
+  requirePluginAction,
+  runGithubImport,
+  updatePlugin,
+} from "@/services/plugin";
 import { transferResourceOwnership } from "@/services/resource-ownership";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { taskQueueService } from "@/task-queue";
@@ -55,7 +65,9 @@ import {
   PluginGithubSyncIntervalSchema,
   PluginListItemSchema,
   PluginPlatformSchema,
+  PluginVersionDetailSchema,
   PluginWithFilesSchema,
+  SelectPluginVersionSchema,
   UpdatePluginSchema,
   UuidIdSchema,
 } from "@/types";
@@ -130,6 +142,7 @@ const MarketplacePathSchema = z.enum([
   ".github/plugin/marketplace.json",
   ".agents/plugins/marketplace.json",
   ".cursor-plugin/marketplace.json",
+  ".antigravity-plugin/marketplace.json",
   "marketplace.json",
 ]);
 
@@ -237,6 +250,21 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
     model: PluginLabelModel,
     keysOperationId: RouteId.GetPluginLabelKeys,
     valuesOperationId: RouteId.GetPluginLabelValues,
+    authorize: async ({ organizationId, userId }) => {
+      const checker = await getPluginPermissionChecker({
+        userId,
+        organizationId,
+      });
+      if (!checker.canRead) {
+        throw new ApiError(403, "You do not have permission to view plugins");
+      }
+      if (checker.canReadAll) return undefined;
+      const ownerIds = await PluginTeamModel.getUserAccessiblePluginIds({
+        organizationId,
+        userId,
+      });
+      return { ownerIds };
+    },
   });
 
   fastify.get(
@@ -256,37 +284,31 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
           access: ResourceAccessQuerySchema,
           sharedWith: ResourceSharedWithQuerySchema,
           owner: ResourceOwnerQuerySchema,
+          status: z
+            .enum(["active", "deleted"])
+            .optional()
+            .describe(
+              "`deleted` lists deleted plugins instead of the live ones. " +
+                "Only for a caller who can update every plugin.",
+            ),
         }),
         response: constructResponseSchema(z.array(PluginListItemSchema)),
       },
     },
     async ({ organizationId, user, query }, reply) => {
-      const isAdmin = await ResourcePermissions.allows({
-        userId: user.id,
-        organizationId: organizationId,
-        resource: "plugin",
-        scope: "*",
-        action: "update",
-      });
-      const accessiblePluginIds = isAdmin
-        ? undefined
-        : await PluginTeamModel.getUserAccessiblePluginIds({
-            organizationId,
-            userId: user.id,
-          });
-      const plugins = await PluginModel.findByOrganization({
-        organizationId,
-        accessiblePluginIds,
-        labels: parseLabelsParam(query.labels),
-        access: await ResourcePermissionSubjectModel.resolveAccessFilter({
+      return reply.send(
+        await listPlugins({
           userId: user.id,
           organizationId,
-          relations: query.access,
-          sharedWith: query.sharedWith,
-          ownerIds: query.owner,
+          labels: parseLabelsParam(query.labels),
+          status: query.status,
+          access: {
+            relations: query.access,
+            sharedWith: query.sharedWith,
+            ownerIds: query.owner,
+          },
         }),
-      });
-      return reply.send(plugins);
+      );
     },
   );
 
@@ -304,7 +326,6 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       const { organizationId, user, body } = request;
-      await requirePluginAdmin({ organizationId, userId: user.id });
       const access = await resolvePluginImportAccess({
         ...body,
         organizationId,
@@ -342,7 +363,6 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       const { organizationId, user, body } = request;
-      await requirePluginAdmin({ organizationId, userId: user.id });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -437,6 +457,8 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
           id: plugin.id,
           displayName: plugin.displayName,
           sourceSha: plugin.sourceSha,
+          clientType: plugin.clientType,
+          scope: plugin.scope,
         })),
         failed,
       };
@@ -457,7 +479,6 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, body }, reply) => {
-      await requirePluginAdmin({ organizationId, userId: user.id });
       const access = await resolvePluginImportAccess({
         ...body,
         organizationId,
@@ -500,7 +521,6 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, body }, reply) => {
-      await requirePluginAdmin({ organizationId, userId: user.id });
       const access = await resolvePluginImportAccess({
         ...body,
         organizationId,
@@ -580,7 +600,12 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       const { organizationId, user, params, body } = request;
-      await requirePluginAdmin({ organizationId, userId: user.id });
+      await requirePluginAction({
+        organizationId,
+        userId: user.id,
+        pluginId: params.id,
+        action: "update",
+      });
       const { syncState: observed, imported } =
         await importExistingGithubPlugin({
           id: params.id,
@@ -623,7 +648,17 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, params, body }, reply) => {
-      await requirePluginAdmin({ organizationId, userId: user.id });
+      await requirePluginAction({
+        organizationId,
+        userId: user.id,
+        pluginId: params.id,
+        action: "update",
+      });
+      await assertNotManaged({
+        organizationId,
+        kind: "plugin",
+        ids: [params.id],
+      });
       const internal = await PluginModel.findByIdForSync(params.id);
       if (
         !internal ||
@@ -676,7 +711,17 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, params, body }, reply) => {
-      await requirePluginAdmin({ organizationId, userId: user.id });
+      await requirePluginAction({
+        organizationId,
+        userId: user.id,
+        pluginId: params.id,
+        action: "update",
+      });
+      await assertNotManaged({
+        organizationId,
+        kind: "plugin",
+        ids: [params.id],
+      });
       const existing = await PluginModel.findById({
         id: params.id,
         organizationId,
@@ -711,7 +756,12 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       const { organizationId, user, params } = request;
-      await requirePluginAdmin({ organizationId, userId: user.id });
+      await requirePluginAction({
+        organizationId,
+        userId: user.id,
+        pluginId: params.id,
+        action: "update",
+      });
       const plugin = await PluginModel.findById({
         id: params.id,
         organizationId,
@@ -758,38 +808,9 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, body }, reply) => {
-      await requirePluginAdmin({ organizationId, userId: user.id });
-      if (body.initialGrants?.length) {
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        await ResourcePermissions.validateInitialGrants({
-          organizationId,
-          userId: user.id,
-          resource: "plugin",
-          grants: body.initialGrants,
-          target: {
-            id: randomUUID(),
-            name: body.displayName,
-            authorId: user.id,
-          },
-        });
-        // SPDX-SnippetEnd
-      }
-      const plugin = await PluginModel.create({
-        organizationId,
-        userId: user.id,
-        input: body,
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        initialPermissionGrants: body.initialGrants ?? [],
-        // SPDX-SnippetEnd
-      });
-      if (!plugin) {
-        throw new ApiError(409, "A plugin with this plugin identity exists");
-      }
-      return reply.send(plugin);
+      return reply.send(
+        await createPlugin({ userId: user.id, organizationId, body }),
+      );
     },
   );
 
@@ -805,13 +826,9 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, params }, reply) => {
-      await requirePluginAdmin({ organizationId, userId: user.id });
-      const plugin = await PluginModel.findById({
-        id: params.id,
-        organizationId,
-      });
-      if (!plugin) throw new ApiError(404, "Plugin not found");
-      return reply.send(plugin);
+      return reply.send(
+        await getPlugin({ userId: user.id, organizationId, id: params.id }),
+      );
     },
   );
 
@@ -829,64 +846,14 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, params, body }, reply) => {
-      await requirePluginAdmin({ organizationId, userId: user.id });
-      const existing = await PluginModel.findById({
-        id: params.id,
-        organizationId,
-      });
-      if (!existing) throw new ApiError(404, "Plugin not found");
-      if (body.files && existing.sourceKind === "github") {
-        throw new ApiError(
-          409,
-          "GitHub-sourced plugin files are read-only; preview and approve a source update instead",
-        );
-      }
-      if (body.githubSource && existing.sourceKind !== "github") {
-        throw new ApiError(
-          409,
-          "Only GitHub-sourced plugins have GitHub source settings",
-        );
-      }
-      const githubSource = body.githubSource;
-      const authentication = githubSource?.authentication;
-      if (
-        authentication &&
-        (authentication.githubAppConfigId ||
-          authentication.githubPatId ||
-          authentication.gitlabTokenId)
-      ) {
-        const access = await resolvePluginImportAccess({
-          githubAppConfigId: authentication.githubAppConfigId ?? undefined,
-          githubPatId: authentication.githubPatId ?? undefined,
-          gitlabTokenId: authentication.gitlabTokenId ?? undefined,
-          organizationId,
+      return reply.send(
+        await updatePlugin({
           userId: user.id,
-        });
-        assertPluginSourceHost({ plugin: existing, access });
-      }
-      const input = githubSource
-        ? {
-            ...body,
-            githubSource: {
-              ...githubSource,
-              repoUrl: await runGithubImport(async () =>
-                normalizePluginRepoUrl({
-                  repoUrl: githubSource.repoUrl,
-                  // parsing only needs the source's host, never its token
-                  access: { host: pluginSourceGitHost(existing) },
-                }),
-              ),
-            },
-          }
-        : body;
-      const plugin = await PluginModel.update({
-        id: params.id,
-        organizationId,
-        userId: user.id,
-        input,
-      });
-      if (!plugin) throw new ApiError(404, "Plugin not found");
-      return reply.send(plugin);
+          organizationId,
+          id: params.id,
+          body,
+        }),
+      );
     },
   );
 
@@ -902,17 +869,192 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, params }, reply) => {
-      await requirePluginAdmin({ organizationId, userId: user.id });
-      const existing = await PluginModel.findById({
+      await deletePlugin({ userId: user.id, organizationId, id: params.id });
+      return reply.send({ success: true });
+    },
+  );
+
+  fastify.get(
+    "/api/plugins/:id/versions",
+    {
+      schema: {
+        operationId: RouteId.GetPluginVersions,
+        description:
+          "List a plugin's version history, newest first, without the " +
+          "files. Every write that changes the files adds a version; " +
+          "version numbers are contiguous from 1. Paginated.",
+        tags: ["Plugins"],
+        params: PluginParamsSchema,
+        querystring: PaginationQuerySchema,
+        response: constructResponseSchema(
+          createPaginatedResponseSchema(SelectPluginVersionSchema),
+        ),
+      },
+    },
+    async ({ organizationId, user, params, query }, reply) => {
+      await requirePluginAction({
+        organizationId,
+        userId: user.id,
+        pluginId: params.id,
+        action: "read",
+      });
+      await requireLivePlugin({ id: params.id, organizationId });
+      return reply.send(
+        await PluginVersionModel.listForPlugin({
+          pluginId: params.id,
+          organizationId,
+          pagination: query,
+        }),
+      );
+    },
+  );
+
+  fastify.get(
+    "/api/plugins/:id/versions/:version",
+    {
+      schema: {
+        operationId: RouteId.GetPluginVersion,
+        description:
+          "Get one immutable version of a plugin with the files it holds. " +
+          "To restore it, save those files to the plugin: that adds a new " +
+          "version and leaves the history as it is.",
+        tags: ["Plugins"],
+        params: PluginParamsSchema.extend({
+          // Capped at what the integer column holds, so a number past it is a
+          // bad request and not a database error.
+          version: z.coerce.number().int().min(1).max(2_147_483_647),
+        }),
+        response: constructResponseSchema(PluginVersionDetailSchema),
+      },
+    },
+    async ({ organizationId, user, params }, reply) => {
+      await requirePluginAction({
+        organizationId,
+        userId: user.id,
+        pluginId: params.id,
+        action: "read",
+      });
+      await requireLivePlugin({ id: params.id, organizationId });
+      const version = await PluginVersionModel.findByPluginAndVersion({
+        pluginId: params.id,
+        organizationId,
+        version: params.version,
+      });
+      if (!version) throw new ApiError(404, "Plugin version not found");
+      return reply.send(version);
+    },
+  );
+
+  fastify.post(
+    "/api/plugins/:id/restore",
+    {
+      schema: {
+        operationId: RouteId.RestorePlugin,
+        description:
+          "Restore a deleted plugin. It comes back not syncing: deleting a " +
+          "Git plugin clears its sync schedule and stored credential. 409 " +
+          "when a live plugin has since taken its place, such as the same " +
+          "marketplace entry imported again.",
+        tags: ["Plugins"],
+        params: PluginParamsSchema,
+        response: constructResponseSchema(PluginWithFilesSchema),
+      },
+    },
+    async (request, reply) => {
+      const { organizationId, user, params } = request;
+      // The grant that deleted it brings it back. A plugin's grants survive
+      // its deletion, so this answers for a deleted plugin too.
+      await requirePluginAction({
+        organizationId,
+        userId: user.id,
+        pluginId: params.id,
+        action: "delete",
+      });
+      const deleted = await PluginModel.findDeletedById({
         id: params.id,
         organizationId,
       });
-      if (!existing) throw new ApiError(404, "Plugin not found");
-      const plugin = await PluginModel.delete({
+      if (!deleted) {
+        // Already live: a repeated request (a double click, a retry after a
+        // lost response) gets the plugin back instead of a "not found" for a
+        // restore that worked.
+        const live = await PluginModel.findById({
+          id: params.id,
+          organizationId,
+        });
+        if (!live) throw new ApiError(404, "Plugin not found");
+        // Nothing was restored, so there is nothing to audit.
+        request.auditSkip = true;
+        return reply.send(live);
+      }
+
+      // The name may have been taken while the plugin was in the trash: its
+      // owner cannot hold two manual plugins for one client under one name,
+      // and no index says so, so it is asked here as on create and rename.
+      if (deleted.sourceKind !== "github") {
+        const nameProblem = await findPluginNameProblem({
+          organizationId,
+          clientType: deleted.clientType,
+          displayName: deleted.displayName,
+          existing: deleted,
+        });
+        if (nameProblem) {
+          throw new ApiError(
+            409,
+            `Cannot restore: another of the owner's plugins for this client is named "${deleted.displayName}". Rename or delete that one first.`,
+          );
+        }
+      }
+
+      try {
+        await PluginModel.restore({ id: params.id, organizationId });
+      } catch (error) {
+        // Only a live plugin in the deleted one's place can refuse this
+        // write: the unique indexes all leave deleted rows out.
+        if (isUniqueConstraintError(error)) {
+          throw new ApiError(
+            409,
+            `Cannot restore: a plugin from the same source as "${deleted.displayName}" already exists.`,
+          );
+        }
+        throw error;
+      }
+      const restored = await PluginModel.findById({
         id: params.id,
         organizationId,
       });
-      if (!plugin) throw new ApiError(404, "Plugin not found");
+      if (!restored) throw new ApiError(404, "Plugin not found");
+      return reply.send(restored);
+    },
+  );
+
+  fastify.delete(
+    "/api/plugins/:id/permanent",
+    {
+      schema: {
+        operationId: RouteId.PermanentlyDeletePlugin,
+        description:
+          "Permanently destroy a deleted plugin (global admins only). " +
+          "Irreversible, with no grace period: its files and versions are " +
+          "destroyed, along with its grants, labels, usage events and share " +
+          "links. Copies already installed on developer machines are not " +
+          "touched. 404 if there is no deleted plugin with that id in the " +
+          "organization, which is also the answer when the plugin is still " +
+          "live or the caller is not a global admin. Restore wins a race.",
+        tags: ["Plugins"],
+        params: PluginParamsSchema,
+        response: constructResponseSchema(DeleteObjectResponseSchema),
+      },
+    },
+    async ({ organizationId, user, params }, reply) => {
+      // Before the plugin is read: a caller who is not a global admin gets
+      // the same 404 whatever the id, so the route never confirms a plugin
+      // exists.
+      if (!(await isGlobalAdmin(user.id, organizationId))) {
+        throw new ApiError(404, "Plugin not found");
+      }
+      const purged = await PluginModel.purge({ id: params.id, organizationId });
+      if (!purged) throw new ApiError(404, "Plugin not found");
       return reply.send({ success: true });
     },
   );
@@ -952,34 +1094,20 @@ function pluginSourceRecord(params: {
   };
 }
 
-async function requirePluginAdmin(params: {
+/**
+ * Refuse a plugin that is not live, as a plugin that is not there.
+ *
+ * A plugin's grants survive its deletion, so that restoring it brings its
+ * access back. A route that reads the plugin's content therefore cannot rely
+ * on the grant alone: it would keep answering for a plugin in the trash,
+ * which its readers can no longer open anywhere else.
+ */
+async function requireLivePlugin(params: {
+  id: string;
   organizationId: string;
-  userId: string;
 }): Promise<void> {
-  const allowed = await ResourcePermissions.allows({
-    userId: params.userId,
-    organizationId: params.organizationId,
-    resource: "plugin",
-    scope: "*",
-    action: "update",
-  });
-  if (!allowed) {
-    throw new ApiError(
-      403,
-      "You need permission to manage every plugin to approve executable plugins",
-    );
-  }
-}
-
-async function runGithubImport<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    if (error instanceof PluginImportError) {
-      throw new ApiError(400, error.message);
-    }
-    throw error;
-  }
+  const plugin = await PluginModel.findById(params);
+  if (!plugin) throw new ApiError(404, "Plugin not found");
 }
 
 async function runMarketplaceDiscovery<T>(fn: () => Promise<T>): Promise<T> {
@@ -987,7 +1115,7 @@ async function runMarketplaceDiscovery<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } catch (error) {
     if (error instanceof MarketplaceDiscoveryError) {
-      throw new ApiError(400, error.message);
+      throw new ApiError(400, error.message, error.code ?? undefined);
     }
     throw error;
   }

@@ -1,24 +1,17 @@
 "use client";
 
 import {
-  DocsPage,
   getAgentRuntimeDefaultModelCompatibility,
-  getDocsUrl,
   isClaudeCodeRuntimeCommand,
   MESSAGING_CHANNEL_LABELS,
   type MessagingChannelId,
   providerSupportsChat,
   type SupportedProvider,
 } from "@archestra/shared";
-import { AlertTriangle, Pencil, Plus, Trash2 } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { siKubernetes } from "simple-icons";
-import { AgentRuntimeUnavailableNotice } from "@/components/agent-runtime-unavailable-notice";
 import { AgentSelector } from "@/components/agent-selector";
-import { ButtonWithTooltip } from "@/components/button-with-tooltip";
 import { ChannelIcon } from "@/components/channel-icon";
-import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import {
@@ -29,24 +22,16 @@ import {
 import { QueryLoadError } from "@/components/query-load-error";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import { IntegrationAvailabilitySection } from "@/components/settings/integration-availability-section";
-import { RuntimeTemplateSection } from "@/components/settings/runtime-template-section";
 import {
   SettingsBlock,
   SettingsSaveBar,
   SettingsSectionStack,
 } from "@/components/settings/settings-block";
-import { TableRowActions } from "@/components/table-row-actions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
 import { Switch } from "@/components/ui/switch";
-import { useFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useOrganizationDefaultModel } from "@/lib/hooks/use-organization-default-model";
 import { isPersonalSubscription } from "@/lib/llm-key-subscription";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
@@ -57,10 +42,8 @@ import {
   useUpdateAgentSettings,
   useUpdateSecuritySettings,
 } from "@/lib/organization.query";
-import { cn } from "@/lib/utils/tailwind";
 import { DefaultModelBlockedBadge } from "./_parts/default-model-blocked-badge";
 import type { RuntimeAgent } from "./_parts/runtime-agent";
-import { RuntimeTiersBlock } from "./_parts/runtime-tiers-block";
 import {
   type AgentSettingsState,
   buildSavePayload,
@@ -85,8 +68,10 @@ export default function AgentSettingsPage() {
   const [apiKeySelectorOpen, setApiKeySelectorOpen] = useState(false);
   const [defaultModel, setDefaultModel] = useState<string>("");
   const [tiers, setTiers] = useState<ModelTierSelection>(EMPTY_MODEL_TIERS);
+  const [defaultAutoRouterId, setDefaultAutoRouterId] = useState<string | null>(
+    null,
+  );
   const [defaultAgentId, setDefaultAgentId] = useState<string>("");
-  const [fileUploads, setFileUploads] = useState(true);
   const [playwrightEnabled, setPlaywrightEnabled] = useState(true);
   const savedPlaywrightRef = useRef(true);
   const { isGlobalAdmin } = useIsGlobalAdmin();
@@ -95,11 +80,9 @@ export default function AgentSettingsPage() {
     selectedApiKeyId: "",
     defaultModel: "",
     tiers: EMPTY_MODEL_TIERS,
+    defaultAutoRouterId: null,
     defaultAgentId: "",
   });
-  const savedFileUploadsRef = useRef(true);
-  const runtimeBackend = useFeature("agentRuntimeBackend");
-  const runtimeEnabled = useFeature("agentRuntime");
 
   const {
     data: allModels,
@@ -136,13 +119,11 @@ export default function AgentSettingsPage() {
     setSelectedApiKeyId(state.selectedApiKeyId);
     setDefaultModel(state.defaultModel);
     setTiers(state.tiers);
+    setDefaultAutoRouterId(state.defaultAutoRouterId);
     setDefaultAgentId(state.defaultAgentId);
-    const savedFileUploads = organization.allowChatFileUploads ?? true;
     setPlaywrightEnabled(organization.playwrightMcpEnabled);
     savedPlaywrightRef.current = organization.playwrightMcpEnabled;
-    setFileUploads(savedFileUploads);
     savedStateRef.current = state;
-    savedFileUploadsRef.current = savedFileUploads;
     initializedRef.current = true;
   }, [organization, apiKeys]);
 
@@ -157,13 +138,12 @@ export default function AgentSettingsPage() {
     selectedApiKeyId,
     defaultModel,
     tiers,
+    defaultAutoRouterId,
     defaultAgentId,
   };
 
   const changes = detectChanges(localState, savedStateRef.current);
-  const securityHasChanges =
-    fileUploads !== savedFileUploadsRef.current ||
-    playwrightEnabled !== savedPlaywrightRef.current;
+  const securityHasChanges = playwrightEnabled !== savedPlaywrightRef.current;
 
   const handleSave = async () => {
     if (!apiKeys) return;
@@ -177,13 +157,11 @@ export default function AgentSettingsPage() {
     }
 
     if (securityHasChanges) {
-      await updateSecurityMutation.mutateAsync({
-        allowChatFileUploads: fileUploads,
-        ...(isGlobalAdmin && playwrightEnabled !== savedPlaywrightRef.current
-          ? { playwrightMcpEnabled: playwrightEnabled }
-          : {}),
-      });
-      savedFileUploadsRef.current = fileUploads;
+      if (isGlobalAdmin) {
+        await updateSecurityMutation.mutateAsync({
+          playwrightMcpEnabled: playwrightEnabled,
+        });
+      }
       savedPlaywrightRef.current = playwrightEnabled;
     }
 
@@ -195,8 +173,8 @@ export default function AgentSettingsPage() {
     setSelectedApiKeyId(saved.selectedApiKeyId);
     setDefaultModel(saved.defaultModel);
     setTiers(saved.tiers);
+    setDefaultAutoRouterId(saved.defaultAutoRouterId);
     setDefaultAgentId(saved.defaultAgentId);
-    setFileUploads(savedFileUploadsRef.current);
     setPlaywrightEnabled(savedPlaywrightRef.current);
   };
 
@@ -270,6 +248,16 @@ export default function AgentSettingsPage() {
   );
   const blocked = selectedModel ? blockedBy(selectedModel) : null;
 
+  const organizationDefaultModel = useOrganizationDefaultModel();
+  // Undefined while the chosen router is no longer offered (auto routing
+  // off, or a tier missing); it then reads as the plain "Auto".
+  const defaultAutoRouter = organizationDefaultModel.autoRouters.find(
+    (router) => router.id === defaultAutoRouterId,
+  );
+  const defaultAutoRouterLabel = defaultAutoRouter?.label ?? "Auto";
+  const defaultModelName =
+    modelItems.find((item) => item.value === defaultModel)?.model ?? null;
+
   const selectedApiKey = useMemo(
     () => availableKeys.find((key) => key.id === selectedApiKeyId) ?? null,
     [availableKeys, selectedApiKeyId],
@@ -286,6 +274,7 @@ export default function AgentSettingsPage() {
     setSelectedApiKeyId("");
     setDefaultModel("");
     setTiers(EMPTY_MODEL_TIERS);
+    setDefaultAutoRouterId(null);
   }, []);
 
   const isSaving =
@@ -337,35 +326,72 @@ export default function AgentSettingsPage() {
                     open={apiKeySelectorOpen}
                     onOpenChange={setApiKeySelectorOpen}
                     onSelectKey={(value) => {
-                      setSelectedApiKeyId(value);
-                      setDefaultModel("");
+                      setDefaultAutoRouterId(null);
+                      // Back from Auto to the key it kept: the model stays.
+                      if (value !== selectedApiKeyId) {
+                        setSelectedApiKeyId(value);
+                        setDefaultModel("");
+                      }
                       setApiKeySelectorOpen(false);
                     }}
+                    autoRouters={[
+                      ...organizationDefaultModel.autoRouters,
+                      // A saved router that is no longer offered stays listed
+                      // as the selection, so it can be seen and changed.
+                      ...(defaultAutoRouterId && !defaultAutoRouter
+                        ? [
+                            {
+                              id: defaultAutoRouterId,
+                              label: "Auto",
+                              description: undefined,
+                            },
+                          ]
+                        : []),
+                    ].map((router) => ({
+                      id: router.id,
+                      label: router.label,
+                      description: router.description,
+                      selected: router.id === defaultAutoRouterId,
+                      onSelect: () => {
+                        setDefaultAutoRouterId(router.id);
+                        setApiKeySelectorOpen(false);
+                      },
+                    }))}
                     triggerVariant="select"
                     triggerClassName="w-full"
                     popoverClassName="w-80"
                     emptyTriggerLabel="Select provider key..."
                   />
-                  <LlmModelSearchableSelect
-                    value={defaultModel}
-                    onValueChange={setDefaultModel}
-                    options={modelItems}
-                    freeFilterable={canFilterFreeModels}
-                    placeholder={
-                      !selectedApiKeyId
-                        ? "Select provider key first..."
-                        : modelsPending
-                          ? "Loading models..."
-                          : "Select model..."
-                    }
-                    className="w-full"
-                    disabled={
-                      isSaving ||
-                      !hasPermission ||
-                      modelsPending ||
-                      !selectedApiKeyId
-                    }
-                  />
+                  {defaultAutoRouterId ? (
+                    <p className="text-xs text-muted-foreground">
+                      <span>
+                        {defaultModelName
+                          ? `New chats and agents on the default use ${defaultAutoRouterLabel}. Built-in agents keep running on ${defaultModelName}.`
+                          : `New chats and agents on the default use ${defaultAutoRouterLabel}. Built-in agents have no default model yet: pick a key and model, then choose ${defaultAutoRouterLabel} again.`}
+                      </span>
+                    </p>
+                  ) : (
+                    <LlmModelSearchableSelect
+                      value={defaultModel}
+                      onValueChange={setDefaultModel}
+                      options={modelItems}
+                      freeFilterable={canFilterFreeModels}
+                      placeholder={
+                        !selectedApiKeyId
+                          ? "Select provider key first..."
+                          : modelsPending
+                            ? "Loading models..."
+                            : "Select model..."
+                      }
+                      className="w-full"
+                      disabled={
+                        isSaving ||
+                        !hasPermission ||
+                        modelsPending ||
+                        !selectedApiKeyId
+                      }
+                    />
+                  )}
                   {selectedModel && (
                     <DefaultModelBlockedBadge
                       agents={blocked?.agents ?? []}
@@ -380,7 +406,7 @@ export default function AgentSettingsPage() {
                       modelName={selectedModel.displayName ?? selectedModel.id}
                     />
                   )}
-                  {selectedApiKey && defaultModel && (
+                  {!defaultAutoRouterId && selectedApiKey && defaultModel && (
                     <ModelTierPickers
                       value={tiers}
                       onChange={setTiers}
@@ -404,7 +430,9 @@ export default function AgentSettingsPage() {
                     disabled={
                       isSaving ||
                       !hasPermission ||
-                      (!selectedApiKeyId && !defaultModel)
+                      (!selectedApiKeyId &&
+                        !defaultModel &&
+                        !defaultAutoRouterId)
                     }
                   >
                     Reset
@@ -449,46 +477,6 @@ export default function AgentSettingsPage() {
           </WithPermissions>
         }
       />
-      <section className="space-y-3" aria-labelledby="chat-file-uploads-title">
-        <h2
-          id="chat-file-uploads-title"
-          className="text-sm font-medium leading-5"
-        >
-          Chat File Uploads
-        </h2>
-        <InlineNotice variant="warning">
-          <AlertTriangle />
-          <InlineNoticeBody>
-            <span className="font-medium">
-              Uploads may contain sensitive information.
-            </span>
-            <InlineNoticeText>
-              Files and extracted content may be sent to the chat's AI provider.
-              Enable uploads only if your organization's data policies allow it.
-            </InlineNoticeText>
-          </InlineNoticeBody>
-        </InlineNotice>
-        <div className="flex items-center justify-between gap-4">
-          <p
-            id="chat-file-uploads-description"
-            className="text-sm leading-5 text-muted-foreground"
-          >{`Allow users to upload files in the ${appName} chat UI.`}</p>
-          <WithPermissions
-            permissions={{ organizationSettings: ["update"] }}
-            noPermissionHandle="tooltip"
-          >
-            {({ hasPermission }) => (
-              <Switch
-                aria-label="Chat File Uploads"
-                aria-describedby="chat-file-uploads-description"
-                checked={fileUploads}
-                onCheckedChange={setFileUploads}
-                disabled={isSaving || !hasPermission}
-              />
-            )}
-          </WithPermissions>
-        </div>
-      </section>
       <section className="space-y-3" aria-labelledby="built-in-browser-title">
         <h2
           id="built-in-browser-title"
@@ -542,107 +530,6 @@ export default function AgentSettingsPage() {
         emptyMessage="No channels found."
         savedMessage="Available messaging channels updated"
       />
-      <section
-        aria-labelledby="agent-runtime-heading"
-        className="space-y-3 border-t pt-6"
-      >
-        <h2 id="agent-runtime-heading" className="text-base font-semibold">
-          <span>Agent Runtime</span>{" "}
-          <Badge
-            variant="outline"
-            className="align-middle border-transparent bg-sidebar-chip px-1.5 py-0 text-[10px] text-sidebar-emphasis dark:border-sidebar-emphasis dark:bg-sidebar"
-          >
-            Beta
-          </Badge>
-        </h2>
-        {runtimeEnabled === false && <AgentRuntimeUnavailableNotice />}
-        <div
-          className={cn("space-y-6", runtimeEnabled !== true && "opacity-50")}
-        >
-          <RuntimeTemplateSection disabled={runtimeEnabled !== true} />
-          {runtimeBackend && <RuntimeBackendSection />}
-          {runtimeBackend && (
-            <RuntimeTiersBlock
-              canEdit={isGlobalAdmin && runtimeEnabled === true}
-            />
-          )}
-        </div>
-      </section>
     </SettingsSectionStack>
-  );
-}
-
-function RuntimeBackendSection() {
-  return (
-    <SettingsBlock
-      id="runtime-backend"
-      title="Runtime backend"
-      description={
-        <>
-          Runtime backends provide the isolated environment where delegated
-          Agent tasks run.{" "}
-          <ExternalDocsLink
-            href={getDocsUrl(DocsPage.PlatformAgentRuntime)}
-            className="whitespace-nowrap"
-          >
-            Learn more
-          </ExternalDocsLink>
-        </>
-      }
-      control={
-        <ButtonWithTooltip
-          type="button"
-          size="sm"
-          disabled
-          disabledText="Additional runtime backends are coming soon."
-        >
-          <Plus className="size-4" />
-          <span>Add backend</span>
-        </ButtonWithTooltip>
-      }
-    >
-      <div className="flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-background">
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              className="size-5"
-              fill={`#${siKubernetes.hex}`}
-            >
-              <path d={siKubernetes.path} />
-            </svg>
-          </div>
-          <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-medium">Kubernetes</h3>
-            <p className="text-xs text-muted-foreground">
-              Runs each delegated task in an isolated Kubernetes Job
-            </p>
-          </div>
-        </div>
-        <div className="self-end sm:self-auto">
-          <TableRowActions
-            itemName="Kubernetes"
-            actions={[
-              {
-                icon: <Pencil className="size-4" />,
-                label: "Edit",
-                disabled: true,
-                disabledTooltip:
-                  "Backend configuration is managed by the deployment today.",
-              },
-              {
-                icon: <Trash2 className="size-4" />,
-                label: "Delete",
-                variant: "destructive",
-                disabled: true,
-                disabledTooltip:
-                  "Kubernetes is the only supported backend and cannot be removed.",
-              },
-            ]}
-          />
-        </div>
-      </div>
-    </SettingsBlock>
   );
 }

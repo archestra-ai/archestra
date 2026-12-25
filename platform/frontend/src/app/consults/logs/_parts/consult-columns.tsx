@@ -17,6 +17,7 @@ import { formatCompactRelativeTime, formatDate } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import type { ConsultView } from "./consult-details";
 import { OUTCOME_LABEL } from "./consult-outcome-badge";
+import { answerValueText } from "./guardrail-terms";
 
 /**
  * The consults table's columns. The latency bar is scaled against the slowest
@@ -62,6 +63,13 @@ export function buildConsultColumns(maxMs: number): ColumnDef<ConsultView>[] {
   ];
 }
 
+/** How a consult reached its external: the `archestra` backend is this deployment, so it carries its own name. */
+export function backendLabel(backend: string, appName: string) {
+  return backend === "archestra"
+    ? appName
+    : (BACKEND_LABEL[backend] ?? backend);
+}
+
 // ============================================================================
 // Internal helpers
 // ============================================================================
@@ -71,11 +79,7 @@ function ServiceCell({ view }: { view: ConsultView }) {
   const tone = toneOf(consult.outcome);
   const role = consult.role.replaceAll("_", " ");
   const appName = useAppName();
-  // The `archestra` backend is this deployment, so it carries its own name.
-  const backend =
-    consult.backend === "archestra"
-      ? appName
-      : (BACKEND_LABEL[consult.backend] ?? consult.backend);
+  const backend = backendLabel(consult.backend, appName);
   return (
     <div className="relative flex min-w-0 items-center gap-3">
       {tone === "fail" ? (
@@ -209,6 +213,14 @@ function StatusCell({ view }: { view: ConsultView }) {
       : null;
   const over = score ? score.p >= score.threshold : false;
 
+  const archestraStatusLabel =
+    consult.backend === "archestra" &&
+    consult.outcome === "non_success" &&
+    consult.httpStatus !== null &&
+    consult.httpStatus !== undefined
+      ? archestraNonSuccessLabel(consult.httpStatus, diagnostics)
+      : undefined;
+
   const detail = score ? (
     <span className="flex min-w-0 items-center gap-1.5">
       <Meter value={score.p} threshold={score.threshold} hot={over} />
@@ -216,6 +228,8 @@ function StatusCell({ view }: { view: ConsultView }) {
         {Math.round(score.p * 100)}% needs trusted
       </span>
     </span>
+  ) : archestraStatusLabel ? (
+    <span className="truncate">{archestraStatusLabel}</span>
   ) : consult.httpStatus ? (
     <span className="tabular-nums">
       HTTP {consult.httpStatus} {HTTP_TEXT[consult.httpStatus] ?? ""}
@@ -373,7 +387,12 @@ type Outcome = ConsultView["consult"]["outcome"];
 
 function toneOf(outcome: Outcome): Tone {
   if (outcome === "answered") return "ok";
-  if (outcome === "timeout" || outcome === "dismissed") return "warn";
+  if (
+    outcome === "timeout" ||
+    outcome === "saturated" ||
+    outcome === "dismissed"
+  )
+    return "warn";
   return "fail";
 }
 
@@ -400,9 +419,11 @@ const WORD_TONE: Record<Tone, string> = {
 // Short words for the Service line; anything missing falls back to the label.
 const OUTCOME_WORD: Partial<Record<Outcome, string>> = {
   timeout: "Timed out",
+  saturated: "Too busy",
   dismissed: "Dismissed",
   unreachable: "Unreachable",
   non_success: "Errored",
+  refused: "Refused",
   malformed: "Malformed reply",
   module_error: "Module error",
   module_panicked: "Module panicked",
@@ -416,6 +437,38 @@ const BACKEND_LABEL: Record<string, string> = {
   jev: "Jev",
   claude_code: "Claude Code",
   hitl: "Human review",
+  stock: "Auto-approve",
+};
+
+function archestraNonSuccessLabel(
+  httpStatus: number,
+  diagnostics: ConsultView["diagnostics"],
+): string | undefined {
+  if (httpStatus === 409) {
+    // Prior to the status split, 409 also covered content refusals and upstream
+    // 4xx rejections. Inspect diagnostics so historic or redacted 409 rows are
+    // never mislabeled as missing model configuration.
+    if (diagnostics.kind !== "text") return undefined;
+    const text = diagnostics.text;
+    if (text.includes("refused the prompt")) {
+      return "Refused by model content filter";
+    }
+    if (text.includes("was rejected upstream")) {
+      return "Provider rejected annotator request";
+    }
+    if (text.startsWith("The model call failed:")) {
+      return undefined;
+    }
+    return "No annotator model configured";
+  }
+  return ARCHESTRA_NON_SUCCESS_LABEL[httpStatus];
+}
+
+const ARCHESTRA_NON_SUCCESS_LABEL: Record<number, string> = {
+  422: "Input rejected by annotator model",
+  424: "Provider rejected annotator request",
+  429: "Rate limited",
+  451: "Refused by model content filter",
 };
 
 const HTTP_TEXT: Record<number, string> = {
@@ -425,7 +478,11 @@ const HTTP_TEXT: Record<number, string> = {
   401: "Unauthorized",
   403: "Forbidden",
   404: "Not Found",
+  409: "Conflict",
+  422: "Unprocessable Content",
+  424: "Failed Dependency",
   429: "Too Many Requests",
+  451: "Content Refused",
   500: "Server Error",
   502: "Bad Gateway",
   503: "Unavailable",
@@ -445,7 +502,7 @@ function outcomeDetail(view: ConsultView) {
               <span className="shrink-0">{entry[0]}</span>
               <span className="shrink-0 text-muted-foreground/70">→</span>
               <span className="truncate text-foreground/80">
-                {String(entry[1])}
+                {answerValueText(entry[1])}
               </span>
             </>
           );
@@ -471,6 +528,8 @@ function outcomeDetail(view: ConsultView) {
       return <span className="truncate">Could not connect</span>;
     case "non_success":
       return <span className="truncate">Service returned an error</span>;
+    case "refused":
+      return <span className="truncate">Service refused the request</span>;
     case "malformed":
       return <span className="truncate">Reply failed schema check</span>;
     case "module_error":

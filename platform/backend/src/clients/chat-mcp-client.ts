@@ -2,11 +2,19 @@ import {
   ApiError,
   isAgentTool,
   isBrowserMcpTool,
+  isSkillTool,
   LOOPBACK_HOST,
   MCP_APPS_CLIENT_EXTENSION_CAPABILITIES,
   type ModelSelection,
   SOURCE_HEADER,
   TimeInMs,
+  TOOL_POST_AGENT_RUN_FILE_SHORT_NAME,
+  TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME,
+  TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME,
+  TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME,
+  TOOL_START_AGENT_RUN_SHORT_NAME,
+  TOOL_STEER_AGENT_RUN_SHORT_NAME,
+  TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
 } from "@archestra/shared";
 import type {
   McpUiResourceCsp,
@@ -17,9 +25,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { Tool } from "ai";
+import type { GeneratedImageSink } from "@/agents/generated-images";
 import {
   archestraMcpBranding,
-  getAgentTools,
+  getListedAgentTools,
   getSkillDelegationTools,
 } from "@/archestra-mcp-server";
 import { isOpenappaTool } from "@/archestra-mcp-server/openappa";
@@ -272,6 +281,7 @@ function getToolCacheKey(params: {
   delegationChain?: string;
   sessionId?: string;
   parentLlm?: ModelSelection;
+  suppressContentLogging?: boolean;
 }): `${typeof CacheKey.ChatMcpTools}-${string}` {
   const {
     agentId,
@@ -280,6 +290,7 @@ function getToolCacheKey(params: {
     delegationChain,
     sessionId,
     parentLlm,
+    suppressContentLogging,
   } = params;
   const baseKey = getCacheKey(agentId, userId);
   const parts = [baseKey];
@@ -295,6 +306,7 @@ function getToolCacheKey(params: {
   // chat keys both by the conversation id, which leaves its key unchanged.
   if (sessionId && sessionId !== isolationKey)
     parts.push(`session=${sessionId}`);
+  if (suppressContentLogging) parts.push("encrypted");
   return `${CacheKey.ChatMcpTools}-${parts.join(":")}`;
 }
 
@@ -851,13 +863,16 @@ export async function getChatMcpTools({
   delegationChain,
   abortSignal,
   elicitation,
+  questionElicitation,
   user,
   scheduleTriggerRunId,
   runId,
+  usageRunId,
   agentRuntimeTier,
   hookRunCollector,
   kbChunksCollector,
   subagentToolStream,
+  generatedImages,
   taskBridge,
   repeatTracker,
   suppressContentLogging,
@@ -901,12 +916,19 @@ export async function getChatMcpTools({
   abortSignal?: AbortSignal;
   /** Optional MCP elicitation bridge for interactive chat clients */
   elicitation?: ChatMcpElicitationBridge;
+  /**
+   * Shows ordinary ask_user questions in a messaging thread (Slack buttons).
+   * Never cached: it belongs to one run's thread.
+   */
+  questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
   /** User identity for OTEL span attributes */
   user?: { id: string; email?: string; name?: string };
   /** Schedule trigger run ID — identifies the scheduled run this execution belongs to */
   scheduleTriggerRunId?: string;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container or chat. */
   runId?: string;
+  /** The A2A run the tool executions are recorded under; see A2AExecuteParams. */
+  usageRunId?: string;
   /** Explicit runtime tier of the calling instance, when available. */
   agentRuntimeTier?: string;
   /** Per-turn sink for inline `data-hook-run` entries (chat path only). */
@@ -923,6 +945,8 @@ export async function getChatMcpTools({
    * the delegation call that spawned them.
    */
   subagentToolStream?: SubagentToolStreamBridge;
+  /** Collects images drawn in this run and its subagents (see the executor). */
+  generatedImages?: GeneratedImageSink;
   taskBridge?: ChatTaskBridge;
   /**
    * Per-run repeated-tool-call tracker. Run entrypoints that own a `stopWhen`
@@ -974,9 +998,14 @@ export async function getChatMcpTools({
     delegationChain,
     sessionId,
     parentLlm,
+    suppressContentLogging,
   });
   const shouldUseToolCache =
-    !oauthExecution && !abortSignal && !appaSubagent && !openappaReviewPause;
+    !oauthExecution &&
+    !abortSignal &&
+    !appaSubagent &&
+    !openappaReviewPause &&
+    !questionElicitation;
 
   // Check in-memory tool cache first (cannot use distributed cacheManager - Tool objects have execute functions)
   // LRU eviction and TTL are handled automatically by LRUCacheManager
@@ -996,7 +1025,11 @@ export async function getChatMcpTools({
       modelAcceptsImageToolResults ?? true;
     cached.context.parentLlm = parentLlm;
     cached.context.runId = runId;
+    cached.context.usageRunId = usageRunId;
+    cached.context.launchedRunIds = undefined;
     cached.context.agentRuntimeTier = agentRuntimeTier;
+    cached.context.suppressContentLogging = suppressContentLogging;
+    cached.context.encryptedChatAudit = encryptedChatAudit;
     logger.info(
       {
         agentId,
@@ -1085,12 +1118,21 @@ export async function getChatMcpTools({
     const delegatedRun =
       !appaSubagent && isAppaDelegatedRun(agentId, delegationChain);
     const filteredMcpTools = mcpTools.filter((tool) => {
-      if (isAgentTool(tool.name)) return false;
+      if (isAgentTool(tool.name) || isSkillTool(tool.name)) return false;
+      const shortName = archestraMcpBranding.getToolShortName(tool.name);
       if (
-        delegatedRun &&
-        isOpenappaTool(archestraMcpBranding.getToolShortName(tool.name))
-      )
+        suppressContentLogging &&
+        (shortName === TOOL_START_AGENT_RUN_SHORT_NAME ||
+          shortName === TOOL_STEER_AGENT_RUN_SHORT_NAME ||
+          shortName === TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME ||
+          shortName === TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME ||
+          shortName === TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME ||
+          shortName === TOOL_POST_AGENT_RUN_FILE_SHORT_NAME ||
+          shortName === TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME)
+      ) {
         return false;
+      }
+      if (delegatedRun && isOpenappaTool(shortName)) return false;
       const uiVisibility = (tool._meta as { ui?: McpUiToolMeta } | undefined)
         ?.ui?.visibility;
       return !(uiVisibility && !uiVisibility.includes("model"));
@@ -1133,13 +1175,16 @@ export async function getChatMcpTools({
       delegationChain,
       scheduleTriggerRunId,
       runId,
+      usageRunId,
       agentRuntimeTier,
       abortSignal,
       elicitation,
+      questionElicitation,
       user,
       hookRunCollector,
       kbChunksCollector,
       subagentToolStream,
+      generatedImages,
       taskBridge,
       mcpGwToken,
       suppressContentLogging,
@@ -1179,11 +1224,12 @@ export async function getChatMcpTools({
 
     // Fetch and add agent + skill delegation tools if organizationId is
     // available. Both dispatch through executeArchestraTool, so they share the
-    // same AI SDK wrapper.
+    // same AI SDK wrapper. Only the listed agent tools: with progressive
+    // subagent loading the rest stay behind search_tools/run_tool.
     if (organizationId) {
       try {
         const [agentToolsList, skillToolsList] = await Promise.all([
-          getAgentTools({
+          getListedAgentTools({
             agentId,
             organizationId,
             userId,

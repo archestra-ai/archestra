@@ -239,6 +239,7 @@ class SreAgentService {
       await deleteEnvironment({
         id: environment.id,
         organizationId: environment.organizationId,
+        allowBuiltIn: true,
       });
     }
     logger.info("Removed the SRE agent and its MCP server");
@@ -323,12 +324,28 @@ class SreAgentService {
     if (catalog) {
       const { organizationId } = catalog;
       if (!organizationId) return;
-      await EnvironmentModel.update({
-        id: SRE_ENVIRONMENT_ID,
-        organizationId,
-        networkPolicy: await sreNetworkPolicy(organizationId),
+      const networkPolicy = await sreNetworkPolicy(organizationId);
+      let restored = false;
+      if (await EnvironmentModel.findById(SRE_ENVIRONMENT_ID)) {
+        await EnvironmentModel.update({
+          id: SRE_ENVIRONMENT_ID,
+          organizationId,
+          networkPolicy,
+        });
+      } else {
+        restored = await this.restoreEnvironment({
+          organizationId,
+          networkPolicy,
+        });
+      }
+      await InternalMcpCatalogModel.update(catalog.id, {
+        localConfig,
+        // The delete moved the server to the Default environment; it
+        // belongs in the restored one.
+        ...(restored && catalog.environmentId === null
+          ? { environmentId: SRE_ENVIRONMENT_ID }
+          : {}),
       });
-      await InternalMcpCatalogModel.update(catalog.id, { localConfig });
       // No install row at all, not even an uninstalled one: an earlier run
       // stopped between the catalog item and its install.
       if ((await SreRuntimeModel.findServerIds(catalog.id)).length === 0) {
@@ -349,7 +366,7 @@ class SreAgentService {
         id: SRE_ENVIRONMENT_ID,
         organizationId: organization.id,
         name: SRE_ENVIRONMENT_NAME,
-        description: "Runs the SRE agent's read-only Kubernetes MCP server.",
+        description: SRE_ENVIRONMENT_DESCRIPTION,
         networkPolicy: await sreNetworkPolicy(organization.id),
         authorId: adminUserId,
         initialPermissionGrants: SRE_ADMIN_GRANTS,
@@ -381,6 +398,41 @@ class SreAgentService {
   }
 
   /**
+   * Recreates the SRE environment an admin deleted before deleting it was
+   * refused, and moves the agent back from the Default environment the delete
+   * left it in. The caller moves the MCP server back. Returns whether it did.
+   */
+  private async restoreEnvironment(params: {
+    organizationId: string;
+    networkPolicy: NetworkPolicy | null;
+  }): Promise<boolean> {
+    const authorId = await SreRuntimeModel.findEarliestAdminUserId(
+      params.organizationId,
+    );
+    if (!authorId) return false;
+    await EnvironmentModel.create({
+      id: SRE_ENVIRONMENT_ID,
+      organizationId: params.organizationId,
+      name: SRE_ENVIRONMENT_NAME,
+      description: SRE_ENVIRONMENT_DESCRIPTION,
+      networkPolicy: params.networkPolicy,
+      authorId,
+      initialPermissionGrants: SRE_ADMIN_GRANTS,
+    });
+    const agent = await SreRuntimeModel.findAgent(SRE_AGENT_ID);
+    if (agent && !agent.deletedAt && agent.environmentId === null) {
+      await AgentModel.update(SRE_AGENT_ID, {
+        environmentId: SRE_ENVIRONMENT_ID,
+      });
+    }
+    logger.info(
+      { organizationId: params.organizationId },
+      "Restored the deleted SRE environment",
+    );
+    return true;
+  }
+
+  /**
    * Early installs seeded a clone of a tag only release builds have.
    * Rewriting just that line keeps an admin's other prompt edits.
    */
@@ -404,6 +456,9 @@ class SreAgentService {
 }
 
 export const sreAgentService = new SreAgentService();
+
+const SRE_ENVIRONMENT_DESCRIPTION =
+  "Runs the SRE agent's read-only Kubernetes MCP server.";
 
 /**
  * SRE resources start visible only to Admin and Platform Admin roles.

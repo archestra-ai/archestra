@@ -1,7 +1,7 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { useRouter } from "@/lib/navigation";
 import { useTriggerStatuses } from "./_parts/use-trigger-statuses";
 
 export default function MessagingChannelSettingsPage() {

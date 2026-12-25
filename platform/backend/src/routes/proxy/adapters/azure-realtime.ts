@@ -127,7 +127,7 @@ async function runTurn(
     ...(key
       ? { "api-key": key }
       : {
-          authorization: `Bearer ${await getAzureOpenAiBearerTokenProvider(baseUrl)()}`,
+          authorization: `Bearer ${await getAzureOpenAiBearerTokenProvider(baseUrl, client.options.azureIdentity)()}`,
         }),
   };
   const instructions = request.messages

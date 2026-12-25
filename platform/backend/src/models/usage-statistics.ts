@@ -22,6 +22,7 @@ import type {
   AppUsageDimension,
   AppUsageResponse,
   LlmUsageDimension,
+  LlmUsageInvocation,
   LlmUsageResponse,
   McpToolCallUsageDimension,
   McpToolCallUsageResponse,
@@ -436,7 +437,8 @@ class UsageStatisticsModel {
 
   /**
    * LLM requests, tokens and spend, grouped by any mix of team, agent, person,
-   * credential, provider, model and day. Each dimension keeps the meaning it
+   * credential, provider, model, reasoning effort, delegation (invocation,
+   * parent agent, root agent) and day. Each dimension keeps the meaning it
    * has on its own Costs view, so a breakdown's row totals match that view:
    * team as in {@link StatisticsModel.getTeamStatistics} (an agent shared with
    * several teams counts in each), agent as in
@@ -444,6 +446,11 @@ class UsageStatisticsModel {
    * the organization's LLM proxy), credential as in the LLM proxy statistics
    * (proxy traffic only), and model as the billed model of
    * {@link StatisticsModel.getModelStatistics}.
+   *
+   * Delegation is read from the chain of agent ids a subagent's requests are
+   * recorded with (`external_agent_id`, see `executeA2AMessage`): a request
+   * is delegated when it carries more than one hop, its parent is the hop
+   * before the last, and its root the first.
    */
   static async getLlmUsage(params: {
     timeframe: StatisticsTimeFrame;
@@ -454,6 +461,10 @@ class UsageStatisticsModel {
     credentialId?: string;
     provider?: string;
     model?: string;
+    /** Only this reasoning effort; `null` for requests that did not record one. */
+    reasoningEffort?: string | null;
+    /** Only requests made as a subagent, or only those that were not. */
+    invocation?: LlmUsageInvocation;
     /** Only this person's usage. */
     userId?: string;
     /** Only this service account's usage. */
@@ -468,13 +479,26 @@ class UsageStatisticsModel {
     const byTeam = groupBy.includes("teamId") || params.teamId !== undefined;
     const byCredential =
       groupBy.includes("credentialId") || params.credentialId !== undefined;
-    const byAgent = groupBy.includes("agentId");
+    const byParent = groupBy.includes("parentAgentId");
+    const byRoot = groupBy.includes("rootAgentId");
+    // A root is the agent itself unless it was delegated to.
+    const byAgent = groupBy.includes("agentId") || byRoot;
     const byUser = groupBy.includes("userId");
     const needsAgent = byTeam || byCredential || byAgent;
     // The organization's LLM proxy, which legacy proxy and dual-purpose
     // `profile` rows report under (see StatisticsModel.collapseProxyRows).
     const proxy = alias(agents, "org_llm_proxy");
     const users = schema.usersTable;
+    const parent = alias(agents, "delegating_agent");
+    const root = alias(agents, "root_agent");
+    const delegated = sql<boolean>`COALESCE(${i.externalAgentId} ~ ${DELEGATION_CHAIN}, FALSE)`;
+    const invocation = sql<LlmUsageInvocation>`CASE WHEN ${delegated} THEN 'delegated' ELSE 'direct' END`;
+    const parentId = sql<
+      string | null
+    >`CASE WHEN ${delegated} THEN (regexp_match(${i.externalAgentId}, '([^:]+):[^:]+$'))[1] END`;
+    const chainRootId = sql<
+      string | null
+    >`CASE WHEN ${delegated} THEN split_part(${i.externalAgentId}, ':', 1) END`;
 
     // Expand team grants only for agents with traffic in the window, not for
     // every agent in the organization.
@@ -513,6 +537,16 @@ class UsageStatisticsModel {
       },
       provider: { provider },
       model: { model },
+      source: { source: i.source },
+      reasoningEffort: { reasoningEffort: i.reasoningEffort },
+      invocation: { invocation },
+      parentAgentId: { parentAgentId: parentId, parentAgentName: parent.name },
+      rootAgentId: {
+        rootAgentId: sql<string>`COALESCE(${chainRootId}, ${proxy.id}::text, ${agents.id}::text)`,
+        rootAgentName: sql<
+          string | null
+        >`CASE WHEN ${delegated} THEN ${root.name} ELSE COALESCE(${proxy.name}, ${agents.name}) END`,
+      },
     };
     const selected = selectDimensions(dimensionColumns, groupBy);
     const aggregates = llmUsageAggregates(i, byModel);
@@ -534,6 +568,12 @@ class UsageStatisticsModel {
         : undefined,
       params.provider ? eq(provider, params.provider) : undefined,
       params.model ? eq(model, params.model) : undefined,
+      params.reasoningEffort === null
+        ? isNull(i.reasoningEffort)
+        : params.reasoningEffort
+          ? eq(i.reasoningEffort, params.reasoningEffort)
+          : undefined,
+      params.invocation ? eq(invocation, params.invocation) : undefined,
     );
 
     // Join only what the requested dimensions need: the team grants multiply
@@ -553,6 +593,22 @@ class UsageStatisticsModel {
           ),
         );
       if (byUser) q = q.leftJoin(users, eq(users.id, i.userId));
+      if (byParent)
+        q = q.leftJoin(
+          parent,
+          and(
+            eq(sql`${parent.id}::text`, parentId),
+            eq(parent.organizationId, organizationId),
+          ),
+        );
+      if (byRoot)
+        q = q.leftJoin(
+          root,
+          and(
+            eq(sql`${root.id}::text`, chainRootId),
+            eq(root.organizationId, organizationId),
+          ),
+        );
       if (byTeam)
         q = q
           .leftJoin(
@@ -597,6 +653,7 @@ class UsageStatisticsModel {
 
     const numbers = (row: Record<keyof typeof aggregates, unknown>) => ({
       requests: Number(row.requests) || 0,
+      failedRequests: Number(row.failedRequests) || 0,
       inputTokens: Number(row.inputTokens) || 0,
       outputTokens: Number(row.outputTokens) || 0,
       cacheReadTokens: Number(row.cacheReadTokens) || 0,
@@ -647,6 +704,13 @@ const calls = schema.mcpToolCallsTable;
 
 /** Whether the call's result was an error, with the same JSON fallback. */
 const IS_ERROR = sql`COALESCE(${calls.isError}, CASE WHEN ${calls.encryptedChatConversationId} IS NULL AND jsonb_typeof(${calls.toolResult}) = 'object' THEN ${calls.toolResult}->>'isError' = 'true' END, FALSE)`;
+
+// A delegated run's requests are recorded with the ids of the agents on its
+// delegation path, root first, joined by ":". Inlined, not bound: a bound
+// value would make the SELECT and GROUP BY expressions differ.
+const UUID_PATTERN =
+  "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const DELEGATION_CHAIN = sql.raw(`'^${UUID_PATTERN}(:${UUID_PATTERN})+$'`);
 
 /** Number of groups the query produced, before LIMIT/OFFSET. */
 const TOTAL_GROUPS = sql<number>`CAST(COUNT(*) OVER () AS INTEGER)`;

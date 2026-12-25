@@ -14,25 +14,25 @@ know the level, the mechanics live elsewhere:
 - `archestra-dev-e2e` — Playwright fixtures, WireMock, selectors.
 - `archestra-dev-frontend` — component/query-hook conventions.
 
-Frontend Vitest defaults to jsdom. For a test of pure logic whose runtime
+Frontend Vitest defaults to happy-dom, set up in `vitest-environment.ts`. For a test of pure logic whose runtime
 imports do not need browser APIs, put `// @vitest-environment node` at the top
 of the file. Check its dependency graph and run the file under Node before
 adding the directive; a `.test.ts` suffix alone does not establish that it is
 browser-free. This opt-in uses a shared worker module cache, so do not use
 `vi.mock` or leak mutable module/global state across files; the config rejects
 module mocks in this project. Keep UI, storage, canvas, and browser binary API
-tests on jsdom.
+tests on the DOM environment.
 
-A jsdom file without module mocks (`vi.mock`, `vi.doMock`, `vi.hoisted`) also
-runs in a shared worker, the `jsdom-shared` project: it keeps the modules and
-the jsdom window of the files before it. `vitest-setup.ts` cleans the DOM after
+A DOM file without module mocks (`vi.mock`, `vi.doMock`, `vi.hoisted`) also
+runs in a shared worker, the `dom-shared` project: it keeps the modules and
+the window of the files before it. `vitest-setup.ts` cleans the DOM after
 each test and, after each file, restores globals, DOM prototypes, timers, spies,
 storage, cookies and the URL. Module-level state is not restored, so a module
 cache or singleton that a test fills must be reset by the test. Define globals
 with `configurable: true` (or `vi.stubGlobal`); the reset fails a file that
 leaves one it cannot remove.
 
-A jsdom file with module mocks (the `jsdom` project) shares a worker the same
+A DOM file with module mocks (the `dom` project) shares a worker the same
 way, but gets a fresh module graph: after each file the setup also drops the
 app's evaluated modules and the mock registry, so the next file imports the
 app again under its own mocks. Mock the module that defines what you replace:
@@ -55,19 +55,30 @@ you cannot name the bug, there is no test to write.
 
 ## Local checks and merge queue
 
-Ordinary PR pushes run the PR policy checks; the expensive build, lint, test,
-and E2E jobs run on `merge_group`. Their skipped PR status is a queue-entry
-signal, not evidence that the code passed those checks. Before marking a PR
-ready, run the relevant checks locally from `platform/` with `pnpm` (including
-focused tests for changed behavior) and review the PR policy results. Use the
-`run-e2e` label when browser coverage is worth getting before queue entry.
+Ordinary PR pushes skip application tests, except that a PR which changes the
+desktop program's inputs runs its Linux and Windows tests and the clean-image
+check before it can enter the queue. The queue runs affected backend
+Vitest files for source changes and the full backend suite for shared inputs,
+setup changes and deletions. Unrelated groups skip backend tests. Every night
+on the default branch, CI runs full backend and frontend unit tests and Rust
+tests for the platform, desktop and AI Labs. CI, Cargo workspace manifest and
+container build changes run focused policy tests. For deployable changes,
+the `main` queue builds staging images alongside static checks and codegen.
+A required build failure blocks the merge. After merge, `main` deploys the
+same image digests to staging and demo. A missing receipt triggers a rebuild
+on `main`. Invalid evidence stops deployment.
+A platform version change in the merge group runs the full
+suite, including browser tests. Desktop releases run desktop and CI script
+tests. Migration PRs run upgrade and backport checks. Proxy benchmark and
+timing changes trigger the LLM proxy benchmark. For earlier feedback, run
+focused checks locally from `platform/` or add `run-e2e` to the PR. Remove
+and re-add the label to retest a new commit. Nightly and manual Platform E2E
+runs also cover Firefox, WebKit, SAML, recovery and musl.
 
 When asked to add a PR to the merge queue or repair queue CI, load
 [archestra-merge-queue](../archestra-merge-queue/SKILL.md) and follow it through
 merge or an actionable blocker. It covers queue identity, failure diagnosis,
-local reproduction, fixes, publication, and requeueing. Release-please PRs are
-an exception to queue-only validation: their platform lint/build job also runs
-before queue entry so generated release files can be committed.
+local reproduction, fixes, publication, and requeueing.
 
 ## Pick the level
 

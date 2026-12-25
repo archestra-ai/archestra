@@ -1,18 +1,25 @@
-# sandbox-base: the baked execution base for the Dagger code sandbox.
-#
-# Mirrors what `sandbox-core/src/backends/dagger.rs` `build_warm_base()` builds at
-# run time, so a restricted engine never has to apt/uv over the network. The apt
-# set, python deps, venv path, and provenance marker are kept in sync with the
-# DEFAULT_* constants there by `check:sandbox-base` in CI. The base image is
-# digest-pinned and the python deps come from a committed, hashed
+# sandbox-base: the image every code sandbox pod runs. A sandbox runs as an
+# unprivileged user, so everything it starts with is built in here. The base
+# image is digest-pinned and the python deps come from a committed, hashed
 # `requirements.lock` (regenerate with `make update-lockfile` after editing
 # pyproject.toml); the apt toolbelt is not version-pinned, so it floats with the
 # Debian mirror.
 # TODO: move to python 3.15 (lazy imports) once ML wheels such as torch and
 # onnxruntime ship cp315 on PyPI.
-FROM node:24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS node-runtime
+FROM dhi.io/node:24.24.0-1-debian13@sha256:d2d8b4a8cf9b669d1cdff930d1d3d0eebfbeb611458ec3132be2667bcc9ef274 AS node-runtime
 
-FROM ghcr.io/astral-sh/uv:0.13.4-python3.14-trixie-slim@sha256:db955a4c5fd85c9e08ae2c02f3fcedf76765aebc7c9bc10c55a6bbcc1b0510be
+FROM ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim@sha256:81a1340fea1e72ad4a8e9a016128b0c61041cf182ea49fd788023e52842bc147 AS uv-bin
+
+# Held at this digest: the tag's later build (sha256:7bf1aa8d…) ships apt
+# 3.0.4+deb13u0+dhi0, which the release scan fails on (CVE-2026-109518).
+FROM dhi.io/python:3.14.11-0-debian13-dev@sha256:09f6e5caa33cbe3f56085362fe1bc3dd4ecef63c1919d5603a23074d05f9cb70
+# refresh-os-packages.yml moves this date every week. A new value changes the
+# cache key of every RUN below, so the package installs resolve against the
+# distribution's current index instead of a cached layer's old versions.
+ARG OS_PACKAGES_REFRESHED=2026-12-25
+COPY --from=uv-bin /usr/local/bin/uv /usr/local/bin/uv
+COPY --from=uv-bin /usr/local/bin/uvx /usr/local/bin/uvx
+RUN ln -s /usr/bin/python3 /usr/local/bin/python3
 
 # root setup: toolbelt + sandbox dirs + ownership + the pip->uv shim (so the
 # model is never tempted to `pip install` into a location the venv won't see).
@@ -20,16 +27,46 @@ FROM ghcr.io/astral-sh/uv:0.13.4-python3.14-trixie-slim@sha256:db955a4c5fd85c9e0
 # nodejs and curl decode Brotli through it. The floor fails the build if the
 # CVE-2026-111497 fix is missing. zlib1g is listed for the same reason: the base
 # ships it, and the floor fails the build without the CVE-2026-85091 and
-# CVE-2026-76844 fix.
+# CVE-2026-76844 fix. libc6 and libc-bin are listed for the same reason: the
+# base's glibc build predates Debian's CVE-2026-5435 and CVE-2026-19499 fix
+# (2.41-12+deb13u6). libssl3t64, openssl and openssl-provider-legacy are listed
+# for the same reason: the base ships 3.5.9-1~deb13u1+dhi2, and the floor fails
+# the build without Debian's CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496
+# fix in DHI's build of 3.5.10-1~deb13u1 (3.5.10-1~deb13u1+dhi0).
 # Upgrade inherited apt packages too; CVE-2026-109518 is fixed in 3.0.4.
+# The base ships perl +dhi5 (CVE-2026-151128, CVE-2026-151129), krb5 +dhi1
+# (CVE-2026-144713, CVE-2026-144714) and git's liberror-perl +dhi1
+# (CVE-2026-119252), and sqlite3 +dhi8: upgrade every installed binary of those
+# source packages, and the floors fail the build without DHI's fixed builds.
 RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
-      apt libapt-pkg7.0 bash coreutils curl git jq ca-certificates build-essential nodejs npm libbrotli1 zlib1g unzip zip \
+      apt libapt-pkg7.0 bash coreutils curl git jq ca-certificates build-essential nodejs npm libbrotli1 zlib1g libc6 libc-bin gzip unzip zip \
+      libssl3t64 openssl openssl-provider-legacy \
+ && apt-get install -y --no-install-recommends --only-upgrade \
+      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" || $2 == "liberror-perl" || $2 == "sqlite3" { print $1 }') \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.0.4 || exit 1; \
     done \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libbrotli1)" ge 1.1.0-2+deb13u1 \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge 1:1.3.dfsg+really1.3.1-1+deb13u1 \
+ && for package in libc6 libc-bin; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.41-12+deb13u6 || exit 1; \
+    done \
+ && for package in libssl3t64 openssl openssl-provider-legacy; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.5.10-1~deb13u1+dhi0 || exit 1; \
+    done \
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5" || $1 == "liberror-perl" || $1 == "sqlite3"' | sort -u > /tmp/base-versions \
+ && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions && grep -q '^sqlite3 ' /tmp/base-versions \
+ && while read -r source version; do \
+      case "$source" in \
+        perl) floor='5.40.1-6+deb13u1+dhi6' ;; \
+        krb5) floor='1.21.3-5+deb13u2+dhi2' ;; \
+        sqlite3) floor='3.46.1-7+deb13u2+dhi9' ;; \
+        *) floor='0.17030-1+deb13u0+dhi2' ;; \
+      esac; \
+      dpkg --compare-versions "$version" ge "$floor" || exit 1; \
+    done < /tmp/base-versions \
+ && rm /tmp/base-versions \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /home/sandbox /skills \
  && chown -R 1000:1000 /home/sandbox /skills \
@@ -45,12 +82,24 @@ RUN apt-get update -qq \
 # preserving Node/npm with the upstream runtime and a mature, bundled npm.
 # pip is deliberately disabled above: remove its unused vendored libraries and
 # ensurepip wheel too, while keeping uv as the project's package installer.
+# The base keeps its own record of each package in /var/lib/dpkg/status.d,
+# which dpkg never updates: drop the records of packages apt upgraded or
+# removed above, or scanners report the base's old builds as still installed.
 RUN apt-get purge -y --auto-remove nodejs npm \
  && rm -rf /usr/local/lib/python3.14/site-packages/pip \
       /usr/local/lib/python3.14/site-packages/pip-*.dist-info \
-      /usr/local/lib/python3.14/ensurepip
+      /usr/lib/python3/dist-packages/pip \
+      /usr/lib/python3/dist-packages/pip-*.dist-info \
+      /usr/local/lib/python3.14/ensurepip \
+      /usr/lib/python3.14/ensurepip \
+ && for record in /var/lib/dpkg/status.d/*; do \
+      package=$(sed -n 's/^Package: //p' "$record" | head -n 1); \
+      [ -n "$package" ] || continue; \
+      version=$(sed -n 's/^Version: //p' "$record" | head -n 1); \
+      [ "$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)" = "$version" ] || rm -f "$record"; \
+    done
 
-COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/bin/node /usr/local/bin/node
 
 # These archives are unpacked without executing package lifecycle scripts.
 # npm 11.21.1 includes the fixed tar/brace-expansion/pacote dependencies, but

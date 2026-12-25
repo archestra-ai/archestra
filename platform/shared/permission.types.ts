@@ -18,8 +18,8 @@ export const actions = [
   "query",
   "impersonate",
   "full-view",
+  "read-metadata",
   "admin",
-  "configure-runtime",
 ] as const;
 
 export const resources = [
@@ -28,6 +28,7 @@ export const resources = [
   "plugin",
   "app",
   "guardrailsPolicy",
+  "guardrailsLog",
   "mcpGateway",
   "llmProxy",
   "log",
@@ -39,7 +40,8 @@ export const resources = [
   "credential",
   "chat",
   "project",
-  "llmCost",
+  "usage",
+  "costExport",
   "llmLimit",
   "llmProviderApiKey",
   "llmVirtualKey",
@@ -77,6 +79,7 @@ export const resourceLabels: Record<Resource, string> = {
   plugin: "Plugins",
   app: "Apps",
   guardrailsPolicy: "Guardrails Policy",
+  guardrailsLog: "Guardrails Logs",
   mcpGateway: "MCP Gateways",
   llmProxy: "LLM Proxy",
   log: "LLM & MCP Logs",
@@ -93,7 +96,8 @@ export const resourceLabels: Record<Resource, string> = {
   ac: "Roles",
   chat: "Chats",
   project: "Projects",
-  llmCost: "LLM Cost Analytics",
+  usage: "Usage",
+  costExport: "Cost Exports",
   llmLimit: "LLM Limits",
   llmProviderApiKey: "LLM Provider API Keys",
   llmVirtualKey: "LLM Virtual Keys",
@@ -117,7 +121,9 @@ export const resourceDescriptions: Record<Resource, string> = {
     "Proxy endpoint that routes LLM requests with security policies and logging",
   guardrailsPolicy:
     "Guardrails (OpenAPPA) policies that inspect and filter prompts and tool calls",
-  log: "Request logs and alerts from the LLM Proxy, MCP tool calls, and Guardrails",
+  guardrailsLog:
+    "What Guardrails recorded: its consults of external services, and the yells agents raise when it blocks them",
+  log: "Request logs from the LLM Proxy and MCP tool calls",
   chat: "Conversations with agents and models in the chat interface",
   project:
     "Shared workspaces containing chats, files, schedules, and agent runs",
@@ -126,7 +132,10 @@ export const resourceDescriptions: Record<Resource, string> = {
     "Keys issued by the platform for accessing models through the LLM Proxy",
   llmModel: "Models listed in the model catalog for chat and agent use",
   llmLimit: "Rate, token, and spend limits for LLM usage",
-  llmCost: "Organization-wide LLM token usage and cost reports",
+  usage:
+    "Organization-wide usage reports: what models cost, and how much agents and connected clients are used",
+  costExport:
+    "Scheduled FOCUS exports of LLM cost and usage to a blob provider",
   mcpRegistry:
     "Catalog of approved MCP servers available to install and deploy",
   mcpServerInstallation:
@@ -176,9 +185,13 @@ export const resourceCategories: Record<string, Resource[]> = {
     "llmVirtualKey",
     "llmModel",
     "llmLimit",
-    "llmCost",
+    "usage",
+    "costExport",
   ],
-  Other: ["chat", "project", "knowledgeSource", "log", "auditLog"],
+  Other: ["chat", "project", "knowledgeSource"],
+  // Who can see what happened: each is `read` for your own records and
+  // `admin` for everyone's.
+  Logs: ["log", "guardrailsLog", "auditLog"],
   Administration: [
     "accessPolicies",
     "member",

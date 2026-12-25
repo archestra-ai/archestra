@@ -34,14 +34,27 @@ test('native typed remedies are durable, scoped, and replayed by logical call id
   });
   await new Promise((resolve) => sanitizer.listen(0, '127.0.0.1', resolve));
   const annotation = '{"version":1,"answer":{"delta":{},"requires":{"history":[],"attention":[]},"emits":[]}}';
+  let annotationGate;
+  let annotationStatus = 200;
   const annotator = createServer((request, response) => {
     request.resume();
-    request.on('end', () => {
-      response.writeHead(200, { 'content-type': 'application/json', 'x-appa-diagnostics': 'model=m1' });
+    request.on('end', async () => {
+      if (annotationGate) await annotationGate();
+      response.writeHead(annotationStatus, { 'content-type': 'application/json', 'x-appa-diagnostics': 'model=m1' });
       response.end(annotation);
     });
   });
   await new Promise((resolve) => annotator.listen(0, '127.0.0.1', resolve));
+  // A script that rules on a page before the person who also may.
+  let checked;
+  const checker = createServer((request, response) => {
+    request.resume();
+    request.on('end', () => {
+      response.writeHead(checked.status, { 'content-type': 'application/json' });
+      response.end(checked.body);
+    });
+  });
+  await new Promise((resolve) => checker.listen(0, '127.0.0.1', resolve));
   const policyPath = path.join(dir, 'policy.toml');
   writeFileSync(policyPath, `${readFileSync(path.join(__dirname, 'test-policy.toml'), 'utf8')}
 [[policy.tool]]
@@ -103,6 +116,34 @@ permits = { attention = ["post-review"] }
 builtin = "hitl"
 [externals.authorities.post-legal]
 builtin = "hitl"
+[[policy.tool]]
+name = "publish_page"
+parameters = { type = "object", properties = { title = { type = "string" } }, required = ["title"] }
+requires = { attention = ["page-review"] }
+delta = {}
+[[policy.authority]]
+name = "page-check"
+permits = { attention = ["page-review"] }
+[[policy.authority]]
+name = "page-owner"
+hint = "Review this page as its owner."
+permits = { attention = ["page-review"] }
+[externals.authorities.page-check]
+url = "http://127.0.0.1:${checker.address().port}/"
+[externals.authorities.page-owner]
+builtin = "hitl"
+[[policy.tool]]
+name = "send_note"
+parameters = { type = "object", properties = { body = { type = "string" } }, required = ["body"] }
+requires = { audience = { contains = ["public"] }, attention = ["email-review"] }
+delta = {}
+[[policy.sanitizer]]
+name = "redact"
+on = ["tool_input"]
+[policy.sanitizer.permits]
+audience = { from = ["insider"], to = ["public"] }
+[externals.sanitizers.redact]
+builtin = "redact-email"
 `);
   // Names this process's ledger connections so a test can end exactly those.
   const ledgerName = `openappa-smoke-${randomUUID()}`;
@@ -123,14 +164,16 @@ builtin = "hitl"
     // close() waits for open keep-alive and held connections; force them shut.
     sanitizer.closeAllConnections();
     annotator.closeAllConnections();
+    checker.closeAllConnections();
     sanitizer.close();
     annotator.close();
+    checker.close();
     await client.end();
     rmSync(dir, { recursive: true, force: true });
   });
 
   const organization_id = `smoke-${randomUUID()}`;
-  const scope = (caller_id = 'user:owner', session_id = randomUUID()) => ({ organization_id, caller_id, session_id });
+  const scope = (caller_id = 'user:owner', session_id = randomUUID()) => ({ organization_id, presenter: 'attended', caller_id, session_id });
   const hook = async (session, event) => JSON.parse(await native.dispatchHook(JSON.stringify({ ...session, ...event }), policy));
   const call = (session, id, tool, arguments_ = {}) => hook(session, {
     event: 'tool_call', operation_id: `call:${id}`, tool, arguments: arguments_,
@@ -166,6 +209,7 @@ builtin = "hitl"
     } = event;
     return {
       organization_id: session.organization_id,
+      presenter: 'attended',
       ...(session.caller_id ? { caller_id: session.caller_id } : {}),
       trajectory: {
         v: 1,
@@ -411,6 +455,69 @@ builtin = "hitl"
     assert.ok(!/Authorized/.test(JSON.stringify(response)));
   });
 
+  await t.test('three pending annotation requests leave the root row unlocked', async () => {
+    const session = scope();
+    await hook(session, { event: 'session_start' });
+    const before = await eventCount(session);
+    const calls = [1, 2, 3].map(i => ({ event: 'tool_call', operation_id: `call:annotation-${i}`, tool: 'annotated_read', arguments: {} }));
+    const arrived = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let waiting = 0;
+    annotationGate = () => {
+      if (++waiting === calls.length) arrived.resolve();
+      return release.promise;
+    };
+    const batch = native.dispatchToolCalls(JSON.stringify({session, calls}), policy).then(JSON.parse);
+    try {
+      await Promise.race([arrived.promise, batch.then(() => { throw new Error('batch ended before every annotator arrived'); })]);
+      const locked = await client.query('SELECT root FROM openappa_roots WHERE root=(SELECT root FROM openappa_sessions WHERE session_id=$1) FOR UPDATE NOWAIT', [session.session_id]);
+      assert.equal(locked.rowCount, 1);
+    } finally {
+      annotationGate = undefined;
+      release.resolve();
+    }
+    assert.deepEqual((await batch).map(d => d.decision), calls.map(() => 'allow_call'));
+    assert.equal(await eventCount(session), before + 1);
+  });
+
+  await t.test('each refused proposal reports only its own failed consult', async (st) => {
+    annotationStatus = 502;
+    st.after(() => { annotationStatus = 200; });
+    const calls = ['annotated_read', 'read_plain', 'annotated_read'].map((tool, index) => ({
+      event: 'tool_call', operation_id: `call:consult-${index}`, tool, arguments: { index },
+    }));
+    const replies = JSON.parse(await native.dispatchToolCalls(JSON.stringify({ session: scope(), calls }), policy));
+    assert.deepEqual(replies.map((reply) => reply.decision), ['deny_call', 'allow_call', 'deny_call']);
+    assert.equal(replies[1].missing_fact, undefined);
+    for (const index of [0, 2]) {
+      assert.deepEqual(replies[index].missing_fact.unobtained, [
+        { role: 'annotator', external: 'gatekeeper', class: 'non_success', status: 502 },
+      ]);
+    }
+  });
+
+  await t.test('one batch commits eight bound calls and replays each result or cancellation', async () => {
+    const session = scope();
+    await hook(session, { event: 'session_start' });
+    const before = await eventCount(session);
+    const calls = Array.from({ length: 8 }, (_, index) => ({ event: 'tool_call', operation_id: `call:read-${index}`, tool: 'read_plain', arguments: {} }));
+    const batch = () => native.dispatchToolCalls(JSON.stringify({session, calls}), policy).then(JSON.parse);
+    const decisions = await batch();
+    assert.deepEqual(decisions.map(d => d.decision), calls.map(() => 'allow_call'));
+    assert.deepEqual(await batch(), decisions);
+    assert.equal(await eventCount(session), before + 1);
+    for (const [index, proposal] of calls.entries()) {
+      const id = `read-${index}`;
+      if (index % 2 === 0) {
+        const cancelled = await hook(session, { event: 'cancel_call', tool_call_id: id });
+        assert.match(cancelled.approved_output, /not executed/);
+        assert.equal((await hook(session, proposal)).decision, 'deny_call');
+      } else {
+        assert.equal((await result(session, id, id)).approved_output, id);
+      }
+    }
+  });
+
   await t.test('parallel results retain their own provider call identities across processes', async () => {
     const session = scope();
     await call(session, 'a', 'read_plain', { query: 'a' });
@@ -520,12 +627,14 @@ builtin = "hitl"
     await call(session, 'unknown', 'read_plain');
     assert.match((await result(session, 'unknown', 'unchecked body', 'unknown')).approved_output, /withheld/);
     const email = await call(session, 'email', 'send_email', { to: 'recipient@example.com' });
-    const review = await native.loadOfferReview(session.organization_id, session.session_id, email.review[0].offer_id);
+    const review = await native.loadOfferReview(session.organization_id, session.session_id, email.review[0].offer_id, 'attended');
     assert.ok(review, 'loadOfferReview found the review entry');
     assert.equal(review.offerId, email.review[0].offer_id);
     assert.match(review.text, /email/);
     assert.equal(review.tool, 'send_email');
     assert.deepEqual(JSON.parse(review.arguments), { to: 'recipient@example.com' });
+    assert.ok(email.review[0].scope, JSON.stringify(email.review[0]));
+    assert.deepEqual(JSON.parse(review.scope), email.review[0].scope);
 
     // Binary output and arguments can carry U+0000, which PostgreSQL text and
     // jsonb refuse. Their receipts are stored escaped, replay exactly, and the
@@ -551,9 +660,10 @@ builtin = "hitl"
     );
     const binaryEmail = await call(session, 'binary-email', 'send_email', { to: 'recipient\u0000@example.com' });
     assert.ok(binaryEmail.review?.length > 0, JSON.stringify(binaryEmail));
-    const binaryReview = await native.loadOfferReview(session.organization_id, session.session_id, binaryEmail.review[0].offer_id);
+    const binaryReview = await native.loadOfferReview(session.organization_id, session.session_id, binaryEmail.review[0].offer_id, 'attended');
     assert.equal(binaryReview?.tool, 'send_email', JSON.stringify(binaryReview));
     assert.deepEqual(JSON.parse(binaryReview.arguments), { to: 'recipient\u0000@example.com' });
+    assert.deepEqual(JSON.parse(binaryReview.scope), binaryEmail.review[0].scope);
     const binaryRemedy = await hook(session, {
       event: 'remedy', operation_id: 'remedy:binary-email', arguments: { offer_id: binaryEmail.review[0].offer_id },
     });
@@ -625,6 +735,11 @@ builtin = "hitl"
     assert.equal(nestedReplay.approved_output, processed.approved_output, JSON.stringify(nestedReplay));
     const replayed = await result(fork, 'taint-run', 'restricted contents');
     assert.equal(replayed.approved_output, processed.approved_output, JSON.stringify(replayed));
+    // A remedy the parent ran before the fork is the forks' record of it too.
+    const remedyRecord = (session, id) => native.readRemedyOutcome(organization_id, session.session_id, id);
+    const parentRemedy = await remedyRecord(parent, 'taint-run-accept');
+    assert.equal(parentRemedy.state, 'complete', JSON.stringify(parentRemedy));
+    assert.deepEqual(await remedyRecord(nestedFork, 'taint-run-accept'), parentRemedy);
     const { rows } = await client.query('SELECT forked_from, root <> $2 AS own_root FROM openappa_sessions WHERE session_id=$1', [fork.session_id, (await client.query('SELECT root FROM openappa_sessions WHERE session_id=$1', [parent.session_id])).rows[0].root]);
     assert.deepEqual(rows, [{ forked_from: parent.session_id, own_root: true }]);
 
@@ -647,12 +762,24 @@ builtin = "hitl"
     await result(early, 'early-after-sibling', 'ok');
     await taint(clean, 'clean-taint');
     assert.equal(await writes(early, 'early-after-parent'), true, 'the parent\'s later taint never reaches a fork');
+    assert.equal((await remedyRecord(clean, 'clean-taint-accept')).state, 'complete');
+    assert.equal((await remedyRecord(early, 'clean-taint-accept')).state, 'absent', 'nor does a remedy it ran after the fork');
 
     await call(clean, 'parent-after-fork', 'read_plain');
     await result(clean, 'parent-after-fork', 'parent-only result');
     const laterParentResult = await result(early, 'parent-after-fork', 'forged parent-only result');
     assert.equal(laterParentResult.decision, 'block');
-    assert.match(laterParentResult.approved_output, /no record of releasing a call/);
+    assert.equal(laterParentResult.unreleased, 'fork_origin', JSON.stringify(laterParentResult));
+
+    // A parent result holding U+0000 is stored escaped; its fork replays it decoded.
+    const binaryParent = scope();
+    assert.equal((await call(binaryParent, 'binary-read', 'read_plain')).decision, 'allow_call');
+    const binaryProcessed = await result(binaryParent, 'binary-read', 'restricted\u0000contents');
+    assert.equal(binaryProcessed.approved_output, 'restricted\u0000contents', JSON.stringify(binaryProcessed));
+    const binaryFork = { ...scope(), fork_of: binaryParent.session_id };
+    assert.equal(await writes(binaryFork, 'binary-fork-write'), true);
+    const binaryReplay = await result(binaryFork, 'binary-read', 'restricted\u0000contents');
+    assert.equal(binaryReplay.approved_output, binaryProcessed.approved_output, JSON.stringify(binaryReplay));
 
     // A session that opened on a root of its own never becomes a fork.
     const own = scope();
@@ -1246,7 +1373,10 @@ builtin = "hitl"
     });
     assert.ok(denied.offers?.length > 0, JSON.stringify(denied));
     const [prefix, retry] = (await accept(dispatched, denied)).approved_output.split('exactly these arguments: ');
-    assert.equal(prefix, '[appa] Authorized. Call the my_gateway_archestra__run_tool tool again with ');
+    assert.equal(
+      prefix,
+      '[appa] Authorized. The call is checked again and can still be blocked for another reason; then follow that block. Call the my_gateway_archestra__run_tool tool again with ',
+    );
     assert.deepEqual(JSON.parse(retry), { tool_name: 'read_untrusted', tool_args: { path: 'report.txt' } });
 
     const direct = scope();
@@ -1311,23 +1441,95 @@ builtin = "hitl"
     assert.ok(!/Authorized/.test(JSON.stringify(revived)), JSON.stringify(revived));
   });
 
-  await t.test('a denial by one reviewer keeps the options that do not need them', async () => {
+  await t.test('a denial by one person leaves no other reviewer to ask', async () => {
     const session = scope();
     const post = await call(session, 'post', 'publish_post', { title: 'Launch' });
     assert.equal(post.review.length, 2, JSON.stringify(post));
-    const denied = post.review[0].offer_id;
+    const [denied, other] = post.review.map((entry) => entry.offer_id);
     const denial = await byOffer(session, {
       tool_call_id: 'post-deny', tool: 'publish_post', arguments: { offer_id: denied }, ruling: 'deny',
     });
     assert.match(denial.approved_output, /^\[appa\] Denied: the human reviewer refused this call to publish_post\./);
-    assert.match(denial.approved_output, /The policy still offers options that do not need this reviewer:\n\[appa\] Blocked:/);
-    const remaining = denial.approved_output.match(/offer_id: "([0-9a-f]{16})"/)?.[1];
-    assert.ok(remaining && remaining !== denied, denial.approved_output);
-    // The option it keeps is live: the other reviewer can still authorize.
+    assert.doesNotMatch(denial.approved_output, /offer_id/);
+    assert.equal(denial.review, undefined);
+    // The offer made before the denial, and the same call again, reach nobody else.
     const approved = await byOffer(session, {
-      tool_call_id: 'post-other-approve', tool: 'publish_post', arguments: { offer_id: remaining }, ruling: 'approve',
+      tool_call_id: 'post-other-approve', tool: 'publish_post', arguments: { offer_id: other }, ruling: 'approve',
     });
-    assert.match(approved.approved_output, /^\[appa\] Authorized\. Tell the user in your reply which plan was accepted\..* Call the publish_post tool again/);
+    assert.doesNotMatch(approved.approved_output, /Authorized/);
+    const again = await call(session, 'post-again', 'publish_post', { title: 'Launch' });
+    assert.equal(again.decision, 'deny_call', JSON.stringify(again));
+    assert.deepEqual(again.offers, [], JSON.stringify(again));
+  });
+
+  for (const [outcome, answer] of [
+    ['refuses', { status: 200, body: '{"version":1,"answer":{"ruling":"deny"}}' }],
+    ['gives no answer', { status: 503, body: '' }],
+  ]) {
+    await t.test(`a person is asked about the call after a script ${outcome}`, async () => {
+      checked = answer;
+      const session = scope();
+      const page = await call(session, 'page', 'publish_page', { title: 'Launch' });
+      assert.deepEqual(page.review, [], JSON.stringify(page));
+      const ruled = await byOffer(session, {
+        tool_call_id: 'page-check', tool: 'publish_page', arguments: { offer_id: page.offers[0].offer_id },
+      });
+      assert.doesNotMatch(ruled.approved_output, /Authorized/);
+      assert.equal(ruled.review?.length, 1, JSON.stringify(ruled));
+      const { offer_id } = ruled.review[0];
+      assert.ok(ruled.approved_output.includes(offer_id), ruled.approved_output);
+      const review = await native.loadOfferReview(session.organization_id, session.session_id, offer_id, 'attended');
+      assert.equal(review?.tool, 'publish_page');
+      assert.deepEqual(JSON.parse(review.arguments), { title: 'Launch' });
+      assert.equal(review.hint, 'Review this page as its owner.');
+      // Both offers lead back to the call that was blocked, so a host can hold one of them.
+      const { rows } = await client.query(
+        `SELECT o.decision->'blocked_call'->>'operation' AS blocked, c.operation_id FROM openappa_operations o
+           JOIN openappa_operations c ON c.session_id = o.session_id AND c.decision->'offers' @> $2::jsonb AND c.decision->>'decision' = 'deny_call'
+           WHERE o.session_id = $1 AND o.decision->'blocked_call' IS NOT NULL`,
+        [session.session_id, JSON.stringify([{ offer_id: page.offers[0].offer_id }])],
+      );
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].blocked, rows[0].operation_id);
+      const approved = await byOffer(session, {
+        tool_call_id: 'page-approve', tool: 'publish_page', arguments: { offer_id }, ruling: 'approve',
+      });
+      assert.match(approved.approved_output, /^\[appa\] Authorized\..* Call the publish_page tool again/);
+      const released = await call(session, 'page-again', 'publish_page', { title: 'Launch' });
+      assert.equal(released.decision, 'allow_call', JSON.stringify(released));
+    });
+  }
+
+  await t.test('a person is asked about the call as a sanitizer rewrote it', async () => {
+    const session = scope();
+    const read = await call(session, 'read', 'read_return_only', {});
+    await byOffer(session, {
+      tool_call_id: 'read-accept', tool: 'read_return_only', arguments: { offer_id: read.offers[0].offer_id },
+    });
+    assert.equal((await call(session, 'read-again', 'read_return_only', {})).decision, 'allow_call');
+    await result(session, 'read-again', 'internal notes');
+
+    const proposed = { body: 'mail alice@corp.example today' };
+    const note = await call(session, 'note', 'send_note', proposed);
+    assert.equal(note.decision, 'deny_call', JSON.stringify(note));
+    const rewritten = await byOffer(session, {
+      tool_call_id: 'note-redact', tool: 'send_note', arguments: { offer_id: note.offers[0].offer_id },
+    });
+    assert.equal(rewritten.review?.length, 1, JSON.stringify(rewritten));
+    const { offer_id } = rewritten.review[0];
+    const review = await native.loadOfferReview(session.organization_id, session.session_id, offer_id, 'attended');
+    assert.equal(review?.tool, 'send_note');
+    const reviewed = JSON.parse(review.arguments);
+    assert.notDeepEqual(reviewed, proposed);
+    assert.ok(!review.arguments.includes('alice@corp.example'), review.arguments);
+
+    // What the person read is what the approval releases, and nothing else is.
+    await byOffer(session, {
+      tool_call_id: 'note-approve', tool: 'send_note', arguments: { offer_id }, ruling: 'approve',
+    });
+    assert.equal((await call(session, 'note-raw', 'send_note', proposed)).decision, 'deny_call');
+    const released = await call(session, 'note-again', 'send_note', reviewed);
+    assert.equal(released.decision, 'allow_call', JSON.stringify(released));
   });
 
   await t.test('a precheck refusal answers the remedy without touching the offer', async () => {
@@ -1385,7 +1587,7 @@ builtin = "hitl"
     });
     assert.equal(response.decision, 'block');
     assert.equal(response.output_source, 'runtime');
-    assert.match(response.approved_output, /no record of releasing a call/);
+    assert.equal(response.unreleased, 'unknown', JSON.stringify(response));
     assert.ok(!response.approved_output.includes('Authorized'));
   });
 
@@ -1393,7 +1595,8 @@ builtin = "hitl"
     const organization_id = `smoke-org-${randomUUID()}`;
     await client.query('INSERT INTO organization (id, name, slug, created_at) VALUES ($1, $1, $1, now())', [organization_id]);
     st.after(() => client.query('DELETE FROM organization WHERE id = $1', [organization_id]));
-    const session = { organization_id, caller_id: 'user:owner', session_id: randomUUID() };
+    const agent_id = randomUUID();
+    const session = { organization_id, presenter: 'attended', caller_id: 'user:owner', agent_id, session_id: randomUUID() };
     assert.equal((await call(session, 'annotated-1', 'annotated_read', { a: 1 })).decision, 'allow_call');
 
     const { rows } = await client.query(
@@ -1404,14 +1607,14 @@ builtin = "hitl"
     const [row] = rows;
     assert.deepEqual(
       {
-        session_id: row.session_id, caller_id: row.caller_id, role: row.role, external_name: row.external_name,
+        session_id: row.session_id, caller_id: row.caller_id, agent_id: row.agent_id, role: row.role, external_name: row.external_name,
         backend: row.backend, outcome: row.outcome, http_status: row.http_status, root: row.root,
         trajectory: row.trajectory, call_id: row.call_id, offer_id: row.offer_id,
         raw_response: row.raw_response.toString(), diagnostics: row.diagnostics.toString(),
         diagnostics_truncated: row.diagnostics_truncated, answer: row.answer, request_kind: row.request.kind,
       },
       {
-        session_id: session.session_id, caller_id: 'user:owner', role: 'annotator', external_name: 'gatekeeper',
+        session_id: session.session_id, caller_id: 'user:owner', agent_id, role: 'annotator', external_name: 'gatekeeper',
         backend: 'url', outcome: 'answered', http_status: 200, root: row.session_root,
         trajectory: row.session_root, call_id: 'call:annotated-1', offer_id: null,
         raw_response: annotation, diagnostics: 'model=m1',
@@ -1432,7 +1635,7 @@ builtin = "hitl"
     const organization_id = `smoke-org-${randomUUID()}`;
     await client.query('INSERT INTO organization (id, name, slug, created_at) VALUES ($1, $1, $1, now())', [organization_id]);
     st.after(() => client.query('DELETE FROM organization WHERE id = $1', [organization_id]));
-    const session = { organization_id, caller_id: 'user:owner', session_id: randomUUID() };
+    const session = { organization_id, presenter: 'attended', caller_id: 'user:owner', session_id: randomUUID() };
     assert.equal((await call(session, 'plain-1', 'read_plain')).decision, 'allow_call');
     await result(session, 'plain-1', 'nothing to see');
     // Reading untrusted content narrows trust: the call is held until the
@@ -1447,7 +1650,7 @@ builtin = "hitl"
       'SELECT event, call_id, trust_before, audience_before, trust_after, audience_after, session_id FROM openappa_label_changes WHERE organization_id = $1 ORDER BY created_at, id',
       [organization_id],
     );
-    const status = await native.getOpenappaStatus(organization_id, session.session_id, policy);
+    const status = await native.getOpenappaStatus(organization_id, session.session_id, 'attended', policy);
     assert.equal(rows[0].event, 'session_start');
     assert.equal(rows[0].trust_before, rows[0].trust_after);
     assert.equal(rows[0].audience_before, rows[0].audience_after);
@@ -1481,7 +1684,7 @@ builtin = "hitl"
     await client.query('INSERT INTO organization (id, name, slug, created_at) VALUES ($1, $1, $1, now())', [organization_id]);
     st.after(() => client.query('DELETE FROM organization WHERE id = $1', [organization_id]));
     // The host resolves the setting and says so on the dispatch.
-    const session = { organization_id, caller_id: 'user:owner', session_id: randomUUID(), withhold_consult_content: true };
+    const session = { organization_id, presenter: 'attended', caller_id: 'user:owner', session_id: randomUUID(), withhold_consult_content: true };
     assert.equal((await call(session, 'annotated-1', 'annotated_read', { a: 1 })).decision, 'allow_call');
 
     const { rows } = await client.query('SELECT * FROM openappa_external_consults WHERE organization_id = $1', [organization_id]);
@@ -1517,10 +1720,36 @@ builtin = "hitl"
     assert.equal(next.decision, 'allow_call');
   });
 
-  await t.test('a failed receipt completion is recovered by the retry, not fenced', async () => {
+  await t.test('one failed completion reports all committed releases for cancellation', async () => {
     const session = scope();
+    const ids = ['first', randomUUID(), 'last'];
+    const calls = ids.map(id => ({event: 'tool_call', operation_id: `call:${id}`, tool: 'read_plain', arguments: {}}));
+    await client.query("CREATE FUNCTION openappa_smoke_fail_batch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$");
+    await client.query(`CREATE TRIGGER openappa_smoke_batch BEFORE UPDATE ON openappa_operations FOR EACH ROW WHEN (NEW.operation_id = 'call:${ids[1]}' AND NEW.status = 'complete') EXECUTE FUNCTION openappa_smoke_fail_batch()`);
+    try {
+      const replies = JSON.parse(await native.dispatchToolCalls(JSON.stringify({session, calls}),policy));
+      assert.equal(replies[0].decision,'allow_call');
+      assert.equal(replies[1].admitted,true);
+      assert.equal(replies[1].error.code,'storage');
+      assert.equal(replies[2].decision,'allow_call');
+    } finally {
+      await client.query('DROP TRIGGER openappa_smoke_batch ON openappa_operations');
+      await client.query('DROP FUNCTION openappa_smoke_fail_batch()');
+    }
+    for (const id of ids) {
+      const cancelled = await hook(session,{event:'cancel_call',tool_call_id:id});
+      assert.match(cancelled.approved_output,/not executed/);
+    }
+  });
+
+  await t.test('a failed receipt completion records the committed label and recovers on retry', async (st) => {
+    const session = { ...scope(), organization_id: `smoke-org-${randomUUID()}` };
+    await client.query('INSERT INTO organization (id, name, slug, created_at) VALUES ($1, $1, $1, now())', [session.organization_id]);
+    st.after(() => client.query('DELETE FROM organization WHERE id = $1', [session.organization_id]));
     const callId = `fault-${randomUUID()}`;
-    await call(session, callId, 'read_plain');
+    const denied = await call(session, 'narrow', 'read_untrusted');
+    await hook(session, { event: 'remedy', operation_id: 'accept', arguments: { offer_id: denied.offers[0].offer_id } });
+    assert.equal((await call(session, callId, 'read_untrusted')).decision, 'allow_call');
     await client.query('CREATE OR REPLACE FUNCTION openappa_smoke_fail_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION \'injected receipt failure\'; END $$');
     await client.query(`CREATE TRIGGER openappa_smoke_failure BEFORE UPDATE ON openappa_processed_results FOR EACH ROW WHEN (NEW.tool_call_id = '${callId}' AND NEW.status = 'complete') EXECUTE FUNCTION openappa_smoke_fail_receipt()`);
     try {
@@ -1529,6 +1758,11 @@ builtin = "hitl"
       await client.query('DROP TRIGGER openappa_smoke_failure ON openappa_processed_results');
       await client.query('DROP FUNCTION openappa_smoke_fail_receipt()');
     }
+    const history = await client.query(
+      'SELECT trust_before, trust_after FROM openappa_label_changes WHERE organization_id = $1 AND call_id = $2',
+      [session.organization_id, `call:${callId}`],
+    );
+    assert.deepEqual(history.rows, [{ trust_before: 'trusted', trust_after: 'suspicious' }]);
     // The runtime recorded the result; the receipt did not finish. The same
     // result on another process completes from the committed record.
     const recovered = await restarted(session, { event: 'tool_result', tool_call_id: callId, output: 'uncommitted', outcome: 'success' });
@@ -1542,5 +1776,63 @@ builtin = "hitl"
       'the completed receipt replays its committed answer',
     );
     assert.equal((await call(session, 'after-recovery', 'read_plain')).decision, 'allow_call');
+  });
+
+  await t.test('a bound child copying parent history inherits pre-spawn tool and remedy results but not post-spawn ones', async () => {
+    const parent = scope();
+    const presentation = {
+      control_tool: 'archestra__execute_remedy_plan',
+      supports_delegation: true,
+    };
+    assert.equal((await call(parent, 'pre-read', 'read_plain')).decision, 'allow_call');
+    const preRead = await result(parent, 'pre-read', 'pre-spawn public context');
+    assert.equal(preRead.approved_output, 'pre-spawn public context');
+
+    const ahead = await hook(parent, {
+      event: 'remedy',
+      tool_call_id: 'ahead-as-spoken',
+      arguments: { label: {} },
+      presentation,
+    });
+    assert.equal(ahead.decision, 'mcp_result', JSON.stringify(ahead));
+    assert.match(ahead.approved_output, /Declared/);
+
+    const spawn = await hook(parent, {
+      event: 'tool_call',
+      operation_id: 'call:spawn-forked-child',
+      tool: 'spawn_worker',
+      arguments: { prompt: 'Run with forked history' },
+      spawn: true,
+      spawn_naming: 'named',
+      declares: { deferred: true },
+      presentation,
+    });
+    assert.equal(spawn.decision, 'allow_call', JSON.stringify(spawn));
+    assert.equal(spawn.defers_return, undefined, 'ahead as_spoken overrode deferred default');
+
+    await call(parent, 'post-read', 'read_plain');
+    await result(parent, 'post-read', 'post-spawn parent-only context');
+
+    const child = {
+      ...parent,
+      session_id: `${parent.session_id}:forked-child`,
+      parent_id: parent.session_id,
+      spawn_call_id: 'spawn-forked-child',
+    };
+    const inheritedRead = await result(child, 'pre-read', 'client replay');
+    assert.equal(inheritedRead.approved_output, 'pre-spawn public context', JSON.stringify(inheritedRead));
+
+    const inheritedRemedy = await result(child, 'ahead-as-spoken', 'client replay');
+    assert.equal(inheritedRemedy.approved_output, ahead.approved_output, JSON.stringify(inheritedRemedy));
+
+    const postSpawn = await result(child, 'post-read', 'forged post-spawn replay');
+    assert.equal(postSpawn.decision, 'block', JSON.stringify(postSpawn));
+    assert.equal(postSpawn.unreleased, 'other_trajectory', JSON.stringify(postSpawn));
+
+    // The reverse: the child's call answered in the parent's history.
+    await call(child, 'child-read', 'read_plain');
+    const childInParent = await result(parent, 'child-read', 'child output in the parent');
+    assert.equal(childInParent.decision, 'block', JSON.stringify(childInParent));
+    assert.equal(childInParent.unreleased, 'other_trajectory', JSON.stringify(childInParent));
   });
 });

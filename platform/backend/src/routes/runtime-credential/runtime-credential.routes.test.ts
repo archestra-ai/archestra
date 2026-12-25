@@ -244,7 +244,7 @@ describe("Runtime credential routes", () => {
     expect(response.statusCode).toBe(400);
   });
 
-  test("keeps credentials available when the Agent Sandbox controller is not installed", async () => {
+  test("keeps credentials available when Agent Runtime is unavailable", async () => {
     sandboxInstalled.mockReturnValue(false);
 
     const response = await app.inject({

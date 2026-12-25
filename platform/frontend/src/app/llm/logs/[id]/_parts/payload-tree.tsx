@@ -26,8 +26,7 @@ export function PayloadTree({ value }: { value: unknown }) {
     // Strings keep their line breaks, so an opened tool result or prompt
     // reads like the text it holds. The left padding is the root chevron's
     // gutter.
-    // biome-ignore lint/a11y/noStaticElementInteractions: a pointer shortcut; each branch's own fold button stays the keyboard path
-    // biome-ignore lint/a11y/useKeyWithClickEvents: as above
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- a pointer shortcut; each branch's own fold button stays the keyboard path; as above
     <div
       className="payload-tree rounded-lg border bg-background py-2 pr-3 pl-6 font-mono text-xs leading-5 [&_.json-view--string]:[overflow-wrap:anywhere] [&_.json-view--string]:whitespace-pre-wrap"
       onClick={toggleBranchFromRow}

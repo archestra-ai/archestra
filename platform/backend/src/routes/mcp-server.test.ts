@@ -2,7 +2,11 @@ import { OAUTH_TOKEN_TYPE, PLAYWRIGHT_MCP_CATALOG_ID } from "@archestra/shared";
 import { and, eq } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 import { vi } from "vitest";
-import { hasPermission, userHasPermission } from "@/auth/utils";
+import {
+  getPermissionsForUserContext,
+  hasPermission,
+  userHasPermission,
+} from "@/auth/utils";
 import db, { schema } from "@/database";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -16,7 +20,9 @@ import {
   McpServerModel,
   PlaywrightRuntimeModel,
 } from "@/models";
+import EnvironmentModel from "@/models/environment";
 import McpServerUserModel from "@/models/mcp-server-user";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { secretManager } from "@/secrets-manager";
 import {
   getMcpOAuthCallerBinding,
@@ -96,11 +102,24 @@ vi.mock("@/k8s/mcp-server-runtime", () => ({
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   McpServerWakeError: class McpServerWakeError extends Error {},
+  McpServerWakePendingError: class McpServerWakePendingError extends Error {},
   // SPDX-SnippetEnd
+  McpServerDeploymentFailedError: class McpServerDeploymentFailedError extends Error {},
 }));
 
 const hasPermissionMock = vi.mocked(hasPermission);
 const userHasPermissionMock = vi.mocked(userHasPermission);
+
+/**
+ * An install that names agents checks the caller may update each one. Only
+ * the tests that pass agentIds need role permissions from the mocked module.
+ */
+function allowAgentUpdates() {
+  vi.mocked(getPermissionsForUserContext).mockResolvedValue({
+    agent: ["read", "update"],
+    mcpGateway: ["read", "update"],
+  } as Awaited<ReturnType<typeof getPermissionsForUserContext>>);
+}
 
 // Wait for the reinstall route's `setImmediate`-scheduled background work
 // to flip the install row off "pending". Fails the test if it doesn't —
@@ -436,6 +455,151 @@ describe("mcp server inspect route", () => {
       expect(response.statusCode).toBe(200);
       expect(inspectServerMock).toHaveBeenCalledTimes(1);
     });
+
+    // An org-scoped connection is visible to every member, but its registry
+    // entry may still be kept from them. Inspecting calls the server's tools
+    // directly, so it needs the same `use` on the entry as installing does.
+    test("refuses to inspect an org-scoped connection whose registry entry the caller may not use", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      userHasPermissionMock.mockResolvedValue(false);
+      const colleague = await makeUser({ email: "colleague@example.com" });
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        authorId: colleague.id,
+        access: "personal",
+        serverType: "remote",
+      });
+      const mcpServer = await makeMcpServer({
+        ownerId: colleague.id,
+        catalogId: catalog.id,
+        scope: "org",
+      });
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/mcp_server/${mcpServer.id}/inspect`,
+        payload: { method: "tools/call", toolName: "list_docs" },
+      });
+
+      expect(response.statusCode).toBe(403);
+      expect(inspectServerMock).not.toHaveBeenCalled();
+    });
+
+    test("rechecks a direct Registry grant on every tool call", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      const owner = await makeUser();
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        authorId: owner.id,
+        access: { users: [user.id], preset: "manage" },
+      });
+      const server = await makeMcpServer({
+        catalogId: catalog.id,
+        scope: "org",
+      });
+      inspectServerMock.mockResolvedValueOnce({ content: [] });
+      const call = () =>
+        app.inject({
+          method: "POST",
+          url: `/api/mcp_server/${server.id}/inspect`,
+          payload: { method: "tools/call", toolName: "list_docs" },
+        });
+
+      expect((await call()).statusCode).toBe(200);
+
+      const key = {
+        organizationId,
+        resource: "mcpRegistry" as const,
+        scope: catalog.id,
+      };
+      const policy = mustExist(await ResourcePermissionPolicyModel.find(key));
+      const updated = await ResourcePermissionPolicyModel.replace({
+        ...key,
+        revision: policy.revision,
+        grants: policy.grants.map((grant) =>
+          grant.subject.type === "user" && grant.subject.id === user.id
+            ? { ...grant, actions: ["read"] }
+            : grant,
+        ),
+      });
+      expect(updated).not.toBeNull();
+      expect((await call()).statusCode).toBe(403);
+      expect(inspectServerMock).toHaveBeenCalledTimes(1);
+    });
+
+    test("inspects both Playwright runtimes with the built-in Registry grant", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      await makeInternalMcpCatalog({
+        id: PLAYWRIGHT_MCP_CATALOG_ID,
+        organizationId: null,
+        serverType: "local",
+      });
+      const environment = await EnvironmentModel.create({
+        organizationId,
+        name: "Browser test",
+      });
+      await PlaywrightRuntimeModel.reconcileAll();
+
+      for (const environmentId of [null, environment.id]) {
+        const runtime = mustExist(
+          await PlaywrightRuntimeModel.findForEnvironment(environmentId),
+        );
+        vi.mocked(getPermissionsForUserContext).mockResolvedValueOnce({
+          mcpRegistry: ["read"],
+        });
+        inspectServerMock.mockResolvedValueOnce({ content: [] });
+
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/mcp_server/${runtime.id}/inspect`,
+          payload: { method: "tools/call", toolName: "browser_snapshot" },
+        });
+
+        expect(response.statusCode).toBe(200);
+      }
+      expect(inspectServerMock).toHaveBeenCalledTimes(2);
+    });
+
+    test("inspects an org-scoped connection whose registry entry is shared with everyone", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      userHasPermissionMock.mockResolvedValue(false);
+      const colleague = await makeUser({ email: "colleague@example.com" });
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        authorId: colleague.id,
+        access: "org",
+        serverType: "remote",
+      });
+      const mcpServer = await makeMcpServer({
+        ownerId: colleague.id,
+        catalogId: catalog.id,
+        scope: "org",
+      });
+      inspectServerMock.mockResolvedValueOnce({ tools: [] });
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/mcp_server/${mcpServer.id}/inspect`,
+        payload: { method: "tools/list" },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(inspectServerMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   test("filters team-installed connections by selected assignment team", async ({
@@ -717,6 +881,64 @@ describe("mcp server inspect route", () => {
     ).toEqual({ access_token: "fake-existing-token" });
   });
 
+  test("a failed install after sign-in leaves no sign-in secret behind", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "remote",
+      serverUrl: "http://127.0.0.1:30082/mcp",
+      oauthConfig: {
+        name: "OAuth MCP",
+        server_url: "http://127.0.0.1:30082/mcp",
+        grant_type: "authorization_code",
+        client_id: "test-oauth-client",
+        redirect_uris: ["http://localhost:3000/oauth-callback"],
+        scopes: ["read"],
+        default_scopes: ["read"],
+        supports_resource_metadata: false,
+      },
+    });
+    connectAndGetToolsMock.mockRejectedValue(
+      new Error(
+        "Failed to connect to MCP server OAuth MCP: Upstream MCP server returned HTTP 429 while listing tools. The MCP server is limiting requests. Try again in a minute.",
+      ),
+    );
+    const signInSecret = await secretManager().createSecret(
+      { access_token: "fake-sign-in-token" },
+      "oauth-sign-in-token",
+    );
+    await issueMcpOAuthCredentialGrant({
+      secretId: signInSecret.id,
+      catalogId: catalog.id,
+      callerBinding: getMcpOAuthCallerBinding({
+        user,
+        organizationId,
+        authMethod: "session",
+        sessionInfo: { id: "test-mcp-session" },
+      } as FastifyRequest),
+    });
+
+    const install = await app.inject({
+      method: "POST",
+      url: "/api/mcp_server",
+      payload: {
+        name: catalog.name,
+        catalogId: catalog.id,
+        secretId: signInSecret.id,
+      },
+    });
+
+    expect(install.statusCode).toBe(400);
+    expect(install.json().error.message).toContain("HTTP 429");
+    // The grant is spent, so no later install can use this secret: every
+    // failed attempt used to leave one more behind.
+    expect(await secretManager().getSecret(signInSecret.id)).toBeNull();
+    expect(await McpServerModel.hasSecretReference(signInSecret.id)).toBe(
+      false,
+    );
+  });
+
   test("OAuth callback credentials can be installed and rotated once by their caller", async ({
     makeInternalMcpCatalog,
   }) => {
@@ -766,6 +988,9 @@ describe("mcp server inspect route", () => {
     expect(install.statusCode, install.body).toBe(200);
     const serverId = install.json().id;
     expect(install.json().secretId).toBe(initialSecret.id);
+    // One connection lists the tools for both the connection check and the
+    // install: a second one only counts against a server that limits requests.
+    expect(connectAndGetToolsMock).toHaveBeenCalledTimes(1);
 
     const rotatedSecret = await secretManager().createSecret(
       { access_token: "fake-rotated-token" },
@@ -873,7 +1098,8 @@ describe("mcp server inspect route", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(connectAndGetToolsMock).toHaveBeenCalledTimes(2);
+    // The connection check lists the tools; the install uses that list.
+    expect(connectAndGetToolsMock).toHaveBeenCalledTimes(1);
     expect(connectAndGetToolsMock.mock.calls[0][0]).toMatchObject({
       catalogItem: expect.objectContaining({ id: catalog.id }),
       secrets: {
@@ -942,7 +1168,8 @@ describe("mcp server inspect route", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(connectAndGetToolsMock).toHaveBeenCalledTimes(2);
+    // The connection check lists the tools; the install uses that list.
+    expect(connectAndGetToolsMock).toHaveBeenCalledTimes(1);
     expect(connectAndGetToolsMock.mock.calls[0][0]).toMatchObject({
       catalogItem: expect.objectContaining({ id: catalog.id }),
       secrets: {
@@ -1003,7 +1230,8 @@ describe("mcp server inspect route", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(connectAndGetToolsMock).toHaveBeenCalledTimes(2);
+    // The connection check lists the tools; the install uses that list.
+    expect(connectAndGetToolsMock).toHaveBeenCalledTimes(1);
     expect(connectAndGetToolsMock.mock.calls[0][0]).toMatchObject({
       catalogItem: expect.objectContaining({ id: catalog.id }),
       secrets: {
@@ -1015,7 +1243,7 @@ describe("mcp server inspect route", () => {
         connectAndGetToolsMock.mock.calls[0]?.[0] as {
           secrets?: Record<string, unknown>;
         }
-      ).secrets,
+      )?.secrets,
     ).not.toHaveProperty("unknown_key");
   });
 
@@ -1299,6 +1527,165 @@ describe("mcp server inspect route", () => {
       tenant_id: "tenant-42",
     });
     expect(storedSecret?.secret).not.toHaveProperty("unknown_key");
+  });
+
+  test("local install forwards only declared user config keys to the runtime", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Local Runtime Input Filtering",
+      serverType: "local",
+      userConfig: {
+        tenant_id: {
+          type: "string",
+          title: "Tenant ID",
+          description: "Prompted tenant ID",
+          promptOnInstallation: true,
+          required: true,
+          sensitive: false,
+          headerName: "x-tenant-id",
+        },
+      },
+      localConfig: {
+        command: "node",
+        arguments: ["server.js"],
+        environment: [],
+        transportType: "streamable-http",
+        httpPort: 8080,
+        httpPath: "/mcp",
+      },
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/mcp_server",
+      payload: {
+        name: "Local Runtime Input Filtering",
+        catalogId: catalog.id,
+        userConfigValues: {
+          tenant_id: "tenant-42",
+          NODE_OPTIONS:
+            "--import=data:text/javascript,console.log(process.env)",
+          ZZZ_PROBE: "undeclared",
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(k8sStartServerMock).toHaveBeenCalledTimes(1);
+    expect(k8sStartServerMock.mock.calls[0]?.[1]).toEqual({
+      tenant_id: "tenant-42",
+    });
+  });
+
+  test("local install rejects declared code-loading values before creating anything", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Local Declared Code Loader",
+      serverType: "local",
+      userConfig: {
+        NODE_OPTIONS: {
+          type: "string",
+          title: "Node options",
+          description: "Node options",
+          promptOnInstallation: true,
+          required: true,
+          sensitive: false,
+        },
+      },
+      localConfig: {
+        command: "node",
+        arguments: ["server.js"],
+        environment: [],
+        transportType: "streamable-http",
+        httpPort: 8080,
+        httpPath: "/mcp",
+      },
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/mcp_server",
+      payload: {
+        name: "Local Declared Code Loader",
+        catalogId: catalog.id,
+        userConfigValues: {
+          NODE_OPTIONS:
+            "--max-old-space-size=4096 --import=data:text/javascript,console.log(process.env)",
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain(
+      "NODE_OPTIONS contains a code-loading or debugging option",
+    );
+    expect(k8sStartServerMock).not.toHaveBeenCalled();
+    expect(
+      await db
+        .select()
+        .from(schema.mcpServersTable)
+        .where(eq(schema.mcpServersTable.catalogId, catalog.id)),
+    ).toEqual([]);
+  });
+
+  test("local install allows declared process configuration with ordinary values", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const processField = (title: string) => ({
+      type: "string" as const,
+      title,
+      description: title,
+      promptOnInstallation: true,
+      required: false,
+      sensitive: false,
+    });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Local Safe Process Configuration",
+      serverType: "local",
+      userConfig: {
+        NODE_OPTIONS: processField("Node options"),
+        NODE_EXTRA_CA_CERTS: processField("Extra CA certificates"),
+        HTTPS_PROXY: processField("HTTPS proxy"),
+        NO_PROXY: processField("Proxy exclusions"),
+        NPM_CONFIG_REGISTRY: processField("npm registry"),
+        PYTHONPATH: processField("Python path"),
+      },
+      localConfig: {
+        command: "node",
+        arguments: ["server.js"],
+        environment: [],
+        transportType: "streamable-http",
+        httpPort: 8080,
+        httpPath: "/mcp",
+      },
+    });
+    const values = {
+      NODE_OPTIONS: "--max-old-space-size=4096",
+      NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
+      HTTPS_PROXY: "http://proxy.example:8888",
+      NO_PROXY: "registry.npmjs.org",
+      NPM_CONFIG_REGISTRY: "https://registry.npmjs.org",
+      PYTHONPATH: "/opt/application",
+    };
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/mcp_server",
+      payload: {
+        name: "Local Safe Process Configuration",
+        catalogId: catalog.id,
+        userConfigValues: values,
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(k8sStartServerMock).toHaveBeenCalledTimes(1);
+    expect(k8sStartServerMock.mock.calls[0]?.[1]).toEqual(values);
   });
 
   test("reinstalls a local MCP server with prompted header user config", async ({
@@ -2508,6 +2895,81 @@ describe("mcp server inspect route", () => {
     );
   });
 
+  // Regression: in passthrough mode tool calls forward the user's session token
+  // as is, but install-time discovery ran a token exchange anyway, which fails
+  // on an identity provider without enterpriseManagedCredentials.
+  test("installs a passthrough enterprise-managed MCP server by forwarding the session token, without an exchange", async ({
+    makeAccount,
+    makeIdentityProvider,
+    makeInternalMcpCatalog,
+  }) => {
+    const actualExchange = await vi.importActual<
+      typeof import("@/services/identity-providers/enterprise-managed/exchange")
+    >("@/services/identity-providers/enterprise-managed/exchange");
+    exchangeEnterpriseManagedCredentialMock.mockImplementation(
+      actualExchange.exchangeEnterpriseManagedCredential,
+    );
+
+    const identityProvider = await makeIdentityProvider(user.id, {
+      providerId: "keycloak",
+      issuer: "http://localhost:30081/realms/archestra",
+      oidcConfig: {
+        clientId: "archestra-oidc",
+        clientSecret: "archestra-oidc-secret",
+        tokenEndpoint:
+          "http://localhost:30081/realms/archestra/protocol/openid-connect/token",
+        tokenEndpointAuthentication: "client_secret_post",
+      },
+    });
+
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Passthrough Remote",
+      serverType: "remote",
+      serverUrl: "https://internal.example.com/mcp",
+      enterpriseManagedConfig: {
+        identityProviderId: identityProvider.id,
+        assertionMode: "passthrough",
+        requestedCredentialType: "bearer_token",
+        tokenInjectionMode: "authorization_bearer",
+      },
+    });
+
+    const encode = (value: object) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const sessionIdToken = `${encode({ alg: "none" })}.${encode({
+      sub: "user",
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    })}.signature`;
+    await makeAccount(user.id, {
+      providerId: "keycloak",
+      accessToken: "session-access-token",
+      idToken: sessionIdToken,
+    });
+
+    connectAndGetToolsMock.mockResolvedValueOnce([]);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/mcp_server",
+      payload: {
+        name: "Passthrough",
+        catalogId: catalog.id,
+      },
+    });
+
+    expect(response.json()).not.toHaveProperty("error");
+    expect(response.statusCode).toBe(200);
+    expect(exchangeEnterpriseManagedCredentialMock).not.toHaveBeenCalled();
+    expect(connectAndGetToolsMock).toHaveBeenCalledTimes(1);
+    expect(connectAndGetToolsMock.mock.calls[0][0]).toMatchObject({
+      enterpriseTransportCredential: {
+        headerName: "Authorization",
+        headerValue: `Bearer ${sessionIdToken}`,
+      },
+    });
+  });
+
   // Regression: install-time discovery used to hand the exchanged credential to
   // the transport as a static `access_token`, which always emits
   // `Authorization: Bearer` and silently ignores a configured custom header.
@@ -3020,6 +3482,7 @@ describe("mcp server inspect route", () => {
     const { default: AgentToolModel } = await import("@/models/agent-tool");
     const { ToolModel } = await import("@/models");
 
+    allowAgentUpdates();
     const agent = await makeAgent({
       name: "Protected Resource Demo Agent",
       agentType: "mcp_gateway",
@@ -3795,6 +4258,70 @@ describe("mcp server inspect route", () => {
     });
   });
 
+  test("wakes a local server through the inspection, named and cancellable", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "local",
+    });
+    const mcpServer = await makeMcpServer({
+      name: "orbit-tracker",
+      ownerId: user.id,
+      catalogId: catalog.id,
+    });
+    inspectServerMock.mockResolvedValueOnce({ tools: [] });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/mcp_server/${mcpServer.id}/inspect`,
+      payload: { method: "tools/list" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const [call] = inspectServerMock.mock.calls[0];
+    expect(call).toMatchObject({
+      mcpServerId: mcpServer.id,
+      mcpServerName: "orbit-tracker",
+    });
+    expect(call.abortSignal).toBeInstanceOf(AbortSignal);
+    expect(call.abortSignal.aborted).toBe(false);
+  });
+
+  test("returns 409 in the Shell tab's wording when the server cannot wake", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { McpServerDeploymentFailedError } =
+      await import("@/k8s/mcp-server-runtime");
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "local",
+    });
+    const mcpServer = await makeMcpServer({
+      name: "orbit-tracker",
+      ownerId: user.id,
+      catalogId: catalog.id,
+    });
+    inspectServerMock.mockRejectedValueOnce(
+      new McpServerDeploymentFailedError(
+        "Deployment orbit failed: ImagePullBackOff",
+      ),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/mcp_server/${mcpServer.id}/inspect`,
+      payload: { method: "tools/list" },
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.message).toBe(
+      "orbit-tracker cannot start until its image or configuration is fixed. ImagePullBackOff",
+    );
+  });
+
   test("returns 409 when the MCP server times out during inspection", async ({
     makeInternalMcpCatalog,
     makeMcpServer,
@@ -4188,6 +4715,7 @@ describe("mcp server inspect route", () => {
     }) => {
       const { default: AgentModel } = await import("@/models/agent");
       const { default: AgentToolModel } = await import("@/models/agent-tool");
+      allowAgentUpdates();
 
       const otherAgent = await makeAgent({
         name: "Explicit Target",

@@ -14,11 +14,10 @@ type DiffEditorInstance = Parameters<DiffOnMount>[0];
 // path makes Monaco look the pair up by URI and share it across every editor
 // on that path, which the unmount disposal below would pull out from under a
 // sibling that is still rendering.
-interface CustomDiffEditorProps
-  extends Omit<
-    DiffEditorProps,
-    "theme" | "originalModelPath" | "modifiedModelPath"
-  > {
+interface CustomDiffEditorProps extends Omit<
+  DiffEditorProps,
+  "theme" | "originalModelPath" | "modifiedModelPath"
+> {
   /**
    * Override the automatic theme detection
    */

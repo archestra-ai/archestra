@@ -12,6 +12,8 @@ const reconnectMutateAsync = vi.fn();
 vi.mock("@/components/llm-provider-api-key-form", () => ({
   LLM_PROVIDER_API_KEY_PLACEHOLDER: "••••••••••••••••",
   serializeExtraHeaders: () => null,
+  serializeAzureIdentity: () => null,
+  serializeVertexAiSettings: () => null,
   PROVIDER_CONFIG: { anthropic: { name: "Anthropic" } },
   LlmProviderApiKeyForm: ({
     allowedProviders,

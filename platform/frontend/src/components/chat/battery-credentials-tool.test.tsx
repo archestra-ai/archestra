@@ -59,6 +59,8 @@ const request: BatteryCredentialRequest = {
       benefit: "Slack benefit.",
       setup: ["Open https://api.slack.com/apps."],
       credentials: ["APPA_PROVIDER_SLACK_TOKEN"],
+      optionalCredentials: [],
+      principalCredentials: [],
     },
     {
       name: "github",
@@ -66,6 +68,8 @@ const request: BatteryCredentialRequest = {
       benefit: null,
       setup: [],
       credentials: ["APPA_PROVIDER_GITHUB_TOKEN"],
+      optionalCredentials: [],
+      principalCredentials: [],
     },
   ],
 };
@@ -123,6 +127,31 @@ afterEach(() => server.resetHandlers());
 afterAll(() => {
   server.close();
   archestraApiClient.setConfig({ baseUrl: "" });
+});
+
+it("marks a credential the battery works without, and says when people connect their own accounts", () => {
+  renderCard({
+    onSendMessage: vi.fn(),
+    request: {
+      batteries: [
+        {
+          ...request.batteries[0],
+          credentials: ["APPA_PROVIDER_SLACK_URL", "APPA_PROVIDER_SLACK_TOKEN"],
+          optionalCredentials: ["APPA_PROVIDER_SLACK_TOKEN"],
+          principalCredentials: ["APPA_PROVIDER_SLACK_USER_TOKEN"],
+        },
+      ],
+    },
+  });
+  expect(
+    screen.getByText("APPA_PROVIDER_SLACK_TOKEN").parentElement,
+  ).toHaveTextContent("Optional");
+  expect(
+    screen.getByText("APPA_PROVIDER_SLACK_URL").parentElement,
+  ).not.toHaveTextContent("Optional");
+  expect(screen.getByTestId("battery-credentials-card")).toHaveTextContent(
+    "connects their own account",
+  );
 });
 
 it("steps through batteries and sends the picked key, or skipped for one left unpicked, on Done", async () => {
@@ -268,6 +297,8 @@ it("gives each variable of a two-token battery its own secret", async () => {
             "APPA_PROVIDER_DATABRICKS_TOKEN",
             "APPA_PROVIDER_DATABRICKS_HOST",
           ],
+          optionalCredentials: [],
+          principalCredentials: [],
         },
       ],
     },

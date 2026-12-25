@@ -1,6 +1,8 @@
 /**
- * Pure SKILL.md manifest helpers: recompose a manifest from a skill's
- * structured fields, and a light frontmatter scan for editor hints.
+ * Pure SKILL.md manifest helpers that write: recompose a manifest from a
+ * skill's structured fields, and set one frontmatter field in place. Reading
+ * a manifest's frontmatter is in `manifest-read.ts`, which needs a YAML
+ * parser; this module must not, because the app shell loads it on every page.
  *
  * The API stores a skill's frontmatter as columns and its body as `content`,
  * but takes a whole SKILL.md on write — so anything that writes a skill
@@ -50,43 +52,21 @@ export function composeManifest(skill: {
   return lines.join("\n");
 }
 
-export function parseManifestFields(raw: string): {
-  hasName: boolean;
-  hasDescription: boolean;
-  templated: boolean;
-  /** The frontmatter `name` value, unquoted — null when absent. */
-  name: string | null;
-  /** The frontmatter `description` value, unquoted — null when absent. */
-  description: string | null;
-} {
-  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const frontmatter = match?.[1] ?? "";
-  const nameMatch = frontmatter.match(/^name:\s*(\S.*?)\s*$/m);
-  const descriptionMatch = frontmatter.match(/^description:\s*(\S.*?)\s*$/m);
-  const name = nameMatch ? unquoteScalar(nameMatch[1]) : null;
-  const description = descriptionMatch
-    ? unquoteScalar(descriptionMatch[1])
-    : null;
-  return {
-    hasName: Boolean(name?.trim()),
-    hasDescription: Boolean(description?.trim()),
-    // the backend parser also accepts a quoted "true"; keep the hint in sync
-    templated: /^templated:\s*['"]?true['"]?\s*$/m.test(frontmatter),
-    name,
-    description,
-  };
-}
-
 /**
  * Write one frontmatter scalar back into a raw manifest, in place.
  *
  * The skill form edits `name` and `description` as ordinary fields while the
  * manifest they live in stays editable right below them, so the write has to
- * be surgical: replace the line if it is there, insert it above the closing
- * fence if the frontmatter exists without it, and open a frontmatter block if
- * the manifest has none at all. Anything coarser (recomposing from parsed
- * fields) would drop the keys this module does not know about, and reformat
- * the body under the author's cursor.
+ * be surgical: replace the value if the key is there, insert the key above
+ * the closing fence if the frontmatter exists without it, and open a
+ * frontmatter block if the manifest has none at all. Anything coarser
+ * (recomposing from parsed fields) would drop the keys this module does not
+ * know about, and reformat the body under the author's cursor.
+ *
+ * The whole value is replaced, and a value can run over several lines: a
+ * block (`description: >-`) or a quoted text continued on indented lines.
+ * Replacing only the key's own line would leave those lines behind, under a
+ * value they no longer belong to.
  */
 export function setManifestFrontmatterField({
   manifest,
@@ -98,32 +78,27 @@ export function setManifestFrontmatterField({
   value: string;
 }): string {
   const line = `${field}: ${yamlScalar(value)}`;
-  const fieldPattern = new RegExp(`^${field}:.*$`, "m");
-  if (fieldPattern.test(manifest)) {
-    return manifest.replace(fieldPattern, line);
-  }
+  const block = manifest.match(/^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---)/);
+  if (!block) return `---\n${line}\n---\n\n${manifest}`;
 
-  const closingFence = manifest.indexOf("\n---", 4);
-  if (manifest.startsWith("---\n") && closingFence >= 0) {
-    return `${manifest.slice(0, closingFence)}\n${line}${manifest.slice(closingFence)}`;
+  const [whole, open, frontmatter, close] = block;
+  const rest = manifest.slice(whole.length);
+  const lines = frontmatter.split("\n");
+  const at = lines.findIndex((entry) => entry.startsWith(`${field}:`));
+  if (at < 0) return `${open}${frontmatter}\n${line}${close}${rest}`;
+
+  // The value's last line: the last indented line before the next key. Blank
+  // lines inside a block belong to it; those after it do not.
+  let last = at;
+  for (let index = at + 1; index < lines.length; index++) {
+    if (/^[ \t]+\S/.test(lines[index])) last = index;
+    else if (lines[index].trim() !== "") break;
   }
-  return `---\n${line}\n---\n\n${manifest}`;
+  const carriageReturn = lines[last].endsWith("\r") ? "\r" : "";
+  lines.splice(at, last - at + 1, `${line}${carriageReturn}`);
+  return `${open}${lines.join("\n")}${close}${rest}`;
 }
 
 function yamlScalar(value: string): string {
   return JSON.stringify(value);
-}
-
-function unquoteScalar(value: string): string {
-  if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
-    try {
-      return JSON.parse(value);
-    } catch {
-      return value.slice(1, -1);
-    }
-  }
-  if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
-    return value.slice(1, -1);
-  }
-  return value;
 }

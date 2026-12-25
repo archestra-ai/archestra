@@ -11,6 +11,7 @@ import {
   shouldUseAzureOpenAiApiVersion,
 } from "@/clients/azure-url";
 import config from "@/config";
+import type { AzureIdentity } from "@/types";
 import type { EmbeddingApiResponse, EmbeddingInput } from "./types";
 
 export class AzureEmbeddingError extends Error {
@@ -29,6 +30,7 @@ export async function callAzureEmbedding(params: {
   model: string;
   apiKey: string;
   baseUrl?: string | null;
+  azureIdentity?: AzureIdentity | null;
   dimensions?: number;
 }): Promise<EmbeddingApiResponse> {
   const { inputs, model, apiKey, baseUrl, dimensions } = params;
@@ -51,7 +53,11 @@ export async function callAzureEmbedding(params: {
     );
   }
 
-  const auth = await getAzureEmbeddingAuthHeaders({ apiKey, baseUrl });
+  const auth = await getAzureEmbeddingAuthHeaders({
+    apiKey,
+    baseUrl,
+    azureIdentity: params.azureIdentity,
+  });
   const fetchWithVersion = shouldUseAzureOpenAiApiVersion(baseUrl ?? baseURL)
     ? createAzureFetchWithApiVersion({
         apiVersion: config.llm.azure.apiVersion,
@@ -106,6 +112,7 @@ export async function callAzureEmbedding(params: {
 async function getAzureEmbeddingAuthHeaders(params: {
   apiKey: string;
   baseUrl?: string | null;
+  azureIdentity?: AzureIdentity | null;
 }): Promise<{
   headers: Record<string, string>;
   openAiApiKey: string;
@@ -127,6 +134,7 @@ async function getAzureEmbeddingAuthHeaders(params: {
 
   const tokenProvider = getAzureOpenAiBearerTokenProvider(
     params.baseUrl ?? undefined,
+    params.azureIdentity,
   );
   const token = await tokenProvider();
   return {

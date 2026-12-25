@@ -1,15 +1,14 @@
 ---
 title: "Account Security"
 description: "Two-factor authentication, session lifetime caps, and CLI account recovery"
-order: 4
-lastUpdated: 2026-10-22
+order: 5
+enterprise: "two-factor authentication and organization session policies"
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Enforce two-factor authentication (2FA) and session expiration for email/password accounts, and recover locked-out users from the command line.
-
-Two-factor authentication and organization session policies are enterprise features. See [Pricing Model](/docs/get-started/pricing-model).
 
 ## Two-Factor Authentication
 
@@ -41,7 +40,7 @@ Set a maximum session age to require sign-in again even for active users. Changi
 1. Go to **Settings → Auth**.
 2. Under **Maximum session lifetime**, select a duration preset or enter a custom duration.
 
-Once a session exceeds this age from sign-in, Archestra revokes the session and redirects the user to sign in again. Rotating [`ARCHESTRA_AUTH_SESSION_SECRET`](/docs/admin/deployment/configuration#ARCHESTRA_AUTH_SESSION_SECRET) immediately invalidates all active sessions.
+Once a session exceeds this age from sign-in, Archestra revokes the session and redirects the user to sign in again. Rotating [`ARCHESTRA_AUTH_SESSION_SECRET`](/docs/admin/deployment/configuration#ARCHESTRA_AUTH_SESSION_SECRET) immediately invalidates all active sessions; see [Session Secret](/docs/admin/deployment/secret-rotation#session-secret).
 
 ## Reset a Password from the CLI
 
@@ -55,17 +54,19 @@ Run the reset script inside the platform deployment pod:
 
 ```bash
 kubectl exec -it deploy/archestra-platform -- \
-  sh -c 'cd /app/backend && node dist/standalone-scripts/reset-user-password.mjs --email user@example.com'
+  node /app/backend/dist/standalone-scripts/reset-user-password.mjs --email user@example.com
 ```
+
+When the chart loads the database URL from Vault (`archestra.initContainers.vaultSecrets`), it is not in the pod's environment. Put `node /app/with-vault-env.mjs` in front of `node`, so the command loads those secrets first.
 
 ### Docker Quickstart
 
 Pass the database connection URL into the container command:
 
 ```bash
-docker exec -it <container> sh -c 'cd /app/backend && \
-  ARCHESTRA_DATABASE_URL=postgresql://user:password@localhost:5432/database \
-  node dist/standalone-scripts/reset-user-password.mjs --email user@example.com'
+docker exec -it \
+  -e ARCHESTRA_DATABASE_URL=postgresql://user:password@localhost:5432/database \
+  <container> node /app/backend/dist/standalone-scripts/reset-user-password.mjs --email user@example.com
 ```
 
 ### Script Flags

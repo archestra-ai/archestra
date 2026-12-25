@@ -1,0 +1,850 @@
+name: Build Archestra Desktop
+
+# Builds `archestra` (platform/desktop), the program users run on their
+# own computers, for six targets and publishes the files on the program's own
+# release track, `archestra-desktop-v<version>`:
+#
+#   archestra-darwin-arm64       archestra-darwin-x86_64
+#   archestra-linux-arm64        archestra-linux-x86_64
+#   archestra-windows-arm64.exe  archestra-windows-x86_64.exe
+#
+# and, for each macOS CPU, the same program as a macOS app, Archestra.app,
+# on a disk image (a single file is what a browser downloads; an app is a
+# folder):
+#
+#   Archestra-darwin-arm64.dmg   Archestra-darwin-x86_64.dmg
+#
+# The Connect page offers the app to a Mac; the terminal setup, the install
+# scripts and the program's own updates keep using the bare binaries.
+#
+# The backend serves these files from the platform image. The image does not
+# compile them (macOS and Windows binaries cannot be built in a Linux image):
+# the desktop-release stage of platform/Dockerfile downloads the release
+# that platform/desktop/release.lock.json pins and verifies each file's
+# SHA-256. So a release reaches the images in two steps: this workflow
+# publishes it, then a pull request updates the lock. The `lock` job opens
+# that pull request with auto-merge on.
+#
+# Why an own release track: this repository's releases are immutable. Once
+# published, a release's assets are frozen, so the files cannot be attached to
+# platform releases. The release is created as a draft, the assets are
+# uploaded, and then it is published (drafts stay mutable). It is published
+# with --latest=false so `releases/latest` keeps pointing at the platform.
+#
+# The release tag derives from `[package] version` in
+# platform/desktop/Cargo.toml, and tags are immutable too. Pull requests never
+# change the version: release-please-desktop.yml keeps a release pull request
+# that raises it, and merging that pull request is the release. So this
+# workflow starts only when Cargo.toml changes on main, and `release-state`
+# stops it at once when the version there is already published (a dependency
+# change, for one). Changes merged under a published version wait for the
+# next release pull request.
+#
+# Pull requests do not build: Desktop Checks (on-pull-requests.yml) compiles
+# and tests the program on macOS, Linux and Windows. Dispatching on `main`
+# re-attempts the publish and the lock pull request; both are idempotent.
+# Dispatching on another branch only builds, with unsigned disk images: the
+# way to try a branch's program before it merges.
+#
+# The two Windows binaries are code-signed, and the two macOS binaries and
+# the two disk images with their apps are code-signed and notarized by Apple
+# (the disk images with the ticket stapled) before the release is published, so SHA256SUMS and the lock
+# cover the signed files; see the `sign-windows` and `sign-macos` jobs. Linux
+# has no code signing; the checksums and the attestation cover those files.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/desktop/Cargo.toml"
+      - ".github/workflows/build-desktop.yml"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: build-desktop-${{ github.ref }}
+  # A main run may be mid-publish: it finishes instead.
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.file }}
+    needs: [release-state]
+    # Not in forks: they have neither the arm64 Linux runner nor a release to
+    # build for. On main only a version that is not published yet builds; on
+    # another branch release-state skips and the build runs.
+    if: >-
+      !cancelled()
+      && github.repository == 'archestra-ai/archestra'
+      && (needs.release-state.outputs.published == 'false'
+        || (github.ref != 'refs/heads/main' && needs.release-state.result == 'skipped'))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Releases are rare and the release profile (one codegen unit, LTO)
+          # compiles slowly, so the builds take larger runners where the
+          # organization has them.
+          # macOS: both CPUs on the arm64 runner; x86_64 is a cross build with
+          # the same Apple toolchain.
+          - target: aarch64-apple-darwin
+            runner: macos-latest-xlarge
+            file: archestra-darwin-arm64
+            runs-here: true
+            app: Archestra-darwin-arm64.dmg
+          - target: x86_64-apple-darwin
+            runner: macos-latest-xlarge
+            file: archestra-darwin-x86_64
+            runs-here: false
+            app: Archestra-darwin-x86_64.dmg
+          # Linux: static musl binaries, so one file runs on any distribution.
+          # Each CPU builds on a runner of that CPU: musl-tools provides
+          # musl-gcc for the runner's own CPU only.
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04-16core
+            file: archestra-linux-x86_64
+            runs-here: true
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm-32core
+            file: archestra-linux-arm64
+            runs-here: true
+          # Windows: both CPUs on the x86_64 runner. NOT VERIFIED: the arm64
+          # target has never been built in CI. aws-lc-sys needs clang-cl for
+          # it and looks on PATH and in the Visual Studio installation; the
+          # hosted image is expected to have both clang-cl and the MSVC ARM64
+          # tools. If this target fails, the whole release stays unpublished.
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            file: archestra-windows-x86_64.exe
+            runs-here: true
+          - target: aarch64-pc-windows-msvc
+            runner: windows-latest
+            file: archestra-windows-arm64.exe
+            runs-here: false
+    runs-on: ${{ matrix.runner == 'ubuntu-24.04-arm-32core' && (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-32core-arm-spot' || matrix.runner) || matrix.runner }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
+    timeout-minutes: 30
+    permissions:
+      contents: read # Check out the source.
+    defaults:
+      run:
+        shell: bash
+        working-directory: ./platform/desktop
+    env:
+      # aws-lc-sys on Windows x86_64 uses its prebuilt NASM objects instead of
+      # a NASM install, as in desktop-checks.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      TARGET: ${{ matrix.target }}
+      FILE: ${{ matrix.file }}
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      # musl-gcc compiles the C code of aws-lc-sys for the musl target. The
+      # same package the platform Rust checks install.
+      - name: Install musl C compiler
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      # The pinned toolchain of platform/rust-toolchain.toml, plus the target.
+      # No Cargo cache: a release is built from the locked sources alone, and
+      # release builds are too rare to keep a cache warm.
+      - name: Install pinned Rust toolchain
+        uses: $/.github/actions/setup-rust-build
+        with:
+          workspaces: platform/desktop
+          targets: ${{ matrix.target }}
+          cache: "false"
+
+      # The pages of the local app (macOS and Linux), built before the
+      # program, which embeds them (ARCHESTRA_LOCAL_UI_DIR). Windows has no
+      # local app.
+      - name: Setup node and pnpm for the local app's pages
+        if: ${{ !contains(matrix.target, 'windows') }}
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
+      - name: Build the local app's pages
+        if: ${{ !contains(matrix.target, 'windows') }}
+        working-directory: ./platform
+        run: |
+          pnpm --dir frontend build:local
+          echo "ARCHESTRA_LOCAL_UI_DIR=$PWD/frontend/dist-local" >> "$GITHUB_ENV"
+
+      - name: Build release binary
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo build --release --locked --target "$TARGET"
+
+      # The artifact carries the name the backend serves.
+      - name: Rename to the served file name
+        run: |
+          set -euo pipefail
+          built="target/${TARGET}/release/archestra"
+          if [[ "$TARGET" == *-windows-* ]]; then
+            built+=".exe"
+          fi
+          mkdir -p target/served
+          cp "$built" "target/served/${FILE}"
+          ls -l "target/served/${FILE}"
+
+      - name: Check the Linux binary is static
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          description="$(file "target/served/${FILE}")"
+          echo "$description"
+          if [[ "$description" != *"statically linked"* && "$description" != *"static-pie linked"* ]]; then
+            echo "::error::${FILE} is not a static binary"
+            exit 1
+          fi
+
+      # Only where the runner can execute the target's code.
+      - name: Run the binary
+        if: matrix.runs-here
+        run: target/served/"$FILE" --help
+
+      - name: Upload binary
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: ${{ matrix.file }}
+          path: platform/desktop/target/served/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: "14"
+          # A re-run of this job replaces its file from the earlier attempt.
+          overwrite: "true"
+
+      # The macOS app around the same binary, on a disk image, unsigned:
+      # `sign-macos` signs the app as a bundle and the disk image, notarizes
+      # them and staples the ticket for a release. The executable in the app
+      # and its served copy (Contents/Helpers) are the binary above byte for
+      # byte, which `sign-macos` checks.
+      # dmgbuild lays out the disk image's window (the app, an arrow,
+      # Applications), pinned with hashes. It needs Python 3.11 or newer.
+      - name: Install dmgbuild
+        if: matrix.app
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
+            || { echo "::error::dmgbuild needs Python 3.11 or newer, the runner has $(python3 --version)"; exit 1; }
+          python3 -m venv "${RUNNER_TEMP}/dmgbuild"
+          "${RUNNER_TEMP}/dmgbuild/bin/pip" install --quiet --require-hashes -r scripts/dmgbuild-requirements.txt
+
+      - name: Package the macOS app
+        if: matrix.app
+        env:
+          APP: ${{ matrix.app }}
+          DMGBUILD: ${{ runner.temp }}/dmgbuild/bin/dmgbuild
+        run: |
+          set -euo pipefail
+          version="$(python3 ../../.github/scripts/desktop-version.py)"
+          out="target/app/${FILE}"
+          rm -rf "$out"
+          mkdir -p "$out"
+          bash scripts/make-macos-app.sh "target/served/${FILE}" "$out" "$version"
+          sh scripts/make-macos-dmg.sh "$out/Archestra.app" "target/served/${APP}"
+          ls -l "target/served/${APP}"
+
+      - name: Upload macOS app
+        if: matrix.app
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: ${{ matrix.app }}
+          path: platform/desktop/target/served/${{ matrix.app }}
+          if-no-files-found: error
+          retention-days: "14"
+          overwrite: "true"
+
+  # Runs first: a published version is neither built, signed nor published
+  # again.
+  release-state:
+    name: Read the release state
+    if: >-
+      github.repository == 'archestra-ai/archestra'
+      && github.ref == 'refs/heads/main'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Read the version, the release and the released tag.
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      published: ${{ steps.release.outputs.published }}
+    steps:
+      - name: Checkout release scripts
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      # Only "not found" means unpublished. Any other answer stops the job: a
+      # failed request must not start a second release of the same version.
+      - name: Read the version and whether it is published
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(python3 .github/scripts/desktop-version.py)"
+          tag="archestra-desktop-v${version}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+          exists() {
+            local answer
+            if answer="$(gh api "repos/${GITHUB_REPOSITORY}/$1" --silent 2>&1)"; then
+              return 0
+            fi
+            if [[ "$answer" == *"HTTP 404"* ]]; then
+              return 1
+            fi
+            echo "::error::Could not read $1: ${answer}"
+            exit 1
+          }
+
+          if exists "releases/tags/${tag}"; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          elif exists "git/ref/tags/${tag}"; then
+            echo "::error::Tag ${tag} exists without a published release. Delete the tag if it was made by mistake, or let the next desktop release pull request raise the version."
+            exit 1
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip a published version
+        if: steps.release.outputs.published == 'true'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: echo "::notice::${TAG} is already published (a release cannot be changed); nothing to build."
+
+  # Signs the two Windows binaries with Azure Artifact Signing and replaces
+  # their artifacts, so `publish` downloads the signed files under the same
+  # names. Only a run that will publish signs. This job runs no cargo and no
+  # build output, and it is the only job that can log in to Azure: the Entra
+  # app trusts only tokens of the `archestra-cli-release` environment (main
+  # only), and holds the signer role on one certificate profile only. The
+  # account, the profile, its endpoint and the publisher the signature must
+  # name are secrets of that environment. The signing action runs on x86_64
+  # Windows only; it signs the arm64 file there too.
+  sign-windows:
+    name: Sign the Windows binaries
+    needs: [build, release-state]
+    if: needs.release-state.outputs.published == 'false'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: archestra-cli-release
+    permissions:
+      contents: read # Check out this repository's artifact actions.
+      id-token: write # Log in to Azure with the environment's federated credential.
+    steps:
+      - name: Checkout artifact actions
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+
+      - name: Download the two Windows binaries
+        uses: $/.github/actions/github-download-artifact
+        with:
+          pattern: archestra-windows-*
+          path: dist
+          merge-multiple: "true"
+
+      - name: Log in to Azure
+        uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # The RFC 3161 timestamp keeps the signature valid after the
+      # certificate expires: Artifact Signing certificates last a few days.
+      - name: Sign with Artifact Signing
+        uses: azure/artifact-signing-action@v2.0.0
+        with:
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_CERTIFICATE_PROFILE }}
+          # The verify step below checks that these are exactly the two binaries.
+          files-folder: ${{ github.workspace }}\dist
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          # Only the Azure CLI login of the step above, as in the action's
+          # OIDC guide (docs/OIDC.md); the other credentials are off by default.
+          exclude-environment-credential: true
+
+      # Exactly the two files, each with a valid, timestamped signature whose
+      # certificate names the publisher (O=) in AZURE_SIGNING_PUBLISHER. A
+      # signature the runner's Windows does not trust fails.
+      - name: Verify the signatures
+        shell: pwsh
+        env:
+          SIGNING_PUBLISHER: ${{ secrets.AZURE_SIGNING_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:SIGNING_PUBLISHER) {
+            Write-Output "::error::AZURE_SIGNING_PUBLISHER is not set"
+            exit 1
+          }
+          $files = @(Get-ChildItem -Path dist -File)
+          $names = ($files.Name | Sort-Object) -join ','
+          if ($names -ne 'archestra-windows-arm64.exe,archestra-windows-x86_64.exe') {
+            Write-Output "::error::Expected the two Windows binaries in dist, found: $names"
+            exit 1
+          }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature -FilePath $file.FullName
+            $subject = "$($signature.SignerCertificate.Subject)"
+            Write-Output "$($file.Name): $($signature.Status), signer: $subject, timestamped by: $($signature.TimeStamperCertificate.Subject)"
+            $names = @($subject -split ',\s*')
+            if ($signature.Status -ne 'Valid' -or $names -notcontains "O=$env:SIGNING_PUBLISHER" -or -not $signature.TimeStamperCertificate) {
+              Write-Output "::error::$($file.Name) is not validly signed and timestamped by the expected publisher: $($signature.StatusMessage)"
+              exit 1
+            }
+          }
+
+      - name: Replace the x86_64 artifact with the signed file
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: archestra-windows-x86_64.exe
+          path: dist/archestra-windows-x86_64.exe
+          if-no-files-found: error
+          retention-days: "14"
+          overwrite: "true"
+
+      - name: Replace the arm64 artifact with the signed file
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: archestra-windows-arm64.exe
+          path: dist/archestra-windows-arm64.exe
+          if-no-files-found: error
+          retention-days: "14"
+          overwrite: "true"
+
+  # Signs the two macOS binaries and the two macOS apps with the Developer ID
+  # Application certificate, has Apple notarize them, staples the ticket to
+  # the apps, and replaces their artifacts, so `publish` downloads the signed
+  # files under the same names.
+  # Only a run that will publish signs. Like `sign-windows`, this job builds
+  # nothing and runs no build output, and it is the only job that sees the
+  # Apple secrets: they are secrets of the `archestra-cli-release` environment,
+  # which allows main only and releases its secrets to a run only after a Core
+  # member other than the person who triggered it approves (infra
+  # github/org/environments.tf); one approval covers both signing jobs.
+  # .github/scripts/desktop-sign-macos.sh does the work; it can be run on
+  # a Mac to test the secrets.
+  sign-macos:
+    name: Sign and notarize the macOS binaries
+    needs: [build, release-state]
+    if: needs.release-state.outputs.published == 'false'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    environment: archestra-cli-release
+    permissions:
+      contents: read # Check out the signing script and this repository's artifact actions.
+    steps:
+      - name: Checkout signing script and artifact actions
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions
+            .github/scripts
+            platform/desktop/scripts
+            platform/desktop/assets
+
+      - name: Download the two macOS binaries
+        uses: $/.github/actions/github-download-artifact
+        with:
+          pattern: archestra-darwin-*
+          path: dist
+          merge-multiple: "true"
+
+      # Artifact patterns are case-sensitive: the apps need their own.
+      - name: Download the two macOS apps
+        uses: $/.github/actions/github-download-artifact
+        with:
+          pattern: Archestra-darwin-*
+          path: dist
+          merge-multiple: "true"
+
+      # The signed app goes on a new disk image, laid out as the build job's.
+      - name: Install dmgbuild
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
+            || { echo "::error::dmgbuild needs Python 3.11 or newer, the runner has $(python3 --version)"; exit 1; }
+          python3 -m venv "${RUNNER_TEMP}/dmgbuild"
+          "${RUNNER_TEMP}/dmgbuild/bin/pip" install --quiet --require-hashes -r platform/desktop/scripts/dmgbuild-requirements.txt
+
+      - name: Sign, notarize and verify
+        env:
+          DMGBUILD: ${{ runner.temp }}/dmgbuild/bin/dmgbuild
+          SIGNING_CERTIFICATE_BASE64: ${{ secrets.APPLE_SIGNING_CERTIFICATE_BASE64 }}
+          SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_SIGNING_IDENTIFIER: ${{ secrets.APPLE_SIGNING_IDENTIFIER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: bash .github/scripts/desktop-sign-macos.sh dist
+
+      - name: Replace the arm64 artifact with the signed file
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: archestra-darwin-arm64
+          path: dist/archestra-darwin-arm64
+          if-no-files-found: error
+          retention-days: "14"
+          overwrite: "true"
+
+      - name: Replace the x86_64 artifact with the signed file
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: archestra-darwin-x86_64
+          path: dist/archestra-darwin-x86_64
+          if-no-files-found: error
+          retention-days: "14"
+          overwrite: "true"
+
+      - name: Replace the arm64 app artifact with the signed app
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: Archestra-darwin-arm64.dmg
+          path: dist/Archestra-darwin-arm64.dmg
+          if-no-files-found: error
+          retention-days: "14"
+          overwrite: "true"
+
+      - name: Replace the x86_64 app artifact with the signed app
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: Archestra-darwin-x86_64.dmg
+          path: dist/Archestra-darwin-x86_64.dmg
+          if-no-files-found: error
+          retention-days: "14"
+          overwrite: "true"
+
+  # Also runs for a published version, publishing nothing, so that the `lock`
+  # job re-attempts the lock pull request (`release-state` already failed the
+  # run if main holds changes the published version lacks).
+  publish:
+    name: Publish release
+    needs: [build, release-state, sign-windows, sign-macos]
+    if: >-
+      github.repository == 'archestra-ai/archestra'
+      && github.ref == 'refs/heads/main'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && !cancelled()
+      && needs.release-state.result == 'success'
+      && (needs.build.result == 'success' || needs.release-state.outputs.published == 'true')
+      && ((needs.sign-windows.result == 'success' && needs.sign-macos.result == 'success')
+        || needs.release-state.outputs.published == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # Check out the release scripts.
+      id-token: write # Sign the build provenance attestation, and mint the release App token.
+      attestations: write # Store the attestation.
+    env:
+      PUBLISHED: ${{ needs.release-state.outputs.published }}
+    steps:
+      - name: Checkout release scripts
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Download the six binaries
+        if: env.PUBLISHED == 'false'
+        uses: $/.github/actions/github-download-artifact
+        with:
+          pattern: archestra-*
+          path: dist
+          merge-multiple: "true"
+
+      - name: Download the two macOS apps
+        if: env.PUBLISHED == 'false'
+        uses: $/.github/actions/github-download-artifact
+        with:
+          pattern: Archestra-*
+          path: dist
+          merge-multiple: "true"
+
+      # Lets users check a file was built here, from this commit:
+      # gh attestation verify archestra-<os>-<arch> --repo archestra-ai/archestra
+      - name: Attest the binaries
+        if: env.PUBLISHED == 'false'
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: |
+            dist/archestra-*
+            dist/Archestra-*
+
+      # Archestra Desktop Releaser creates the tag and the release. Its
+      # workload federation policy trusts this file on main only.
+      - name: Mint the release App token
+        if: env.PUBLISHED == 'false'
+        id: release-app
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
+        with:
+          client-id: ${{ vars.ARCHESTRA_DESKTOP_RELEASER_GITHUB_APP_CLIENT_ID }}
+          permission-contents: write
+
+      - name: Create and publish release
+        if: env.PUBLISHED == 'false'
+        env:
+          GH_TOKEN: ${{ steps.release-app.outputs.token }}
+          VERSION: ${{ needs.release-state.outputs.version }}
+          TAG: ${{ needs.release-state.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          # A draft left behind by an interrupted earlier attempt would pile
+          # up as clutter; replace it.
+          gh release list --repo "${GITHUB_REPOSITORY}" --json tagName,isDraft \
+            --jq ".[] | select(.isDraft and .tagName == \"${TAG}\") | .tagName" |
+            while read -r draft; do
+              gh release delete "${draft}" --repo "${GITHUB_REPOSITORY}" --yes
+            done
+
+          (cd dist && sha256sum archestra-* Archestra-* > SHA256SUMS)
+          # Refuses a missing or an unexpected file, so a release always has
+          # exactly the six binaries and the two macOS apps. The lock it
+          # writes here is not used.
+          python3 .github/scripts/desktop-release-lock.py \
+            --version "${VERSION}" --dir dist --repository "${GITHUB_REPOSITORY}" --with-app \
+            --output "${RUNNER_TEMP}/release.lock.json"
+
+          {
+            printf '`archestra` v%s, the program users run on their own computers, built from %s.\n\n' "${VERSION}" "${GITHUB_SHA}"
+            printf 'Platform images carry these files once `platform/desktop/release.lock.json` pins this release.\n\n'
+            printf 'SHA-256:\n\n```\n'
+            cat dist/SHA256SUMS
+            printf '```\n'
+          } > "${RUNNER_TEMP}/notes.md"
+
+          # Draft first: assets can only be attached before publishing on a
+          # repository with immutable releases. --latest=false keeps
+          # releases/latest pointing at the platform.
+          gh release create "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "desktop: v${VERSION}" \
+            --notes-file "${RUNNER_TEMP}/notes.md" \
+            --draft
+          gh release upload "${TAG}" dist/archestra-* dist/Archestra-* dist/SHA256SUMS --repo "${GITHUB_REPOSITORY}"
+          gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest=false
+
+      # The `lock` job opens this pull request. These are the same steps by
+      # hand, for when it cannot.
+      - name: Describe the lock update
+        env:
+          VERSION: ${{ needs.release-state.outputs.version }}
+          TAG: ${{ needs.release-state.outputs.tag }}
+        run: |
+          {
+            echo "## ${TAG}"
+            echo
+            echo "Platform images carry this release once \`platform/desktop/release.lock.json\` pins it."
+            echo "The \`lock\` job of this run opens that pull request. To write the lock by hand, on a branch from \`main\`:"
+            echo
+            echo '```sh'
+            echo "gh release download ${TAG} --repo ${GITHUB_REPOSITORY} --pattern SHA256SUMS --dir /tmp/${TAG}"
+            echo "python3 .github/scripts/desktop-release-lock.py --version ${VERSION} --sums /tmp/${TAG}/SHA256SUMS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Opens the pull request that pins the published release in
+  # platform/desktop/release.lock.json, the way update-client-versions.yml
+  # opens its pull requests: the Archestra Automation Bot's token pushes the automation
+  # branch, so the pull request runs ordinary CI. Auto-merge is on: a Core
+  # member already approved the release (archestra-cli-release), the lock is
+  # computed here from the published files, and the merge queue builds the
+  # platform image from that pull request, which downloads and verifies the
+  # pinned files for real before anything merges.
+  # This job runs no code of the program: it reads the published release.
+  lock:
+    name: Propose release lock update
+    needs: [release-state, publish]
+    # The status check is explicit: for a published version the signing jobs
+    # are skipped, and the implicit one would skip this job too.
+    if: >-
+      github.repository == 'archestra-ai/archestra'
+      && github.ref == 'refs/heads/main'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && !cancelled()
+      && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # Check out main and download the published release.
+      id-token: write # Mints the GitHub App token through workload federation.
+    env:
+      BRANCH: automation/desktop-release-lock
+      LOCK_FILE: platform/desktop/release.lock.json
+      VERSION: ${{ needs.release-state.outputs.version }}
+      TAG: ${{ needs.release-state.outputs.tag }}
+    steps:
+      - name: Checkout trusted main branch
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A run for an older commit must not move the lock back to its version.
+      - name: Check main still has this version
+        id: current
+        run: |
+          set -euo pipefail
+          current="$(python3 .github/scripts/desktop-version.py)"
+          if [[ "$current" != "$VERSION" ]]; then
+            echo "::notice::main is at archestra ${current}, this run released ${VERSION}; the run for ${current} updates the lock."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The lock is computed from the bytes users will download, and
+      # SHA256SUMS of the release has to agree with them.
+      - name: Download the published release
+        if: steps.current.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release"
+
+      # The App token makes pushes and the new PR trigger ordinary CI.
+      - name: Generate automation token
+        id: token
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
+        with:
+          client-id: ${{ vars.ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # release-please-desktop.yml opens no new release pull request while a
+      # merged one still has the pending label: the release it asked for is
+      # published now, so move it to the tagged label (what release-please
+      # itself does when it creates a release). Labels that do not exist yet
+      # are created by the add.
+      - name: Mark the release pull request released
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PENDING: "autorelease(desktop): pending"
+          TAGGED: "autorelease(desktop): tagged"
+        run: |
+          set -euo pipefail
+          pending="$(jq -rn --arg label "$PENDING" '$label | @uri')"
+          gh api "repos/${GITHUB_REPOSITORY}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" \
+            --jq ".[] | select(.merged_at != null)
+              | select(.title == \"chore(archestra-desktop): release ${VERSION}\")
+              | select(any(.labels[]; .name == env.PENDING)) | .number" |
+            while read -r number; do
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${number}/labels" -f "labels[]=${TAGGED}" --silent
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${number}/labels/${pending}" --silent
+              echo "Marked #${number} released as ${TAG}."
+            done
+
+      - name: Configure Git identity
+        if: steps.current.outputs.proceed == 'true'
+        uses: $/.github/actions/configure-git-identity
+
+      - name: Prepare automation branch
+        id: branch
+        if: steps.current.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git --hostname github.com --force
+          git fetch origin main
+
+          target="$RUNNER_TEMP/desktop-release-lock-branch"
+          existing="$(git ls-remote --heads origin "refs/heads/$BRANCH")"
+          if [[ -n "$existing" ]]; then
+            git fetch origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+            git worktree add -b "$BRANCH" "$target" "origin/$BRANCH"
+            git -C "$target" -c core.hooksPath=/dev/null merge --no-edit origin/main
+          else
+            git worktree add -b "$BRANCH" "$target" origin/main
+          fi
+          echo "path=$target" >> "$GITHUB_OUTPUT"
+
+      # The writer comes from the trusted main checkout and only writes the
+      # lock file in the separate automation worktree.
+      - name: Write the release lock
+        id: update
+        if: steps.current.outputs.proceed == 'true'
+        env:
+          TARGET: ${{ steps.branch.outputs.path }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/desktop-release-lock.py \
+            --version "$VERSION" --dir "$RUNNER_TEMP/release" --repository "$GITHUB_REPOSITORY" \
+            --output "$TARGET/$LOCK_FILE"
+          if git -C "$TARGET" diff --quiet -- "$LOCK_FILE"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit and push update
+        if: steps.current.outputs.proceed == 'true' && steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TARGET: ${{ steps.branch.outputs.path }}
+        run: |
+          set -euo pipefail
+          git -C "$TARGET" add -- "$LOCK_FILE"
+          git -C "$TARGET" -c core.hooksPath=/dev/null commit -m "chore: update Archestra Desktop release lock to v$VERSION"
+          git -C "$TARGET" push origin "HEAD:refs/heads/$BRANCH"
+
+      # Also recovers a branch pushed by an earlier run whose PR creation failed.
+      # Auto-merge: see the note above this job.
+      - name: Open or update pull request
+        if: steps.current.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ steps.branch.outputs.path }}
+        run: |
+          set -euo pipefail
+          if git -C "$TARGET" diff --quiet origin/main HEAD -- "$LOCK_FILE"; then
+            echo "::notice::The release lock on main already pins archestra ${VERSION}."
+            exit 0
+          else
+            status=$?
+            if [[ "$status" -ne 1 ]]; then
+              exit "$status"
+            fi
+          fi
+
+          pr_title="chore: update Archestra Desktop release lock to v$VERSION"
+          pr_body="Pin [\`$TAG\`](https://github.com/$GH_REPO/releases/tag/$TAG) in \`$LOCK_FILE\`: the version, the URL of the release and the SHA-256 of each of its files (the six binaries and the two macOS apps), computed from the published files.
+
+          Platform images built after this merges download these files, verify them and serve them to users' computers as \`archestra\` v$VERSION. The merge queue builds the platform image from this pull request, so a file that is missing or does not match its checksum fails there."
+          owner="${GH_REPO%%/*}"
+          existing_pr="$(gh api "repos/$GH_REPO/pulls?state=open&head=$owner:$BRANCH&base=main&per_page=1" --jq '.[0].number // empty')"
+          if [[ -z "$existing_pr" ]]; then
+            pr="$(gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "$pr_title" \
+              --body "$pr_body")"
+          else
+            pr="$existing_pr"
+            gh pr edit "$pr" --title "$pr_title" --body "$pr_body"
+          fi
+          auto_merge_enabled="$(gh pr view "$pr" --repo "$GH_REPO" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+          if [[ "$auto_merge_enabled" == "false" ]]; then
+            gh pr merge "$pr" --repo "$GH_REPO" --auto
+          fi
+          gh pr view "$pr" --repo "$GH_REPO" --json url --jq '"Lock pull request: " + .url' >> "$GITHUB_STEP_SUMMARY"

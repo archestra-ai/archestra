@@ -80,7 +80,7 @@ export function SetupDialog({
           >
             <CarouselContent className="h-full">
               {steps.map((step, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: items are static
+                // oxlint-disable-next-line react/no-array-index-key -- items are static
                 <CarouselItem key={index} className="h-full">
                   <div className="flex h-full flex-col overflow-y-auto px-4 py-4">
                     {step}

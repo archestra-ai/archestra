@@ -37,9 +37,9 @@ import { fileURLToPath } from "node:url";
 const PACKAGES = [
   "app-runtime-rs",
   "image-rs",
+  "nocturne-rs",
   "openappa-rs",
   "router-rs",
-  "sandbox-rs",
 ];
 const BINARY = "index.linux-x64-gnu.node";
 const STAMP = ".napi-prebuilt";

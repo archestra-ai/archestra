@@ -79,7 +79,8 @@ export const OpenAIErrorTypes = {
   INVALID_REQUEST: "invalid_request_error",
   AUTHENTICATION: "authentication_error",
   INVALID_API_KEY: "invalid_api_key",
-  PERMISSION_DENIED: "insufficient_quota", // OpenAI uses this for permission issues
+  /** The account has no credit left or reached its spend limit, not a permission. */
+  INSUFFICIENT_QUOTA: "insufficient_quota",
   NOT_FOUND: "not_found_error",
   CONFLICT: "conflict_error",
   UNPROCESSABLE_ENTITY: "unprocessable_entity_error",
@@ -273,7 +274,6 @@ export const MinimaxErrorTypes = {
   INVALID_REQUEST: "invalid_request_error",
   AUTHENTICATION: "authentication_error",
   INVALID_API_KEY: "invalid_api_key",
-  PERMISSION_DENIED: "insufficient_quota",
   INSUFFICIENT_BALANCE: "insufficient_balance_error", // MiniMax error 1008
   NOT_FOUND: "not_found_error",
   RATE_LIMIT: "rate_limit_exceeded",
@@ -509,6 +509,17 @@ export interface ChatErrorResponse {
     provider: SupportedProvider;
     providerLabel: string;
   };
+  /**
+   * Present when the failure came from a delegated agent's own model call, not
+   * the conversation's agent. The error card's agent and model describe the
+   * conversation, so without this a subagent's provider error reads as if the
+   * conversation's model had failed. Holds the innermost subagent in a chain.
+   */
+  subagent?: {
+    name: string;
+    /** The model the subagent called, when known. */
+    model?: string;
+  };
   /** Original error details for debugging (provider-specific) */
   originalError?: {
     /** Provider name (anthropic, openai, gemini) */
@@ -537,6 +548,12 @@ export const ChatErrorResponseSchema: z.ZodType<ChatErrorResponse> = z.object({
     .object({
       provider: SupportedProvidersSchema,
       providerLabel: z.string(),
+    })
+    .optional(),
+  subagent: z
+    .object({
+      name: z.string(),
+      model: z.string().optional(),
     })
     .optional(),
   originalError: z

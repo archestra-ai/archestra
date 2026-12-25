@@ -17,12 +17,13 @@
 //! |---|---|
 //! | `archestra__execute_remedy_plan` | `appa/execute_remedy_plan`, the runtime's control tool |
 //! | `yell` | `mcp/appa/yell`, the runtime's own yell, which it vouches for |
-//! | `<catalog>__<tool>`, split at the last `__`, catalog without `__` | `mcp/<catalog>/<tool>` |
+//! | `<catalog>__<tool>`, split at the last `__`, catalog without `__`, except `appa__yell` | `mcp/<catalog>/<tool>` |
 //! | any other `[A-Za-z0-9_.-]+` | `host/archestra/<name>` |
 //!
-//! The third row also takes a name whose catalog segment would contain `__` —
-//! `my__cat__tool` — so such a call is still an identity a root rule can name by
-//! its raw spelling, while no battery rule under `mcp/` reaches it. A character
+//! The last row also takes a name whose catalog segment would contain `__` —
+//! `my__cat__tool` — and `appa__yell`, whose parts would spell the runtime's yell:
+//! only `yell` is that tool. Such a call is still an identity a root rule can name
+//! by its raw spelling, while no battery rule under `mcp/` reaches it. A character
 //! outside the segment grammar is refused and the call blocks.
 //!
 //! Archestra's delegation is its own: a child trajectory binds to its spawn through
@@ -75,10 +76,12 @@ fn identify_tool(raw: &str) -> Result<IdentifiedTool, ParseRefusal> {
     })
 }
 
-/// The mapping table: the control spelling, then `<catalog>__<tool>` split at the last
-/// `__` where that names a catalog, then `host/archestra/<name>`. `CanonicalTool::of`
-/// refuses an empty segment, a catalog containing `__` and a character outside the
-/// grammar; the first two fall through to the host family, the last is the refusal.
+/// The mapping table: the control and yell spellings, then `<catalog>__<tool>` split at
+/// the last `__` where that names a catalog, then `host/archestra/<name>`.
+/// `CanonicalTool::of` refuses an empty segment, a catalog containing `__` and a
+/// character outside the grammar; the first two fall through to the host family, the
+/// last is the refusal. A catalog tool whose parts spell the runtime's yell falls
+/// through too, so one spelling alone derives to the tool the runtime vouches for.
 fn canonical(raw: &str) -> Result<CanonicalTool, ParseRefusal> {
     if raw == CONTROL_TOOL_RAW {
         return Ok(CanonicalTool::control());
@@ -88,6 +91,7 @@ fn canonical(raw: &str) -> Result<CanonicalTool, ParseRefusal> {
     }
     if let Some((catalog, tool)) = raw.rsplit_once(SEPARATOR)
         && let Ok(identity) = CanonicalTool::of("mcp", catalog, tool)
+        && identity != runtime_yell()
     {
         return Ok(identity);
     }
@@ -153,6 +157,8 @@ mod tests {
             ("my__cat__tool", "host/archestra/my__cat__tool"),
             ("trailing__", "host/archestra/trailing__"),
             ("__leading", "host/archestra/__leading"),
+            ("appa__yell", "host/archestra/appa__yell"),
+            ("appa__list_agents", "mcp/appa/list_agents"),
             (CONTROL_TOOL_RAW, appa_runtime_api::CONTROL_TOOL),
             (YELL_RAW, "mcp/appa/yell"),
         ] {
@@ -250,6 +256,7 @@ mod tests {
             fn a_catalog_tool_derives_to_its_parts(catalog in "[a-z0-9]([a-z0-9_-]*[a-z0-9])?", tool in segment()) {
                 prop_assume!(!catalog.contains("__") && !tool.contains("__") && !tool.starts_with('_'));
                 let raw = format!("{catalog}__{tool}");
+                prop_assume!(raw != "appa__yell");
                 let derived = derived(&raw).expect("in the grammar");
                 prop_assert_eq!(derived.canonical.as_str(), format!("mcp/{catalog}/{tool}"));
             }

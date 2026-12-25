@@ -11,20 +11,35 @@ use crate::{
         RulingInput, validate,
     },
     operations::{
-        UNRELEASED_CALL_CODE, canonical_tool, encrypted_receipts, routing_owner, spelled_tool,
+        BLOCKED_CALL, CallPresentation, OperationState, UNRELEASED_CALL_CODE, UnreleasedCall,
+        canonical_tool, encrypted_receipts, read_operation_state, routing_owner, spelled_tool,
         validate_trajectory,
     },
     retained_refusal, run, sealed,
     session::session_actor,
 };
-use appa_eventlog::encryption::StorageCipher;
-use appa_runtime::api::{ExecuteRemedyPlanArgs, RemedyOutcome, RemedyPresentation, RemedyRefusal};
-use appa_runtime_api::ProposedCall;
+use appa_eventlog::{
+    OperationKey, ReceiptBinding, SessionScope,
+    encryption::{StorageCipher, field_context},
+};
+use appa_runtime::api::{
+    ExecuteRemedyPlanArgs, NoAnswerClass, RemedyOutcome, RemedyPresentation, RemedyRefusal,
+};
+use appa_runtime_api::{HookDecision, ProposedCall, SpawnNaming, WireDecision, WireReview};
+use futures_util::FutureExt;
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::{panic::AssertUnwindSafe, time::SystemTime};
+
+#[derive(serde::Deserialize)]
+pub(crate) struct HostRemedyArgs {
+    #[serde(flatten)]
+    pub(crate) runtime: ExecuteRemedyPlanArgs,
+    #[serde(default)]
+    pub(crate) defer_return: bool,
+}
 
 /// Executes a remedy for the proxy-stamped trajectory, resolving that session
 /// from PostgreSQL. The caller, when present, is the receipt spender.
@@ -59,8 +74,7 @@ pub async fn execute_remedy_by_offer(
     }
     let visible_arguments = object_raw(&input.arguments, "remedy arguments")?;
     let original_arguments = original_arguments_raw(&input.original_arguments)?;
-    let _: ExecuteRemedyPlanArgs =
-        serde_json::from_str(visible_arguments.get()).map_err(invalid_input)?;
+    let _: HostRemedyArgs = serde_json::from_str(visible_arguments.get()).map_err(invalid_input)?;
     let state = initialized().await?;
     let owner = {
         let leased = state.lease().await?;
@@ -73,14 +87,18 @@ pub async fn execute_remedy_by_offer(
     };
     let input = Input {
         yell_receiver: None,
+        yell_subject: None,
         organization_id: owner.organization_id,
         // Scopes a caller-bound receipt to the authenticated spender. Absent
         // for an anonymous organization token.
         caller_id: input.caller_id.clone(),
+        agent_id: None,
         session_id: owner.session_id,
         parent_id: owner.parent_id,
         principal: None,
         fork_of: None,
+        imports: Vec::new(),
+        presenter: input.presenter,
         event: HookEventKind::Remedy,
         operation_id: None,
         tool_call_id: input.tool_call_id,
@@ -88,10 +106,15 @@ pub async fn execute_remedy_by_offer(
         arguments: Some(visible_arguments),
         original_arguments: Some(original_arguments),
         spawn: false,
+        fan_out_spawn: false,
+        fan_out_keyed: false,
+        fan_out_child: false,
+        settle_fan_out: false,
         output: None,
         spawned_id: None,
         spawn_call_id: None,
         child_native_id: None,
+        verified_task_id: None,
         outcome: None,
         owner_root: Some(owner.root),
         spelling: None,
@@ -100,10 +123,14 @@ pub async fn execute_remedy_by_offer(
         ruling: input.ruling,
         precheck_refusal: input.precheck_refusal,
         withhold_consult_content: input.withhold_consult_content,
+        answered_call_ids: None,
+        declares: None,
+        clears_ahead: false,
+        spawn_naming: SpawnNaming::Unnamed,
     };
     validate(&input)?;
-    let response: Value =
-        serde_json::from_str(&run(input, policy.into(), encryption).await?).map_err(invariant)?;
+    let response: Value = serde_json::from_str(&run(input, policy.try_into()?, encryption).await?)
+        .map_err(invariant)?;
     Ok(with_offer_status(response, OfferStatusKind::Known)?.to_string())
 }
 
@@ -119,6 +146,15 @@ pub struct OfferReviewOutput {
     /// JSONB, so key order and spacing can differ from the proposal; the
     /// values cannot.
     pub arguments: Option<String>,
+    /// The review's coverage items as JSON text. Absent means unknown (a
+    /// review stored before the runtime typed it, or one that joins several
+    /// authorities), so show `text`; `[]` means the ruling accepts nothing else.
+    pub scope: Option<String>,
+    /// The ruling authority's own hint to the reviewer, when it declares one.
+    pub hint: Option<String>,
+    /// The deployment line the session's family follows, whose head moving retires
+    /// the offer.
+    pub deployment: String,
 }
 
 /// Reads an offer's original refusal from authenticated, host-scoped journal
@@ -147,17 +183,37 @@ pub async fn load_offer_review(
     organization_id: String,
     session_id: String,
     offer_id: String,
+    #[napi(ts_arg_type = "'runtime' | 'attended' | 'delegated' | 'unknown' | 'reviewer'")]
+    presenter: String,
     encryption: Option<ContentEncryption>,
 ) -> napi::Result<Option<OfferReviewOutput>> {
+    let presenter = crate::lines::Presenter::parse(&presenter)?;
     // Mirror execute_remedy_by_offer: clone state, drop the mutex, then lease
     // a connection before host SQL so review loads never contend with
     // dispatches on the runtime state mutex.
     let state = initialized().await?.encrypted(encryption)?;
     let leased = state.lease().await?;
     let pg = &Sql(&leased.state.store);
+    let key = crate::session::SessionKey::new(&organization_id, &session_id);
+    let root = crate::session::recorded_root(pg, &key)?;
+    let deployment = leased
+        .state
+        .variant_of(&organization_id, root.as_deref(), presenter)
+        .await?
+        .line(&organization_id)
+        .as_str()
+        .to_owned();
+    let on_line = |review: Option<OfferReviewOutput>| {
+        review.map(|review| OfferReviewOutput {
+            deployment: deployment.clone(),
+            ..review
+        })
+    };
     if pg.0.cipher().is_encrypted() {
-        let receipts = encrypted_receipts(pg, &organization_id, &session_id)?;
-        return Ok(review_in(receipts, &offer_id, &session_id));
+        let receipts = encrypted_receipts(pg, &organization_id, &session_id)?
+            .into_iter()
+            .map(|receipt| (receipt.input, receipt.decision));
+        return Ok(on_line(review_in(receipts, &offer_id, &session_id)));
     }
     // The SQL closure needs its own offer id copy because it must be 'static.
     let target_offer_id = offer_id.clone();
@@ -172,12 +228,16 @@ pub async fn load_offer_review(
             // carries; it is not sized for unbounded per-decision reviews.
             // The reviewed call is the one this receipt admitted or blocked:
             // its host context, or the semantic input of a receipt that
-            // predates context.
+            // predates context. A remedy's receipt names the call in its answer.
+            // The entry's own arguments come first: an input sanitizer can
+            // rewrite the call, and the approval releases the rewritten one.
             let row = client.query_opt(
                 &format!(
                     "SELECT entry->>'text' AS text, \
-                     COALESCE(o.input->'context'->>'tool', o.input->'semantic'->>'tool') AS tool, \
-                     COALESCE(o.input->'context'->'arguments', o.input->'semantic'->'arguments')::text AS arguments \
+                     (entry->'scope')::text AS scope, \
+                     entry->>'hint' AS hint, \
+                     COALESCE(o.decision->'{BLOCKED_CALL}'->>'tool', o.input->'context'->>'tool', o.input->'semantic'->>'tool') AS tool, \
+                     COALESCE(entry->'arguments', o.decision->'{BLOCKED_CALL}'->'arguments', o.input->'context'->'arguments', o.input->'semantic'->'arguments')::text AS arguments \
                      FROM openappa_operations o \
                      CROSS JOIN LATERAL jsonb_array_elements(o.decision->'review') AS entry \
                      WHERE o.organization_id=$1 AND o.session_id=$2 AND o.status='complete' \
@@ -197,6 +257,9 @@ pub async fn load_offer_review(
                     session_id,
                     tool: row.get("tool"),
                     arguments: row.get("arguments"),
+                    scope: row.get("scope"),
+                    hint: row.get("hint"),
+                    deployment: String::new(),
                 }));
             }
             let opened = sealed::read(
@@ -213,7 +276,171 @@ pub async fn load_offer_review(
             ))
         })
         ?;
-    Ok(review)
+    Ok(on_line(review))
+}
+
+/// What a tracked remedy's operation receipt holds.
+#[napi(object)]
+pub struct RecordedRemedy {
+    #[napi(ts_type = "'absent' | 'pending' | 'complete'")]
+    pub state: String,
+    /// The remedy's answer as JSON, once its dispatch completed the receipt.
+    pub decision: Option<String>,
+}
+
+/// The outcome the gateway's dispatch recorded for a session's tracked remedy call. Read
+/// only: that dispatch is the receipt's one writer, so this claims, recovers and repairs
+/// neither the operation nor the call's processed result.
+#[napi(js_name = "readRemedyOutcome")]
+pub async fn read_remedy_outcome(
+    organization_id: String,
+    session_id: String,
+    tool_call_id: String,
+    encryption: Option<ContentEncryption>,
+) -> napi::Result<RecordedRemedy> {
+    for (name, value, limit) in [
+        ("organization identity", &organization_id, 512),
+        ("session identity", &session_id, 1024),
+        ("tool call id", &tool_call_id, 1024),
+    ] {
+        if value.is_empty() || value.len() > limit || value.chars().any(char::is_control) {
+            return Err(invalid_input(format!("invalid {name}")));
+        }
+    }
+    let result = AssertUnwindSafe(async move {
+        let state = initialized().await?.encrypted(encryption)?;
+        let leased = state.lease().await?;
+        let pg = &Sql(&leased.state.store);
+        let operation_id = tracked_remedy_operation(&tool_call_id);
+        let Some(session_id) = remedy_session(
+            pg,
+            &organization_id,
+            &session_id,
+            &tool_call_id,
+            &operation_id,
+        )?
+        else {
+            return Ok(RecordedRemedy {
+                state: "absent".to_owned(),
+                decision: None,
+            });
+        };
+        let key = OperationKey {
+            session: SessionScope {
+                organization_id,
+                session_id,
+            },
+            // The read matches the session and operation alone; no binding narrows it.
+            binding: ReceiptBinding::Session { caller_id: None },
+            operation_id,
+        };
+        Ok(match read_operation_state(pg, &key)? {
+            OperationState::Absent => RecordedRemedy {
+                state: "absent".to_owned(),
+                decision: None,
+            },
+            OperationState::Pending { .. } => RecordedRemedy {
+                state: "pending".to_owned(),
+                decision: None,
+            },
+            OperationState::Complete(completed) => RecordedRemedy {
+                state: "complete".to_owned(),
+                decision: Some(completed.decision.to_string()),
+            },
+        })
+    })
+    .catch_unwind()
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(_) => Err(panicked("OpenAPPA panicked while reading a remedy outcome")),
+    }
+}
+
+/// The session that holds the remedy's receipt: this one, or the nearest ancestor session
+/// it forked from (`forked_from`) or was spawned by (`parent_id`), where the remedy completed
+/// before `forked_at`. Forks and children that copy pre-spawn parent history (such as Codex
+/// `fork_turns="all"`) replay their source's completed pre-branch remedy results, just as
+/// [`inherited_result`] answers ordinary calls.
+fn remedy_session(
+    pg: &Sql<'_>,
+    organization_id: &str,
+    session_id: &str,
+    tool_call_id: &str,
+    operation_id: &str,
+) -> napi::Result<Option<String>> {
+    let (organization_id, mut current_session_id, tool_call_id, operation_id) = (
+        organization_id.to_owned(),
+        session_id.to_owned(),
+        tool_call_id.to_owned(),
+        operation_id.to_owned(),
+    );
+    pg.with_client(move |client| {
+        if client
+            .query_opt(
+                "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+                &[&organization_id, &current_session_id, &operation_id],
+            )?
+            .is_some()
+        {
+            return Ok(Some(current_session_id));
+        }
+        let mut effective_cutoff: Option<SystemTime> = None;
+        for _ in 0..MAX_FORK_DEPTH {
+            // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
+            // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`,
+            // `openappa_operations.session_id`, and `openappa_processed_results.session_id`
+            // store the plain `session_id` string.
+            let Some((ancestor_session_id, forked_at)) = client
+                .query_opt(
+                    "SELECT COALESCE(forked_from, parent_id), forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&current_session_id)],
+                )?
+                .and_then(|row| {
+                    row.get::<_, Option<String>>(0)
+                        .zip(row.get::<_, Option<SystemTime>>(1))
+                })
+            else {
+                return Ok(None);
+            };
+            let cutoff = effective_cutoff.map_or(forked_at, |prev| prev.min(forked_at));
+            effective_cutoff = Some(cutoff);
+            // Tracked remedies complete both `openappa_operations` (which has no `completed_at`
+            // column) and `openappa_processed_results` (which records `completed_at` in
+            // `finish_remedy`). Require both rows complete with `COALESCE(r.completed_at,
+            // r.created_at) < cutoff` so a remedy claimed before a fork/spawn that is still
+            // pending or finishes afterward cannot leak into the descendant's history.
+            if client
+                .query_opt(
+                    "SELECT 1 \
+                     FROM openappa_operations o \
+                     JOIN openappa_processed_results r \
+                       ON r.organization_id = o.organization_id \
+                      AND r.session_id = o.session_id \
+                      AND r.tool_call_id = $4 \
+                     WHERE o.organization_id = $1 \
+                       AND o.session_id = $2 \
+                       AND o.operation_id = $3 \
+                       AND o.status = 'complete' \
+                       AND r.status = 'complete' \
+                       AND COALESCE(r.completed_at, r.created_at) < $5",
+                    &[
+                        &organization_id,
+                        &ancestor_session_id,
+                        &operation_id,
+                        &tool_call_id,
+                        &cutoff,
+                    ],
+                )?
+                .is_some()
+            {
+                return Ok(Some(ancestor_session_id));
+            }
+            current_session_id = ancestor_session_id;
+        }
+        Ok(None)
+    })
+    .map_err(sql_failure)
 }
 
 /// The review entry for `offer_id` among a session's receipts, newest first,
@@ -228,8 +455,9 @@ fn review_in(
             .as_array()?
             .iter()
             .find(|entry| entry["offer_id"].as_str() == Some(offer_id))?;
-        let source = input
-            .get("context")
+        let source = decision
+            .get(BLOCKED_CALL)
+            .or_else(|| input.get("context"))
             .or_else(|| input.get("semantic"))
             .unwrap_or(&input);
         Some(OfferReviewOutput {
@@ -237,7 +465,13 @@ fn review_in(
             session_id: session_id.to_owned(),
             text: review["text"].as_str().unwrap_or_default().to_owned(),
             tool: source["tool"].as_str().map(str::to_owned),
-            arguments: source.get("arguments").map(Value::to_string),
+            arguments: review
+                .get("arguments")
+                .or_else(|| source.get("arguments"))
+                .map(Value::to_string),
+            scope: review.get("scope").map(Value::to_string),
+            hint: review["hint"].as_str().map(str::to_owned),
+            deployment: String::new(),
         })
     })
 }
@@ -372,6 +606,28 @@ pub(crate) fn runtime_refusal(text: String) -> napi::Result<Value> {
     .map_err(invariant)
 }
 
+/// Carries the typed outcome a runtime refusal states onto a host response built from its
+/// text, in the fields and spelling the runtime's wire gives it.
+pub(crate) fn with_refusal_outcomes(
+    mut response: Value,
+    refusal: &HookDecision,
+) -> napi::Result<Value> {
+    let stated = WireDecision::of(refusal);
+    let object = response
+        .as_object_mut()
+        .ok_or_else(|| invariant("decision is not an object"))?;
+    for (field, value) in [
+        ("outcomes", stated.outcomes.map(|held| json!(held))),
+        ("deciding", stated.deciding.map(|deciding| json!(deciding))),
+        ("retry", stated.retry.map(|retry| json!(retry))),
+    ] {
+        if let Some(value) = value {
+            object.insert(field.to_owned(), value);
+        }
+    }
+    Ok(response)
+}
+
 fn with_offer_status(response: Value, status: OfferStatusKind) -> napi::Result<Value> {
     serde_json::to_value(OfferStatusResponse {
         response: &response,
@@ -403,6 +659,61 @@ pub(crate) fn with_presentation_offers(
     Ok(response)
 }
 
+/// What a remedy's outcome offers the call next: after a refusal, and after an authority gave no
+/// answer while a person can still decide.
+pub(crate) fn next_offers(outcome: &RemedyOutcome) -> Option<RemedyPresentation> {
+    match outcome {
+        RemedyOutcome::Declined { presentation, .. } => Some(presentation.clone()),
+        RemedyOutcome::NoAnswer {
+            feedback,
+            offers,
+            review,
+            ..
+        } if !offers.is_empty() => Some(RemedyPresentation {
+            feedback: feedback.clone(),
+            outcomes: None,
+            offers: offers.clone(),
+            review: review.clone(),
+            display: Vec::new(),
+        }),
+        _ => None,
+    }
+}
+
+/// Records on a remedy's answer what the call is offered next: the offers, the reviews that a
+/// person can be asked, and the call itself. The next remedy finds its review here, as the first
+/// one finds it on the block of the call.
+pub(crate) fn with_next_offers(
+    response: Value,
+    presentation: &RemedyPresentation,
+    blocked: &CallPresentation,
+) -> napi::Result<Value> {
+    let mut response = with_presentation_offers(response, Some(presentation))?;
+    if presentation.offers.is_empty() {
+        return Ok(response);
+    }
+    let object = response
+        .as_object_mut()
+        .ok_or_else(|| invariant("decision is not an object"))?;
+    let reviews: Vec<WireReview> = presentation
+        .review
+        .iter()
+        .map(|review| WireReview {
+            offer_id: review.offer.clone(),
+            text: review.text.clone(),
+            authority: review.authority.clone(),
+            hint: review.hint.clone(),
+            scope: review.scope.clone(),
+            arguments: review.arguments.clone(),
+        })
+        .collect();
+    if !reviews.is_empty() {
+        object.insert("review".to_owned(), json!(reviews));
+    }
+    object.insert(BLOCKED_CALL.to_owned(), blocked.context());
+    Ok(response)
+}
+
 fn presentation_offer_ids(presentation: Option<&RemedyPresentation>) -> Vec<OfferId> {
     presentation
         .map(|presentation| {
@@ -421,6 +732,8 @@ pub(crate) struct RemedyAct<'a> {
     pub(crate) owner: &'a OfferOwner,
     pub(crate) offer_id: &'a str,
     pub(crate) ruling: Option<RulingInput>,
+    /// The control tool as the client was presented it.
+    pub(crate) control_tool: &'a str,
 }
 
 pub(crate) fn render_remedy_outcome(
@@ -429,23 +742,25 @@ pub(crate) fn render_remedy_outcome(
 ) -> napi::Result<Value> {
     let owner = Some(act.owner);
     let (output_source, reason, is_error, text) = match outcome {
-        RemedyOutcome::Authorized { call } => (
+        RemedyOutcome::Authorized { call, .. } => (
             OutputSource::Runtime,
             None,
             false,
             render_released_call("Authorized", &call, owner),
         ),
         RemedyOutcome::Returned { value } => (OutputSource::Tool, None, false, value),
-        RemedyOutcome::Declined { presentation } => (
+        RemedyOutcome::Declined { presentation, .. } => (
             OutputSource::Runtime,
             None,
             false,
-            render_human_denial(&presentation, act).unwrap_or(presentation.feedback),
+            render_human_denial(&presentation, act)
+                .or_else(|| render_check_denial(&presentation, act))
+                .unwrap_or(presentation.feedback),
         ),
         // The offer stands and the feedback tells the model what to do next:
         // an answer for it, not a runtime failure that ends the turn. It is an
         // error result because nothing was released.
-        RemedyOutcome::NoAnswer { feedback } => (OutputSource::Runtime, None, true, feedback),
+        RemedyOutcome::NoAnswer { feedback, .. } => (OutputSource::Runtime, None, true, feedback),
         RemedyOutcome::Refused {
             reason: appa_runtime::api::RemedyRefusal::Runtime { detail },
         } => {
@@ -453,6 +768,16 @@ pub(crate) fn render_remedy_outcome(
                 "OpenAPPA remedy interrupted: {detail}"
             )));
         }
+        // Nothing was applied and the offer stands, so the model learns how to go on rather
+        // than the turn ending on a runtime failure.
+        RemedyOutcome::Refused {
+            reason: RemedyRefusal::Unanswered { annotator, class },
+        } => (
+            OutputSource::Runtime,
+            None,
+            true,
+            render_unanswered(&annotator, class, act.control_tool),
+        ),
         RemedyOutcome::Refused {
             reason: appa_runtime::api::RemedyRefusal::AlreadyExecuting,
         } => {
@@ -465,7 +790,7 @@ pub(crate) fn render_remedy_outcome(
             OutputSource::Runtime,
             unknown_control_reason(&reason),
             true,
-            reason.detail().to_owned(),
+            reason.detail().into_owned(),
         ),
     };
     serde_json::to_value(HostMcpResult {
@@ -507,7 +832,7 @@ fn render_human_denial(presentation: &RemedyPresentation, act: &RemedyAct) -> Op
             |tool| format!("this call to {tool}"),
         );
     // The runtime records the denial on the call: proposed again in this
-    // session, the call gets no plan naming the reviewer.
+    // session, the call gets no plan that asks anyone, a script included.
     let mut text = format!(
         "[appa] Denied: the human reviewer refused {target}. It did not run and will not run. \
          Do not retry it or re-submit it with changed arguments or encoding to get another \
@@ -519,6 +844,22 @@ fn render_human_denial(presentation: &RemedyPresentation, act: &RemedyAct) -> Op
         text.push_str(block);
     }
     Some(text)
+}
+
+/// Renders the denial of an authority that is no person, such as a battery's script, while the
+/// policy still offers the call another plan. A script answers for the calls it knows and leaves
+/// the rest to the next authority, and a model reads its denial as final unless told so.
+fn render_check_denial(presentation: &RemedyPresentation, act: &RemedyAct) -> Option<String> {
+    let another = act.ruling.is_none()
+        && !presentation.offers.is_empty()
+        && denied_block(&presentation.feedback) != presentation.feedback;
+    another.then(|| {
+        format!(
+            "{}\n\nAn automatic check gave this answer, not a person. The policy still offers the plans above. \
+             Apply one that fits now: when it needs a person's approval, that call asks for it itself.",
+            presentation.feedback
+        )
+    })
 }
 
 /// The call's block in a denial's feedback, past the line the runtime leads it with to name
@@ -534,24 +875,51 @@ fn denied_block(feedback: &str) -> &str {
     }
 }
 
+/// Built from the typed class: the runtime's own text may change wording or grow detail.
+fn render_unanswered(annotator: &str, class: NoAnswerClass, control_tool: &str) -> String {
+    let next = match class.is_transient() {
+        true => format!("Call the {control_tool} tool again with the same offer id."),
+        false => format!(
+            "A retry will not help until an administrator checks the configuration of `{annotator}`."
+        ),
+    };
+    format!(
+        "[appa] Not applied: the policy check `{annotator}` gave no answer ({class}). Nothing changed and the offer still stands. {next}"
+    )
+}
+
 fn unknown_control_reason(reason: &RemedyRefusal) -> Option<&'static str> {
     match reason {
-        RemedyRefusal::Unvouched | RemedyRefusal::UnknownOffer => Some("unknown_control_call"),
+        // A superseded offer, and a stale one on a result, was a live one gone stale,
+        // reported before as an unknown offer.
+        RemedyRefusal::Unvouched
+        | RemedyRefusal::UnknownOffer
+        | RemedyRefusal::Superseded
+        | RemedyRefusal::StaleResult => Some("unknown_control_call"),
         // Its text says how to declare at the spawn's block instead.
         RemedyRefusal::UnvouchedDeclaration
+        | RemedyRefusal::AttemptReused
+        | RemedyRefusal::UnidentifiedDeclaration
+        | RemedyRefusal::AmbiguousReplay
         | RemedyRefusal::InvalidOfferId(_)
         | RemedyRefusal::ActorMismatch
         | RemedyRefusal::AlreadyExecuting
+        | RemedyRefusal::ApprovalPending
+        | RemedyRefusal::Unanswered { .. }
         | RemedyRefusal::Runtime { .. } => None,
     }
 }
+
+/// A plan that only declares a subagent's return covers none of the call's other gaps, so
+/// the runtime authorizes it and the retry can still be refused.
+const RECHECKED: &str = "The call is checked again and can still be blocked for another reason; then follow that block. ";
 
 fn render_released_call(status: &str, call: &ProposedCall, owner: Option<&OfferOwner>) -> String {
     // A call made through the dispatch tool is retried through it: the client
     // may hold no tool by the target's own name.
     if let Some(dispatch) = owner.and_then(|owner| owner.dispatch.as_deref()) {
         return format!(
-            "[appa] {status}. Call the {dispatch} tool again with exactly these arguments: {{\"tool_name\":{},\"tool_args\":{}}}",
+            "[appa] {status}. {RECHECKED}Call the {dispatch} tool again with exactly these arguments: {{\"tool_name\":{},\"tool_args\":{}}}",
             Value::String(spelled_tool(&call.tool)),
             retry_arguments(call)
         );
@@ -564,7 +932,7 @@ fn render_released_call(status: &str, call: &ProposedCall, owner: Option<&OfferO
     // The user may have accepted the plan through ask_user, so the text does
     // not credit the model with the choice.
     format!(
-        "[appa] {status}. Tell the user in your reply which plan was accepted. Make this your next call: until it runs, the session keeps its current label and calls that need the plan stay blocked. Call the {tool} tool again with exactly these arguments: {}",
+        "[appa] {status}. Tell the user in your reply which plan was accepted. Make this your next call: until it runs, the session keeps its current label and calls that need the plan stay blocked. {RECHECKED}Call the {tool} tool again with exactly these arguments: {}",
         retry_arguments(call)
     )
 }
@@ -572,11 +940,12 @@ fn render_released_call(status: &str, call: &ProposedCall, owner: Option<&OfferO
 /// The released call's arguments as the client spelled them. Before the
 /// runtime judges a call, the backend (`normalizeToolArgumentsForPolicy`)
 /// copies a command tool's `command` argument to `cmd`, or `cmd` to
-/// `command`, and a Read, Write or Edit call's `path` to `file_path` when it
-/// has none, so a rule matches every client's spelling. The client's tool
-/// accepts only its own spelling, and a model that follows the tool schema
-/// cannot send the copy, so the retry text leaves it out. The backend copies
-/// the retry the same way, so the retry still matches the released call.
+/// `command`, a Read, Write, Edit, `view` or `create` call's `path` to
+/// `file_path`, and a lowercase `edit` call's `path` to `filePath` when it has
+/// none, so a rule matches every client's spelling. The client's tool accepts
+/// only its own spelling, and a model that follows the tool schema cannot send
+/// the copy, so the retry text leaves it out. The backend copies the retry the
+/// same way, so the retry still matches the released call.
 fn retry_arguments(call: &ProposedCall) -> String {
     let raw = call.arguments.get();
     let tool = call.tool.as_str();
@@ -592,10 +961,14 @@ fn retry_arguments(call: &ProposedCall) -> String {
     // The same tools the backend copies an argument for.
     let command_tool = matches!(
         lowered.as_str(),
-        "bash" | "shell" | "exec_command" | "run_command" | "cmd"
+        "bash" | "mcp__workspace__bash" | "shell" | "exec_command" | "run_command" | "cmd"
     );
-    let path_file_tool = matches!(tool, "Read" | "Write" | "Edit");
-    if !command_tool && !path_file_tool {
+    let path_copy_target = match tool {
+        "Read" | "Write" | "Edit" | "view" | "create" => Some("file_path"),
+        "edit" => Some("filePath"),
+        _ => None,
+    };
+    if !command_tool && path_copy_target.is_none() {
         return raw.to_owned();
     }
     let Ok(Value::Object(arguments)) = serde_json::from_str::<Value>(raw) else {
@@ -605,11 +978,14 @@ fn retry_arguments(call: &ProposedCall) -> String {
         arguments.get(original).is_some() && arguments.get(original) == arguments.get(copy)
     };
     // The path copy reads `/` where a Windows client sent `\`.
-    let path_copied = arguments
-        .get("path")
-        .and_then(Value::as_str)
-        .map(|path| path.replace('\\', "/"))
-        .is_some_and(|path| arguments.get("file_path").and_then(Value::as_str) == Some(&path));
+    let path_copied = path_copy_target.and_then(|target| {
+        arguments
+            .get("path")
+            .and_then(Value::as_str)
+            .map(|path| path.replace('\\', "/"))
+            .filter(|path| arguments.get(target).and_then(Value::as_str) == Some(path.as_str()))
+            .map(|_| target)
+    });
     let copy = if command_tool && copies("command", "cmd") {
         // Codex's exec_command is the one command tool that spells it `cmd`.
         if lowered == "exec_command" {
@@ -617,9 +993,9 @@ fn retry_arguments(call: &ProposedCall) -> String {
         } else {
             "cmd"
         }
-    } else if path_file_tool && path_copied {
-        // Only a call without `file_path` gets the copy.
-        "file_path"
+    } else if let Some(target) = path_copied {
+        // Only a call without the target key gets the copy.
+        target
     } else {
         return raw.to_owned();
     };
@@ -634,14 +1010,40 @@ fn retry_arguments(call: &ProposedCall) -> String {
 
 pub(crate) fn remedy_operation(input: &Input) -> napi::Result<String> {
     match &input.tool_call_id {
-        Some(tool_call_id) => Ok(format!("remedy:{tool_call_id}")),
+        Some(tool_call_id) => Ok(tracked_remedy_operation(tool_call_id)),
         // Direct clients without a provider call id get a durable crash fence,
         // but no later result is inferred from a fabricated transport id.
         None => Ok(format!(
             "remedy:untracked:{}",
-            sha256_hex(serde_json::to_vec(&remedy_fingerprint(input)?).map_err(invariant)?)
+            sha256_hex(
+                serde_json::to_vec(&sorted_keys(remedy_fingerprint(input)?)).map_err(invariant)?
+            )
         )),
     }
+}
+
+/// `value` with every object's keys in sorted order, as serde_json writes them
+/// without its `preserve_order` feature. A workspace build in which another crate
+/// turns that feature on (Cargo unifies features) must not change remedy ids.
+fn sorted_keys(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(String, Value)> = map.into_iter().collect();
+            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(key, value)| (key, sorted_keys(value)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted_keys).collect()),
+        other => other,
+    }
+}
+
+fn tracked_remedy_operation(tool_call_id: &str) -> String {
+    format!("remedy:{tool_call_id}")
 }
 
 pub(crate) fn sha256_hex(input: impl AsRef<[u8]>) -> String {
@@ -708,28 +1110,36 @@ fn raw_object_value(arguments: Option<&RawValue>, name: &str) -> napi::Result<Va
 
 /// How many forks up the line a result is looked for. A fork of a fork of … deeper than this
 /// sees an older result as unknown, which withholds it: the safe side.
-const MAX_FORK_DEPTH: usize = 32;
+pub(crate) const MAX_FORK_DEPTH: usize = 32;
 
-/// The decision the session this one forks from processed for `call_id`, looked up the fork
-/// line. A fork accepts only results completed before it opened (see `open_fork`), so it
-/// replays the history it started with rather than later parent activity. A result completed
-/// before completion times were recorded falls back to its claim time.
+/// The decision the session this one forks from (or the parent session that spawned this child
+/// when the client copies pre-spawn parent history, such as Codex `fork_turns="all"`) processed
+/// for `call_id`, looked up the lineage line. Accepts only results completed before `forked_at`
+/// (see `open_fork` and `child_fork_watermark`), so it replays the history the trajectory started
+/// with rather than later parent activity. A result completed before completion times were recorded
+/// falls back to its claim time.
 pub(crate) fn inherited_result(
     pg: &Sql<'_>,
+    cipher: &StorageCipher,
     input: &Input,
     call_id: &str,
 ) -> napi::Result<Option<Value>> {
-    let (organization_id, mut session, call_id) = (
+    let (organization_id, mut current_session_id, call_id, cipher) = (
         input.organization_id.clone(),
         input.session_id.clone(),
         call_id.to_owned(),
+        cipher.clone(),
     );
     pg.with_client(move |client| {
+        let mut effective_cutoff: Option<SystemTime> = None;
         for _ in 0..MAX_FORK_DEPTH {
-            let Some((parent, forked_at)) = client
+            // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
+            // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`, and
+            // `openappa_processed_results.session_id` store the plain `session_id` string.
+            let Some((ancestor_session_id, forked_at)) = client
                 .query_opt(
-                    "SELECT forked_from, forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
-                    &[&organization_id, &session_actor(&session)],
+                    "SELECT COALESCE(forked_from, parent_id), forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&current_session_id)],
                 )?
                 .and_then(|row| {
                     row.get::<_, Option<String>>(0)
@@ -738,13 +1148,25 @@ pub(crate) fn inherited_result(
             else {
                 return Ok(None);
             };
+            let cutoff = effective_cutoff.map_or(forked_at, |prev| prev.min(forked_at));
+            effective_cutoff = Some(cutoff);
             if let Some(row) = client.query_opt(
                 "SELECT decision FROM openappa_processed_results WHERE session_id = $1 AND tool_call_id = $2 AND organization_id = $3 AND status = 'complete' AND COALESCE(completed_at, created_at) < $4",
-                &[&parent, &call_id, &organization_id, &forked_at],
+                &[&ancestor_session_id, &call_id, &organization_id, &cutoff],
             )? {
-                return Ok(row.get::<_, Option<Value>>(0));
+                let Some(stored) = row.get::<_, Option<Value>>(0) else {
+                    return Ok(None);
+                };
+                let context = field_context(&[
+                    "openappa_processed_results",
+                    &organization_id,
+                    &ancestor_session_id,
+                    &call_id,
+                    "decision",
+                ]);
+                return Ok(Some(cipher.open_json(&context, stored)?));
             }
-            session = parent;
+            current_session_id = ancestor_session_id;
         }
         Ok(None)
     })
@@ -795,7 +1217,10 @@ pub(crate) fn authoritative_unexecuted_response(decision: Value) -> napi::Result
 /// Appended to every ruling a model reads in place of a blocked call's result,
 /// in Chat and in every proxied client alike, so it is the one place to state
 /// what to do after a block. The ruling counts readers rather than naming
-/// them, and a model left to fill the gap invents who they are. Clients spell
+/// them, and a model left to fill the gap invents who they are. Nor can it know
+/// whether the person the user wants to send to is one of them, and asking the
+/// user first hands them a question that the policy answers at the send, so an
+/// unknown recipient does not make a plan unfit. Clients spell
 /// tool names differently, so tools are named generically, ask_user by the
 /// short name every spelling keeps. Which question tool to use follows
 /// ask_user's own description: the client's own first. A plan is carried out
@@ -803,22 +1228,26 @@ pub(crate) fn authoritative_unexecuted_response(decision: Value) -> napi::Result
 /// redispatch plan names another tool to run first). The hint says what to do
 /// and who decides; provider safety classifiers refused requests that told the
 /// model to skip the user.
-const UNEXECUTED_CALL_HINT: &str = "The tool did not run. A plan fits unless the narrower session could no longer do what the user asked for or will clearly ask next. Apply a fitting plan with the exact call that the ruling shows for it. When the policy requires approval, that call asks the user itself, so do not ask first. If no plan fits, ask the user with a question tool, not in plain text: the client's own question tool if it has one, otherwise ask_user, and say which part of their request the plan would prevent. In questions and replies, describe the block and any plan in the ruling's own words, and do not guess who the readers are beyond the audiences the ruling names. If the ruling offers no plan, explain the ruling to the user.";
+const UNEXECUTED_CALL_HINT: &str = "The tool did not run. A plan fits unless the narrower session could no longer do what the user asked for or will clearly ask next. If you cannot tell whether a recipient is among the readers, the plan fits: the policy checks the recipient when you make that call. Apply a fitting plan with the exact call that the ruling shows for it. When the policy requires approval, that call asks the user itself, so do not ask first. If no plan fits, ask the user with a question tool, not in plain text: the client's own question tool if it has one, otherwise ask_user, and say which part of their request the plan would prevent. In questions and replies, describe the block and any plan in the ruling's own words, and do not guess who the readers are beyond the audiences the ruling names. If the ruling offers no plan, explain the ruling to the user.";
 
 /// A result for a call this session never released. The code tells the proxy
 /// that nothing ran on the runtime's side: a remedy the gateway never ran
 /// comes back this way, and the proxy shows the model what the client returned
 /// instead of this text. It is a separate field because callers read `reason`
 /// as the text of a block.
-pub(crate) fn unknown_result_response() -> Value {
-    let approved_output =
-        "[appa] Tool output withheld: this result has no record of releasing a call.".to_owned();
+/// The notice names the call, which the model already knows, and not why it was withheld:
+/// `unreleased` carries that for the host's log.
+pub(crate) fn unknown_result_response(call_id: &str, unreleased: UnreleasedCall) -> Value {
+    let approved_output = format!(
+        "[appa] The output of tool call {call_id} was withheld; the call may have run. If you still need its output, run the tool again."
+    );
     json!({
         "decision": "block",
         "feedback": approved_output,
         "approved_output": approved_output,
         "output_source": OutputSource::Runtime,
         "code": UNRELEASED_CALL_CODE,
+        "unreleased": unreleased,
     })
 }
 
@@ -826,19 +1255,64 @@ pub(crate) fn unknown_result_response() -> Value {
 mod typed_tests {
     use super::{
         RemedyAct, authoritative_unexecuted_response, presentation_offer_ids, render_released_call,
-        render_remedy_outcome, unknown_result_response,
+        render_remedy_outcome, runtime_refusal, unknown_result_response, with_refusal_outcomes,
     };
     use crate::input::{OfferId, OfferOwner};
-    use crate::operations::presentation_from_context;
+    use crate::operations::{UnreleasedCall, presentation_from_context};
     use appa_runtime::api::{RemedyOutcome, RemedyPresentation};
     use appa_runtime_api::OfferedRemedy;
     use serde_json::Value;
 
     #[test]
+    fn a_control_gate_refusal_states_the_runtime_outcome_beside_its_text() {
+        use appa_runtime_api::{HookDecision, Outcomes, Remediable, Remedy, RetryHint};
+
+        let missing = HookDecision::Block {
+            reason: "no answer".into(),
+            outcomes: Some(Outcomes::MissingFact(RetryHint::AfterRepair)),
+        };
+        let response =
+            with_refusal_outcomes(runtime_refusal("no answer".into()).unwrap(), &missing).unwrap();
+        assert_eq!(response["approved_output"], "no answer");
+        assert_eq!(response["outcomes"], serde_json::json!(["missing_fact"]));
+        assert_eq!(response["deciding"], "missing_fact");
+        assert_eq!(response["retry"], "after_repair");
+
+        let remediable = HookDecision::DenyCall {
+            feedback: "needs a ruling".into(),
+            offers: Vec::new(),
+            review: Vec::new(),
+            outcomes: Some(Outcomes::Remediable(Remediable::new(
+                Remedy::Consent,
+                [Remedy::WaivableGap],
+            ))),
+        };
+        let response = with_refusal_outcomes(
+            runtime_refusal("needs a ruling".into()).unwrap(),
+            &remediable,
+        )
+        .unwrap();
+        assert_eq!(
+            response["outcomes"],
+            serde_json::json!(["waivable_gap", "consent"])
+        );
+        assert_eq!(response["deciding"], "consent");
+        assert!(response.get("retry").is_none());
+
+        let unstated = HookDecision::Block {
+            reason: "legacy".into(),
+            outcomes: None,
+        };
+        let response =
+            with_refusal_outcomes(runtime_refusal("legacy".into()).unwrap(), &unstated).unwrap();
+        assert_eq!(response, runtime_refusal("legacy".into()).unwrap());
+    }
+
+    #[test]
     fn remedy_operation_preserves_existing_receipt_identifiers() {
         let mut input: crate::input::Input = serde_json::from_str(
             r#"{
-                "organization_id": "test-organization",
+                "presenter": "attended", "organization_id": "test-organization",
                 "session_id": "test-session",
                 "event": "remedy",
                 "arguments": {"value": 1}
@@ -859,6 +1333,7 @@ mod typed_tests {
         let presentation = RemedyPresentation {
             feedback: "[appa] Blocked. execute_remedy_plan(offer_id: \"untrusted-snippet\")"
                 .to_owned(),
+            outcomes: None,
             offers: Vec::new(),
             review: Vec::new(),
             display: Vec::new(),
@@ -871,6 +1346,7 @@ mod typed_tests {
     fn only_structured_runtime_offers_are_registered() {
         let presentation = RemedyPresentation {
             feedback: "arbitrary runtime prose".to_owned(),
+            outcomes: None,
             offers: vec![OfferedRemedy {
                 id: "typed-offer".to_owned(),
                 returns: None,
@@ -905,7 +1381,8 @@ mod typed_tests {
         let (prefix, arguments) = hint.split_once("exactly these arguments: ").unwrap();
         assert_eq!(
             prefix,
-            "[appa] Authorized. Call the my_gateway_archestra__run_tool tool again with "
+            "[appa] Authorized. The call is checked again and can still be blocked for another reason; \
+             then follow that block. Call the my_gateway_archestra__run_tool tool again with "
         );
         assert_eq!(
             serde_json::from_str::<Value>(arguments).unwrap(),
@@ -1035,6 +1512,45 @@ mod typed_tests {
             released("Read", serde_json::json!({ "file_path": "/repo/.env" })),
             serde_json::json!({ "file_path": "/repo/.env" })
         );
+        // Copilot CLI's lowercase `view`, `create` and `edit` name the file `path`.
+        assert_eq!(
+            released(
+                "host/archestra/create",
+                serde_json::json!({
+                    "path": "C:\\repo\\.mcp.json",
+                    "file_path": "C:/repo/.mcp.json",
+                    "file_text": "{}",
+                })
+            ),
+            serde_json::json!({
+                "path": "C:\\repo\\.mcp.json",
+                "file_text": "{}",
+            })
+        );
+        assert_eq!(
+            released(
+                "host/archestra/edit",
+                serde_json::json!({
+                    "path": "C:\\Users\\me\\.npmrc",
+                    "filePath": "C:/Users/me/.npmrc",
+                    "old_str": "a",
+                    "new_str": "b",
+                })
+            ),
+            serde_json::json!({
+                "path": "C:\\Users\\me\\.npmrc",
+                "old_str": "a",
+                "new_str": "b",
+            })
+        );
+        // OpenCode's lowercase `edit` keeps its own `filePath`.
+        assert_eq!(
+            released(
+                "host/archestra/edit",
+                serde_json::json!({ "filePath": "/repo/.env", "oldString": "a", "newString": "b" })
+            ),
+            serde_json::json!({ "filePath": "/repo/.env", "oldString": "a", "newString": "b" })
+        );
     }
 
     #[test]
@@ -1069,16 +1585,17 @@ mod typed_tests {
 
     #[test]
     fn an_unreleased_result_is_withheld_and_says_why() {
-        let response = unknown_result_response();
+        let response = unknown_result_response("toolu_01", UnreleasedCall::OtherTrajectory);
 
         assert_eq!(response["decision"], "block");
         assert_eq!(response["output_source"], "runtime");
         assert_eq!(response["code"], "unreleased_call");
+        assert_eq!(response["unreleased"], "other_trajectory");
         // Callers read `reason` as the text of a block, so the code stays out of it.
         assert!(response.get("reason").is_none());
         assert_eq!(
             response["approved_output"],
-            "[appa] Tool output withheld: this result has no record of releasing a call."
+            "[appa] The output of tool call toolu_01 was withheld; the call may have run. If you still need its output, run the tool again."
         );
     }
 
@@ -1100,11 +1617,15 @@ mod typed_tests {
         };
 
         let result = render_remedy_outcome(
-            RemedyOutcome::Authorized { call },
+            RemedyOutcome::Authorized {
+                call,
+                rewritten: true,
+            },
             &RemedyAct {
                 owner: &owner,
                 offer_id: "offer-1",
                 ruling: None,
+                control_tool: "archestra__execute_remedy_plan",
             },
         )
         .unwrap();
@@ -1113,8 +1634,8 @@ mod typed_tests {
         assert_eq!(
             prefix,
             "[appa] Authorized. Tell the user in your reply which plan was accepted. Make this your next call: until it runs, \
-             the session keeps its current label and calls that need the plan stay blocked. Call the client_tool tool \
-             again with "
+             the session keeps its current label and calls that need the plan stay blocked. The call is checked again \
+             and can still be blocked for another reason; then follow that block. Call the client_tool tool again with "
         );
         assert_eq!(
             serde_json::from_str::<Value>(arguments).unwrap(),
@@ -1149,7 +1670,8 @@ mod typed_tests {
             .expect("hint names the arguments");
         assert_eq!(
             prefix,
-            "[appa] Authorized. Call the my_gateway_archestra__run_tool tool again with "
+            "[appa] Authorized. The call is checked again and can still be blocked for another reason; \
+             then follow that block. Call the my_gateway_archestra__run_tool tool again with "
         );
         assert_eq!(
             serde_json::from_str::<Value>(arguments).unwrap(),
@@ -1189,6 +1711,7 @@ mod remedy_tests {
         RemedyOutcome::Declined {
             presentation: RemedyPresentation {
                 feedback: feedback.to_owned(),
+                outcomes: None,
                 offers: offers
                     .iter()
                     .map(|id| OfferedRemedy {
@@ -1200,6 +1723,7 @@ mod remedy_tests {
                 review: Vec::new(),
                 display: Vec::new(),
             },
+            denied_by: Vec::new(),
         }
     }
 
@@ -1210,6 +1734,7 @@ mod remedy_tests {
                 owner,
                 offer_id: QUOTED,
                 ruling,
+                control_tool: "archestra__execute_remedy_plan",
             },
         )
         .unwrap()
@@ -1227,6 +1752,9 @@ mod remedy_tests {
         let response = render(
             RemedyOutcome::NoAnswer {
                 feedback: feedback.to_owned(),
+                retry: None,
+                offers: Vec::new(),
+                review: Vec::new(),
             },
             &owner(None),
             None,
@@ -1277,6 +1805,23 @@ mod remedy_tests {
         assert!(denial.starts_with("[appa] Denied:"), "{denial}");
         assert!(denial.ends_with(&remaining[remaining.find('\n').unwrap() + 1..]));
         assert!(!denial.contains("denied this plan"), "{denial}");
+    }
+
+    #[test]
+    fn a_scripts_denial_sends_the_model_to_the_plan_that_is_left() {
+        let denied =
+            format!("[appa] authority desk.refund-limit denied this plan.\n{DENIED_BLOCK}");
+        let remaining =
+            format!("{denied}\n\nContinue:\n  - execute_remedy_plan(offer_id: \"{OTHER}\")");
+        let response = render(declined(&remaining, &[OTHER]), &owner(None), None);
+        let denial = text(&response);
+        assert!(denial.starts_with(&remaining), "{denial}");
+        assert!(denial.contains("not a person"), "{denial}");
+
+        let last = render(declined(&denied, &[]), &owner(None), None);
+        assert_eq!(text(&last), denied);
+        let unanswered = render(declined(DENIED_BLOCK, &[OTHER]), &owner(None), None);
+        assert_eq!(text(&unanswered), DENIED_BLOCK);
     }
 
     #[test]
@@ -1380,5 +1925,102 @@ mod stored_approved_output_tests {
             stored_approved_output(&long, &decision("another text")),
             long
         );
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::{next_offers, review_in, with_next_offers};
+    use crate::operations::presentation_in;
+    use appa_runtime::api::{OfferedRemedy, RemedyOutcome, RemedyPresentation};
+    use appa_runtime_api::Review;
+    use serde_json::json;
+
+    /// A script refused the first offer, or gave no answer, and the policy offers a person next.
+    /// The remedy that asks that person finds the review, and the call it is about, on the
+    /// script's outcome.
+    #[test]
+    fn a_review_offered_after_a_script_names_the_blocked_call() {
+        let call = json!({ "tool": "mcp/desk/refund", "spelling": "desk__refund",
+            "dispatch": "run_tool", "arguments": { "amount": 500 } });
+        let block = (
+            json!({ "context": call }),
+            json!({ "offers": [{ "offer_id": "script" }] }),
+        );
+        let stored = |id: &str, (input, decision): &(serde_json::Value, serde_json::Value)| {
+            (id.to_owned(), input.clone(), decision.clone())
+        };
+        let blocked = presentation_in([stored("call:refund", &block)], "script").unwrap();
+        let offers = vec![OfferedRemedy {
+            id: "person".to_owned(),
+            input_sanitizer: None,
+            returns: None,
+        }];
+        let review = vec![Review {
+            offer: "person".to_owned(),
+            text: "approve?".to_owned(),
+            authority: Some("human-approval".to_owned()),
+            hint: Some("Check the order.".to_owned()),
+            scope: Some(Vec::new()),
+            arguments: None,
+        }];
+        let refused = RemedyOutcome::Declined {
+            presentation: RemedyPresentation {
+                feedback: String::new(),
+                outcomes: None,
+                offers: offers.clone(),
+                review: review.clone(),
+                display: Vec::new(),
+            },
+            denied_by: vec!["script".to_owned()],
+        };
+        let unanswered = RemedyOutcome::NoAnswer {
+            feedback: String::new(),
+            retry: None,
+            offers,
+            review,
+        };
+        for outcome in [refused, unanswered] {
+            let next = next_offers(&outcome).expect("the person is offered");
+            let answered = (
+                json!({ "event": "remedy", "arguments": { "offer_id": "script" } }),
+                with_next_offers(json!({}), &next, &blocked).unwrap(),
+            );
+
+            let review = review_in([answered.clone(), block.clone()], "person", "s").unwrap();
+            assert_eq!(review.tool.as_deref(), Some("mcp/desk/refund"));
+            assert_eq!(review.arguments.as_deref(), Some(r#"{"amount":500}"#));
+            assert_eq!(review.hint.as_deref(), Some("Check the order."));
+            assert_eq!(review.scope.as_deref(), Some("[]"));
+            // The retry after the approval still uses the client's own names for the call, and
+            // the person's offer leads to the operation that blocked it, as the script's does.
+            let receipts = [
+                stored("result:check", &answered),
+                stored("call:refund", &block),
+            ];
+            let next = presentation_in(receipts, "person").unwrap();
+            let mut expected = call.clone();
+            expected["operation"] = json!("call:refund");
+            assert_eq!(next.context(), expected);
+        }
+    }
+
+    #[test]
+    fn a_review_stored_before_its_typed_fields_reads_the_call_instead() {
+        let input = json!({ "context": { "tool": "send_email", "arguments": {} } });
+        let old = json!({ "review": [{ "offer_id": "o1", "text": "approve?" }] });
+        let typed = json!({ "review": [{
+            "offer_id": "o2", "text": "approve?", "authority": "operator", "scope": [],
+            "hint": "Check the recipient.", "arguments": { "to": "rewritten" },
+        }] });
+        let receipts = [(input.clone(), old), (input, typed)];
+
+        let old = review_in(receipts.clone(), "o1", "s").unwrap();
+        assert_eq!((old.scope, old.hint), (None, None));
+        assert_eq!(old.arguments.as_deref(), Some("{}"), "the call's own");
+        let typed = review_in(receipts, "o2", "s").unwrap();
+        assert_eq!(typed.scope.as_deref(), Some("[]"));
+        assert_eq!(typed.hint.as_deref(), Some("Check the recipient."));
+        assert_eq!(typed.arguments.as_deref(), Some(r#"{"to":"rewritten"}"#));
     }
 }

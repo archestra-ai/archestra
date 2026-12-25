@@ -2,15 +2,14 @@
 title: Agent Runtime
 description: Run coding agents and long tasks in their own Kubernetes containers
 order: 2
-beta: "Agent Runtime is in Beta and requires the [Agent Sandbox controller](/docs/agents/runtime/setup#cluster-prerequisites)."
-lastUpdated: 2026-11-03
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Agent Runtime gives an agent a dedicated runtime: its own container, running a coding agent such as Claude Code or Codex. You get a live terminal, and the files persist. Send follow-ups and continue later with the same files.
 
-Agent Runtime becomes available when your Kubernetes cluster serves the Agent Sandbox API. It needs persistent storage and the [Agent Sandbox controller](/docs/agents/runtime/setup#cluster-prerequisites). See [Setup](/docs/agents/runtime/setup).
+Agent Runtime becomes available when Archestra can reach a Kubernetes cluster with persistent storage. See [Setup](/docs/agents/runtime/setup#cluster-prerequisites).
 
 A run uses the agent's instructions, tools, skills, and permissions. Its model calls go through the [LLM Proxy](/docs/llm-proxy) and its tools through the [MCP Gateway](/docs/mcp/gateway), so logs, guardrails, and cost limits apply.
 
@@ -18,7 +17,7 @@ A run uses the agent's instructions, tools, skills, and permissions. Its model c
 
 ## Create an Agent With a Dedicated Runtime
 
-Creating, cloning, changing, or removing a dedicated runtime requires **Configure runtime** ([`agent:configure-runtime`](/docs/reference/permissions#agent:configure-runtime)), in addition to access to create or edit the agent. Admin and Platform Admin roles include it; Editor, Member, and existing custom roles do not. Grant it explicitly to custom roles that need runtime configuration. Ordinary edits preserve an existing runtime, and read and run access is unchanged.
+You can pick the runtimes an administrator lets you use, in addition to needing access to create or edit the agent. See [who can use each runtime](#choose-who-can-use-each-runtime). Ordinary edits preserve an existing runtime, and read and run access is unchanged.
 
 1. Go to **Agents** and click **Add Agent**.
 2. Under **Agent Runtimes**, pick **Claude Code**, **Codex**, **OpenCode**, **Hermes**, **OpenClaw**, **Grok Build**, or **Kimi Code**. The agent opens prefilled.
@@ -33,13 +32,38 @@ From a connected client, ask your agent to create one. [`create_agent`](/docs/re
 
 ### Choose and Order Agent Runtimes
 
-With [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update), go to **Settings → Agents → Agent Runtimes** to choose the agents offered during creation.
+With [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update), go to **Settings → Agents → Runtimes** to choose the agents offered during creation.
 
-1. Click **+** to add a choice, or remove one with its **Remove** button.
-2. Drag the agent chips into your preferred order. You can also focus an agent's reorder handle and use the arrow keys.
-3. Click **Save**. The Create Agent cards and Configuration runtime choices follow the saved order.
+1. Choose **Add runtime** to add a choice, or remove one with its **… → Remove from list** action.
+2. Drag the rows into your preferred order. You can also focus a row's reorder handle and use the arrow keys.
 
-Removing a choice preserves existing agents and their runtime configuration.
+Each change saves as you make it. The Create Agent cards and Configuration runtime choices follow the order. Removing a choice preserves existing agents and their runtime configuration.
+
+### Set a Runtime's Settings
+
+Decide once how a runtime's agents start, such as whether Claude Code uses each person's Claude subscription or a provider API key. This requires [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update).
+
+1. Go to **Settings → Agents → Runtimes**, open a runtime's **⋯** menu, and click **Edit runtime**.
+2. Under **Runtime settings**, set its defaults. A built-in runtime has **Credentials to use**, run limits, and tiers. A custom runtime also has its image, protocol, and follow-up delivery.
+3. Click **Save runtime**.
+
+Saved settings apply to agents created afterwards. To bring existing agents up to date, reopen the runtime: **Existing agents** shows how many still use older settings, and **Update** gives them the saved ones.
+
+- Each agent keeps its own environment, credentials, ports, and model.
+- An update is refused, naming the agents, when the new settings would no longer work with an agent's model. Change that agent's model first.
+
+### Choose Who Can Use Each Runtime
+
+Try a runtime with a pilot team before offering it to everyone, and decide who may change its settings on their agents. Open the runtime's **Edit runtime** dialog and set **Who can use it** under **General**:
+
+- **Can use:** create agents on the runtime. They take its settings and can't change them.
+- **Can use and configure:** create agents on it and change its settings on those agents.
+- **Full access:** also change who can use it.
+
+Admin and Platform Admin have full access to every runtime, and a new custom runtime starts with only them. To set access for all runtimes at once, use **Permissions** on the Runtimes page.
+
+- Running an image that isn't one of your runtimes needs **Can use and configure** on every runtime.
+- Running or chatting with an existing agent is decided by the agent's own permissions, not the runtime's.
 
 ### Update the Image
 
@@ -51,17 +75,28 @@ If you change a custom image or the **Privileged mode** setting, which grants ac
 
 Each run gets a temporary virtual key. Provider keys stay in Archestra.
 
-- **Claude Code:** your Claude Pro or Max subscription, or an API key for Anthropic, Amazon Bedrock, or Anthropic on Vertex AI.
-- **Codex:** your ChatGPT subscription, connected under **Model Providers**. An OpenAI API key does not replace it.
-- **Grok Build:** your SuperGrok subscription, connected under **Model Providers**, or an xAI API key. Pick an xAI model, such as `grok-4.7`.
+- **Claude Code:** your Claude Pro or Max subscription, or an API key for Anthropic, Amazon Bedrock, or Anthropic on Vertex AI. A [custom image](/docs/agents/runtime/custom-images) that runs Claude Code can use the subscription too.
+- **Codex:** your ChatGPT subscription, or an OpenAI API key.
+- **Grok Build:** your SuperGrok subscription, or an xAI API key. Pick an xAI model, such as `grok-4.7`.
+- **GitHub Copilot CLI:** your GitHub Copilot subscription, or an enterprise plan your organization connected under **Model Providers**.
 - **Kimi Code:** a Kimi Code membership key, added as a Kimi Code key under **Model Providers**, for yourself or shared with a team. Pick a Kimi Code model, such as `k3.1-pro`.
 - **Other agents:** any [model provider](/docs/llm-proxy/providers) configured in Archestra.
 
 What to know:
 
-- Each person connects their own Claude, ChatGPT or SuperGrok subscription before their first run. Subscription usage, Kimi Code included, shows in the logs, but it does not count toward cost limits.
+- Each person connects their own Claude, ChatGPT, SuperGrok, or GitHub Copilot subscription on the agent's page before their first run. Subscription usage, Kimi Code included, shows in the logs, but it does not count toward cost limits.
 - Claude subscription runs use Opus unless you select another **Model**. **Claude account default** follows Claude Code's choice for your account.
 - Tools run with the permissions of the person who started the run.
+
+### Choose the Account a Run Uses
+
+![Credentials to use in Claude Code runtime settings, showing personal Claude subscriptions and a provider API key](/docs/automated_screenshots/agents-runtime_account-settings.webp)
+
+When a team shares a coding agent, people rarely want the same billing setup: one engineer would rather run tasks on their own Claude or ChatGPT subscription than burn API usage budget, while another needs a shared API key. Archestra resolves who pays in three layers - **runtime → agent → user** - where each layer locks what it sets and passes anything left open to the layer below:
+
+- **Runtime:** in **Settings → Agents → Runtimes**, lock every agent on a runtime to personal subscriptions or API usage, and optionally pin a shared key and model.
+- **Agent:** when the runtime leaves the choice open, the agent editor chooses whether it allows personal subscriptions, a provider API key, or both, and can optionally fix the key and model.
+- **User:** when an agent allows both, each user switches their own runs between their personal subscription and an API key on the agent's page, without changing the agent for anyone else.
 
 ### Clone a Private GitHub Repository
 
@@ -74,9 +109,9 @@ Give a built-in coding agent a `GITHUB_TOKEN`, and it can clone, commit, push, a
 
 What to know:
 
-- For a token used only by this agent, choose **Resource-specific secret** instead. Secret values are provided after saving; turn on **Required variable** to have Chat prompt for a missing value before a run.
+- For a token used only by this agent, choose **Resource-specific secret** instead. Secret values are provided after saving; turn on **Required variable** to have Chat prompt for a missing value before a run. Without it, the run starts without the value, and its messages link to where the value is set up when they mention it.
 - **Accept credentials from a connected client** controls [credential transfers during handoff](/docs/agents/runtime/handoff#pass-a-credential). It is not required for secrets configured under **Environment**.
-- The built-in images include Node.js, Python, Rust, and PostgreSQL with pgvector. To compile code with another toolchain, such as Go, [extend the agent image](/docs/agents/runtime/custom-images#add-a-toolchain).
+- The built-in images include Node.js, Python, and C/C++ build tools. For another toolchain, a browser, or a database, [extend the agent image](/docs/agents/runtime/custom-images#add-a-toolchain); an agent can also install tools under its home directory, which persists with the workspace.
 
 ## Run a Task
 
@@ -138,7 +173,7 @@ What to know:
 [Guardrails](/docs/agents/guardrails) check each tool call and tool result inside the run.
 
 - **Delegated runs** get their parent's restrictions before work starts. Follow-up instructions keep them. An answer crosses the guardrail check before another agent gets it.
-- **Review:** a run has no person at hand. By default, a call that needs human approval waits. Set **Human approval** under **Break the glass** in **Settings → Guardrails** to **Waive in unattended sessions** to let it run anyway and approve a plan that needs one for the agent. Each waiver records a yell in the **Yells** tab, and with the default **Yell tool** setting that yell also turns Guardrails off for the run's session. With the default, the review shows in the run's live terminal as the agent's own question card or form, and only the run's owner approves or denies it there. Client permission settings cannot approve it.
+- **Review:** a run has no person at hand. By default, a call that needs human approval waits up to 10 minutes. The review shows on the run's page, above the live terminal, and the run's owner approves or denies it there, signed in to the platform. Nothing inside the run can approve it: not the terminal, not client permission settings, not an API key. Set **Approvals** to **Automatic in Agent Runtime** under **Settings → Guardrails** to have the platform approve for the agent in runs.
 - **File downloads:** a protected transfer checks the pinned file content before it returns a download command. It refuses a file that needs changes or that passes the protected export limit. The session owner can still download directly.
 - **Old sessions:** turning on Guardrails does not protect work that started before. Start a new session. Guardrails do not replace filesystem or network sandboxing.
 
@@ -148,8 +183,8 @@ What to know:
 - **A coordinator agent:** add the agent as a [subagent](/docs/agents/subagents). The coordinator keeps answering while the run works. This also covers messaging channels: the result returns to the original thread.
 - **Messaging channels:** a message to the agent in [Slack](/docs/agents/triggers-and-channels/slack), [Microsoft Teams](/docs/agents/triggers-and-channels/ms-teams), or [Telegram](/docs/agents/triggers-and-channels/telegram) starts a run. The bot replies with a link to the run, then posts the result in the thread. A follow-up from the same person continues their run.
 - **Email:** an [email](/docs/agents/triggers-and-channels/email) to the agent starts a run. The result returns in the thread when replies are on.
-- **A2A:** A2A clients start runs and continue them with the same `contextId`. See [A2A](/docs/agents/triggers-and-channels/webhook-a2a#sdks).
-- **Scripts and CI:** a script starts a run with [`start_agent_run`](/docs/reference/archestra-mcp-server#start_agent_run) through an MCP Gateway and polls [`get_agent_run`](/docs/reference/archestra-mcp-server#get_agent_run). The run ends when the agent finishes. A failed run says whether to start again: see [Read Why a Run Failed](#read-why-a-run-failed). Continue the saved workspace with [`steer_agent_run`](/docs/reference/archestra-mcp-server#steer_agent_run).
+- **A2A:** A2A clients start runs and continue them with the same `contextId`. Client-credentials OAuth applications cannot use Agent Runtime, even when bound to a service account. Use a permitted service-account API key or a user credential instead. See [A2A](/docs/agents/triggers-and-channels/webhook-a2a#sdks).
+- **Scripts and CI:** with a permitted service-account API key or user credential, a script starts a run with [`start_agent_run`](/docs/reference/archestra-mcp-server#start_agent_run) through an MCP Gateway and polls [`get_agent_run`](/docs/reference/archestra-mcp-server#get_agent_run). The run ends when the agent finishes. A failed run says whether to start again: see [Read Why a Run Failed](#read-why-a-run-failed). Continue the saved workspace with [`steer_agent_run`](/docs/reference/archestra-mcp-server#steer_agent_run).
 
 ### Read Why a Run Failed
 
@@ -159,16 +194,17 @@ A failed run carries a stable `failure.code`, so a script can retry or stop with
 | --- | --- | --- |
 | `launch.kubernetes_unavailable` | Yes | The Kubernetes API was overloaded or unavailable. |
 | `launch.kubernetes_rejected` | No | Kubernetes refused the run's objects. |
-| `launch.controller_missing` | No | The cluster has no Agent Sandbox controller. |
+| `launch.controller_missing` | No | Agent Runtime has no Kubernetes cluster to run on. |
 | `launch.misconfigured` | No | The agent's settings or the caller's credentials do not allow a start. |
 | `launch.capacity_timeout` | Yes | The pod did not start or resume in time. |
 | `launch.credentials_timeout` | Yes | The run's credentials did not reach the pod in time. |
-| `pod.evicted` | Yes | Kubernetes evicted or preempted the pod. |
+| `launch.guardrails_unavailable` | Yes | Guardrails could not bind the run for a reason that clears on its own. |
+| `pod.evicted` | Yes | Kubernetes evicted or preempted the pod. With [auto-continue](/docs/agents/runtime/setup#spot-nodes-and-node-loss) on, a new turn continues the run. |
 | `pod.oom_killed` | No | The run reached its tier's memory limit, and the kernel killed it. |
 | `pod.workspace_full` | No | The agent filled its workspace volume. Ask an administrator for a larger volume. |
 | `pod.image_pull` | No | The image could not be pulled. |
 | `pod.failed` | No | The pod failed for another reason. |
-| `turn.interrupted` | Yes | The pod was replaced while the agent worked. The turn is not repeated. |
+| `turn.interrupted` | Yes | The pod was replaced, or stopped from outside the run (for example, its node shut down), while the agent worked. The turn is not repeated. With [auto-continue](/docs/agents/runtime/setup#spot-nodes-and-node-loss) on, a new turn continues the run. |
 | `turn.recording_failed` | Yes | The terminal recording stopped, so the turn stopped. |
 | `turn.process_exited` | No | The agent exited before it reported a result. |
 | `turn.exit_status` | No | The agent exited with an error and gave no reason. |
@@ -199,4 +235,4 @@ What to know:
   - `500` with `x-should-retry: false`: an administrator must fix the policy or the deployment setting the message names, or report the reference it carries.
   - `503`: a short outage. The client retries on its own.
 - **A model call fails with HTTP 400 and names `X-Archestra-Runtime-Binding`:** the agent's image does not send the [run headers](/docs/agents/runtime/custom-images#send-the-run-headers). Rebuild it on a current maintained image, then start a new run.
-- **Find a run's traffic:** LLM Proxy Logs and MCP Gateway Logs show the run ID. For health metrics, see [Agent Runtime Health](/docs/admin/observability/metrics/agent-runtime).
+- **Find a run's traffic:** LLM Proxy and MCP Gateway events in **Logs** show the run ID. For health metrics, see [Agent Runtime Health](/docs/admin/observability/metrics/agent-runtime).

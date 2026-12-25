@@ -1,12 +1,20 @@
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { enterOpenappaEncryptedChat } from "@/openappa/encrypted-chat";
-import { validateAzureModelOperation } from "@/services/azure-model-capabilities";
-import { resolvePricingQuote } from "@/services/billable-usage";
+import {
+  resolveAzureModelCapabilities,
+  validateAzureModelOperation,
+} from "@/services/azure-model-capabilities";
+import {
+  hasEstimatedModelPrice,
+  resolvePricingQuote,
+} from "@/services/billable-usage";
 import {
   fireworksModelAliases,
   isFireworksEndpoint,
   resolveFireworksModel,
 } from "@/services/fireworks-model";
+import { githubCopilotCatalogModelId } from "@/services/github-copilot-model";
 import type { BillingAttribution } from "@/utils/billable-usage";
 import { primaryBillingUsage } from "@/utils/billable-usage";
 import { ObservedProviderUsageError } from "@/utils/observed-provider-usage-error";
@@ -22,7 +30,7 @@ import { uuidv7 } from "@/utils/uuid";
 import {
   APP_ID_HEADER,
   ArchestraInternalErrorCode,
-  AUTO_ROUTABLE_HEADER,
+  AUTO_ROUTER_ID_HEADER,
   type BillingMode,
   CHAT_API_KEY_ID_HEADER,
   hasArchestraTokenPrefix,
@@ -55,9 +63,11 @@ import {
   getArchestraToolArgsSchema,
   getArchestraToolInputSchema,
 } from "@/archestra-mcp-server";
-import { repairEnvelopedToolArgs } from "@/archestra-mcp-server/run-tool";
+import {
+  preflightThirdPartyRunToolArgs,
+  repairEnvelopedToolArgs,
+} from "@/archestra-mcp-server/run-tool";
 import { repairStringifiedToolCallArgs } from "@/archestra-mcp-server/tool-args-repair";
-import { followsOrganizationRouting } from "@/auto-routing/organization-default";
 import {
   assertNotAutoOnNativeRoute,
   routeInternalAutoSession,
@@ -88,6 +98,8 @@ import {
   UserTokenModel,
 } from "@/models";
 import type { LimitViolationResponse } from "@/models/limit";
+import ModelPoolUsageModel from "@/models/model-pool-usage";
+import OAuthClientModel from "@/models/oauth-client";
 import ProxyRequestContextModel, {
   type ProxyRequestState,
 } from "@/models/proxy-request-context";
@@ -114,13 +126,13 @@ import {
   EVENT_GENAI_CONTENT_COMPLETION,
   type SpanTeamInfo,
 } from "@/observability/tracing";
+import {
+  CALLER_TRACE_HEADER,
+  resumeCallerTrace,
+} from "@/observability/tracing/caller-trace";
 import { stripChildTrajectoryReceipts } from "@/openappa/child-trajectory-receipt";
 import { sanitizeProviderBoundRequest } from "@/openappa/request";
 import { isAppaChatSource } from "@/openappa/service";
-import {
-  captureSoftBlockMode,
-  withSoftBlockRequest,
-} from "@/openappa/soft-block";
 import type { GovernedThread } from "@/openappa/thread-state";
 import { restoreTrajectoryStampText } from "@/openappa/trajectory-stamp";
 import { startedUnenforced } from "@/openappa/unenforced";
@@ -128,6 +140,7 @@ import { appaWireFamily } from "@/openappa/wire";
 import {
   admitOpenappaRequest,
   type OpenappaAdmission,
+  resolveDisconnectBypass,
   resolveInstallerSetupBypass,
 } from "@/proxy/plugins/appa-plugin-archestra/host/admission";
 import { BufferedChildStream } from "@/proxy/plugins/appa-plugin-archestra/host/child-stream-buffer";
@@ -137,6 +150,10 @@ import {
   scrubOpenappaIngress,
 } from "@/proxy/plugins/appa-plugin-archestra/host/ingress";
 import { OpenappaReceipts } from "@/proxy/plugins/appa-plugin-archestra/host/receipts";
+import {
+  APPA_WITHDRAWN_CHILD_RETURN,
+  GROK_DEFERRED_TOOLS,
+} from "@/proxy/plugins/appa-plugin-archestra/types";
 import {
   getLlmProxyPluginRegistry,
   type LlmProxyPluginRegistry,
@@ -149,11 +166,18 @@ import { llmProxyTiming } from "@/server/llm-proxy-timing";
 import { claudeCodeAccountManager } from "@/services/agent-runtime/claude-code-account";
 import { configCache } from "@/services/config-cache";
 import { enrichDiscoveredModel } from "@/services/discovered-model-enrichment";
-import { getGuardrailsDeploymentFromSnapshot } from "@/services/guardrails-deployment";
+import {
+  captureGuardrailsDispatchSettings,
+  getGuardrailsDeploymentFromSnapshot,
+  withGuardrailsRequest,
+} from "@/services/guardrails-deployment";
 import { LlmThroughput, ThroughputError } from "@/services/llm-throughput";
+import { llmToolCallSessions } from "@/services/llm-tool-call-sessions";
 import { resolveRequestAttributionLabels } from "@/services/request-attribution-labels";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { assertSubscriptionCredentialForProvider } from "@/services/subscription-credential-guard";
 import {
+  type AzureIdentity,
   ApiError,
   type GatewayAgent,
   type HostedToolCall,
@@ -166,9 +190,11 @@ import {
   type OpenAiCodexPassthrough,
   type StreamErrorFrameContext,
   type ToolCallBlock,
+  type VertexAiSettings,
 } from "@/types";
 import type { AttributionLabels } from "@/types/attribution-label";
 import type { AutoRoutingRequestContext } from "@/types/auto-routing";
+import { ManagedOauthClientMetadataSchema } from "@/types/managed-oauth-client";
 import { asRecord } from "@/utils/as-record";
 import { clientDisconnectSignal } from "@/utils/client-disconnect-signal";
 import { repairLoneSurrogates } from "@/utils/lone-surrogates";
@@ -185,12 +211,14 @@ import {
 import { ANTHROPIC_SUBSCRIPTION_UPSTREAM } from "./common";
 import {
   assertConsistentUserCredentials,
+  assertMayUseAgent,
   assertPlatformAuthenticated,
   attemptJwksAuth,
   isJwtLike,
   readPassthroughAuthenticationSnapshot,
   resolveAgent,
   validateLlmOAuthAccessToken,
+  validateLlmProxyIdentityToken,
   validatePassthroughVirtualKey,
   validateVirtualApiKey,
   virtualKeyRateLimiter,
@@ -205,6 +233,7 @@ import {
   estimateCutOffAttemptUsage,
   handleError,
   isRetryableUpstreamConnectionFailure,
+  pickSessionAffinityHeaders,
   planDispatchModeToolCallRewrites,
   poolFailoverReason,
   recordBlockedToolCallMetrics,
@@ -216,6 +245,7 @@ import {
   withProviderToolCallIds,
   withSessionContext,
 } from "./llm-proxy-helpers";
+import { compatiblePoolMembers } from "./model-pool-capabilities";
 import {
   MODEL_POOL_FIRST_CHUNK_TIMEOUT_MS,
   MODEL_POOL_MAX_RESPONSE_TIMEOUT_MS,
@@ -248,12 +278,18 @@ import { getAzureProxyIngress } from "./utils/azure-ingress";
 import { isBedrockPromptOverBudget } from "./utils/bedrock-prompt-budget";
 import { withClaudeDesktopSubscriptionPreamble } from "./utils/claude-desktop-subscription";
 import { resolveClientGatewayBindings } from "./utils/client-gateway-bindings";
+import {
+  withClientModelName,
+  withClientModelNameInSse,
+} from "./utils/client-model-name";
 import { consumeClientRuntimeEvidence } from "./utils/client-runtime-evidence";
+import { withDefaultReasoningEffort } from "./utils/default-reasoning-effort";
 import {
   type EncryptedChatAuditDisposition,
   redactEncryptedChatInteraction,
   resolveEncryptedChatAuditContext,
 } from "./utils/encrypted-chat-session";
+import { GrokDeferredTools } from "./utils/grok-deferred-tools";
 import type { SessionSource } from "./utils/headers/session-id";
 
 const {
@@ -288,6 +324,12 @@ export interface LLMProxyContext<TRequest> {
   getUpstreamUsage?: MemberTransport["getUsage"];
   /** Set when the request's model is a model pool's name. */
   modelPool?: ModelPoolRouting;
+  /**
+   * The model name the client asked for, when it called a pool by that name.
+   * Responses answer with it instead of the member's real model; see
+   * `withClientModelName`.
+   */
+  clientModelName?: string;
   /** Set when a platform call on the organization default was auto routed. */
   autoRoutedTier?: AutoRoutedTier;
   billingAttribution?: BillingAttribution;
@@ -357,6 +399,7 @@ export interface LLMProxyContext<TRequest> {
 /** How a request is spread across its model pool's members. */
 export interface ModelPoolRouting {
   plan: ModelPoolPlan;
+  abortSignal?: AbortSignal;
   prepareAttempt: (member: PlannedMember) => Promise<void>;
   checkLimits: (member: PlannedMember) => Promise<void>;
   transportFor: (
@@ -425,6 +468,12 @@ function getProviderMessagesCount(messages: unknown): number | null {
   return null;
 }
 
+/**
+ * The subscription route follows the credential, not the client name: a JWT
+ * bearer with a `chatgpt-account-id` is a ChatGPT login whatever `originator`
+ * says. A host that embeds `codex app-server` sends its own name there, and
+ * api.openai.com rejects the login for every client.
+ */
 function resolveOpenAiCodexPassthrough(params: {
   provider: Pick<
     LLMProvider<unknown, unknown, unknown, unknown, unknown>,
@@ -452,12 +501,7 @@ function resolveOpenAiCodexPassthrough(params: {
     provider.interactionType !== "openai:responses" ||
     (readSingleHeader(headers, "x-archestra-opencode-oauth-bridge") !==
       "true" &&
-      !(
-        isCodexOriginator(originator) &&
-        accountId !== undefined &&
-        accessToken &&
-        isJwtLike(accessToken)
-      ))
+      !(accountId !== undefined && accessToken && isJwtLike(accessToken)))
   ) {
     return undefined;
   }
@@ -538,6 +582,7 @@ export async function handleLLMProxy<
   request: FastifyRequest,
   reply: FastifyReply,
   provider: LLMProvider<TRequest, TResponse, TMessages, TChunk, THeaders>,
+  options?: { converseTranslation?: "native" | "unsupported" },
 ): Promise<FastifyReply> {
   const telemetry = getLlmProxyRequestTelemetry({
     request,
@@ -552,13 +597,14 @@ export async function handleLLMProxy<
     stream: asRecord(body)?.stream === true,
   });
   try {
-    return await withSoftBlockRequest(() =>
+    return await withGuardrailsRequest(() =>
       handleObservedLLMProxy({
         body,
         request,
         reply,
         provider,
         telemetry,
+        converseTranslation: options?.converseTranslation,
       }),
     );
   } catch (error) {
@@ -585,12 +631,14 @@ async function handleObservedLLMProxy<
   reply,
   provider,
   telemetry,
+  converseTranslation,
 }: {
   body: TRequest;
   request: FastifyRequest;
   reply: FastifyReply;
   provider: LLMProvider<TRequest, TResponse, TMessages, TChunk, THeaders>;
   telemetry: LlmProxyRequestTelemetry;
+  converseTranslation?: "native" | "unsupported";
 }): Promise<FastifyReply> {
   const streamTiming: StreamTiming = { requestReceivedAt: Date.now() };
   const clientRuntimeEvidence = consumeClientRuntimeEvidence(request);
@@ -660,6 +708,7 @@ async function handleObservedLLMProxy<
     : null;
   let virtualKeyId = authOverride?.virtualKeyId;
   let passthroughVirtualKeyId: string | undefined;
+  let identityTokenAuthenticated = false;
   // The first credential that names a billing team pays; the passthrough key
   // resolves first, matching its precedence for per-key limits.
   let billingTeamId = authOverride?.billingTeamId;
@@ -690,13 +739,20 @@ async function handleObservedLLMProxy<
     : undefined;
   const untrustedAppaChatSource =
     isAppaChatSource(parsedSource) && !internalCall;
+  // A sanitizer's log rows keep no content, so only the platform's own
+  // guardrail call may name that source; from anyone else it would hide the
+  // request from the logs.
+  const untrustedSanitizerSource =
+    parsedSource === "guardrail:sanitizer" && !proof.guardrail;
   // `model_router` is assigned by the route auth override, not accepted from
   // the public source header. APPA-capable Chat sources have the same
   // internal-proof-only trust boundary.
   const source: InteractionSource =
     authOverride?.source ??
     openCodeSource ??
-    (parsedSource === "model_router" || untrustedAppaChatSource
+    (parsedSource === "model_router" ||
+    untrustedAppaChatSource ||
+    untrustedSanitizerSource
       ? "api"
       : parsedSource) ??
     "api";
@@ -725,19 +781,30 @@ async function handleObservedLLMProxy<
   // When the chat route calls the LLM proxy via localhost, the traced fetch injects these
   // headers so the LLM span becomes a child of the chat parent span.
   // For external API calls (no traceparent header), this returns root context (unchanged behavior).
-  const parentContext = propagation.extract(
+  // A model call of a run that continues its caller's trace says so itself;
+  // that is believed only from this process, never from an outside client.
+  const callerTraceHeader = request.headers[CALLER_TRACE_HEADER];
+  delete request.headers[CALLER_TRACE_HEADER];
+  const extractedContext = propagation.extract(
     otelContext.active(),
     request.headers,
   );
+  const parentContext = internalCall
+    ? resumeCallerTrace(extractedContext, callerTraceHeader)
+    : extractedContext;
   telemetry.setTraceContext(parentContext);
 
   // Removes gateway tool attestation markers from the body in place
   // before adapters, logs, provider requests, or database records access them.
+  const grokDeferred =
+    utils.headers.clientApp.detectGrokClientId(request.headers) ||
+    request.headers["x-archestra-agent-id"] === "grok-build"
+      ? new GrokDeferredTools(body)
+      : undefined;
   const gatewayToolDeclarations =
     utils.gatewayToolDeclarations.extractGatewayToolDeclarations(body);
   const requestAdapter = provider.createRequestAdapter(body);
   telemetry.setStreaming(requestAdapter.isStreaming());
-  assertNotAutoOnNativeRoute(requestAdapter.getModel());
   const streamAdapter = provider.createStreamAdapter(body);
   const providerMessages = requestAdapter.getProviderMessages();
   const messagesCount = getProviderMessagesCount(providerMessages);
@@ -771,6 +838,7 @@ async function handleObservedLLMProxy<
   const authenticationSnapshot =
     !agentId &&
     passthroughVirtualKeyToken &&
+    hasArchestraTokenPrefix(passthroughVirtualKeyToken) &&
     !authOverride &&
     virtualKeyRateLimiter.hasRecentValidation(passthroughVirtualKeyToken)
       ? await readPassthroughAuthenticationSnapshot({
@@ -781,6 +849,10 @@ async function handleObservedLLMProxy<
   const resolvedAgent =
     authenticationSnapshot?.agent ?? (await resolveAgent(agentId));
   const resolvedAgentId = resolvedAgent.id;
+  await assertNotAutoOnNativeRoute({
+    model: requestAdapter.getModel(),
+    organizationId: resolvedAgent.organizationId,
+  });
   // Pre-call reads shared within this request only; never stored or reused.
   logger.debug(
     { resolvedAgentId, agentName: resolvedAgent.name, wasExplicit: !!agentId },
@@ -817,22 +889,34 @@ async function handleObservedLLMProxy<
       credential: passthroughVirtualKeyToken,
     });
     try {
-      const passthroughResult = await validatePassthroughVirtualKey({
+      const identityResult = await validateLlmProxyIdentityToken({
         tokenValue: passthroughVirtualKeyToken,
+        expectedProvider: providerName,
         agent: resolvedAgent,
-        oauthTokenCandidate,
-        authenticationSnapshot,
       });
+      if (identityResult?.userId) {
+        identityTokenAuthenticated = true;
+        passthroughUserId = identityResult.userId;
+        userId = identityResult.userId;
+        resolvedUser = await UserModel.getById(identityResult.userId);
+      } else {
+        const passthroughResult = await validatePassthroughVirtualKey({
+          tokenValue: passthroughVirtualKeyToken,
+          agent: resolvedAgent,
+          oauthTokenCandidate,
+          authenticationSnapshot,
+        });
+        passthroughVirtualKeyId = passthroughResult.passthroughVirtualKeyId;
+        passthroughUserId = passthroughResult.userId;
+        nonOAuthTokenHash = passthroughResult.nonOAuthTokenHash;
+        billingTeamId ??= passthroughResult.billingTeamId;
+        // Authenticated identity → overrides the unauthenticated X-Archestra-User-Id.
+        userId = passthroughResult.userId;
+        resolvedUser = passthroughResult.user;
+      }
       await virtualKeyRateLimiter.recordSuccess({
         credential: passthroughVirtualKeyToken,
       });
-      passthroughVirtualKeyId = passthroughResult.passthroughVirtualKeyId;
-      passthroughUserId = passthroughResult.userId;
-      nonOAuthTokenHash = passthroughResult.nonOAuthTokenHash;
-      billingTeamId ??= passthroughResult.billingTeamId;
-      // Authenticated identity → overrides the unauthenticated X-Archestra-User-Id.
-      userId = passthroughResult.userId;
-      resolvedUser = passthroughResult.user;
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 401) {
         await virtualKeyRateLimiter.recordFailure({
@@ -849,9 +933,12 @@ async function handleObservedLLMProxy<
   if (
     !authOverride &&
     !passthroughVirtualKeyId &&
+    !identityTokenAuthenticated &&
     provider.provider === "openai" &&
     provider.interactionType === "openai:responses" &&
-    isCodexOriginator(readSingleHeader(request.raw.headers, "originator")) &&
+    (isCodexOriginator(readSingleHeader(request.raw.headers, "originator")) ||
+      readSingleHeader(request.raw.headers, "chatgpt-account-id") !==
+        undefined) &&
     isJwtLike(
       readSingleHeader(request.raw.headers, "authorization")?.match(
         /^Bearer\s+([^\s]+)$/i,
@@ -867,12 +954,13 @@ async function handleObservedLLMProxy<
   // The client owns refresh and rotation for this access token. Keep the
   // credential in request-local client options. Never resolve or save it as
   // an Archestra-managed provider credential.
-  const openAiCodexPassthrough = passthroughVirtualKeyId
-    ? resolveOpenAiCodexPassthrough({
-        provider,
-        headers: request.raw.headers,
-      })
-    : undefined;
+  const openAiCodexPassthrough =
+    passthroughVirtualKeyId || identityTokenAuthenticated
+      ? resolveOpenAiCodexPassthrough({
+          provider,
+          headers: request.raw.headers,
+        })
+      : undefined;
 
   // Authenticate and resolve API key (JWKS → virtual key → header extraction → keyless check)
   let apiKey: string | undefined;
@@ -893,7 +981,9 @@ async function handleObservedLLMProxy<
   /** A pool the virtual key or OAuth client was granted for the requested model. */
   let grantedPoolId: string | undefined;
   let wasOAuthAuthenticated = false;
-  let authMethod = authOverride?.authMethod;
+  let authMethod =
+    authOverride?.authMethod ??
+    (identityTokenAuthenticated ? ("oauth_user" as const) : undefined);
   let authenticatedApp = authOverride?.authenticatedApp;
   if (authOverride?.userId) {
     userId = authOverride.userId;
@@ -938,9 +1028,9 @@ async function handleObservedLLMProxy<
     !authOverride &&
     Boolean(
       passthroughVirtualKeyId &&
-        passthroughUserId &&
-        rawApiKey &&
-        rawApiKey === passthroughVirtualKeyToken,
+      passthroughUserId &&
+      rawApiKey &&
+      rawApiKey === passthroughVirtualKeyToken,
     );
   if (
     rawApiKeyMatchesPassthrough &&
@@ -1102,6 +1192,7 @@ async function handleObservedLLMProxy<
         allowModelPool: true,
         agentId,
         agent: resolvedAgent,
+        agentAccessDecided: internalCall,
       });
       await virtualKeyRateLimiter.recordSuccess({ credential: rawApiKey });
       apiKey = virtualResult.apiKey;
@@ -1212,7 +1303,13 @@ async function handleObservedLLMProxy<
   // first-party clients a machine-readable signal (mirrors
   // ChatErrorCode.ProviderAuthRequired); the connect URL is in the message so
   // generic OpenAI/Anthropic clients surface something actionable too.
-  if (providerRequiresPerUserCredential(providerName) && !apiKey) {
+  // Pool-only credentials resolve their member's key after planning. The pool
+  // grant does not bypass the planner's or dispatcher's ownership checks.
+  if (
+    providerRequiresPerUserCredential(providerName) &&
+    !apiKey &&
+    !(authOverride?.modelPoolId ?? grantedPoolId)
+  ) {
     const providerLabel = providerDisplayNames[providerName];
     const connectUrl = `${config.frontendBaseUrl}/settings`;
     logger.info(
@@ -1238,6 +1335,7 @@ async function handleObservedLLMProxy<
       wasOAuthAuthenticated ||
       personalTokenUserId !== undefined,
     wasPassthroughKeyValidated: passthroughVirtualKeyId !== undefined,
+    wasIdentityTokenValidated: identityTokenAuthenticated,
     wasJwksAuthenticated,
     isInternalCall: internalCall,
     providerSuppliesServerCredential:
@@ -1270,17 +1368,49 @@ async function handleObservedLLMProxy<
     personalTokenUserId ??
     regularVirtualKeyUserId;
 
+  // A user the identity provider deactivated (SCIM) keeps their keys and
+  // tokens but cannot use them.
+  if (
+    authenticatedUserId &&
+    (await softDeletedUsers.isSoftDeleted(authenticatedUserId))
+  ) {
+    throw new ApiError(
+      403,
+      "Your account was deactivated in your identity provider",
+    );
+  }
+
+  if (
+    proof.serviceAccountId &&
+    serviceAccountId &&
+    proof.serviceAccountId !== serviceAccountId
+  ) {
+    throw new ApiError(401, "Credentials identify different service accounts.");
+  }
+  serviceAccountId ??= proof.serviceAccountId;
   if (serviceAccountId && authenticatedUserId) {
     throw new ApiError(
       401,
       "Credentials identify both a user and a service account.",
     );
   }
+  const authenticatedPrincipalId = serviceAccountId
+    ? serviceAccountUserId(serviceAccountId)
+    : authenticatedUserId;
   if (serviceAccountId) {
     // A caller-supplied user hint cannot change the credential's principal.
     userId = undefined;
     resolvedUser = null;
   }
+  // An agent other than the organization's default proxy serves only callers
+  // who may use it, whatever credential identified them. In-process callers
+  // (chat, A2A, schedules) decided access before calling.
+  // The Unified Model API checks its own callers before handing over.
+  if (!internalCall && !authOverride && authenticatedPrincipalId)
+    await assertMayUseAgent({
+      agent: resolvedAgent,
+      userId: authenticatedPrincipalId,
+    });
   // A personal standard key's authenticated owner controls user limits,
   // spend, and logs, even when an unauthenticated identity hint is supplied.
   // Any other authenticated user credential was checked for consistency above.
@@ -1298,6 +1428,35 @@ async function handleObservedLLMProxy<
           ? "personal_token"
           : "provider_key";
   }
+
+  // A2A uses the agent's provider credential. Its proof-bound execution
+  // reference names the application for audit only; it must not replace the
+  // credential identity used by authorization, billing, or proxy limits.
+  const a2aClient =
+    oauthExecution && !authenticatedApp
+      ? await OAuthClientModel.findByClientId(
+          oauthExecution.execution.clientId,
+        ).catch((error) => {
+          logger.warn(
+            { error },
+            "Failed to resolve A2A OAuth application for audit",
+          );
+          return null;
+        })
+      : null;
+  const a2aClientMetadata = a2aClient
+    ? ManagedOauthClientMetadataSchema.safeParse(a2aClient.metadata).data
+    : undefined;
+  const attributedOAuthApp =
+    authenticatedApp ??
+    (a2aClient &&
+    a2aClientMetadata?.organizationId === resolvedAgent.organizationId
+      ? {
+          id: a2aClient.id,
+          name: a2aClient.name ?? a2aClient.clientId,
+          clientId: a2aClient.clientId,
+        }
+      : undefined);
 
   // Encrypted chat sessions: interaction rows keep all usage/cost/session
   // metadata, but their content-bearing fields are encrypted under the
@@ -1318,7 +1477,7 @@ async function handleObservedLLMProxy<
   // deployment whose Log Content mode is Metadata only.
   const isEncryptedChatSession = encryptedChat.kind !== "none";
   const suppressContent =
-    isEncryptedChatSession || resolveLogContentMode() === "metadata_only";
+    isEncryptedChatSession || resolveLogContentMode(source) === "metadata_only";
   // Only internal calls may override the provider URL; accepting this header
   // from external clients would allow SSRF.
   const providerBaseUrlHeader =
@@ -1359,15 +1518,36 @@ async function handleObservedLLMProxy<
           poolId: chatModelPoolId,
           inbound: poolWire,
           caller: {
+            userId: authenticatedUserId,
             virtualKeyId: virtualKeyId ?? passthroughVirtualKeyId,
             providerApiKeyIds: perKeyChatApiKeyId ? [perKeyChatApiKeyId] : [],
+            // The direct provider's selected key is only one of the keys a
+            // verified LLM Proxy user can use, especially across providers.
+            loadUsableProviderApiKeyIds:
+              !internalCall &&
+              authenticatedUserId &&
+              (authMethod === "jwks" || authMethod === "oauth_user")
+                ? async () => {
+                    const { keys } =
+                      await LlmProviderApiKeyModel.findUsableKeys({
+                        organizationId: resolvedAgent.organizationId,
+                        userId: authenticatedUserId,
+                      });
+                    return keys.map(({ id }) => id);
+                  }
+                : undefined,
             // An app OAuth client's own pools were checked at sign-in and come
             // back as `grantedPoolId`; it may use no other.
             modelPoolIds:
               authMethod === "oauth_client_credentials" ? [] : undefined,
           },
           grantedPoolId: authOverride?.modelPoolId ?? grantedPoolId,
-          sessionId,
+          sessionId: resolveModelPoolAffinityKey({
+            sessionId,
+            sessionSource,
+            headers: headersForExtraction,
+          }),
+          retryCountHeader: headersForExtraction["x-archestra-num-retries"],
         })
       : null;
   const endpointModel = modelPoolPlan
@@ -1377,8 +1557,13 @@ async function handleObservedLLMProxy<
         model: requestedModel,
         baseUrl: effectiveBaseUrl,
       });
-  const actualModel = endpointModel.model;
-  if (actualModel !== requestedModel) requestAdapter.setModel(actualModel);
+  if (endpointModel.model !== requestedModel)
+    requestAdapter.setModel(endpointModel.model);
+  // The upstream gets the caller's spelling; records, prices and model checks
+  // use the catalog's.
+  const actualModel = modelPoolPlan
+    ? endpointModel.model
+    : githubCopilotCatalogModelId(providerName, endpointModel.model);
   const billingEndpoint = isFireworksEndpoint(effectiveBaseUrl)
     ? ("fireworks" as const)
     : ("other" as const);
@@ -1417,7 +1602,7 @@ async function handleObservedLLMProxy<
       provider: providerName,
       modelId: alias,
       organizationId: resolvedAgent.organizationId,
-      authenticatedUserId,
+      authenticatedUserId: authenticatedPrincipalId,
     });
     if (!aliasAccess.allowed) throw new ApiError(403, aliasAccess.message);
   }
@@ -1446,15 +1631,15 @@ async function handleObservedLLMProxy<
       );
     }
   };
+  const guardrails = await getGuardrailsDeploymentFromSnapshot({
+    row: requestContext.guardrails,
+  });
   const {
     active: appaActive,
     featureEnabled: appaFeatureEnabled,
     unsupportedClientAction,
-    unapprovableBlockMode,
-  } = await getGuardrailsDeploymentFromSnapshot({
-    row: requestContext.guardrails,
-  });
-  captureSoftBlockMode(unapprovableBlockMode);
+  } = guardrails;
+  captureGuardrailsDispatchSettings(guardrails);
   // Enforcement is off, but OpenAPPA records what it must know when enforcement
   // turns on: the sessions that start now, and the calls governed sessions make.
   // The records hold ids only, so they cover encrypted chats too.
@@ -1513,6 +1698,24 @@ async function handleObservedLLMProxy<
       ? model
       : undefined;
   };
+  // An organization can refuse every model it would charge at the default
+  // estimate. Media operations are priced by their media rates, not tokens.
+  const assertPricedModel = async (params: {
+    model: string;
+    provider: SupportedProvider;
+    providerApiKeyId?: string;
+    billingEndpoint?: "fireworks" | "other";
+    requestedModel?: string;
+  }) => {
+    if (
+      !requestContext.blockUnpricedModels ||
+      provider.unavailableUsageAccounting ||
+      isOpenrouterRouterModel(params.provider, params.model) ||
+      !(await hasEstimatedModelPrice(params))
+    )
+      return;
+    throw new UnpricedModelError(params.model);
+  };
   const limitContext = {
     // Verified platform calls and service accounts can act without an end user.
     allowUnattributed: internalCall || !!serviceAccountId,
@@ -1549,18 +1752,24 @@ async function handleObservedLLMProxy<
         "Encrypted chat key and escrow are required for policy storage",
       );
     }
-    // A user's chat or agent call on the organization default model, from an
-    // agent with no model of its own, is routed across the organization trio.
-    // The router picks the session's tier and key, which the call is sent with
-    // the way a pool member is, even when the tier is the default model
-    // itself: the call's own key when it serves the tier, else the user's
-    // ranked one. A call the router cannot route runs on the model it names.
-    // A pooled call is accounted for by its pool; it is never also routed.
+    // A user's chat or agent call on an auto router (named by the in-process
+    // caller, which resolved the chat or agent to it) is routed across that
+    // router's tiers. The router picks the session's tier and key, which the call is
+    // sent with the way a pool member is, even when the tier is the model the
+    // call names: the tier's key first, else one the user may use. A call the
+    // router cannot route runs on the model it names (the normal tier). Agent
+    // Runtime agents are never routed. A pooled call is accounted for by its
+    // pool; it is never also routed.
+    const autoRouterHeader =
+      headersForExtraction[AUTO_ROUTER_ID_HEADER.toLowerCase()];
+    const autoRouterId =
+      typeof autoRouterHeader === "string" && autoRouterHeader
+        ? autoRouterHeader
+        : null;
     const autoRouteWire =
       internalCall &&
-      config.autoRouting.enabled &&
-      headersForExtraction[AUTO_ROUTABLE_HEADER.toLowerCase()] === "true" &&
-      followsOrganizationRouting(resolvedAgent) &&
+      autoRouterId !== null &&
+      resolvedAgent.runtime === null &&
       !modelPoolPlan
         ? poolWire
         : null;
@@ -1619,6 +1828,14 @@ async function handleObservedLLMProxy<
       organizationId: resolvedAgent.organizationId,
       llmProxyId: resolvedAgent.id,
     });
+    if (appaActive && hasProxyPlugins && grokDeferred)
+      gatewayToolDeclarations.push(
+        ...grokDeferred.prepare({
+          organizationId: resolvedAgent.organizationId,
+          interactionType: provider.interactionType,
+          body,
+        }),
+      );
     const toolIdentity =
       await utils.gatewayToolNames.resolveGatewayToolIdentity({
         organizationId: resolvedAgent.organizationId,
@@ -1626,6 +1843,7 @@ async function handleObservedLLMProxy<
         internalChat: isInternalChat,
         clientBindings,
       });
+    grokDeferred?.bindIdentity(toolIdentity);
 
     // Persist tools declared by client (only for llm_proxy agents)
     if (resolvedAgent.agentType === "llm_proxy") {
@@ -1657,17 +1875,21 @@ async function handleObservedLLMProxy<
     }
 
     const autoRoute =
-      autoRouteUser && autoRouteWire
+      autoRouteUser && autoRouteWire && autoRouterId
         ? await routeInternalAutoSession({
             request,
             organizationId: resolvedAgent.organizationId,
+            routerId: autoRouterId,
             userId: autoRouteUser.id,
-            named: { provider: providerName, modelId: requestedModel },
             callApiKeyId: perKeyChatApiKeyId ?? null,
             sessionId,
             body: requestAdapter.getOriginalRequest(),
+            // Converse translation requires the pool's request-level
+            // compatibility checks. Keep auto-routing native to Bedrock.
             reachable: (tierProvider) =>
               isPoolableProvider(tierProvider) &&
+              (autoRouteWire !== "bedrock-converse" ||
+                tierProvider === "bedrock") &&
               canReachMember(autoRouteWire, tierProvider),
           })
         : null;
@@ -1760,6 +1982,29 @@ async function handleObservedLLMProxy<
       }
     }
 
+    // Priced after a first sighting is enriched, so a model the registry
+    // prices is not refused on the request that discovered it. A pool's
+    // members are each checked as they are tried.
+    if (!modelPoolPlan) {
+      await assertPricedModel(
+        autoRoutedMember
+          ? {
+              model: autoRoutedMember.modelId,
+              provider: autoRoutedMember.provider,
+              providerApiKeyId: autoRoutedMember.providerApiKeyId,
+              billingEndpoint: upstreamAttempt.billingEndpoint,
+              requestedModel: upstreamAttempt.requestedModel,
+            }
+          : {
+              model: actualModel,
+              provider: providerName,
+              providerApiKeyId: perKeyChatApiKeyId,
+              billingEndpoint,
+              requestedModel,
+            },
+      );
+    }
+
     // Prepare SSE headers for lazy commitment if streaming.
     // We defer writeHead(200) until the first actual write so that if the
     // upstream provider call fails before any data is written, the proxy can
@@ -1797,7 +2042,7 @@ async function handleObservedLLMProxy<
       provider: providerName,
       modelId: actualModel,
       organizationId: resolvedAgent.organizationId,
-      authenticatedUserId,
+      authenticatedUserId: authenticatedPrincipalId,
       catalogModel: catalogModel ?? undefined,
       policySnapshot: catalogModel
         ? {
@@ -1836,13 +2081,23 @@ async function handleObservedLLMProxy<
     let admission: OpenappaAdmission = { kind: "ungoverned" };
     let governedThread: GovernedThread | undefined;
     let appaReceipts: OpenappaReceipts | undefined;
-    const installerSetupBypass = await resolveInstallerSetupBypass({
-      request,
-      body,
-      agent: resolvedAgent,
-      virtualKeyIds: [virtualKeyId, passthroughVirtualKeyId],
-      appaActive,
-    });
+    // The conversation that runs a connect installer, or that disconnects
+    // a client, is let through ungoverned.
+    const connectionProcedureBypass =
+      (await resolveInstallerSetupBypass({
+        request,
+        body,
+        agent: resolvedAgent,
+        virtualKeyIds: [virtualKeyId, passthroughVirtualKeyId],
+        appaActive,
+      })) ||
+      (await resolveDisconnectBypass({
+        request,
+        body,
+        agent: resolvedAgent,
+        authenticatedUserId,
+        appaActive,
+      }));
     if (hasProxyPlugins) {
       admission = await admitOpenappaRequest({
         request,
@@ -1856,6 +2111,7 @@ async function handleObservedLLMProxy<
           virtualKeyId,
           passthroughVirtualKeyId,
           userId,
+          serviceAccountId,
         },
         deployment: {
           active: appaActive,
@@ -1863,10 +2119,15 @@ async function handleObservedLLMProxy<
           unsupportedClientAction,
         },
         chatSource: isInternalChat ? source : undefined,
+        // A summary skips the turn and child-return lifecycle, so only this
+        // process may claim one.
+        summaryRequest:
+          proof.inProcess &&
+          (source === "chat:compaction" || source === "a2a:compaction"),
         externalAgentId,
         inProcessRequest: internalCall,
         internalCall: proof.guardrail,
-        installerSetupBypass,
+        connectionProcedureBypass,
         ingress: appaIngress,
         toolIdentity,
         runtimeSnapshot: requestContext.runtimeSnapshot,
@@ -1884,6 +2145,10 @@ async function handleObservedLLMProxy<
         requestBody: requestAdapter.getOriginalRequest(),
         resources: new Map(),
       };
+      if (appaActive && grokDeferred)
+        pluginContext.resources.set(GROK_DEFERRED_TOOLS, grokDeferred);
+      if (admission.kind === "ungoverned" && admission.withdrawnChildReturn)
+        pluginContext.resources.set(APPA_WITHDRAWN_CHILD_RETURN, true);
       if (admission.kind !== "ungoverned") {
         const prepared = await prepareOpenappaRequest({
           admission,
@@ -1895,6 +2160,7 @@ async function handleObservedLLMProxy<
             declarations: gatewayToolDeclarations,
             clientBindings,
           },
+          preflightRunToolArgs: preflightThirdPartyRunToolArgs,
         });
         if (prepared.kind === "replay")
           // Sent as is: the client reads the provider's own error shape,
@@ -1920,6 +2186,11 @@ async function handleObservedLLMProxy<
         clientCompaction: appaIngress.clientCompaction,
       });
     }
+    // Only a governed parent reads the notice in place of a child return
+    // ingress could not read; any other request keeps the client's text.
+    if (admission.kind !== "governed")
+      for (const { restore } of appaIngress.childReturns?.withheld ?? [])
+        restore();
     // Nothing OpenAPPA wrote for the client and the gateway goes on to the
     // provider, whether or not this request has a session (deployment switch
     // off, a connection-setup or unsupported-client bypass, a delegated run)
@@ -1989,19 +2260,22 @@ async function handleObservedLLMProxy<
       }
     }
 
+    // Session-affinity routing hints mean the same thing on every wire, so
+    // unlike protocol headers they also reach pool members on another wire.
+    const sessionAffinityHeaders = pickSessionAffinityHeaders(headersObj);
+
     // Kimi Code identifies itself with its User-Agent and X-Msh-* headers, as
-    // it does when it calls the Kimi Code API directly. Relay those headers as
-    // sent, so the API sees the real client behind a Kimi Code sign-in token.
-    // Only the headers Kimi Code itself sends travel; any other x-msh-* header
-    // on the request does not.
+    // it does when it calls the Kimi Code API directly. Keep them out of the
+    // shared forwarding map so `createUpstreamClient` relays them only when
+    // the outbound adapter is `kimi-code`.
+    const kimiCodeClientHeaders: Record<string, string> = {};
     if (
-      providerName === "kimi-code" &&
       typeof headersObj["user-agent"] === "string" &&
       isKimiCodeUserAgent(headersObj["user-agent"])
     ) {
       for (const name of KIMI_CODE_CLIENT_HEADERS) {
         const value = headersObj[name];
-        if (typeof value === "string") headersToForward[name] = value;
+        if (typeof value === "string") kimiCodeClientHeaders[name] = value;
       }
     }
 
@@ -2036,8 +2310,10 @@ async function handleObservedLLMProxy<
       );
     }
     // Merge per-key extra headers behind any provider-forwarded headers
-    // (anthropic-beta etc.) so protocol-level headers always win.
+    // (anthropic-beta etc.) so protocol-level headers always win. A key's
+    // configured headers win over the client's session-affinity hints.
     const mergedHeaders: Record<string, string> = {
+      ...sessionAffinityHeaders,
       ...(perKeyExtraHeaders ?? {}),
       ...headersToForward,
     };
@@ -2059,11 +2335,19 @@ async function handleObservedLLMProxy<
       isSubscriptionCredential:
         openAiCodexPassthrough !== undefined ||
         provider.isSubscriptionCredential?.(apiKey) === true,
-      autodetectEnabled: config.llmCost.subscriptionAutodetect,
+      autodetectEnabled: config.usage.subscriptionAutodetect,
     });
     let billingMode = credentialBillingMode;
 
-    if (providerName === "azure") {
+    let azureBackingModel: string | undefined;
+    // Decision, rerank and parse deployments carry no operation evidence to check
+    // against: their routes serve only those models.
+    if (
+      providerName === "azure" &&
+      provider.interactionType !== "azure:decisions" &&
+      provider.interactionType !== "azure:rerank" &&
+      provider.interactionType !== "azure:parse"
+    ) {
       const original = requestAdapter.getOriginalRequest() as Record<
         string,
         unknown
@@ -2088,32 +2372,50 @@ async function handleObservedLLMProxy<
                 : type === "azure:responses"
                   ? "responses"
                   : "chat";
-      await validateAzureModelOperation({
+      const evidence = await validateAzureModelOperation({
         providerApiKeyId: perKeyChatApiKeyId,
         modelId: requestAdapter.getModel(),
         operation,
         parameters: original,
       });
+      if (evidence.status === "known") {
+        azureBackingModel = evidence.underlyingModelName ?? undefined;
+      }
     }
 
     // Every request owns its upstream work, including retries and pool members.
     const abortSignal = clientDisconnectSignal({ request, reply });
     const createUpstreamClient = (target: {
-      adapter: Pick<typeof provider, "createClient" | "provider">;
+      adapter: Pick<
+        typeof provider,
+        "createClient" | "provider" | "isSubscriptionCredential"
+      >;
       apiKey: string | undefined;
       baseUrl: string | undefined;
       headers: Record<string, string>;
       providerApiKeyId: string | undefined;
+      /** The identity the target's Azure AI Foundry connection signs in as. */
+      azureIdentity?: AzureIdentity | null;
+      /** The project, location and identity the target's Gemini connection uses on Vertex AI. */
+      vertexAiSettings?: VertexAiSettings | null;
       model: string;
       /** Aborts this call alone, on top of the request's own signal. */
       attemptSignal?: AbortSignal;
       /** The deployment and query of an Azure-shaped inbound URL. */
       azureRequest?: ReturnType<typeof getAzureProxyIngress>;
+      azureBackingModel?: string;
       /** Set when this client's key, not the request's, decides billing. */
       credentialBillingMode?: BillingMode;
-    }) =>
-      target.adapter.createClient(target.apiKey, {
+    }) => {
+      const outboundHeaders =
+        target.adapter.provider === "kimi-code"
+          ? { ...target.headers, ...kimiCodeClientHeaders }
+          : target.headers;
+      return target.adapter.createClient(target.apiKey, {
         ...(target.azureRequest ? { azureRequest: target.azureRequest } : {}),
+        azureBackingModel: target.azureBackingModel,
+        azureIdentity: target.azureIdentity,
+        vertexAiSettings: target.vertexAiSettings,
         baseUrl: target.baseUrl,
         agent: resolvedAgent,
         abortSignal:
@@ -2123,10 +2425,18 @@ async function handleObservedLLMProxy<
         source,
         model: target.model,
         defaultHeaders:
-          Object.keys(target.headers).length > 0 ? target.headers : undefined,
+          Object.keys(outboundHeaders).length > 0 ? outboundHeaders : undefined,
         llmProviderApiKeyId: target.providerApiKeyId,
         sessionId: sessionId ?? undefined,
         onResponseHeaders: (responseHeaders) => {
+          if (target.adapter.provider === "xai") {
+            billingMode = utils.resolveInteractionBillingMode({
+              isSubscriptionCredential:
+                target.adapter.isSubscriptionCredential?.(target.apiKey) ===
+                true,
+              autodetectEnabled: config.usage.subscriptionAutodetect,
+            });
+          }
           if (target.adapter.provider === "anthropic") {
             billingMode = utils.refineAnthropicBillingModeFromHeaders({
               // A retry's response must not inherit a failed attempt's overage.
@@ -2142,14 +2452,33 @@ async function handleObservedLLMProxy<
           ? { googleUserProject: headersForExtraction["x-goog-user-project"] }
           : {}),
       });
+    };
     // A member's key, its secret and the billing mode that key implies.
     const memberCredential = async (member: TierMember) => {
       const row = await LlmProviderApiKeyModel.findById(
         member.providerApiKeyId,
       );
-      const adapter = memberAdapter(member.provider);
+      // A pool member and a routed tier are both reached on the request's
+      // wire: a Responses call needs its provider's Responses adapter, or its
+      // body goes to the chat endpoint (Azure: "400 Unsupported data type").
+      const memberWire = modelPoolPlan ? poolWire : autoRouteWire;
+      const adapter = memberAdapter(
+        member.provider,
+        memberWire ?? undefined,
+        memberWire ? member.modelId : undefined,
+      );
       if (!row || !adapter) {
         throw new ApiError(500, "Model pool member key no longer exists");
+      }
+      if (
+        modelPoolPlan &&
+        (row.organizationId !== resolvedAgent.organizationId ||
+          (row.userId !== null && row.userId !== authenticatedUserId))
+      ) {
+        throw new ApiError(
+          403,
+          "This model pool member belongs to another user.",
+        );
       }
       const apiKey = row.secretId
         ? await getSecretValueForLlmProviderApiKey(row.secretId)
@@ -2157,7 +2486,7 @@ async function handleObservedLLMProxy<
       const memberBillingMode = utils.resolveInteractionBillingMode({
         isSubscriptionCredential:
           adapter.isSubscriptionCredential?.(apiKey) === true,
-        autodetectEnabled: config.llmCost.subscriptionAutodetect,
+        autodetectEnabled: config.usage.subscriptionAutodetect,
       });
       return { row, adapter, apiKey, billingMode: memberBillingMode };
     };
@@ -2176,28 +2505,30 @@ async function handleObservedLLMProxy<
         baseUrl,
       });
       await assertResolvedUnderControls(resolved.unresolved);
-      if (isFireworksEndpoint(baseUrl)) {
-        for (const modelId of new Set([
-          named,
-          resolved.model,
-          ...fireworksModelAliases(resolved.model),
-        ])) {
-          const access = await utils.checkModelTeamAccess({
-            provider: member.provider,
-            modelId,
-            organizationId: resolvedAgent.organizationId,
-            authenticatedUserId,
-          });
-          if (!access.allowed) throw new ApiError(403, access.message);
-        }
+      const isFireworks = isFireworksEndpoint(baseUrl);
+      const modelAliases = isFireworks
+        ? fireworksModelAliases(resolved.model)
+        : [];
+      const memberModelIds = new Set([
+        named,
+        resolved.model,
+        stripClaudeContextVariantSuffix(resolved.model),
+        ...modelAliases,
+      ]);
+      for (const modelId of memberModelIds) {
+        const access = await utils.checkModelTeamAccess({
+          provider: member.provider,
+          modelId,
+          organizationId: resolvedAgent.organizationId,
+          authenticatedUserId: authenticatedPrincipalId,
+        });
+        if (!access.allowed) throw new ApiError(403, access.message);
       }
       member.modelId = resolved.model;
       return {
         requestedModel: named,
-        modelAliases: isFireworksEndpoint(baseUrl)
-          ? fireworksModelAliases(resolved.model)
-          : [],
-        billingEndpoint: isFireworksEndpoint(baseUrl)
+        modelAliases,
+        billingEndpoint: isFireworks
           ? ("fireworks" as const)
           : ("other" as const),
       };
@@ -2217,8 +2548,19 @@ async function handleObservedLLMProxy<
         apiKey: memberApiKey,
       } = owned ?? (await memberCredential(member));
       const sameWire = inboundPoolWire(adapter.interactionType) === inbound;
+      // Pools can select the same deployment alias on distinct resources.
+      // The selected member's key, not the anchor key, owns its evidence.
+      const azureEvidence =
+        adapter.interactionType === "azure:chatCompletions"
+          ? await resolveAzureModelCapabilities({
+              providerApiKeyId: row.id,
+              modelId: member.modelId,
+            })
+          : undefined;
       return memberTransport({
         inbound,
+        // The transport sends with the adapter that built the client.
+        adapter,
         provider: member.provider,
         modelId: member.modelId,
         inboundReasoningOutsideCompletion:
@@ -2231,11 +2573,19 @@ async function handleObservedLLMProxy<
           // Protocol headers (anthropic-beta, ...) only mean something to a
           // member on the client's own wire.
           headers: {
+            ...sessionAffinityHeaders,
             ...(row.extraHeaders ?? {}),
             ...(sameWire ? headersToForward : {}),
           },
           providerApiKeyId: row.id,
+          azureIdentity: row.azureIdentity,
+          vertexAiSettings: row.vertexAiSettings,
           model: member.modelId,
+          azureBackingModel:
+            azureEvidence?.status === "known" &&
+            azureEvidence.operations.includes("chat")
+              ? (azureEvidence.underlyingModelName ?? undefined)
+              : undefined,
           attemptSignal: signal,
         }),
       });
@@ -2289,7 +2639,10 @@ async function handleObservedLLMProxy<
             baseUrl: effectiveBaseUrl,
             headers: mergedHeaders,
             providerApiKeyId: perKeyChatApiKeyId,
+            azureIdentity: perKeyProviderApiKeyRow?.azureIdentity,
+            vertexAiSettings: perKeyProviderApiKeyRow?.vertexAiSettings,
             model: requestAdapter.getModel(),
+            azureBackingModel,
             azureRequest:
               providerName === "azure"
                 ? getAzureProxyIngress(request)
@@ -2305,7 +2658,22 @@ async function handleObservedLLMProxy<
       modelPoolPlan && poolWire
         ? {
             plan: modelPoolPlan,
+            abortSignal,
             prepareAttempt: async (member) => {
+              if (
+                poolWire === "openai-responses" &&
+                member.provider === "azure"
+              ) {
+                await validateAzureModelOperation({
+                  providerApiKeyId: member.providerApiKeyId,
+                  modelId: member.modelId,
+                  operation: "responses",
+                  parameters: requestAdapter.getOriginalRequest() as Record<
+                    string,
+                    unknown
+                  >,
+                });
+              }
               await ModelModel.assertAvailable({
                 provider: member.provider,
                 modelId: member.modelId,
@@ -2327,6 +2695,14 @@ async function handleObservedLLMProxy<
                 provider: member.provider,
                 modelId: model,
                 aliases: upstreamAttempt.modelAliases,
+              });
+              // An unpriced member is passed over like a hidden one.
+              await assertPricedModel({
+                model,
+                provider: member.provider,
+                providerApiKeyId: member.providerApiKeyId,
+                billingEndpoint: upstreamAttempt.billingEndpoint,
+                requestedModel: upstreamAttempt.requestedModel,
               });
             },
             checkLimits: async (member) => {
@@ -2397,8 +2773,8 @@ async function handleObservedLLMProxy<
                 sessionSource,
                 source,
                 authMethod,
-                authenticatedAppId: authenticatedApp?.id,
-                authenticatedAppName: authenticatedApp?.name,
+                authenticatedAppId: attributedOAuthApp?.id,
+                authenticatedAppName: attributedOAuthApp?.name,
                 billingTeamId,
                 type: provider.interactionType,
                 request:
@@ -2502,11 +2878,53 @@ async function handleObservedLLMProxy<
 
     // A connection probe is not an agent task. This is request-local and does
     // not alter the client's model, sandbox, approval policy or configuration.
-    const finalRequest = (
+    const probeRequest = (
       connectionVerification
         ? { ...asRecord(providerRequest), tool_choice: "none" }
         : providerRequest
     ) as TRequest;
+
+    // The model's default reasoning effort, when the caller chose none. A pool
+    // or an automatic route picks its model later, so only a request for one
+    // catalog model gets it.
+    const defaultReasoningEffort =
+      catalogModel?.configuredParameters?.reasoning_effort;
+    const defaultEffortModel =
+      catalogModel &&
+      defaultReasoningEffort !== undefined &&
+      !modelPoolPlan &&
+      !autoRoutedMember
+        ? await ModelModel.findById(catalogModel.id)
+        : null;
+    const finalRequest = defaultEffortModel
+      ? withDefaultReasoningEffort({
+          interactionType: provider.interactionType,
+          clientRequest: request.body,
+          request: probeRequest,
+          modelId: actualModel,
+          effort: defaultReasoningEffort,
+          acceptedEfforts:
+            ModelModel.defaultReasoningEffortLevels(defaultEffortModel),
+        })
+      : probeRequest;
+
+    if (modelPoolPlan && poolWire) {
+      // Bedrock-only pools keep their existing parsed native request path.
+      if (
+        converseTranslation === "unsupported" &&
+        modelPoolPlan.members.some((member) => member.provider !== "bedrock")
+      )
+        throw new ApiError(
+          400,
+          "This model pool cannot serve a Converse request with unrecognized native options without dropping them.",
+        );
+      modelPoolPlan.members = await compatiblePoolMembers({
+        members: modelPoolPlan.members,
+        wire: poolWire,
+        request: finalRequest,
+        preserveNativeConverse: converseTranslation === "native",
+      });
+    }
 
     // The native Converse routes receive the complete client history. Check
     // the outbound text against the catalog window before calling Bedrock;
@@ -2621,6 +3039,11 @@ async function handleObservedLLMProxy<
       requestedModel,
       upstreamAttempt,
       ...(modelPool ? { modelPool } : {}),
+      // A chat or agent on a pool sends a member's model and the pool's id;
+      // only a caller that named the pool gets the name back.
+      ...(modelPool && !chatModelPoolId
+        ? { clientModelName: requestedModel }
+        : {}),
       ...(autoRoutedTier ? { autoRoutedTier } : {}),
       billingAttribution: {
         organizationId: resolvedAgent.organizationId,
@@ -2643,7 +3066,7 @@ async function handleObservedLLMProxy<
       authMethod,
       billingMode,
       getBillingMode: () => billingMode,
-      authenticatedApp,
+      authenticatedApp: attributedOAuthApp,
       billingTeamId,
       userId,
       serviceAccountId,
@@ -2756,8 +3179,8 @@ async function handleObservedLLMProxy<
         sessionSource,
         source,
         authMethod,
-        authenticatedAppId: authenticatedApp?.id,
-        authenticatedAppName: authenticatedApp?.name,
+        authenticatedAppId: attributedOAuthApp?.id,
+        authenticatedAppName: attributedOAuthApp?.name,
         billingTeamId,
         type: provider.interactionType,
         request: withClaudeSubagentMetadata(
@@ -2852,12 +3275,11 @@ function assertVerificationResponse(value: unknown): void {
       "Codex connection verification does not permit model tool calls.",
     );
   }
+  const responseOutput = asRecord(record.response)?.output;
   const items = [
     ...(record.item !== undefined ? [record.item] : []),
     ...(Array.isArray(record.output) ? record.output : []),
-    ...(Array.isArray(asRecord(record.response)?.output)
-      ? (asRecord(record.response)?.output as unknown[])
-      : []),
+    ...(Array.isArray(responseOutput) ? (responseOutput as unknown[]) : []),
   ];
   if (
     items.some(
@@ -3009,7 +3431,11 @@ async function handleStreaming<
       }
     }
     ensureStreamHeaders();
-    reply.raw.write(data);
+    reply.raw.write(
+      ctx.clientModelName && typeof data === "string"
+        ? withClientModelNameInSse(data, ctx.clientModelName)
+        : data,
+    );
     keepAlive.touch();
     if (carriesStreamTerminal && !terminalSent)
       terminalSent = carriesStreamTerminal(data);
@@ -3179,6 +3605,7 @@ async function handleStreaming<
         billingEndpoint: ctx.billingEndpoint,
         requestedModel: ctx.requestedModel,
         actualModel: ctx.upstreamAttempt.modelId ?? actualModel,
+        responseModel: streamAdapter.state.model || undefined,
         usage,
         providerName: ctx.upstreamAttempt.provider ?? providerName,
       });
@@ -3543,8 +3970,11 @@ async function handleStreaming<
       throw new ApiError(499, "Client disconnected during inference");
     }
 
-    // Anthropic requires message_stop; its beta usage arrives before that frame.
-    upstreamFinished = providerName !== "anthropic" || providerTerminalSeen;
+    // Native Messages streams require message_stop; beta usage can precede it.
+    const requiresMessagesTerminal =
+      providerName === "anthropic" ||
+      provider.interactionType === "github-copilot:messages";
+    upstreamFinished = !requiresMessagesTerminal || providerTerminalSeen;
     if (!upstreamFinished)
       throw new UpstreamStreamIncompleteError(
         "Provider stream ended before final usage was confirmed",
@@ -3698,6 +4128,14 @@ async function handleStreaming<
       refused: toolInvocationRefusal !== null,
       held: !!hostedHold,
     });
+    // Before the calls reach the client, so the gateway finds their session.
+    if (!toolInvocationRefusal)
+      await llmToolCallSessions.remember({
+        organizationId: agent.organizationId,
+        userId,
+        sessionId,
+        toolCalls: rewrittenToolCalls ?? toolCalls,
+      });
 
     if (toolInvocationRefusal) {
       const { contentMessage, reason, allToolCallNames } =
@@ -3709,9 +4147,18 @@ async function handleStreaming<
         }) ?? contentMessage;
       childStream.discard(streamAdapter);
       // Drop the held tool-call events and use the existing refusal format.
-      // Its text comes from APPA when enabled.
-      const refusalEvents =
-        streamAdapter.formatCompleteTextSSE(fullContentMessage);
+      // A root's preface may already be visible. Separate the ruling from
+      // that text; buffered child prose was discarded and needs no separator.
+      const precedingText = bufferModelResponse ? "" : streamAdapter.state.text;
+      const separator =
+        !precedingText || precedingText.endsWith("\n\n")
+          ? ""
+          : precedingText.endsWith("\n")
+            ? "\n"
+            : "\n\n";
+      const refusalEvents = streamAdapter.formatCompleteTextSSE(
+        `${separator}${fullContentMessage}`,
+      );
       for (const event of refusalEvents) {
         childStream.emitPolicy(event);
       }
@@ -3834,6 +4281,14 @@ async function handleStreaming<
     const lifecycleError = clientDisconnected
       ? new ApiError(499, "Client disconnected during inference")
       : error;
+    if (ctx.modelPool && ctx.upstreamAttempt.attemptOutcome === "answered") {
+      // Opening a pooled stream chose the member; it did not prove the
+      // generation completed. A later failure is terminal, never failover.
+      ctx.upstreamAttempt.attemptOutcome = "failed";
+      ctx.upstreamAttempt.failureReason =
+        poolFailoverReason(lifecycleError, ctx.upstreamAttempt.provider)
+          ?.reason ?? "stream_failed";
+    }
     streamFailureMessage = upstreamErrorMessage(
       lifecycleError,
       provider.extractErrorMessage,
@@ -3878,10 +4333,10 @@ async function handleStreaming<
         ? codexError.completion.choices[0].finish_reason
         : "error";
     }
+    if (provider.provider === "xai") billingMode = getBillingMode();
     const eofError =
       error instanceof ResponsesStreamIncompleteError &&
-      provider.provider === "openai" &&
-      provider.interactionType === "openai:responses"
+      appaWireFamily(provider.interactionType) === "openai:responses"
         ? error
         : undefined;
     const responsesError =
@@ -4128,7 +4583,11 @@ async function handleNonStreaming<
   const providerName = provider.provider;
   const sendResponse = (response: unknown) => {
     if (ctx.connectionVerification) assertVerificationResponse(response);
-    return reply.send(response);
+    return reply.send(
+      ctx.clientModelName
+        ? withClientModelName(response, ctx.clientModelName)
+        : response,
+    );
   };
   let billingMode = initialBillingMode;
   const requestStartTime = Date.now();
@@ -4268,7 +4727,9 @@ async function handleNonStreaming<
                 source,
                 billingMode: getBillingMode(),
                 authMethod,
-                tokens: providerName === "anthropic",
+                tokens:
+                  providerName === "anthropic" ||
+                  provider.interactionType === "github-copilot:messages",
               }),
             );
           throw new ObservedProviderUsageError({
@@ -4505,6 +4966,13 @@ async function handleNonStreaming<
       refused: toolInvocationRefusal !== null,
       held: !!hostedHold,
     });
+    if (!toolInvocationRefusal)
+      await llmToolCallSessions.remember({
+        organizationId: agent.organizationId,
+        userId,
+        sessionId,
+        toolCalls: rewrittenToolCalls ?? emittedToolCalls,
+      });
     // Record metrics for tool calls substituted with denial notices.
     blockedToolCalls = policyOutcome.blocked;
     for (const blocked of policyOutcome.blocked) {
@@ -4579,6 +5047,7 @@ async function handleNonStreaming<
         billingEndpoint: ctx.billingEndpoint,
         requestedModel: ctx.requestedModel,
         actualModel: ctx.upstreamAttempt.modelId ?? actualModel,
+        responseModel: responseModelOf(responseAdapter),
         usage,
         providerName: ctx.upstreamAttempt.provider ?? providerName,
       });
@@ -4591,11 +5060,16 @@ async function handleNonStreaming<
             source,
             billingMode,
             authMethod,
-            tokens: providerName === "anthropic",
+            tokens:
+              providerName === "anthropic" ||
+              provider.interactionType === "github-copilot:messages",
           });
           return;
         }
-        if (providerName === "anthropic")
+        if (
+          providerName === "anthropic" ||
+          provider.interactionType === "github-copilot:messages"
+        )
           metrics.llm.reportLLMTokens(
             providerName,
             agent,
@@ -4757,6 +5231,7 @@ async function handleNonStreaming<
     billingEndpoint: ctx.billingEndpoint,
     requestedModel: ctx.requestedModel,
     actualModel: ctx.upstreamAttempt.modelId ?? actualModel,
+    responseModel: responseModelOf(responseAdapter),
     usage,
     providerName: ctx.upstreamAttempt.provider ?? providerName,
   });
@@ -4769,11 +5244,16 @@ async function handleNonStreaming<
         source,
         billingMode,
         authMethod,
-        tokens: providerName === "anthropic",
+        tokens:
+          providerName === "anthropic" ||
+          provider.interactionType === "github-copilot:messages",
       });
       return;
     }
-    if (providerName === "anthropic")
+    if (
+      providerName === "anthropic" ||
+      provider.interactionType === "github-copilot:messages"
+    )
       metrics.llm.reportLLMTokens(
         providerName,
         agent,
@@ -4941,7 +5421,7 @@ async function failResponsesGeneration(params: {
   response: unknown;
   ctx: Pick<
     LLMProxyContext<unknown>,
-    "pluginRegistry" | "pluginContext" | "telemetry"
+    "pluginRegistry" | "pluginContext" | "telemetry" | "upstreamAttempt"
   >;
   error?: Error;
 }): Promise<boolean> {
@@ -4954,6 +5434,11 @@ async function failResponsesGeneration(params: {
     return false;
   }
   const details = asRecord(response?.error);
+  if (response?.status === "failed" && params.ctx.upstreamAttempt.modelPoolId) {
+    params.ctx.upstreamAttempt.attemptOutcome = "failed";
+    params.ctx.upstreamAttempt.failureReason =
+      typeof details?.code === "string" ? details.code : "generation_failed";
+  }
   if (
     response?.status === "incomplete" ||
     (params.error instanceof CodexResponsesGenerationError &&
@@ -5021,20 +5506,25 @@ async function evaluateProxyPluginToolCalls(
         ? call.arguments
         : JSON.stringify(call.arguments),
   }));
+  const grokDeferred = context.resources.get(GROK_DEFERRED_TOOLS) as
+    | GrokDeferredTools
+    | undefined;
   const outcome = await registry.onToolCalls({
     ...context,
-    toolCalls,
+    toolCalls: grokDeferred?.unwrapCalls(toolCalls) ?? toolCalls,
     canRewriteToolCalls,
     canShowToolCallReview,
   });
   if (outcome.decision === "allow") {
-    const releasedCalls = outcome.toolCalls.map((toolCall) => ({
+    const authorizedCalls = outcome.toolCalls.map((toolCall) => ({
       ...toolCall,
       arguments:
         typeof toolCall.arguments === "string"
           ? toolCall.arguments
           : JSON.stringify(toolCall.arguments),
     }));
+    const releasedCalls =
+      grokDeferred?.wrapCalls(authorizedCalls) ?? authorizedCalls;
     return {
       refusal: null,
       toolCalls: releasedCalls,
@@ -5250,7 +5740,8 @@ async function openUpstream<TRequest, T>(params: {
     } catch (error) {
       ctx.upstreamAttempt.attemptOutcome = "failed";
       ctx.upstreamAttempt.failureReason =
-        poolFailoverReason(error)?.reason ?? "error";
+        poolFailoverReason(error, ctx.upstreamAttempt.provider ?? providerName)
+          ?.reason ?? "error";
       throw error;
     }
   }
@@ -5258,6 +5749,7 @@ async function openUpstream<TRequest, T>(params: {
   try {
     return await openThroughModelPool({
       plan: pool.plan,
+      signal: pool.abortSignal,
       attempt: ctx.upstreamAttempt,
       transportFor: pool.transportFor,
       prepareAttempt: (member) => {
@@ -5339,7 +5831,7 @@ function logUpstreamRetry(params: {
   const { attempt, delayMs, provider, model } = params;
   logger.warn(
     { attempt, delayMs, provider, model },
-    "Retrying upstream connection before receiving model output",
+    "Retrying upstream call before receiving model output",
   );
 }
 
@@ -5403,6 +5895,7 @@ function shouldUseKeylessProviderApiKey(params: {
     provider: row.provider,
     azureEntraIdEnabled: isAzureOpenAiEntraIdEnabled(),
     anthropicKeylessAuthEnabled: isAnthropicKeylessAuthEnabled(),
+    geminiVertexAiEnabled: isVertexAiEnabled(),
   });
 }
 
@@ -5481,6 +5974,28 @@ async function persistProxyInteraction({
       : record,
     encryptedChat.kind === "encrypt" ? encryptedChat.audit : null,
   );
+  if (
+    upstreamAttempt?.trackPoolUsage &&
+    record.modelPoolId &&
+    record.providerApiKeyId &&
+    record.model
+  ) {
+    try {
+      await ModelPoolUsageModel.record({
+        poolId: record.modelPoolId,
+        providerApiKeyId: record.providerApiKeyId,
+        modelId: upstreamAttempt.poolUsageModelId ?? record.model,
+        tokens:
+          (record.inputTokensEstimated ? 0 : (record.inputTokens ?? 0)) +
+          (record.outputTokens ?? 0) +
+          (record.cacheReadTokens ?? 0) +
+          (record.cacheWriteTokens ?? 0),
+      });
+    } catch (error) {
+      // Never turn an already answered inference into a client retry.
+      logger.error({ err: error }, "Unable to record model pool routing usage");
+    }
+  }
   try {
     await throughput?.settleSpend(
       record.cost,
@@ -5614,6 +6129,34 @@ export function sendUsageLimitRefusal(
   });
 }
 
+/**
+ * A request refused because its model has no price and the organization
+ * blocks unpriced models. A model pool passes over such a member.
+ */
+class UnpricedModelError extends ApiError {
+  constructor(model: string) {
+    super(
+      403,
+      `Model "${model}" has no price, and this organization blocks requests to unpriced models. An administrator must set its input and output prices on the Models page.`,
+      "model_unpriced",
+    );
+    this.shouldRetry = false;
+  }
+}
+
+/**
+ * OpenRouter's own routers (`openrouter/auto`, `openrouter/free`) pick a model
+ * per request and publish no price of their own. A request to one is charged
+ * at the cost OpenRouter reports, or as the model that answered it, so
+ * blocking unpriced models does not refuse them.
+ */
+function isOpenrouterRouterModel(
+  provider: SupportedProvider,
+  model: string,
+): boolean {
+  return provider === "openrouter" && model.startsWith("openrouter/");
+}
+
 class ModelBudgetExceededError extends ApiError {
   constructor(
     readonly violation: LimitViolationResponse,
@@ -5641,4 +6184,37 @@ function withClaudeSubagentMetadata<TRequest>(
       agent_id: agentId,
     },
   } as TRequest;
+}
+
+function resolveModelPoolAffinityKey(params: {
+  sessionId: string | null;
+  sessionSource: utils.headers.sessionId.SessionSource;
+  headers: Record<string, string | string[] | undefined>;
+}): string | null {
+  // Known session signals take precedence; `openai_user` names an end user
+  // rather than a conversation, so explicit session/affinity headers override it.
+  if (params.sessionId && params.sessionSource !== "openai_user") {
+    return params.sessionId;
+  }
+  for (const header of utils.headers.sessionId.GENERIC_SESSION_ID_HEADERS) {
+    const raw = params.headers[header];
+    if (typeof raw !== "string" || raw.includes(",")) continue;
+    const value = raw.trim();
+    if (value) return value;
+  }
+  return params.sessionId;
+}
+
+/**
+ * The model a provider's reply says served the request, if it names one. A
+ * router model is priced as this model (see `servedBillingModel`); a reply
+ * that cannot say leaves the request priced as the model it asked for.
+ */
+function responseModelOf(adapter: { getModel(): string }): string | undefined {
+  try {
+    const model: unknown = adapter.getModel();
+    return typeof model === "string" && model.trim() ? model : undefined;
+  } catch {
+    return undefined;
+  }
 }

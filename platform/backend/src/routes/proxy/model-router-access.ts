@@ -2,10 +2,10 @@ import {
   credentialRequiresPerUserScope,
   isChatCompletionsOnlyRouterProvider,
   isModelRouterSupportedProvider,
+  modelLacksChatCompletions,
+  modelRequiresResponsesApi,
   perUserCredentialLabel,
   type ResourceVisibilityScope,
-  requiresOpenAiResponsesApi,
-  requiresResponsesApi,
   type SupportedProvider,
 } from "@archestra/shared";
 import { z } from "zod";
@@ -49,6 +49,8 @@ export type ModelRouterOAuthClientAuth = {
   providerApiKeys: ModelRouterMappedProviderKey[];
   /** Pools the client was granted outright. */
   modelPoolIds: string[];
+  /** Auto routers the client was granted. */
+  autoRouterIds: string[];
   oauthClient: {
     id: string;
     name: string;
@@ -219,6 +221,20 @@ const requestSecrets = new WeakMap<
   Map<string, Promise<string | undefined>>
 >();
 
+/**
+ * `derived` as a view of `auth` within the same request, such as its keys in
+ * another order, so that both read each secret once between them.
+ */
+export function withRequestSecretsOf<T extends ModelRouterAuth>(
+  auth: ModelRouterAuth,
+  derived: T,
+): T {
+  const secrets = requestSecrets.get(auth) ?? new Map();
+  requestSecrets.set(auth, secrets);
+  requestSecrets.set(derived, secrets);
+  return derived;
+}
+
 function readRequestSecret(
   auth: ModelRouterAuth,
   secretId: string,
@@ -252,11 +268,21 @@ export function modelRequiresResponses(
     "provider" | "modelId" | "supportedEndpoints"
   >,
 ): boolean {
-  return (
-    requiresResponsesApi(resolution.supportedEndpoints) ||
-    (resolution.provider === "openai" &&
-      requiresOpenAiResponsesApi(resolution.modelId))
-  );
+  return modelRequiresResponsesApi(resolution);
+}
+
+/**
+ * Whether the provider has a chat-completions endpoint for the model at all.
+ * A model it serves there only without function tools (gpt-5.6, gpt-6) still
+ * counts: the provider's own error then names the fix.
+ */
+export function modelServesChatCompletions(
+  resolution: Pick<
+    ModelRouterResolution,
+    "provider" | "modelId" | "supportedEndpoints"
+  >,
+): boolean {
+  return !modelLacksChatCompletions(resolution);
 }
 
 /**
@@ -294,7 +320,7 @@ export function modelRouterServesEndpoint(
   if (!isModelRouterSupportedProvider(resolution.provider)) return false;
   switch (endpoint) {
     case "chat_completions":
-      return !modelRequiresResponses(resolution);
+      return modelServesChatCompletions(resolution);
     case "responses":
       return (
         nativeResponsesProvider(resolution) !== null ||

@@ -1,5 +1,18 @@
 import { MCP_SERVER_TOOL_NAME_SEPARATOR } from "./consts";
 
+/** Use the base name first, then the lowest free suffix starting at (2). */
+export function firstAvailableNumberedName(
+  base: string,
+  existing: string[],
+): string {
+  const taken = new Set(existing.map((name) => name.toLowerCase()));
+  let candidate = base;
+  for (let suffix = 2; taken.has(candidate.toLowerCase()); suffix++) {
+    candidate = `${base} (${suffix})`;
+  }
+  return candidate;
+}
+
 export function formatSecretStorageType(
   storageType: "vault" | "database" | "none" | undefined,
 ): string {
@@ -22,6 +35,18 @@ export function slugifyMcpServerName(name: string): string {
     .toLowerCase()
     .replace(/\s+/g, "_")
     .replace(/[^a-z0-9_-]/g, "");
+}
+
+/**
+ * The prefix an MCP catalog item's tools carry before the separator: the one
+ * the backend allocated when the item's name was too long to fit its tools
+ * (or to tell two apps apart), else the item's slugified name.
+ */
+export function catalogToolPrefix(catalog: {
+  name: string;
+  toolPrefix?: string | null;
+}): string {
+  return catalog.toolPrefix ?? slugifyMcpServerName(catalog.name);
 }
 
 /**

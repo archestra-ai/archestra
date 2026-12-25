@@ -1,12 +1,12 @@
 "use client";
 
 import { archestraApiSdk } from "@archestra/shared";
-import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AccountRow, AccountRowMuted } from "@/app/account/_parts/account-rows";
 import { TokenManagerDialog } from "@/components/teams/token-manager-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useSearchParams } from "@/lib/navigation";
 import { useRotateUserToken, useUserToken } from "@/lib/user-token.query";
 
 /**

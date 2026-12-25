@@ -1,6 +1,4 @@
-# Sandbox base python dependencies. MUST mirror DEFAULT_PYTHON_REQUIREMENTS in
-# sandbox-core/src/backends/dagger.rs (enforced by `check:sandbox-base`), so a
-# prebuilt image carries the same venv the runtime warm-base builds.
+# Sandbox base python dependencies: the venv every code sandbox starts with.
 [project]
 name = "sandbox"
 version = "0.0.0"

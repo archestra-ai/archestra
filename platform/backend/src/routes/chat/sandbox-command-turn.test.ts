@@ -21,7 +21,7 @@ const mockGetChatMcpToolUiResourceUris = vi.hoisted(() => vi.fn());
 const mockStartActiveChatSpan = vi.hoisted(() => vi.fn());
 const mockRunSandboxCommand = vi.hoisted(() => vi.fn());
 
-// The Dagger engine is the process boundary: without this mock an enabled
+// The sandbox runtime is the process boundary: without this mock an enabled
 // sandbox genuinely tries to reach an engine and hangs the suite. Everything
 // above it (tool dispatch, RBAC, replay-log persistence) stays real.
 vi.mock("@/sandbox-runtime/sandbox-runtime-service", async (importOriginal) => {
@@ -389,7 +389,7 @@ describe("POST /api/chat sandbox command turn", () => {
       organizationId,
       activeRunId: activeRun.id,
       abortController,
-      // biome-ignore lint/suspicious/noExplicitAny: minimal reply stub — only header/send are used by the turn
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal reply stub — only header/send are used by the turn
       reply: replyStub as any,
       persistTurn: async (finalMessages) => {
         persisted.push(finalMessages);
@@ -434,7 +434,7 @@ describe("POST /api/chat sandbox command turn", () => {
       organizationId,
       activeRunId: activeRun.id,
       abortController: new AbortController(),
-      // biome-ignore lint/suspicious/noExplicitAny: minimal reply stub — only header/send are used by the turn
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal reply stub — only header/send are used by the turn
       reply: replyStub as any,
       persistTurn: async () => {
         throw new Error("simulated persistence failure");
@@ -492,7 +492,7 @@ describe("sandbox command tool part model visibility", () => {
     expect(assistantMessage).toBeDefined();
     expect(
       (assistantMessage?.content as Array<{ type: string; toolName?: string }>)
-        .filter((part) => part.type === "tool-call")
+        ?.filter((part) => part.type === "tool-call")
         .map((part) => part.toolName),
     ).toEqual([toolName]);
 
@@ -500,7 +500,7 @@ describe("sandbox command tool part model visibility", () => {
     expect(toolMessage).toBeDefined();
     expect(
       (toolMessage?.content as Array<{ type: string; toolCallId?: string }>)
-        .filter((part) => part.type === "tool-result")
+        ?.filter((part) => part.type === "tool-result")
         .map((part) => part.toolCallId),
     ).toEqual(["call-1"]);
   });

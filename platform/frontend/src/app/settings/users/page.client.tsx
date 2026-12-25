@@ -1,6 +1,6 @@
 "use client";
 
-import { E2eTestId, getRoleDisplayName } from "@archestra/shared";
+import { E2eTestId } from "@archestra/shared";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import { formatDistanceToNow } from "date-fns/formatDistanceToNow";
 import {
@@ -13,10 +13,9 @@ import {
   UserCog,
   Users,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
-import { AuthProviderIcon } from "@/components/auth-provider-icon";
+import { AssignedRoles } from "@/components/assigned-roles";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import {
   CollectionFilters,
@@ -25,7 +24,7 @@ import {
 } from "@/components/filter-bar";
 import { FormDialog } from "@/components/form-dialog";
 import { InviteByLinkCard } from "@/components/invite-by-link-card";
-import { LoadingWrapper } from "@/components/loading";
+import { LoadingState, LoadingWrapper } from "@/components/loading";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
 import { SearchInput } from "@/components/search-input";
 import { SmallTeamTierBanner } from "@/components/small-team-tier-banner";
@@ -41,10 +40,9 @@ import { DialogBody, DialogStickyFooter } from "@/components/ui/dialog";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { RoleSelect } from "@/components/ui/role-select";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { useSession } from "@/lib/auth/auth.query";
 import { type BulkOutcome, reportBulkOutcome } from "@/lib/bulk-action";
 import { copyToClipboard } from "@/lib/clipboard";
-import { useDisableInvitations } from "@/lib/config/config.query";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import {
   useCanImpersonate,
@@ -58,9 +56,9 @@ import {
   useCancelInvitationMutation,
   useInvitationsPaginated,
   useMembersPaginated,
-  useRemoveMember,
   useUpdateMemberRole,
 } from "@/lib/member.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useActiveOrganizationId,
   useDeletePendingSignupMember,
@@ -70,6 +68,12 @@ import {
 import { formatRoleName } from "@/lib/utils/role";
 import { cn } from "@/lib/utils/tailwind";
 import { useSetSettingsAction } from "../layout";
+import { RemoveUserDialog } from "./_parts/remove-user-dialog";
+import {
+  deactivatedUserNote,
+  pendingSignupLabel,
+} from "./_parts/user-row-status";
+import { useCanManageInvitations } from "./use-can-manage-invitations";
 
 export default function UsersPageClient() {
   return (
@@ -88,10 +92,7 @@ function UsersPageContent() {
   const router = useRouter();
   const pathname = usePathname();
 
-  const invitationsEnabled = useInvitationsEnabled();
-  // A deployment with invitations turned off has no invitations tab to select,
-  // so a `?tab=invitations` link (a bookmark, or one shared before the flag was
-  // flipped) resolves to the users tab rather than an unreachable panel.
+  const invitationsEnabled = useCanManageInvitations();
   const tabFromUrl = searchParams.get("tab") || "users";
   const activeTab =
     tabFromUrl === "invitations" && invitationsEnabled
@@ -160,21 +161,6 @@ const USER_TABS = [
   { id: "invitations", label: "Invitations" },
 ] as const;
 
-/**
- * Whether this deployment can invite anyone at all.
- *
- * Invitations are a deployment-level switch
- * (`ARCHESTRA_AUTH_DISABLE_INVITATIONS`), not a permission: with them off the
- * invite endpoints refuse, so every invitation affordance — the invite button
- * and the invitations tab — stays hidden rather than leading somewhere that
- * cannot work. `undefined` means the public config is still in flight; treat
- * that as off so the affordance never flashes in and then disappears.
- */
-function useInvitationsEnabled() {
-  const disableInvitations = useDisableInvitations();
-  return disableInvitations === undefined ? false : !disableInvitations;
-}
-
 function TabButtons({
   activeTab,
   onTabChange,
@@ -182,7 +168,7 @@ function TabButtons({
   activeTab: string;
   onTabChange: (tab: string) => void;
 }) {
-  const invitationsEnabled = useInvitationsEnabled();
+  const invitationsEnabled = useCanManageInvitations();
   const tabs = USER_TABS.filter(
     (tab) => tab.id !== "invitations" || invitationsEnabled,
   );
@@ -239,10 +225,9 @@ function TabButtons({
 
 function InviteUserButton({ organizationId }: { organizationId: string }) {
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
-  const { data: canInvite } = useHasPermissions({ invitation: ["create"] });
-  const invitationsEnabled = useInvitationsEnabled();
+  const invitationsEnabled = useCanManageInvitations();
 
-  if (!invitationsEnabled || !canInvite) return null;
+  if (!invitationsEnabled) return null;
 
   return (
     <>
@@ -305,7 +290,6 @@ function MembersTab({
 
   const updateMemberRole = useUpdateMemberRole();
   const bulkDeleteMembers = useBulkDeleteMembers();
-  const removeMember = useRemoveMember();
   const pageMemberIds = membersResponse?.data?.map((member) => member.userId);
   const { data: signupStatus } = useMemberSignupStatus({
     userIds: pageMemberIds ?? [],
@@ -423,21 +407,6 @@ function MembersTab({
       header: "",
       cell: ({ row }) => {
         const member = row.original;
-        const pending = pendingSignupFor(member);
-        if (pending) {
-          return (
-            <div className="flex items-center justify-center">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full border bg-muted/40">
-                <AuthProviderIcon
-                  providerId={pending.provider}
-                  size={16}
-                  className="rounded-sm"
-                />
-              </div>
-            </div>
-          );
-        }
-
         const initials = getInitials(member.name || member.email);
         return (
           <div className="flex items-center justify-center">
@@ -459,8 +428,10 @@ function MembersTab({
       header: "User",
       cell: ({ row }) => (
         <div className="min-w-0">
-          <div className="font-medium truncate">
-            {row.original.name || "Unknown"}
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="font-medium truncate">
+              {row.original.name || "Unknown"}
+            </span>
           </div>
           <div className="text-xs text-muted-foreground truncate">
             {row.original.email}
@@ -470,12 +441,8 @@ function MembersTab({
     },
     {
       id: "role",
-      header: "Role",
-      cell: ({ row }) => (
-        <Badge variant="outline" className="capitalize">
-          {getRoleDisplayName(row.original.role)}
-        </Badge>
-      ),
+      header: "Roles",
+      cell: ({ row }) => <AssignedRoles role={row.original.role} />,
     },
     ...(showTwoFactorColumn
       ? [
@@ -508,18 +475,29 @@ function MembersTab({
     {
       id: "joined",
       header: "Joined",
-      cell: ({ row }) =>
-        pendingSignupFor(row.original) ? (
+      cell: ({ row }) => {
+        const member = row.original;
+        if (member.softDeleted) {
+          return (
+            <span className="text-sm text-muted-foreground">Deactivated</span>
+          );
+        }
+        const pending = pendingSignupFor(member);
+        if (pending) {
+          return (
+            <span className="text-sm text-muted-foreground">
+              {pendingSignupLabel(pending)}
+            </span>
+          );
+        }
+        return (
           <span className="text-sm text-muted-foreground">
-            Pending (auto-provisioned)
-          </span>
-        ) : (
-          <span className="text-sm text-muted-foreground">
-            {formatDistanceToNow(new Date(row.original.createdAt), {
+            {formatDistanceToNow(new Date(member.createdAt), {
               addSuffix: true,
             })}
           </span>
-        ),
+        );
+      },
     },
     {
       id: "actions",
@@ -548,7 +526,7 @@ function MembersTab({
                 },
                 {
                   icon: <Trash2 className="h-4 w-4" />,
-                  label: "Remove pending user",
+                  label: "Remove user",
                   variant: "destructive",
                   permissions: { member: ["delete"] },
                   onClick: () =>
@@ -621,7 +599,12 @@ function MembersTab({
         </FilterBar>
       </CollectionFilters>
 
-      <LoadingWrapper isPending={isPending} loadingFallback={null}>
+      <LoadingWrapper
+        isPending={isPending}
+        loadingFallback={
+          <LoadingState variant="content" label="Loading users…" />
+        }
+      >
         <BulkActions
           count={selectedMembers.length}
           noun="user"
@@ -655,6 +638,18 @@ function MembersTab({
         <DataTable
           columns={columns}
           data={members}
+          // A deactivated user is greyed out, except the row menu that
+          // removes them; hovering the row says why.
+          getRowClassName={(member) =>
+            member.softDeleted
+              ? "[&>td:not(:last-child)]:opacity-50"
+              : undefined
+          }
+          getRowTooltip={(member) =>
+            member.softDeleted
+              ? deactivatedUserNote(member.softDeleted)
+              : undefined
+          }
           rowSelection={effectiveRowSelection}
           onRowSelectionChange={onRowSelectionChange}
           hideSelectedCount
@@ -750,18 +745,9 @@ function MembersTab({
       )}
 
       {removingMember && (
-        <DeleteConfirmDialog
-          open={!!removingMember}
+        <RemoveUserDialog
+          member={removingMember}
           onOpenChange={(open) => !open && setRemovingMember(null)}
-          title="Remove User"
-          description={`Are you sure you want to remove ${removingMember.name || removingMember.email} from the organization? This action cannot be undone.`}
-          isPending={removeMember.isPending}
-          onConfirm={async () => {
-            await removeMember.mutateAsync(removingMember.id);
-            setRemovingMember(null);
-          }}
-          confirmLabel="Remove"
-          pendingLabel="Removing..."
         />
       )}
     </BulkActionsScope>
@@ -930,12 +916,8 @@ function InvitationsTab({
     },
     {
       id: "role",
-      header: "Role",
-      cell: ({ row }) => (
-        <Badge variant="outline" className="capitalize">
-          {getRoleDisplayName(row.original.role ?? "member")}
-        </Badge>
-      ),
+      header: "Roles",
+      cell: ({ row }) => <AssignedRoles role={row.original.role ?? "member"} />,
     },
     {
       id: "status",

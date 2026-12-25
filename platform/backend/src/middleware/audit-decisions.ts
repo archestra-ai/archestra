@@ -5,8 +5,11 @@ import AgentModel from "@/models/agent";
 import AgentToolModel from "@/models/agent-tool";
 import ApiKeyModel from "@/models/api-key";
 import AppModel from "@/models/app";
+import AutoRouterModel from "@/models/auto-router";
+import BlobProviderModel from "@/models/blob-provider";
 import BrowserStorageStateModel from "@/models/browser-storage-state";
 import ChatOpsChannelBindingModel from "@/models/chatops-channel-binding";
+import CostExportModel from "@/models/cost-export";
 import EnvironmentModel from "@/models/environment";
 import EnvironmentDefaultUserLimitModel from "@/models/environment-default-user-limit";
 import EnvironmentResourceDefaultModel from "@/models/environment-resource-default";
@@ -19,12 +22,15 @@ import KbFileModel from "@/models/kb-file";
 import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
-import LlmOauthClientModel from "@/models/llm-oauth-client";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; inert without the feature
+import LogArchiveModel from "@/models/log-archive.ee";
+import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
 import ModelModel from "@/models/model";
 import ModelPoolModel from "@/models/model-pool";
+import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
@@ -45,6 +51,8 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WebhookTriggerModel from "@/models/webhook-trigger";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 
 /**
  * The structural contract every audited table's model must satisfy.
@@ -118,6 +126,11 @@ export const AUDIT_DECISIONS = {
     reason:
       "per-user pin on an agent; personal preference, not an access change",
   },
+  agentRuntimeUserAccountsTable: {
+    audited: false,
+    reason:
+      "a person's own account choice for their runs of an agent; writes are recorded by the agent runtime account route",
+  },
   a2aRemoteAgentsTable: { audited: true, model: A2aRemoteAgentModel },
   a2aRemoteAgentTeamsTable: {
     audited: false,
@@ -141,6 +154,107 @@ export const AUDIT_DECISIONS = {
   resourcePermissionPoliciesTable: {
     audited: true,
     model: ResourcePermissionPolicyModel,
+  },
+  roomsTable: {
+    audited: false,
+    reason:
+      "internal rooms, off unless the deployment turns them on; not configuration",
+  },
+  roomMembersTable: {
+    audited: false,
+    reason: "join: room × user; rooms are not audited",
+  },
+  roomMessagesTable: {
+    audited: false,
+    reason:
+      "room feed messages posted by coding sessions; high-volume content, not configuration",
+  },
+  roomFilesTable: {
+    audited: false,
+    reason:
+      "files attached to room messages; high-volume content, read only by the people in the room",
+  },
+  codingSessionsTable: {
+    audited: false,
+    reason:
+      "coding sessions each person's signed-in archestra program uploads; their own content, not configuration",
+  },
+  codingSessionFilesTable: {
+    audited: false,
+    reason:
+      "files of uploaded coding sessions; high-volume content, read only by the person who uploaded them",
+  },
+  agentSetupItemsTable: {
+    audited: false,
+    reason:
+      "rule files and skills each person's archestra program uploads with their sessions; a copy of files on their computer, not configuration",
+  },
+  myAiInventoriesTable: {
+    audited: false,
+    reason:
+      "the MCP servers and skills each person's archestra program finds on their computer; a report of their computer, not configuration",
+  },
+  nocturneRecordsTable: {
+    audited: false,
+    reason:
+      "internal nocturne, off unless the deployment turns it on; session reviews each person's CLI sends, not configuration",
+  },
+  nocturneRunsTable: {
+    audited: false,
+    reason: "nocturne job runs; execution state, not configuration",
+  },
+  nocturneCuratorTrajectoriesTable: {
+    audited: false,
+    reason: "nocturne debugging log of a curator scope, written by runs",
+  },
+  nocturneCuratorTurnsTable: {
+    audited: false,
+    reason: "nocturne debugging log of a curator scope's model turns",
+  },
+  nocturneMinerBatchesTable: {
+    audited: false,
+    reason: "nocturne job bookkeeping of OpenRouter batches still to delete",
+  },
+  nocturneInsightsTable: {
+    audited: false,
+    reason: "nocturne job output; written by its runs, not by people",
+  },
+  nocturneInsightEntriesTable: {
+    audited: false,
+    reason: "join: nocturne insight × record entry; nocturne is not audited",
+  },
+  nocturneProposalsTable: {
+    audited: false,
+    reason: "nocturne job output; written by its runs, not by people",
+  },
+  nocturneProposalInsightsTable: {
+    audited: false,
+    reason: "join: nocturne proposal × insight; nocturne is not audited",
+  },
+  nocturneTombstonesTable: {
+    audited: false,
+    reason:
+      "nocturne bookkeeping of retracted session pieces, written by deletes and runs, not by people",
+  },
+  nocturneLabelsTable: {
+    audited: false,
+    reason:
+      "Good/Bad ratings of nocturne output, used to judge the job; not configuration",
+  },
+  nocturneUserSettingsTable: {
+    audited: false,
+    reason:
+      "internal nocturne, off unless the deployment turns it on; a person's own steering for the Curator of their personal scope, written only by that person",
+  },
+  nocturneSettingsTable: {
+    audited: false,
+    reason:
+      "internal nocturne, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the nocturne; its repository-access columns are audited through the repo-access route",
+  },
+  nocturneAppliesTable: {
+    audited: false,
+    reason:
+      "internal nocturne, off unless the deployment turns it on; where each proposal's apply is (a pull request's link and state), not configuration",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,
@@ -175,6 +289,8 @@ export const AUDIT_DECISIONS = {
     model: KnowledgeBaseConnectorModel,
   },
   limitsTable: { audited: true, model: LimitModel },
+  blobProvidersTable: { audited: true, model: BlobProviderModel },
+  costExportsTable: { audited: true, model: CostExportModel },
   userLimitUsageResetsTable: {
     audited: true,
     model: UserLimitUsageResetModel,
@@ -184,10 +300,11 @@ export const AUDIT_DECISIONS = {
   membersTable: { audited: true, model: MemberModel },
   modelsTable: { audited: true, model: ModelModel },
   modelPoolsTable: { audited: true, model: ModelPoolModel },
-  // oauthClientsTable stores LLM OAuth clients (/api/llm-oauth-clients) and MCP
-  // OAuth clients (/api/mcp-oauth-clients). Admin CRUD for both is audited at the
-  // route level via AUDITABLE_ROUTES; this table-level model is the LLM snapshot.
-  oauthClientsTable: { audited: true, model: LlmOauthClientModel },
+  autoRoutersTable: { audited: true, model: AutoRouterModel },
+  // oauthClientsTable stores every managed OAuth client (/api/oauth-clients).
+  // Admin CRUD is audited at the route level via AUDITABLE_ROUTES, which
+  // snapshots through the same managed-client model.
+  oauthClientsTable: { audited: true, model: ManagedOauthClientModel },
   organizationsTable: { audited: true, model: OrganizationModel },
   organizationRolesTable: { audited: true, model: OrganizationRoleModel },
   scheduleTriggersTable: { audited: true, model: ScheduleTriggerModel },
@@ -337,6 +454,25 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "MCP session-level transport state",
   },
+  archestraCliGrantsTable: {
+    audited: false,
+    reason:
+      "The sign-in of a user's own archestra program on one computer, written when its approval is redeemed; the approval (clientConnection.updated) and revoking the computer (desktopDevice.deleted) carry the audit signal",
+  },
+  desktopDevicesTable: {
+    audited: false,
+    reason:
+      "A user's own tunnel client registration; the sign-in decision (desktopDeviceSignIn.updated) and removing the device (desktopDevice.deleted) carry the audit signal",
+  },
+  desktopDeviceServersTable: {
+    audited: false,
+    reason:
+      "Which MCP servers a user stopped on their own device, and the states its tunnel client reports; the route audit (desktopDevice.updated) carries Start and Stop",
+  },
+  desktopMcpRequestsTable: {
+    audited: false,
+    reason: "Short-lived queue of MCP messages waiting for a device",
+  },
   mcpPresetEntriesTable: {
     audited: false,
     reason: "preset definitions; static config, audited via catalog",
@@ -358,6 +494,10 @@ export const AUDIT_DECISIONS = {
   a2aArtifactsTable: {
     audited: false,
     reason: "A2A protocol task artifact output (runtime state)",
+  },
+  a2aTaskFilesTable: {
+    audited: false,
+    reason: "links an A2A task to the files its run produced (runtime state)",
   },
   a2aPushNotificationConfigsTable: {
     audited: false,
@@ -391,6 +531,10 @@ export const AUDIT_DECISIONS = {
     reason: "better-auth verification flow state",
   },
   jwksTable: { audited: false, reason: "better-auth signing key material" },
+  spiffeSigningKeysTable: {
+    audited: false,
+    reason: "SPIFFE JWT-SVID signing key material, minted by the server",
+  },
 
   // =========================================================================
   // OAuth runtime
@@ -406,6 +550,14 @@ export const AUDIT_DECISIONS = {
   oauthRefreshTokensTable: {
     audited: false,
     reason: "OAuth refresh token runtime state",
+  },
+  oauthClientAssertionsTable: {
+    audited: false,
+    reason: "OAuth client assertion replay cache (jti until expiry)",
+  },
+  oauthResourcesTable: {
+    audited: false,
+    reason: "Better Auth OAuth resources; no route of ours writes them",
   },
 
   // =========================================================================
@@ -442,6 +594,16 @@ export const AUDIT_DECISIONS = {
   agentSkillsTable: {
     audited: false,
     reason: "join: agent × skill assignment; parent (agent) audited",
+  },
+  agentMcpSkillsTable: {
+    audited: false,
+    reason:
+      "join: agent × upstream MCP skill publication; parent (agent) audited",
+  },
+  agentIdentityBindingsTable: {
+    audited: false,
+    reason:
+      "join: agent × identity provider; changes audited on the agent (agent.updated)",
   },
   agentLabelsTable: {
     audited: false,
@@ -560,9 +722,30 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "join: virtual API key × label; parent (virtual API key) audited",
   },
+  credentialDefinitionLabelsTable: {
+    audited: false,
+    reason: "join: credential × label; parent (credential) audited",
+  },
+  organizationRoleLabelsTable: {
+    audited: false,
+    reason: "join: custom role × label; parent (role) audited",
+  },
+  scheduleTriggerLabelsTable: {
+    audited: false,
+    reason: "join: schedule × label; parent (schedule) audited",
+  },
+  slackAgentBotLabelsTable: {
+    audited: false,
+    reason: "join: Slack agent bot × label; parent (chatops config) audited",
+  },
   mcpCatalogTeamsTable: {
     audited: false,
     reason: "join: catalog × team; parent (catalog) audited",
+  },
+  internalMcpCatalogSharedEnvironmentsTable: {
+    audited: false,
+    reason:
+      "join: catalog × environment; parent (catalog) audited, and the catalog audit snapshot includes sharedEnvironmentIds",
   },
   agentUsersTable: {
     audited: false,
@@ -592,6 +775,10 @@ export const AUDIT_DECISIONS = {
   oauthClientTeamsTable: {
     audited: false,
     reason: "join: oauth client × team; parent (oauth client) audited",
+  },
+  oauthClientResourcesTable: {
+    audited: false,
+    reason: "join: OAuth client × OAuth resource; no route of ours writes it",
   },
   mcpServerUsersTable: {
     audited: false,
@@ -652,6 +839,14 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "child of plugin; parent (plugin) audited",
   },
+  pluginVersionsTable: {
+    audited: false,
+    reason: "child of plugin; immutable version snapshot, parent audited",
+  },
+  pluginVersionFilesTable: {
+    audited: false,
+    reason: "child of plugin version; immutable file snapshot",
+  },
   pluginTeamsTable: {
     audited: false,
     reason: "join: plugin × team; parent (plugin) audited",
@@ -678,7 +873,7 @@ export const AUDIT_DECISIONS = {
   connectionSetupsTable: {
     audited: false,
     reason:
-      "15-minute render tickets for /connection setup scripts, kept as the connected-client history; the approval (clientConnection.updated), disconnecting (connectedClient.disconnected) and the durable artifacts (virtual key, skill share link) carry the audit signal",
+      "15-minute render tickets for /connection setup scripts, kept as the connected-client history; the approval (clientConnection.updated) and the durable artifacts (virtual key, skill share link) carry the audit signal",
   },
   connectionSetupSkillsTable: {
     audited: false,
@@ -889,6 +1084,10 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "child: pool × provider key; parent (model pool) audited",
   },
+  autoRouterVirtualApiKeysTable: {
+    audited: false,
+    reason: "join: auto router × virtual key; parent (virtual key) audited",
+  },
   modelPoolVirtualApiKeysTable: {
     audited: false,
     reason: "join: pool × virtual key; parent (model pool) audited",
@@ -896,6 +1095,11 @@ export const AUDIT_DECISIONS = {
   llmProviderApiKeyModelsTable: {
     audited: false,
     reason: "join: provider key × model; parent audited",
+  },
+  githubAppAccountsTable: {
+    audited: false,
+    reason:
+      "child: a GitHub Copilot plan's GitHub organization, written with its provider key; parent (LLM provider API key) audited",
   },
   limitModelUsageTable: {
     audited: false,
@@ -961,6 +1165,12 @@ export const AUDIT_DECISIONS = {
     reason:
       "secret material; presence audited via parent resource hasSecret flag",
   },
+  logArchiveTable: { audited: true, model: LogArchiveModel },
+  logArchiveLocationsTable: {
+    audited: false,
+    reason:
+      "per-provider tally the log archive job keeps; no admin mutation routes",
+  },
   contentEncryptionStateTable: {
     audited: false,
     reason: "internal backfill progress bookkeeping, no user-facing state",
@@ -985,6 +1195,24 @@ export const AUDIT_DECISIONS = {
   serviceAccountFederatedCredentialsTable: {
     audited: true,
     model: ServiceAccountFederatedCredentialModel,
+  },
+  serviceAccountDelegationsTable: {
+    audited: false,
+    reason:
+      "Child of a service account: proposing, approving and revoking are audited on the account",
+  },
+  oauthClientFederatedCredentialsTable: {
+    audited: true,
+    model: OauthClientFederatedCredentialModel,
+  },
+  workloadIdentityProvidersTable: {
+    audited: true,
+    model: WorkloadIdentityProviderModel,
+  },
+  oauthClientWorkloadAgentsTable: {
+    audited: false,
+    reason:
+      "written by the token endpoint as agents exchange grants; each exchange and each removal is audited on the federated credential",
   },
   serviceAccountTokensTable: {
     audited: false,
@@ -1048,6 +1276,11 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "OpenAPPA owns its immutable policy event history",
   },
+  openappaViewCheckpointsTable: {
+    audited: false,
+    reason:
+      "derived OpenAPPA projection checkpoint cache rebuilt from immutable event history",
+  },
   openappaPolicyFilesTable: {
     audited: false,
     reason: "OpenAPPA owns content-addressed policy history",
@@ -1100,8 +1333,7 @@ export const AUDIT_DECISIONS = {
   },
   openappaUnenforcedSessionsTable: {
     audited: false,
-    reason:
-      "proxy record of sessions that started while enforcement was off or were superyelled",
+    reason: "proxy record of sessions that started while enforcement was off",
   },
   openappaThreadStatesTable: {
     audited: false,
@@ -1134,10 +1366,6 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason:
       "internal completion ledger committed with application data upgrades",
-  },
-  orgTrioPendingNormalTierTable: {
-    audited: false,
-    reason: "migration-written normal tiers the startup check consumes once",
   },
   interactionUserActivityTable: {
     audited: false,
@@ -1175,6 +1403,18 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "derived daily totals of interactions for cost statistics",
   },
+  llmSessionHourlyTable: {
+    audited: false,
+    reason: "derived hourly session starts of interactions for agent usage",
+  },
+  mcpToolCallHourlyTable: {
+    audited: false,
+    reason: "derived hourly tool call counts for agent usage",
+  },
+  agentUsageRollupDirtyTable: {
+    audited: false,
+    reason: "internal queue of agent usage rollup hours to recompute",
+  },
   llmUsageRollupStateTable: {
     audited: false,
     reason: "internal rollup progress marker",
@@ -1198,6 +1438,10 @@ export const AUDIT_DECISIONS = {
   routingUsageTable: {
     audited: false,
     reason: "auto-routing usage written with each interaction",
+  },
+  autoRoutingTiersTable: {
+    audited: false,
+    reason: "child of an auto router; parent audited",
   },
   routingPlansTable: {
     audited: false,
@@ -1228,6 +1472,16 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "worker-written search vocabulary derived from tool definitions",
   },
+  resourceNameClaimsTable: {
+    audited: false,
+    reason: "kept by migration 0668; no code reads or writes it",
+  },
+  webhookTriggersTable: { audited: true, model: WebhookTriggerModel },
+  webhookTriggerDeliveriesTable: {
+    audited: false,
+    reason:
+      "delivery log written by senders' signed requests and the worker; the worker audits each delivery that starts a run or fails to (webhookTrigger.delivered)",
+  },
 } satisfies Record<keyof typeof schema, AuditDecision>;
 
 /**
@@ -1242,7 +1496,7 @@ export const AUDIT_DECISIONS = {
  */
 export async function initAuditDecisions(): Promise<void> {
   if (!config.enterpriseFeatures.core) return;
-  // biome-ignore lint/style/noRestrictedImports: conditional EE import, never runs in OSS builds
+  // oxlint-disable-next-line no-restricted-imports -- conditional EE import, never runs in OSS builds
   const idpModule = await import("../models/identity-provider.ee");
   const IdentityProviderModel = idpModule.default;
   (AUDIT_DECISIONS as Record<string, AuditDecision>).identityProvidersTable = {

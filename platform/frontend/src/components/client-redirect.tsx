@@ -1,12 +1,11 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { useRouter } from "@/lib/navigation";
 
 /**
- * Sends a bare section root to its first destination.
- * A server-side redirect() here streams a NEXT_REDIRECT payload that crashes
- * the client router in this Next version, so the redirect stays client-side.
+ * A page that only forwards to another: replaces the current history entry
+ * with `to` once mounted, and renders nothing.
  */
 export function ClientRedirect({
   to,

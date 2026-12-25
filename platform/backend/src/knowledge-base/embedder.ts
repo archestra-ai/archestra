@@ -1,23 +1,38 @@
-import { addNomicTaskPrefix, EMBEDDING_BATCH_SIZE } from "@archestra/shared";
+import {
+  addNomicTaskPrefix,
+  EMBEDDING_BATCH_SIZE,
+  type InteractionSource,
+} from "@archestra/shared";
 import logger from "@/logging";
-import { KbDocumentModel } from "@/models";
+import { InteractionModel, KbDocumentModel } from "@/models";
+import { metrics } from "@/observability";
+import { startActiveLlmSpan } from "@/observability/tracing/llm";
+import type { InteractionRequest, InteractionResponse } from "@/types";
+import { uuidv7 } from "@/utils/uuid";
 import {
   callEmbedding,
   type EmbeddingApiResponse,
   type EmbeddingInput,
+  getEmbeddingClientTextsPerWave,
   getEmbeddingDiscriminator,
   getEmbeddingRetryDelayMs,
   isRetryableEmbeddingError,
   PartialEmbeddingError,
 } from "./embedding-clients";
-import { normalizeEmbeddingError, toKnowledgeBaseUserMessage } from "./errors";
+import {
+  EmbeddingModelNotConfigured,
+  normalizeEmbeddingError,
+  toKnowledgeBaseUserMessage,
+} from "./errors";
 import {
   buildEmbeddingInteraction,
+  calculateKbCost,
   withKbObservability,
 } from "./kb-interaction";
 import {
   type EmbeddingConfig,
   getDefaultOrgEmbeddingConfig,
+  resolveEmbeddingConfig,
 } from "./kb-llm-client";
 import { parseImageDataUrl } from "./media-chunk";
 import { knowledgeRetrievalBackend } from "./retrieval-backends/registry";
@@ -464,6 +479,8 @@ class EmbeddingService {
             model: ctx.model,
             apiKey: ctx.apiKey,
             baseUrl: ctx.baseUrl,
+            azureIdentity: ctx.azureIdentity,
+            vertexAiSettings: ctx.vertexAiSettings,
             dimensions: ctx.dimensions,
             provider: ctx.provider,
           }),
@@ -626,7 +643,182 @@ class EmbeddingService {
 
 export const embeddingService = new EmbeddingService();
 
+/**
+ * The organization's embedding model, resolved once, for a caller that sends
+ * its texts batch by batch and checks something between batches.
+ */
+export interface RawEmbedder {
+  /**
+   * The most texts to pass `embed` at once for one wave of provider
+   * requests: the knowledge base's batch size, or, for a client that sends
+   * one request per text, how many it sends at once.
+   */
+  batchSize: number;
+  /**
+   * The vectors of `texts` in input order. A text whose embedding fails, or
+   * comes back empty or all zeros, yields `null` at its index; the caller
+   * decides what that means.
+   */
+  embed(texts: string[]): Promise<Array<number[] | null>>;
+}
+
+/**
+ * The organization's embedding model as a {@link RawEmbedder}.
+ *
+ * The texts are session content: they are never logged or stored. Each
+ * provider attempt writes one `interactions` row under `opts.source` holding
+ * the model, the token count and the cost, awaited before the next attempt.
+ * Nothing is retried; texts go to the provider in the knowledge base's batch
+ * size.
+ *
+ * @throws EmbeddingModelNotConfigured when the organization has no embedding
+ * model (an unreadable credential throws EmbeddingConfigUnresolvableError).
+ */
+export async function rawEmbedder(
+  organizationId: string,
+  opts: { source: InteractionSource },
+): Promise<RawEmbedder> {
+  const ctx = await resolveEmbeddingConfig(organizationId);
+  if (!ctx) throw new EmbeddingModelNotConfigured(organizationId);
+  return {
+    batchSize: Math.min(
+      EMBEDDING_BATCH_SIZE,
+      getEmbeddingClientTextsPerWave(ctx.provider, ctx.model) ??
+        EMBEDDING_BATCH_SIZE,
+    ),
+    embed: (texts) => embedRaw(ctx, texts, opts.source),
+  };
+}
+
 // ===== Internal helpers =====
+
+async function embedRaw(
+  ctx: EmbeddingConfig,
+  texts: string[],
+  source: InteractionSource,
+): Promise<Array<number[] | null>> {
+  const vectors: Array<number[] | null> = texts.map(() => null);
+  for (let start = 0; start < texts.length; start += EMBEDDING_BATCH_SIZE) {
+    const inputs = texts
+      .slice(start, start + EMBEDDING_BATCH_SIZE)
+      .map((text) => addNomicTaskPrefix(ctx.model, text, "search_document"));
+    const answered = await embedAttempt(ctx, inputs, source);
+    for (const [index, vector] of answered) {
+      vectors[start + index] = isUsableVector(vector) ? vector : null;
+    }
+  }
+  return vectors;
+}
+
+/**
+ * One provider call for a batch of Nocturne texts, and its redacted row: the
+ * vectors that came back by index. A failed call, or a failed part of one,
+ * leaves its indexes out.
+ */
+async function embedAttempt(
+  ctx: EmbeddingConfig,
+  inputs: string[],
+  source: InteractionSource,
+): Promise<Map<number, number[]>> {
+  const attemptId = uuidv7();
+  const startTime = Date.now();
+  const answered = new Map<number, number[]>();
+  let tokens = 0;
+  let failure: string | null = null;
+
+  await startActiveLlmSpan({
+    operationName: "embedding",
+    provider: ctx.provider,
+    model: ctx.model,
+    stream: false,
+    source,
+    suppressContent: true,
+    callback: async () => {
+      try {
+        const response = await callEmbedding({
+          inputs,
+          model: ctx.model,
+          apiKey: ctx.apiKey,
+          baseUrl: ctx.baseUrl,
+          azureIdentity: ctx.azureIdentity,
+          dimensions: ctx.dimensions,
+          provider: ctx.provider,
+        });
+        tokens = response.usage.prompt_tokens;
+        for (const item of response.data) {
+          answered.set(item.index, item.embedding);
+        }
+      } catch (error) {
+        if (error instanceof PartialEmbeddingError) {
+          tokens = error.tokens;
+          for (const { index, embedding } of error.successes) {
+            answered.set(index, embedding);
+          }
+        }
+        // The kind of failure only: provider error bodies may echo the input.
+        failure = error instanceof Error ? error.name : "UnknownError";
+        logger.warn(
+          {
+            attemptId,
+            failure,
+            inputs: inputs.length,
+            answered: answered.size,
+          },
+          "[Nocturne] An embedding call failed",
+        );
+      }
+    },
+  });
+
+  const cost = await calculateKbCost({
+    reportedCost: undefined,
+    model: ctx.model,
+    provider: ctx.provider,
+    inputTokens: tokens,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  });
+  metrics.llm.reportKbLlmCall({
+    provider: ctx.provider,
+    model: ctx.model,
+    inputTokens: tokens,
+    outputTokens: 0,
+    durationSeconds: (Date.now() - startTime) / 1000,
+    cost,
+    source,
+  });
+  await InteractionModel.record({
+    id: attemptId,
+    profileId: null,
+    source,
+    type: getEmbeddingDiscriminator(ctx.provider),
+    request: {
+      model: ctx.model,
+      input: NOT_STORED,
+      dimensions: ctx.dimensions,
+    } as unknown as InteractionRequest,
+    response: {
+      object: "list",
+      data: [],
+      model: ctx.model,
+      usage: { prompt_tokens: tokens, total_tokens: tokens },
+      ...(failure === null ? {} : { error: failure }),
+    } as unknown as InteractionResponse,
+    model: ctx.model,
+    inputTokens: tokens,
+    outputTokens: 0,
+    cost: cost?.toFixed(10) ?? null,
+  });
+  return answered;
+}
+
+function isUsableVector(vector: number[]): boolean {
+  return vector.some((value) => value !== 0);
+}
+
+const NOT_STORED =
+  "(The nocturne does not keep the text of its calls: it holds what people did in their sessions.)";
 
 function describeZeroChunkDocuments(
   documents: Array<{ documentId: string; title: string }>,

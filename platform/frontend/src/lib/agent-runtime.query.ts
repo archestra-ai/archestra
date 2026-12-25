@@ -1,4 +1,9 @@
-import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
+import {
+  archestraApiSdk,
+  type archestraApiTypes,
+  SUBSCRIPTION_CREDENTIALS,
+  type SubscriptionCredentialKind,
+} from "@archestra/shared";
 import {
   useInfiniteQuery,
   useMutation,
@@ -30,10 +35,12 @@ const {
   bulkDeleteAgentWorkspaces,
   cancelAgentRun,
   continueAgentRun,
+  decideAgentRunOpenappaReview,
   deleteAgentRun,
   deleteAgentWorkspace,
   getAgentRuntimePreflight,
   getAgentRuns,
+  getAgentRunOpenappaReview,
   getMyAgentRun,
   getMyAgentRuns,
   setAgentRuntimeCredential,
@@ -77,11 +84,33 @@ export function runtimePreflightDisabledReason(preflight: {
   data?: {
     ready: boolean;
     missing?: Array<{ adminOnly?: boolean }>;
+    accountError?: string | null;
+    accountErrorFromChoice?: boolean;
+    accountErrorFromModel?: boolean;
+    accountErrorFromConnection?: boolean;
+    companyAccountIsPlan?: boolean;
+    missingSubscription?: SubscriptionCredentialKind | null;
   } | null;
 }): string | undefined {
   if (preflight.isPending) return "Checking the agent's credentials…";
   if (preflight.isError) return "Can't check this agent's setup";
   if (preflight.data?.ready !== true) {
+    if (preflight.data?.missingSubscription)
+      return SUBSCRIPTION_CREDENTIALS[preflight.data.missingSubscription]
+        .connect.signInTitle;
+    if (
+      preflight.data?.accountError &&
+      preflight.data.accountErrorFromConnection
+    )
+      return preflight.data.companyAccountIsPlan
+        ? "Choose a plan for this agent"
+        : "Choose a connection for this agent";
+    if (preflight.data?.accountError && preflight.data.accountErrorFromModel)
+      return "Choose a model for this agent";
+    if (preflight.data?.accountError)
+      return preflight.data.accountErrorFromChoice
+        ? "Choose your account again"
+        : "This agent's account cannot run";
     return preflight.data?.missing?.some((entry) => entry.adminOnly)
       ? "Only admins can run this agent"
       : "Connect the credentials this agent needs";
@@ -263,6 +292,47 @@ export function useContinueAgentRun() {
     },
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["agent-runs"] }),
+  });
+}
+
+export type AgentRunOpenappaReview = NonNullable<
+  archestraApiTypes.GetAgentRunOpenappaReviewResponses["200"]
+>;
+
+/** The approval a live run waits on, or null. */
+export function useAgentRunOpenappaReview(
+  taskId: string,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: [...agentRunQueryKey(taskId), "openappa-review"],
+    queryFn: async () => {
+      const { data, error } = await getAgentRunOpenappaReview({
+        path: { taskId },
+      });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+    enabled: enabled && !!taskId,
+    refetchInterval: 2_000,
+  });
+}
+
+export function useDecideAgentRunOpenappaReview(taskId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (
+      body: archestraApiTypes.DecideAgentRunOpenappaReviewData["body"],
+    ) => {
+      const { data, error } = await decideAgentRunOpenappaReview({
+        path: { taskId },
+        body,
+      });
+      if (error) throw reportApiError(error);
+      return data;
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: agentRunQueryKey(taskId) }),
   });
 }
 

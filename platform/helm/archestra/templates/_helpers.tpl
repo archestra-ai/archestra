@@ -113,6 +113,11 @@ The Bitnami chart auto-generates a strong password and persists it across helm u
 - name: ARCHESTRA_DATABASE_IAM_AUTH_ENABLED
   value: "true"
 {{- end }}
+{{- $entraAuth := (.Values.archestra.database).entraAuth | default dict }}
+{{- if and $entraAuth.enabled (not (hasKey $envOverrides "ARCHESTRA_DATABASE_ENTRA_AUTH_ENABLED")) }}
+- name: ARCHESTRA_DATABASE_ENTRA_AUTH_ENABLED
+  value: "true"
+{{- end }}
 {{- if and $iamAuth.awsRegion (not (hasKey $envOverrides "ARCHESTRA_DATABASE_AWS_REGION")) }}
 - name: ARCHESTRA_DATABASE_AWS_REGION
   value: {{ $iamAuth.awsRegion | quote }}
@@ -154,12 +159,40 @@ Percentage maxSurge values round up, matching Kubernetes Deployment behavior.
 {{- add $replicas $surge -}}
 {{- end }}
 
+{{/* Budget the Guardrails pool at its backend default or literal override.
+When Kubernetes supplies the limit at pod startup, reserve its supported maximum. */}}
+{{- define "archestra-platform.guardrailsPoolReserve" -}}
+{{- $name := "ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS" -}}
+{{- $reserve := 12 -}}
+{{- range .Values.archestra.envFrom -}}
+  {{- if hasPrefix (.prefix | default "") $name -}}{{- $reserve = 64 -}}{{- end -}}
+{{- end -}}
+{{- if hasKey .Values.archestra.env $name -}}
+  {{- $value := index .Values.archestra.env $name | toString | trim -}}
+  {{/* parsePoolSize reads a base-ten integer prefix and falls back to 12 outside 1..64. */}}
+  {{- $parsed := atoi (regexFind "^[+-]?[0-9]+" $value) -}}
+  {{- if contains "$(" $value -}}
+    {{- $reserve = 64 -}}
+  {{- else if and (ge $parsed 1) (le $parsed 64) -}}
+    {{- $reserve = $parsed -}}
+  {{- else -}}
+    {{- $reserve = 12 -}}
+  {{- end -}}
+{{- end -}}
+{{- range concat (.Values.archestra.envFromSecrets | default list) (.Values.archestra.envWithValueFrom | default list) -}}
+  {{- if eq .name $name -}}{{- $reserve = 64 -}}{{- end -}}
+{{- end -}}
+{{- $reserve -}}
+{{- end -}}
+
 {{/*
 Divide the connection budget across web and worker rollout pods. Each pod
-reserves ten cache connections and two notification listeners outside its query
-pool. HPA maxReplicas is the web ceiling. Overlapping rollouts need extra headroom.
+reserves its Guardrails pool, ten cache connections and two notification listeners. HPA maxReplicas is the web ceiling. Overlapping rollouts need extra headroom.
+Returns the split as JSON (budget, peakPods, connectionsPerPod, cache,
+listeners, guardrails, reserved, poolMax) so the pool env var and NOTES.txt
+read the same numbers.
 */}}
-{{- define "archestra-platform.databasePoolMax" -}}
+{{- define "archestra-platform.databaseBudgetSplit" -}}
 {{- $webReplicas := int .Values.archestra.replicaCount -}}
 {{- if .Values.archestra.horizontalPodAutoscaler.enabled -}}
   {{- $webReplicas = int .Values.archestra.horizontalPodAutoscaler.maxReplicas -}}
@@ -170,6 +203,65 @@ pool. HPA maxReplicas is the web ceiling. Overlapping rollouts need extra headro
   {{- $peakPods = add $peakPods $workerPods -}}
 {{- end -}}
 {{- $peakPods = max 1 $peakPods -}}
+{{- $budget := int .Values.archestra.database.connectionBudget -}}
+{{- $connectionsPerPod := div $budget $peakPods -}}
+{{- $cache := 10 -}}
+{{- $listeners := 2 -}}
+{{- $guardrails := int (include "archestra-platform.guardrailsPoolReserve" .) -}}
+{{- $reserved := add $cache $listeners $guardrails -}}
+{{- if le $connectionsPerPod $reserved -}}
+  {{- fail (printf "Configuration error: archestra.database.connectionBudget (%d) must provide at least %d connections (1 query, %d cache, %d listeners, %d Guardrails) for each of the %d peak backend pods." $budget (add1 $reserved) $cache $listeners $guardrails $peakPods) -}}
+{{- end -}}
+{{- dict "budget" $budget "peakPods" $peakPods "connectionsPerPod" $connectionsPerPod "cache" $cache "listeners" $listeners "guardrails" $guardrails "reserved" $reserved "poolMax" (min 500 (sub $connectionsPerPod $reserved)) | toJson -}}
+{{- end }}
+
+{{/*
+"true" when ARCHESTRA_DATABASE_POOL_MAX comes from somewhere other than the
+chart's pool sizing: archestra.env, envWithValueFrom, envFromSecrets, or an
+unprefixed envFrom source. Validates archestra.database.poolMaxFromEnvFrom.
+*/}}
+{{- define "archestra-platform.databasePoolProvided" -}}
+{{- $databasePoolProvided := hasKey .Values.archestra.env "ARCHESTRA_DATABASE_POOL_MAX" }}
+{{- range .Values.archestra.envWithValueFrom }}
+  {{- if eq .name "ARCHESTRA_DATABASE_POOL_MAX" }}{{- $databasePoolProvided = true }}{{- end }}
+{{- end }}
+{{- range .Values.archestra.envFromSecrets }}
+  {{- if eq .name "ARCHESTRA_DATABASE_POOL_MAX" }}{{- $databasePoolProvided = true }}{{- end }}
+{{- end }}
+{{- $bulkPool := .Values.archestra.database.poolMaxFromEnvFrom }}
+{{- if ne (toString $bulkPool) "<nil>" }}
+  {{- if not (kindIs "bool" $bulkPool) }}
+    {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom must be true, false, or null." }}
+  {{- end }}
+  {{- if $bulkPool }}
+    {{- if not .Values.archestra.envFrom }}
+      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom requires archestra.envFrom." }}
+    {{- end }}
+    {{- $hasUnprefixedSource := false }}
+    {{- range .Values.archestra.envFrom }}
+      {{- if not .prefix }}{{- $hasUnprefixedSource = true }}{{- end }}
+    {{- end }}
+    {{- if not $hasUnprefixedSource }}
+      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom requires an unprefixed envFrom source supplying ARCHESTRA_DATABASE_POOL_MAX." }}
+    {{- end }}
+    {{- if or $databasePoolProvided (ne (toString .Values.archestra.database.poolMax) "<nil>") }}
+      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom cannot be combined with an explicit pool override." }}
+    {{- end }}
+    {{- $databasePoolProvided = true }}
+  {{- end }}
+{{- else if and (not $databasePoolProvided) (eq (toString .Values.archestra.database.poolMax) "<nil>") }}
+  {{/* Preserve existing bulk environment imports on upgrade. Helm cannot
+       inspect their keys; explicit env would silently override a supplied pool.
+       Prefixed sources cannot supply ARCHESTRA_DATABASE_POOL_MAX. */}}
+  {{- range .Values.archestra.envFrom }}
+    {{- if not .prefix }}{{- $databasePoolProvided = true }}{{- end }}
+  {{- end }}
+{{- end }}
+{{- if $databasePoolProvided }}true{{ end }}
+{{- end }}
+
+{{/* Per-pod query pool: an explicit poolMax, else the connection budget split. */}}
+{{- define "archestra-platform.databasePoolMax" -}}
 {{- $configuredPoolMax := .Values.archestra.database.poolMax -}}
 {{- if ne (toString $configuredPoolMax) "<nil>" -}}
   {{- if or (lt (int $configuredPoolMax) 1) (gt (int $configuredPoolMax) 500) -}}
@@ -177,12 +269,51 @@ pool. HPA maxReplicas is the web ceiling. Overlapping rollouts need extra headro
   {{- end -}}
   {{- int $configuredPoolMax -}}
 {{- else -}}
-  {{- $budget := int .Values.archestra.database.connectionBudget -}}
-  {{- $connectionsPerPod := div $budget $peakPods -}}
-  {{- if lt $connectionsPerPod 13 -}}
-    {{- fail (printf "Configuration error: archestra.database.connectionBudget (%d) must provide at least 13 connections (1 query, 10 cache, 2 listeners) for each of the %d peak backend pods." $budget $peakPods) -}}
-  {{- end -}}
-  {{- min 500 (sub $connectionsPerPod 12) -}}
+  {{- (include "archestra-platform.databaseBudgetSplit" . | fromJson).poolMax | int -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Keys of the chart-managed auth Secret that come from Helm values: the external
+database URL, sensitive archestra.env values, ARCHESTRA_CHAT_*_API_KEY values,
+and authSecret.extraData. Rendered into secret.yaml and hashed by
+archestra-platform.authSecretChecksum.
+*/}}
+{{- define "archestra-platform.authSecretValuesData" -}}
+{{- if and .Values.postgresql.external_database_url (ne (toString .Values.postgresql.external_database_url) "from_vault") }}
+database-url: {{ .Values.postgresql.external_database_url | b64enc }}
+{{- end }}
+{{- range splitList "," (include "archestra-platform.sensitiveEnvVars" .) }}
+{{- if hasKey $.Values.archestra.env . }}
+{{- $value := index $.Values.archestra.env . }}
+{{- if $value }}
+{{ . | lower | replace "_" "-" }}: {{ $value | b64enc }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $key, $value := .Values.archestra.env }}
+{{- if and (hasPrefix "ARCHESTRA_CHAT_" $key) (hasSuffix "_API_KEY" $key) $value }}
+{{ $key | lower | replace "_" "-" }}: {{ $value | b64enc }}
+{{- end }}
+{{- end }}
+{{- range $key, $value := .Values.archestra.authSecret.extraData }}
+{{ $key }}: {{ $value | toString | b64enc }}
+{{- end }}
+{{- end }}
+
+{{/*
+Checksum of the values-sourced keys of the chart-managed auth Secret, set as
+the checksum/auth-secret pod annotation on the web and worker Deployments so a
+changed value rolls them. Empty when authSecret.existingSecretName is set: the
+chart renders no Secret then. The generated keys (auth-secret, session-secret,
+secrets-encryption-secret, offer-signing-secret) are left out on purpose: they
+are random on any render without cluster access (helm template, GitOps
+controllers), which would roll the pods on every sync. Change one in the
+Secret directly and restart the pods.
+*/}}
+{{- define "archestra-platform.authSecretChecksum" -}}
+{{- if not .Values.archestra.authSecret.existingSecretName -}}
+{{- include "archestra-platform.authSecretValuesData" . | sha256sum -}}
 {{- end -}}
 {{- end }}
 
@@ -213,13 +344,13 @@ sensitive. Read it with: splitList "," (include "archestra-platform.sensitiveEnv
   "ARCHESTRA_KNOWLEDGE_BASE_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET"
   "ARCHESTRA_FILE_STORAGE_S3_SECRET_ACCESS_KEY"
   "ARCHESTRA_NGROK_AUTH_TOKEN"
+  "ARCHESTRA_ANTHROPIC_IDENTITY_TOKEN"
   "AWS_SECRET_ACCESS_KEY"
   "AWS_SESSION_TOKEN"
 ) -}}
 {{- end }}
 
 {{- define "archestra-platform.env" -}}
-{{- $sensitiveEnvVars := splitList "," (include "archestra-platform.sensitiveEnvVars" .) }}
 {{/*
 Names supplied explicitly through archestra.env, envFromSecrets, or
 envWithValueFrom. The chart skips its own injection of a variable named here,
@@ -259,42 +390,7 @@ producing a duplicate env entry.
   value: {{ .Values.archestra.migrationJob.enabled | quote }}
 {{- end }}
 {{- include "archestra-platform.databaseEnv" . }}
-{{- $databasePoolProvided := hasKey .Values.archestra.env "ARCHESTRA_DATABASE_POOL_MAX" }}
-{{- range .Values.archestra.envWithValueFrom }}
-  {{- if eq .name "ARCHESTRA_DATABASE_POOL_MAX" }}{{- $databasePoolProvided = true }}{{- end }}
-{{- end }}
-{{- range .Values.archestra.envFromSecrets }}
-  {{- if eq .name "ARCHESTRA_DATABASE_POOL_MAX" }}{{- $databasePoolProvided = true }}{{- end }}
-{{- end }}
-{{- $bulkPool := .Values.archestra.database.poolMaxFromEnvFrom }}
-{{- if ne (toString $bulkPool) "<nil>" }}
-  {{- if not (kindIs "bool" $bulkPool) }}
-    {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom must be true, false, or null." }}
-  {{- end }}
-  {{- if $bulkPool }}
-    {{- if not .Values.archestra.envFrom }}
-      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom requires archestra.envFrom." }}
-    {{- end }}
-    {{- $hasUnprefixedSource := false }}
-    {{- range .Values.archestra.envFrom }}
-      {{- if not .prefix }}{{- $hasUnprefixedSource = true }}{{- end }}
-    {{- end }}
-    {{- if not $hasUnprefixedSource }}
-      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom requires an unprefixed envFrom source supplying ARCHESTRA_DATABASE_POOL_MAX." }}
-    {{- end }}
-    {{- if or $databasePoolProvided (ne (toString .Values.archestra.database.poolMax) "<nil>") }}
-      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom cannot be combined with an explicit pool override." }}
-    {{- end }}
-    {{- $databasePoolProvided = true }}
-  {{- end }}
-{{- else if and (not $databasePoolProvided) (eq (toString .Values.archestra.database.poolMax) "<nil>") }}
-  {{/* Preserve existing bulk environment imports on upgrade. Helm cannot
-       inspect their keys; explicit env would silently override a supplied pool.
-       Prefixed sources cannot supply ARCHESTRA_DATABASE_POOL_MAX. */}}
-  {{- range .Values.archestra.envFrom }}
-    {{- if not .prefix }}{{- $databasePoolProvided = true }}{{- end }}
-  {{- end }}
-{{- end }}
+{{- $databasePoolProvided := eq (include "archestra-platform.databasePoolProvided" . | trim) "true" }}
 {{/* An omitted budget preserves the backend default on upgrade. Check for nil
      explicitly so zero budgets still reach validation instead of opting out. */}}
 {{- $databasePoolConfigured := or (ne (toString .Values.archestra.database.poolMax) "<nil>") (ne (toString .Values.archestra.database.connectionBudget) "<nil>") }}
@@ -363,6 +459,17 @@ the injection.
 - name: ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE
   value: {{ default .Release.Namespace .Values.archestra.orchestrator.kubernetes.namespace | quote }}
 {{- end }}
+{{- if and .Values.archestra.orchestrator.kubernetes.agentRuntimeNamespace (not (hasKey .Values.archestra.env "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE")) }}
+- name: ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE
+  value: {{ .Values.archestra.orchestrator.kubernetes.agentRuntimeNamespace | quote }}
+{{- end }}
+{{- if .Values.archestra.orchestrator.kubernetes.daggerRuntimeNamespace }}
+{{- fail "Configuration error: archestra.orchestrator.kubernetes.daggerRuntimeNamespace was renamed to archestra.orchestrator.kubernetes.codeRuntimeNamespace." }}
+{{- end }}
+{{- if and .Values.archestra.orchestrator.kubernetes.codeRuntimeNamespace (not (hasKey .Values.archestra.env "ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE")) }}
+- name: ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE
+  value: {{ .Values.archestra.orchestrator.kubernetes.codeRuntimeNamespace | quote }}
+{{- end }}
 {{/* The release name, told to the backend rather than left for it to infer.
      Cluster objects the backend creates for ITSELF (the MCP image pre-pull
      DaemonSet) are named after it, so two releases sharing a namespace never
@@ -380,6 +487,10 @@ the injection.
 {{- if and .Values.archestra.releaseImageDigests (not (hasKey .Values.archestra.env "ARCHESTRA_RELEASE_IMAGE_DIGESTS")) }}
 - name: ARCHESTRA_RELEASE_IMAGE_DIGESTS
   value: {{ .Values.archestra.releaseImageDigests | toJson | quote }}
+{{- end }}
+{{- if and ((.Values.archestra.bootstrap).serviceAccounts) (not (hasKey .Values.archestra.env "ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP")) }}
+- name: ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP
+  value: {{ .Values.archestra.bootstrap.serviceAccounts | toJson | quote }}
 {{- end }}
 {{- if .Values.archestra.orchestrator.baseImage }}
 - name: ARCHESTRA_ORCHESTRATOR_MCP_SERVER_BASE_IMAGE
@@ -437,7 +548,7 @@ the injection.
 {{- end }}
 {{/* This binary is copied into arbitrary MCP images and must be static: the
      generic init-container busybox can use a libc the target image lacks. */}}
-{{- $prepullBootstrapImage := include "archestra-platform.imageRegistry" (dict "image" (.bootstrapImage | default "docker.io/library/busybox:1.36-musl") "registry" .bootstrapImageRegistry) }}
+{{- $prepullBootstrapImage := include "archestra-platform.pinnedImage" (dict "image" (.bootstrapImage | default "docker.io/library/busybox:1.36-musl") "registry" .bootstrapImageRegistry "defaultImage" "docker.io/library/busybox:1.36-musl" "digest" .bootstrapImageDigest) }}
 {{- if $prepullBootstrapImage }}
 - name: ARCHESTRA_ORCHESTRATOR_MCP_IMAGE_PREPULL_BOOTSTRAP_IMAGE
   value: {{ $prepullBootstrapImage | quote }}
@@ -465,6 +576,10 @@ the injection.
 - name: ARCHESTRA_ORCHESTRATOR_KUBECONFIG
   value: {{ printf "%s/config" .Values.archestra.orchestrator.kubernetes.kubeconfig.mountPath | quote }}
 {{- end }}
+{{- if not .Values.archestra.orchestrator.enabled }}
+- name: ARCHESTRA_ORCHESTRATOR_ENABLED
+  value: "false"
+{{- end }}
 - name: ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER
   value: {{ .Values.archestra.orchestrator.kubernetes.loadKubeconfigFromCurrentCluster | quote }}
 {{- if .Values.archestra.orchestrator.kubernetes.clusterDomain }}
@@ -478,6 +593,10 @@ the injection.
 {{- if and .Values.archestra.orchestrator.kubernetes.rbac.environmentNamespaces (not (hasKey .Values.archestra.env "ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES")) }}
 - name: ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES
   value: {{ join "," .Values.archestra.orchestrator.kubernetes.rbac.environmentNamespaces | quote }}
+{{- end }}
+{{- if and .Values.archestra.orchestrator.kubernetes.rbac.retiredNamespaces (not (hasKey .Values.archestra.env "ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES")) }}
+- name: ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES
+  value: {{ join "," .Values.archestra.orchestrator.kubernetes.rbac.retiredNamespaces | quote }}
 {{- end }}
 {{- if .Values.archestra.sre.enabled }}
 {{- if not (hasKey .Values.archestra.env "ARCHESTRA_SRE_AGENT_ENABLED") }}
@@ -496,21 +615,13 @@ the injection.
   value: {{ join "," .Values.archestra.sre.apiServerCidrs | quote }}
 {{- end }}
 {{- end }}
-{{/* always emitted: "false" is the backend kill switch, and it must reach the
-     backend even when a runner host arrives through archestra.env. */}}
+{{/* always emitted: "false" is the backend kill switch. */}}
 {{- if not (hasKey .Values.archestra.env "ARCHESTRA_CODE_RUNTIME_ENABLED") }}
 - name: ARCHESTRA_CODE_RUNTIME_ENABLED
   value: {{ .Values.archestra.codeRuntime.enabled | quote }}
 {{- end }}
-{{/* Back-compat: the removed chart-deployed engine's bring-your-own pointer
-     lived at archestra.codeRuntime.dagger.runnerHost. Carry a leftover value
-     into the env var so an upgrade keeps routing to that engine instead of
-     silently dropping it and provisioning engines in-cluster. An explicit
-     archestra.env entry wins. */}}
-{{- $leftoverRunnerHost := dig "dagger" "runnerHost" "" .Values.archestra.codeRuntime }}
-{{- if and $leftoverRunnerHost (not (hasKey .Values.archestra.env "ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST")) }}
-- name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-  value: {{ $leftoverRunnerHost | quote }}
+{{- if or (dig "dagger" "runnerHost" "" .Values.archestra.codeRuntime) (hasKey .Values.archestra.env "ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST") }}
+{{- fail "Configuration error: an external Dagger engine is not supported. Code sandboxes run as pods; remove archestra.codeRuntime.dagger.runnerHost and ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST." }}
 {{- end }}
 {{- if .Values.archestra.diagnostics.enabled }}
 - name: ARCHESTRA_NODE_DIAGNOSTIC_DIR
@@ -521,42 +632,14 @@ the injection.
 {{- end }}
 {{- end }}
 {{- if eq .Values.archestra.fileStorage.provider "filesystem" }}
+{{- /* Deprecated in 1.6.0, removed in 1.7.0: on startup they create a filesystem blob provider for the volume. */}}
 - name: ARCHESTRA_FILE_STORAGE_PROVIDER
   value: "filesystem"
 - name: ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT
   value: {{ .Values.archestra.fileStorage.filesystem.mountPath | quote }}
 {{- end }}
 {{- range $key, $value := .Values.archestra.env }}
-{{/* Check if env var is in the explicit sensitive list OR matches ARCHESTRA_CHAT_*_API_KEY pattern */}}
-{{- $isSensitive := or (has $key $sensitiveEnvVars) (and (hasPrefix "ARCHESTRA_CHAT_" $key) (hasSuffix "_API_KEY" $key)) }}
-{{/* Only use secretKeyRef for sensitive vars with non-empty values; empty values are set as regular env vars */}}
-{{- if and $isSensitive $value }}
-{{/* Sensitive env vars with values are stored in the Secret and referenced via secretKeyRef */}}
-{{- $secretNameForKey := include "archestra-platform.authSecretName" $ }}
-{{- if and (has $key (list "AWS_SECRET_ACCESS_KEY" "AWS_SESSION_TOKEN")) $.migrationAwsSecretNameOverride }}
-{{- $secretNameForKey = $.migrationAwsSecretNameOverride }}
-{{- end }}
-- name: {{ $key }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ $secretNameForKey }}
-      key: {{ $key | lower | replace "_" "-" }}
-{{- /*
-optional: the pre-upgrade migrate Job renders from the NEW templates but runs
-BEFORE the upgraded Secret is applied, so on the upgrade that first introduces
-one of these keys the referenced Secret key does not exist yet and a required
-ref would wedge the Job in CreateContainerConfigError until its deadline.
-Migrations don't need the key; app pods start after the Secret update in the
-same apply, and the application's own fail-closed key check (canary) catches a
-genuinely missing key loudly at startup.
-*/}}
-{{- if has $key (list "ARCHESTRA_CONTENT_ENCRYPTION_SECRET" "ARCHESTRA_CONTENT_ENCRYPTION_SECRET_PREVIOUS") }}
-      optional: true
-{{- end }}
-{{- else }}
-- name: {{ $key }}
-  value: {{ $value | quote }}
-{{- end }}
+{{- include "archestra-platform.envEntry" (dict "root" $ "key" $key "value" $value) }}
 {{- end }}
 {{- range .Values.archestra.envFromSecrets }}
 - name: {{ .name }}
@@ -582,9 +665,52 @@ genuinely missing key loudly at startup.
 - name: ARCHESTRA_KNOWLEDGE_BASE_TASK_WORKER_SHUTDOWN_TIMEOUT_SECONDS
   value: {{ include "archestra-platform.shutdownWorker" . | quote }}
 {{- end }}
+{{/* The backend's share of the pod grace: the pre-stop delay passes before the stop signal. */}}
 - name: ARCHESTRA_SERVER_POD_GRACE_SECONDS
-  value: {{ include "archestra-platform.shutdownPodGrace" . | quote }}
+  value: {{ sub (int (include "archestra-platform.shutdownPodGrace" .)) (int (include "archestra-platform.shutdownPreStop" .)) | quote }}
 
+{{- end }}
+
+{{/*
+One archestra.env entry. A sensitive value is read from the auth Secret, which
+holds it (templates/secret.yaml); anything else renders as a literal.
+Usage: include "archestra-platform.envEntry" (dict "root" $ "key" $key "value" $value)
+*/}}
+{{- define "archestra-platform.envEntry" -}}
+{{- $root := .root }}
+{{- $key := .key }}
+{{- $value := .value }}
+{{/* Check if env var is in the explicit sensitive list OR matches ARCHESTRA_CHAT_*_API_KEY pattern */}}
+{{- $sensitiveEnvVars := splitList "," (include "archestra-platform.sensitiveEnvVars" $root) }}
+{{- $isSensitive := or (has $key $sensitiveEnvVars) (and (hasPrefix "ARCHESTRA_CHAT_" $key) (hasSuffix "_API_KEY" $key)) }}
+{{/* Only use secretKeyRef for sensitive vars with non-empty values; empty values are set as regular env vars */}}
+{{- if and $isSensitive $value }}
+{{/* Sensitive env vars with values are stored in the Secret and referenced via secretKeyRef */}}
+{{- $secretNameForKey := include "archestra-platform.authSecretName" $root }}
+{{- if and (has $key (list "AWS_SECRET_ACCESS_KEY" "AWS_SESSION_TOKEN")) $root.migrationAwsSecretNameOverride }}
+{{- $secretNameForKey = $root.migrationAwsSecretNameOverride }}
+{{- end }}
+- name: {{ $key }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $secretNameForKey }}
+      key: {{ $key | lower | replace "_" "-" }}
+{{- /*
+optional: the pre-upgrade migrate Job renders from the NEW templates but runs
+BEFORE the upgraded Secret is applied, so on the upgrade that first introduces
+one of these keys the referenced Secret key does not exist yet and a required
+ref would wedge the Job in CreateContainerConfigError until its deadline.
+Migrations don't need the key; app pods start after the Secret update in the
+same apply, and the application's own fail-closed key check (canary) catches a
+genuinely missing key loudly at startup.
+*/}}
+{{- if has $key (list "ARCHESTRA_CONTENT_ENCRYPTION_SECRET" "ARCHESTRA_CONTENT_ENCRYPTION_SECRET_PREVIOUS" "ARCHESTRA_ANTHROPIC_IDENTITY_TOKEN") }}
+      optional: true
+{{- end }}
+{{- else }}
+- name: {{ $key }}
+  value: {{ $value | quote }}
+{{- end }}
 {{- end }}
 
 {{/*
@@ -669,8 +795,9 @@ File storage PVC claim name
 
 {{/*
 Annotations for the platform ServiceAccount, as YAML: the configured
-annotations plus the IRSA role derived from archestra.database.iamAuth. The
-migration Job's hook ServiceAccount carries the same annotations.
+annotations plus the IRSA role derived from archestra.database.iamAuth and the
+Workload Identity client ID from archestra.database.entraAuth. The migration
+Job's hook ServiceAccount carries the same annotations.
 */}}
 {{- define "archestra-platform.serviceAccountAnnotations" -}}
 {{- $saAnnotations := deepCopy (.Values.archestra.orchestrator.kubernetes.serviceAccount.annotations | default dict) -}}
@@ -678,7 +805,27 @@ migration Job's hook ServiceAccount carries the same annotations.
 {{- if and $iamAuth.roleArn (not $iamAuth.injectWebIdentityTokenVolume) (not (hasKey $saAnnotations "eks.amazonaws.com/role-arn")) -}}
 {{- $_ := set $saAnnotations "eks.amazonaws.com/role-arn" $iamAuth.roleArn -}}
 {{- end -}}
+{{- $entraAuth := (.Values.archestra.database).entraAuth | default dict -}}
+{{- if and $entraAuth.clientId (not (hasKey $saAnnotations "azure.workload.identity/client-id")) -}}
+{{- $_ := set $saAnnotations "azure.workload.identity/client-id" $entraAuth.clientId -}}
+{{- end -}}
 {{- toYaml $saAnnotations -}}
+{{- end }}
+
+{{/*
+Extra labels for the web, worker, and migration Job pods, as YAML:
+archestra.podLabels plus the AKS Workload Identity opt-in label when
+archestra.database.entraAuth.clientId is set. Renders nothing when empty.
+*/}}
+{{- define "archestra-platform.podLabels" -}}
+{{- $podLabels := deepCopy (.Values.archestra.podLabels | default dict) -}}
+{{- $entraAuth := (.Values.archestra.database).entraAuth | default dict -}}
+{{- if and $entraAuth.clientId (not (hasKey $podLabels "azure.workload.identity/use")) -}}
+{{- $_ := set $podLabels "azure.workload.identity/use" "true" -}}
+{{- end -}}
+{{- with $podLabels -}}
+{{- toYaml . -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -707,13 +854,41 @@ ServiceAccount name for the Archestra Platform
 
 {{/*
 RBAC rules granting the platform ServiceAccount the permissions it needs to
-manage MCP server workloads AND the Dagger sandbox engines it provisions per
-environment and per organization (StatefulSet + engine-config ConfigMap + egress
-NetworkPolicy, reached via pods/exec + pods/attach) in a namespace. The chart
-deploys no engine itself; this Role is what lets the backend create them. Shared
+manage MCP server workloads, Agent Runtime workspaces and code sandboxes (pods
+reached via pods/exec + pods/attach, their egress NetworkPolicies and each
+namespace's snapshot store) in a namespace. Shared
 by the release-namespace Role and the per-namespace Roles generated from
 rbac.environmentNamespaces, so both grant exactly the same access (no drift).
 */}}
+{{/*
+Read-only rules of the Kubernetes MCP servers' Role (mcp-server-operator), also
+granted to the SRE agent in the release namespace when MCP servers run in
+another one (templates/sre-serviceaccount.yaml).
+*/}}
+{{- define "archestra-platform.mcpServerOperatorRules" -}}
+# Minimal read-only permissions for basic Kubernetes inspection
+# Pods - read access only
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch"]
+# Pod logs - essential for debugging
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+# Services - common resource to inspect
+- apiGroups: [""]
+  resources: ["services"]
+  verbs: ["get", "list", "watch"]
+# Deployments and workloads - common resources to inspect
+- apiGroups: ["apps"]
+  resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+  verbs: ["get", "list", "watch"]
+# Events - useful for debugging
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["get", "list", "watch"]
+{{- end }}
+
 {{- define "archestra-platform.mcpManagerRules" -}}
 - apiGroups: [""]
   resources: ["pods"]
@@ -742,28 +917,25 @@ rbac.environmentNamespaces, so both grant exactly the same access (no drift).
   resources: ["serviceaccounts"]
   resourceNames: ["default"]
   verbs: ["get"]
-# ConfigMaps for the per-environment Dagger engine config (engine.json).
+# ConfigMaps hold Agent Runtime's sandbox objects and the code sandbox's
+# network-policy markers.
 - apiGroups: [""]
   resources: ["configmaps"]
   verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
-# Deployments for MCP servers; StatefulSets for the per-environment Dagger engine.
+# Deployments for MCP servers; a StatefulSet for each sandbox namespace's
+# snapshot store.
 - apiGroups: ["apps"]
   resources: ["deployments", "statefulsets"]
   verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
-# Agent Sandbox owns persistent workspaces; transcript recovery reads them.
-# Dagger owns rebuildable engine caches and lists/deletes orphaned cache claims.
+# Agent Runtime's persistent workspaces. Each workspace's Pod, claim and
+# Service are owned by the ConfigMap that holds it, which clusters that check
+# owner references allow only with configmaps/finalizers.
 - apiGroups: [""]
   resources: ["persistentvolumeclaims"]
-  verbs: ["get", "list", "delete"]
-- apiGroups: ["agents.x-k8s.io"]
-  resources: ["sandboxes"]
-  verbs: ["get", "list", "create", "patch", "delete"]
-- apiGroups: ["agents.x-k8s.io"]
-  resources: ["sandboxes/status"]
-  verbs: ["get"]
-- apiGroups: ["extensions.agents.x-k8s.io"]
-  resources: ["sandboxclaims", "sandboxtemplates", "sandboxwarmpools"]
-  verbs: ["get", "list", "create", "patch", "delete"]
+  verbs: ["get", "list", "create", "delete"]
+- apiGroups: [""]
+  resources: ["configmaps/finalizers"]
+  verbs: ["update"]
 # DaemonSet for the MCP image pre-puller, which keeps every node's image cache
 # warm so a hibernated MCP server wakes without reaching the registry. Narrower
 # than the rule above on purpose: the reconciler only reads and rewrites its own
@@ -1003,44 +1175,36 @@ args:
 {{- end }}
 
 {{/*
-Shared init containers for both platform and worker Deployments.
-Handles the Cloud SQL Auth Proxy sidecar, Vault secret injection, pgvector
-extension setup, and PostgreSQL readiness.
+A database auth proxy (Cloud SQL or AlloyDB) as a native sidecar: it starts
+before the remaining init containers, keeps running beside the app, and stops
+after it. Takes a dict with name, proxy (its values), exitZeroFlag (the
+proxy's flag for exiting 0 on SIGTERM), and target (the instance to serve).
 */}}
-{{- define "archestra-platform.initContainers" -}}
-{{- $cloudSqlProxy := (.Values.archestra.database).cloudSqlProxy | default dict }}
-{{- if $cloudSqlProxy.enabled }}
-{{- if not $cloudSqlProxy.instanceConnectionName }}
-{{- fail "archestra.database.cloudSqlProxy.instanceConnectionName is required when the Cloud SQL Auth Proxy is enabled" }}
-{{- end }}
-{{- if .Values.postgresql.enabled }}
-{{- fail "archestra.database.cloudSqlProxy requires postgresql.enabled=false" }}
-{{- end }}
-# Cloud SQL Auth Proxy as a native sidecar: it starts before the remaining
-# init containers, keeps running beside the app, and stops after it.
-- name: cloud-sql-proxy
-  image: {{ printf "%s:%s" $cloudSqlProxy.image.repository $cloudSqlProxy.image.tag }}{{ with $cloudSqlProxy.image.digest }}@{{ . }}{{ end }}
+{{- define "archestra-platform.databaseProxySidecar" -}}
+{{- $proxy := .proxy -}}
+- name: {{ .name }}
+  image: {{ printf "%s:%s" $proxy.image.repository $proxy.image.tag }}{{ with $proxy.image.digest }}@{{ . }}{{ end }}
   restartPolicy: Always
   args:
-    - --port={{ $cloudSqlProxy.port }}
+    - --port={{ $proxy.port }}
     - --health-check
     - --http-address=0.0.0.0
-    - --http-port={{ $cloudSqlProxy.healthPort }}
-    - --exit-zero-on-sigterm
-    {{- range $cloudSqlProxy.args }}
+    - --http-port={{ $proxy.healthPort }}
+    - {{ .exitZeroFlag }}
+    {{- range $proxy.args }}
     - {{ . | quote }}
     {{- end }}
-    - {{ $cloudSqlProxy.instanceConnectionName | quote }}
+    - {{ .target | quote }}
   startupProbe:
     httpGet:
       path: /startup
-      port: {{ $cloudSqlProxy.healthPort }}
+      port: {{ $proxy.healthPort }}
     periodSeconds: 1
     failureThreshold: 60
   livenessProbe:
     httpGet:
       path: /liveness
-      port: {{ $cloudSqlProxy.healthPort }}
+      port: {{ $proxy.healthPort }}
     periodSeconds: 10
     failureThreshold: 6
   securityContext:
@@ -1049,16 +1213,50 @@ extension setup, and PostgreSQL readiness.
     readOnlyRootFilesystem: true
     capabilities:
       drop: ["ALL"]
-  {{- with $cloudSqlProxy.resources }}
+  {{- with $proxy.resources }}
   resources:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+{{- end }}
+
+{{/*
+Shared init containers for both platform and worker Deployments.
+Handles the Cloud SQL or AlloyDB Auth Proxy sidecar, Vault secret injection,
+pgvector extension setup, and PostgreSQL readiness.
+*/}}
+{{- define "archestra-platform.initContainers" -}}
+{{- $cloudSqlProxy := (.Values.archestra.database).cloudSqlProxy | default dict }}
+{{- $alloyDbProxy := (.Values.archestra.database).alloyDbProxy | default dict }}
+{{- if and $cloudSqlProxy.enabled $alloyDbProxy.enabled }}
+{{- fail "Enable only one of archestra.database.cloudSqlProxy and archestra.database.alloyDbProxy" }}
+{{- end }}
+{{- if $cloudSqlProxy.enabled }}
+{{- if not $cloudSqlProxy.instanceConnectionName }}
+{{- fail "archestra.database.cloudSqlProxy.instanceConnectionName is required when the Cloud SQL Auth Proxy is enabled" }}
+{{- end }}
+{{- if .Values.postgresql.enabled }}
+{{- fail "archestra.database.cloudSqlProxy requires postgresql.enabled=false" }}
+{{- end }}
+{{ include "archestra-platform.databaseProxySidecar" (dict "name" "cloud-sql-proxy" "proxy" $cloudSqlProxy "exitZeroFlag" "--exit-zero-on-sigterm" "target" $cloudSqlProxy.instanceConnectionName) }}
+{{- end }}
+{{- if $alloyDbProxy.enabled }}
+{{- if not $alloyDbProxy.instanceUri }}
+{{- fail "archestra.database.alloyDbProxy.instanceUri is required when the AlloyDB Auth Proxy is enabled" }}
+{{- end }}
+{{- if not (regexMatch "^projects/[^/]+/locations/[^/]+/clusters/[^/]+/instances/[^/]+$" $alloyDbProxy.instanceUri) }}
+{{- fail "archestra.database.alloyDbProxy.instanceUri must look like projects/PROJECT/locations/REGION/clusters/CLUSTER/instances/INSTANCE" }}
+{{- end }}
+{{- if .Values.postgresql.enabled }}
+{{- fail "archestra.database.alloyDbProxy requires postgresql.enabled=false" }}
+{{- end }}
+{{ include "archestra-platform.databaseProxySidecar" (dict "name" "alloydb-auth-proxy" "proxy" $alloyDbProxy "exitZeroFlag" "--exit-zero-sigterm" "target" $alloyDbProxy.instanceUri) }}
 {{- end }}
 {{- if .Values.archestra.initContainers.vaultSecrets.enabled }}
 # Vault secret injection init container
 - name: vault-secrets
   image: {{ include "archestra-platform.image" . }}
   workingDir: /app/backend
+  {{- include "archestra-platform.containerSecurityContext" . | nindent 2 }}
   env:
     {{- include "archestra-platform.env" . | nindent 4 }}
     - name: VAULT_INJECTOR_SECRETS
@@ -1067,12 +1265,16 @@ extension setup, and PostgreSQL readiness.
   volumeMounts:
     - name: vault-secrets
       mountPath: /vault/secrets
+    {{- with include "archestra-platform.writableDirMounts" . | trim }}
+    {{- . | nindent 4 }}
+    {{- end }}
 {{- end }}
 {{- if .Values.postgresql.enabled }}
 # Ensure the pgvector extension exists in the application database.
 - name: setup-postgres-extensions
   {{- /* Honor the digest pin the same way the Bitnami subchart does: with a digest, the tag is informational and the digest wins. */}}
   image: {{ printf "%s:%s" (.Values.postgresql.image.repository | default "bitnami/postgresql") (.Values.postgresql.image.tag | default "latest") }}{{ with .Values.postgresql.image.digest }}@{{ . }}{{ end }}
+  {{- include "archestra-platform.containerSecurityContext" . | nindent 2 }}
   {{- with .Values.archestra.initContainers.resources }}
   resources:
     {{- toYaml . | nindent 4 }}
@@ -1102,14 +1304,22 @@ extension setup, and PostgreSQL readiness.
 {{- end }}
 - name: wait-for-postgres
   image: {{ include "archestra-platform.busyboxImage" . }}
+  {{- include "archestra-platform.containerSecurityContext" . | nindent 2 }}
   {{- with .Values.archestra.initContainers.resources }}
   resources:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  {{- /*
+  Only the database URL and what it expands: this container runs a third-party
+  image and needs nothing else, so it never sees the platform's other secrets.
+  */}}
+  {{- $waitForPostgresEnv := include "archestra-platform.waitForPostgresEnv" . | trim }}
+  {{- if $waitForPostgresEnv }}
   env:
-    {{- include "archestra-platform.env" . | nindent 4 }}
-  {{- /* ARCHESTRA_DATABASE_URL may come from envFrom, so mirror the main container's sources. */}}
-  {{- if or .Values.archestra.envFrom .initContainerExtraEnvFrom }}
+    {{- $waitForPostgresEnv | nindent 4 }}
+  {{- end }}
+  {{- /* Bulk sources are mirrored only when they are the URL's sole possible source. */}}
+  {{- if and (or .Values.archestra.envFrom .initContainerExtraEnvFrom) (ne (include "archestra-platform.databaseUrlFromEnvFrom" .) "") }}
   envFrom:
     {{- with .Values.archestra.envFrom }}
     {{- toYaml . | nindent 4 }}
@@ -1167,6 +1377,183 @@ extension setup, and PostgreSQL readiness.
 {{- end }}
 
 {{/*
+Environment for the wait-for-postgres init container: ARCHESTRA_DATABASE_URL
+from whichever source the main container uses, plus any variable a literal URL
+expands through $(NAME). Entries keep the main container's order, so
+expansion resolves the same way.
+*/}}
+{{- define "archestra-platform.waitForPostgresEnv" -}}
+{{- /* Render the full env for its validation failures only; it is not emitted. */}}
+{{- $_ := include "archestra-platform.env" . }}
+{{- include "archestra-platform.databaseEnv" . }}
+{{- $names := dict "ARCHESTRA_DATABASE_URL" true }}
+{{- $literalUrl := toString (get (.Values.archestra.env | default dict) "ARCHESTRA_DATABASE_URL" | default "") }}
+{{- range regexFindAll "\\$\\([A-Za-z_][A-Za-z0-9_]*\\)" $literalUrl -1 }}
+{{- $_ := set $names (trimSuffix ")" (trimPrefix "$(" .)) true }}
+{{- end }}
+{{- range $key, $value := .Values.archestra.env }}
+{{- if hasKey $names $key }}
+{{- include "archestra-platform.envEntry" (dict "root" $ "key" $key "value" $value) }}
+{{- end }}
+{{- end }}
+{{- range .Values.archestra.envFromSecrets }}
+{{- if hasKey $names .name }}
+- name: {{ .name }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .secretName }}
+      key: {{ .secretKey }}
+{{- end }}
+{{- end }}
+{{- range .Values.archestra.envWithValueFrom }}
+{{- if hasKey $names .name }}
+- name: {{ .name }}
+  valueFrom:
+    {{- toYaml .valueFrom | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Non-empty when ARCHESTRA_DATABASE_URL can only come from a bulk envFrom
+source: no bundled or external database and no named entry supplies it.
+*/}}
+{{- define "archestra-platform.databaseUrlFromEnvFrom" -}}
+{{- $named := or .Values.postgresql.enabled .Values.postgresql.external_database_url (hasKey (.Values.archestra.env | default dict) "ARCHESTRA_DATABASE_URL") }}
+{{- range .Values.archestra.envFromSecrets }}
+{{- if eq .name "ARCHESTRA_DATABASE_URL" }}{{- $named = true }}{{- end }}
+{{- end }}
+{{- range .Values.archestra.envWithValueFrom }}
+{{- if eq .name "ARCHESTRA_DATABASE_URL" }}{{- $named = true }}{{- end }}
+{{- end }}
+{{- if not $named }}true{{- end }}
+{{- end }}
+
+{{/*
+securityContext for the chart's own containers, from archestra.containerSecurityContext.
+*/}}
+{{- define "archestra-platform.containerSecurityContext" -}}
+{{- with include "archestra-platform.containerSecurityContextValues" . | fromJson -}}
+securityContext:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/*
+The container securityContext as JSON: archestra.containerSecurityContext
+plus the runAsNonRoot and readOnlyRootFilesystem defaults, which its own
+values win over.
+*/}}
+{{- define "archestra-platform.containerSecurityContextValues" -}}
+{{- $context := deepCopy (.Values.archestra.containerSecurityContext | default dict) }}
+{{- if .Values.archestra.runAsNonRoot }}
+{{- $context = merge $context (dict "capabilities" (dict "drop" (list "ALL"))) }}
+{{- /* hasKey, not merge: merge would replace an operator's false. */}}
+{{- if and .Values.archestra.readOnlyRootFilesystem (not (hasKey $context "readOnlyRootFilesystem")) }}
+{{- $_ := set $context "readOnlyRootFilesystem" true }}
+{{- end }}
+{{- end }}
+{{- toJson $context }}
+{{- end }}
+
+{{/*
+The emptyDir volumes a read-only root filesystem needs, as a JSON list of
+{name, mountPath}: one for each path the platform image writes. Empty when
+the root filesystem stays writable. A path that another mount of the
+container already covers keeps that mount instead. The migration Job passes
+its own mount paths as jobMountPaths; the web and worker pods use their
+shared mounts.
+*/}}
+{{- define "archestra-platform.writableDirs" -}}
+{{- $dirs := list }}
+{{- if (include "archestra-platform.containerSecurityContextValues" . | fromJson).readOnlyRootFilesystem }}
+{{- $taken := list }}
+{{- if hasKey . "jobMountPaths" }}
+{{- $taken = .jobMountPaths }}
+{{- else }}
+{{- $taken = include "archestra-platform.sharedMountPaths" . | fromJsonArray }}
+{{- end }}
+{{- $normalized := list }}
+{{- range $taken }}
+{{- $normalized = append $normalized (clean (toString .)) }}
+{{- end }}
+{{- range $dir := list
+  (dict "name" "writable-tmp" "mountPath" "/tmp")
+  (dict "name" "writable-run" "mountPath" "/run/archestra")
+  (dict "name" "writable-data" "mountPath" "/app/data")
+  (dict "name" "writable-home" "mountPath" "/home/archestra") }}
+{{- if not (has $dir.mountPath $normalized) }}
+{{- $dirs = append $dirs $dir }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- toJson $dirs }}
+{{- end }}
+
+{{/*
+Mount paths of the shared web and worker container mounts, as a JSON list.
+*/}}
+{{- define "archestra-platform.sharedMountPaths" -}}
+{{- $iamAuth := (.Values.archestra.database).iamAuth | default dict -}}
+{{- $paths := list }}
+{{- if and .Values.archestra.orchestrator.kubernetes.kubeconfig.enabled .Values.archestra.orchestrator.kubernetes.kubeconfig.secretName }}
+{{- $paths = append $paths .Values.archestra.orchestrator.kubernetes.kubeconfig.mountPath }}
+{{- end }}
+{{- if .Values.archestra.initContainers.vaultSecrets.enabled }}
+{{- $paths = append $paths "/vault/secrets" }}
+{{- end }}
+{{- if .Values.archestra.diagnostics.enabled }}
+{{- $paths = append $paths "/var/diagnostics" }}
+{{- end }}
+{{- if eq .Values.archestra.fileStorage.provider "filesystem" }}
+{{- $paths = append $paths .Values.archestra.fileStorage.filesystem.mountPath }}
+{{- end }}
+{{- if $iamAuth.injectWebIdentityTokenVolume }}
+{{- $paths = append $paths "/var/run/secrets/aws-iam-token/serviceaccount" }}
+{{- end }}
+{{- range .Values.archestra.extraVolumeMounts }}
+{{- $paths = append $paths .mountPath }}
+{{- end }}
+{{- toJson $paths }}
+{{- end }}
+
+{{/*
+volumeMounts entries for the writable emptyDirs of archestra-platform.writableDirs.
+*/}}
+{{- define "archestra-platform.writableDirMounts" -}}
+{{- range include "archestra-platform.writableDirs" . | fromJsonArray }}
+- name: {{ .name }}
+  mountPath: {{ .mountPath }}
+{{- end }}
+{{- end }}
+
+{{/*
+volumes entries for the writable emptyDirs of archestra-platform.writableDirs.
+*/}}
+{{- define "archestra-platform.writableDirVolumes" -}}
+{{- range include "archestra-platform.writableDirs" . | fromJsonArray }}
+- name: {{ .name }}
+  emptyDir: {}
+{{- end }}
+{{- end }}
+
+{{/*
+Pod-level securityContext for the web, worker, and migration pods. With
+archestra.runAsNonRoot they run as the image's archestra user (UID 10001);
+values in archestra.podSecurityContext win.
+*/}}
+{{- define "archestra-platform.podSecurityContext" -}}
+{{- $context := deepCopy (.Values.archestra.podSecurityContext | default dict) }}
+{{- if .Values.archestra.runAsNonRoot }}
+{{- $context = merge $context (dict "runAsNonRoot" true "runAsUser" 10001 "runAsGroup" 10001 "fsGroup" 10001) }}
+{{- end }}
+{{- with $context -}}
+securityContext:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/*
 Worker-only init container that blocks worker startup until the web Deployment
 has applied database migrations.
 
@@ -1177,6 +1564,7 @@ are covered by the pre-upgrade migration Job.
 {{- if .Values.archestra.initContainers.waitForMigrations.enabled }}
 - name: wait-for-migrations
   image: {{ include "archestra-platform.busyboxImage" . }}
+  {{- include "archestra-platform.containerSecurityContext" . | nindent 2 }}
   {{- with .Values.archestra.initContainers.resources }}
   resources:
     {{- toYaml . | nindent 4 }}
@@ -1186,7 +1574,7 @@ are covered by the pre-upgrade migration Job.
     - -c
     - |
       HOST={{ include "archestra-platform.fullname" . | quote }}
-      PORT=9000
+      PORT=3000
       echo "Waiting for migrations (platform web server at ${HOST}:${PORT})..."
       max_attempts={{ .Values.archestra.initContainers.waitForMigrations.timeoutSeconds | default 600 }}
       attempt=0
@@ -1208,7 +1596,8 @@ Shared volumes for both platform and worker Deployments.
 */}}
 {{- define "archestra-platform.volumes" -}}
 {{- $iamAuth := (.Values.archestra.database).iamAuth | default dict -}}
-{{- if or (and .Values.archestra.orchestrator.kubernetes.kubeconfig.enabled .Values.archestra.orchestrator.kubernetes.kubeconfig.secretName) .Values.archestra.initContainers.vaultSecrets.enabled .Values.archestra.diagnostics.enabled (eq .Values.archestra.fileStorage.provider "filesystem") $iamAuth.injectWebIdentityTokenVolume .Values.archestra.extraVolumes }}
+{{- $writableDirVolumes := include "archestra-platform.writableDirVolumes" . | trim -}}
+{{- if or (and .Values.archestra.orchestrator.kubernetes.kubeconfig.enabled .Values.archestra.orchestrator.kubernetes.kubeconfig.secretName) .Values.archestra.initContainers.vaultSecrets.enabled .Values.archestra.diagnostics.enabled (eq .Values.archestra.fileStorage.provider "filesystem") $iamAuth.injectWebIdentityTokenVolume .Values.archestra.extraVolumes $writableDirVolumes }}
 volumes:
   {{- if and .Values.archestra.orchestrator.kubernetes.kubeconfig.enabled .Values.archestra.orchestrator.kubernetes.kubeconfig.secretName }}
   - name: kubeconfig
@@ -1243,6 +1632,9 @@ volumes:
   {{- with .Values.archestra.extraVolumes }}
   {{- toYaml . | nindent 2 }}
   {{- end }}
+  {{- with $writableDirVolumes }}
+  {{- . | nindent 2 }}
+  {{- end }}
 {{- end }}
 {{- end }}
 
@@ -1251,7 +1643,8 @@ Shared volume mounts for the main container.
 */}}
 {{- define "archestra-platform.volumeMounts" -}}
 {{- $iamAuth := (.Values.archestra.database).iamAuth | default dict -}}
-{{- if or (and .Values.archestra.orchestrator.kubernetes.kubeconfig.enabled .Values.archestra.orchestrator.kubernetes.kubeconfig.secretName) .Values.archestra.initContainers.vaultSecrets.enabled .Values.archestra.diagnostics.enabled (eq .Values.archestra.fileStorage.provider "filesystem") $iamAuth.injectWebIdentityTokenVolume .Values.archestra.extraVolumeMounts }}
+{{- $writableDirMounts := include "archestra-platform.writableDirMounts" . | trim -}}
+{{- if or (and .Values.archestra.orchestrator.kubernetes.kubeconfig.enabled .Values.archestra.orchestrator.kubernetes.kubeconfig.secretName) .Values.archestra.initContainers.vaultSecrets.enabled .Values.archestra.diagnostics.enabled (eq .Values.archestra.fileStorage.provider "filesystem") $iamAuth.injectWebIdentityTokenVolume .Values.archestra.extraVolumeMounts $writableDirMounts }}
 volumeMounts:
   {{- if and .Values.archestra.orchestrator.kubernetes.kubeconfig.enabled .Values.archestra.orchestrator.kubernetes.kubeconfig.secretName }}
   - name: kubeconfig
@@ -1281,24 +1674,37 @@ volumeMounts:
   {{- with .Values.archestra.extraVolumeMounts }}
   {{- toYaml . | nindent 2 }}
   {{- end }}
+  {{- with $writableDirMounts }}
+  {{- . | nindent 2 }}
+  {{- end }}
 {{- end }}
 {{- end }}
 
 {{/*
-Vault secrets command wrapper for the main container.
-Sources /vault/secrets/env before exec'ing the given entrypoint command.
-Usage: Pass the desired entrypoint as the argument.
+Vault secrets command wrapper for the platform's containers: with-vault-env.mjs
+adds the secrets the vault-secrets init container wrote to /vault/secrets/env
+to the environment, then becomes the given command. Node, not a shell: the
+Kubernetes image has none.
+Usage: pass the command as one space-separated string.
 */}}
 {{- define "archestra-platform.vaultSecretsCommand" -}}
-command: ["/bin/sh", "-c"]
-args:
-  - |
-    if [ -f /vault/secrets/env ]; then
-      set -a
-      . /vault/secrets/env
-      set +a
-    fi
-    exec {{ . }}
+command: ["node", "/app/with-vault-env.mjs"]
+args: {{ splitList " " . | toJson }}
+{{- end }}
+
+{{/*
+The platform container's command under Vault secret injection:
+archestra.initContainers.vaultSecrets.entrypoint, or the Node entrypoint, which
+both images have. /docker-entrypoint.sh, the old default, maps to it too: the
+Kubernetes image has no shell to run that script.
+*/}}
+{{- define "archestra-platform.vaultEntrypoint" -}}
+{{- $entrypoint := .Values.archestra.initContainers.vaultSecrets.entrypoint | default "" | trim -}}
+{{- if or (not $entrypoint) (eq $entrypoint "/docker-entrypoint.sh") -}}
+node /app/entrypoint.mjs
+{{- else -}}
+{{ $entrypoint }}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -1310,15 +1716,20 @@ This helper constructs the image reference smartly:
 This maintains backward compatibility with existing deployments that set the full image:tag
 in archestra.image, while also supporting the new imageTag field used by release-please.
 
+A tag the chart builds gets imageVariant's suffix: the default `slim` picks the
+Kubernetes image (1.0.0-slim), empty picks the docker run image (1.0.0).
+
 A released chart also pins the default image (archestra/platform at the
-chart's own version) to the digest in archestra.releaseImageDigests.images.platform.
-Any other image or tag is used as configured.
+chart's own version) to its digest in archestra.releaseImageDigests.images:
+`platform-<variant>`, or `platform` without one. Any other image or tag is
+used as configured.
 
 Examples:
-  image: "archestra/platform", imageTag: "1.0.0" -> "archestra/platform:1.0.0"
-    (released 1.0.0 chart: "archestra/platform:1.0.0@sha256:...")
+  image: "archestra/platform", imageTag: "1.0.0" -> "archestra/platform:1.0.0-slim"
+    (released 1.0.0 chart: "archestra/platform:1.0.0-slim@sha256:...")
+  image: "archestra/platform", imageTag: "1.0.0", imageVariant: "" -> "archestra/platform:1.0.0"
   image: "archestra/platform:ci-test", imageTag: "1.0.0" -> "archestra/platform:ci-test"
-  image: "registry.io:5000/archestra/platform", imageTag: "1.0.0" -> "registry.io:5000/archestra/platform:1.0.0"
+  image: "registry.io:5000/archestra/platform", imageTag: "1.0.0" -> "registry.io:5000/archestra/platform:1.0.0-slim"
 */}}
 {{- define "archestra-platform.image" -}}
 {{- $image := .Values.archestra.image -}}
@@ -1331,13 +1742,15 @@ Examples:
 {{- /* Image already has a tag, use as-is */ -}}
 {{- $image -}}
 {{- else -}}
-{{- /* No tag in image, append imageTag */ -}}
+{{- /* No tag in image, append imageTag and the variant's suffix */ -}}
+{{- $variant := toString (.Values.archestra.imageVariant | default "") -}}
+{{- $tag := ternary (printf "%s-%s" (toString $imageTag) $variant) (toString $imageTag) (ne $variant "") -}}
 {{- $pins := .Values.archestra.releaseImageDigests | default dict -}}
-{{- $digest := get ($pins.images | default dict) "platform" -}}
+{{- $digest := get ($pins.images | default dict) (ternary (printf "platform-%s" $variant) "platform" (ne $variant "")) -}}
 {{- if and $digest (eq (toString $pins.version) (toString $imageTag)) (has $image (list "archestra/platform" "docker.io/archestra/platform")) -}}
-{{- printf "%s:%s@%s" $image $imageTag $digest -}}
+{{- printf "%s:%s@%s" $image $tag $digest -}}
 {{- else -}}
-{{- printf "%s:%s" $image $imageTag -}}
+{{- printf "%s:%s" $image $tag -}}
 {{- end -}}
 {{- end -}}
 {{- end }}
@@ -1425,8 +1838,36 @@ it treats empty collections as unset and would restore global constraints.
 {{- $unknown -}}
 {{- end -}}
 
+{{/*
+A GKE BackendConfig's connection draining timeout: an explicit
+drainingTimeoutSec (0 turns draining off), else the pods' request drain.
+*/}}
+{{- define "archestra-platform.gkeDrainingTimeoutSec" -}}
+{{- $draining := (.config.connectionDraining | default dict) -}}
+{{- if and (hasKey $draining "drainingTimeoutSec") (ne (toString $draining.drainingTimeoutSec) "<nil>") -}}
+{{- int $draining.drainingTimeoutSec -}}
+{{- else -}}
+{{- int (include "archestra-platform.shutdownDrain" .root) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Seconds a web pod keeps serving after Kubernetes starts to terminate it. The
+stop signal, after which the server refuses new requests, follows this delay,
+so load balancers and proxies have stopped routing to the pod by then.
+*/}}
+{{- define "archestra-platform.shutdownPreStop" -}}
+{{- $settings := .Values.archestra.shutdown | default dict -}}
+{{- $value := 30 -}}
+{{- if and (hasKey $settings "preStopSeconds") (ne (toString (get $settings "preStopSeconds")) "<nil>") -}}
+{{- $value = get $settings "preStopSeconds" -}}
+{{- end -}}
+{{- include "archestra-platform.shutdownDuration" (dict "name" "preStopSeconds" "minimum" 0 "value" $value) -}}
+{{- end -}}
+
 {{- define "archestra-platform.shutdownPodGrace" -}}
-{{- $minimum := add (max (int (include "archestra-platform.shutdownDrain" .)) (int (include "archestra-platform.shutdownWorker" .))) (int (include "archestra-platform.shutdownCleanup" .)) 40 -}}
+{{- $preStop := int (include "archestra-platform.shutdownPreStop" .) -}}
+{{- $minimum := add $preStop (max (int (include "archestra-platform.shutdownDrain" .)) (int (include "archestra-platform.shutdownWorker" .))) (int (include "archestra-platform.shutdownCleanup" .)) 40 -}}
 {{- $provided := .Values.archestra.terminationGracePeriodSeconds -}}
 {{- if ne (toString $provided) "<nil>" -}}
 {{- $provided = include "archestra-platform.shutdownDuration" (dict "name" "terminationGracePeriodSeconds" "minimum" 1 "value" $provided) -}}
@@ -1436,9 +1877,9 @@ it treats empty collections as unset and would restore global constraints.
 {{- if eq (include "archestra-platform.shutdownUnknown" (dict "root" . "field" "requestDrainSeconds" "name" "ARCHESTRA_SERVER_REQUEST_DRAIN_SECONDS")) "true" -}}{{- $knownDrain = 1 -}}{{- end -}}
 {{- if eq (include "archestra-platform.shutdownUnknown" (dict "root" . "field" "cleanupSeconds" "name" "ARCHESTRA_SERVER_SHUTDOWN_CLEANUP_SECONDS")) "true" -}}{{- $knownCleanup = 5 -}}{{- end -}}
 {{- if eq (include "archestra-platform.shutdownUnknown" (dict "root" . "field" "workerTaskTimeoutSeconds" "name" "ARCHESTRA_KNOWLEDGE_BASE_TASK_WORKER_SHUTDOWN_TIMEOUT_SECONDS")) "true" -}}{{- $knownWorker = 1 -}}{{- end -}}
-{{- $minimum = add (max $knownDrain $knownWorker) $knownCleanup 40 -}}
+{{- $minimum = add $preStop (max $knownDrain $knownWorker) $knownCleanup 40 -}}
 {{- if lt (int $provided) (int $minimum) -}}
-{{- fail (printf "terminationGracePeriodSeconds must be at least %d for the configured shutdown budgets" $minimum) -}}
+{{- fail (printf "terminationGracePeriodSeconds must be at least %d for the configured shutdown budgets and the %d second archestra.shutdown.preStopSeconds" $minimum $preStop) -}}
 {{- end -}}
 {{- $provided -}}
 {{- else -}}
@@ -1469,5 +1910,21 @@ may include a mirror path prefix; ignore trailing slashes when joining.
 
 {{/* Shared by startup checks in web, migration, and worker pods. */}}
 {{- define "archestra-platform.busyboxImage" -}}
-{{- include "archestra-platform.imageRegistry" (dict "image" (.Values.archestra.initContainers.busyboxImage | default "busybox:1.36") "registry" .Values.archestra.initContainers.busyboxImageRegistry) -}}
+{{- $init := .Values.archestra.initContainers -}}
+{{- include "archestra-platform.pinnedImage" (dict "image" ($init.busyboxImage | default "docker.io/library/busybox:1.36") "registry" $init.busyboxImageRegistry "defaultImage" "docker.io/library/busybox:1.36" "digest" $init.busyboxImageDigest) -}}
+{{- end -}}
+
+{{/*
+An image reference with the chart's digest pin. The digest applies only while
+the image is the chart default and no registry override is set: a mirror or a
+custom image may not carry the same digest, so it is used as configured.
+Usage: include "archestra-platform.pinnedImage" (dict "image" ... "registry" ... "defaultImage" ... "digest" ...)
+*/}}
+{{- define "archestra-platform.pinnedImage" -}}
+{{- $registry := .registry | default "" | trimSuffix "/" -}}
+{{- if and .digest (not $registry) (eq .image .defaultImage) -}}
+{{- printf "%s@%s" .image .digest -}}
+{{- else -}}
+{{- include "archestra-platform.imageRegistry" (dict "image" .image "registry" $registry) -}}
+{{- end -}}
 {{- end -}}

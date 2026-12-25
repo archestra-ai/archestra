@@ -31,7 +31,6 @@ const PROMPT = [
   },
 ];
 
-// biome-ignore lint/correctness/useHookAtTopLevel: vitest lifecycle helper (per-test MSW server), not a React hook
 const server = useMswServer();
 
 describe("perplexity reasoning extraction", () => {

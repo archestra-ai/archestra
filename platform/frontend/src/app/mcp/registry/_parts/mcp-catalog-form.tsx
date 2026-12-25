@@ -3,40 +3,41 @@
 import {
   type archestraApiTypes,
   DocsPage,
+  findMcpRuntimeTier,
   getDefaultMcpImagePullPolicy,
+  getRequiredOAuthAppCredentialState,
   isBuiltInCatalogId,
+  summarizeAgentRuntimeTier,
 } from "@archestra/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   AlertTriangle,
   Ban,
   ChevronDown,
+  Cloud,
+  Fingerprint,
   Code,
   ExternalLink,
   Globe,
   IdCard,
   KeyRound,
+  Laptop,
   Server,
   Sparkles,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type UseFormReturn, useFieldArray, useForm } from "react-hook-form";
-import type { Components } from "react-markdown";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   type ProfileLabel,
   ProfileLabels,
   type ProfileLabelsRef,
 } from "@/components/agent-labels";
+import { BetaBadge } from "@/components/beta-badge";
 import { ContainerDeploymentFields } from "@/components/container-deployment-fields";
-import {
-  AddListItemButton,
-  EmptyListState,
-} from "@/components/empty-list-state";
+import { DesktopMcpTargetField } from "@/components/desktop-mcp-target-field";
+import { AddListItemButton, EmptyState } from "@/components/empty-state";
 import {
   type EnterpriseManagedConfigInput,
   EnterpriseManagedCredentialFields,
@@ -47,7 +48,9 @@ import { ExternalDocsLink } from "@/components/external-docs-link";
 import { HeaderDialog, type HeaderDraft } from "@/components/header-dialog";
 import { HeadersReadOnlyTable } from "@/components/headers-read-only-table";
 import { IdentityFields } from "@/components/identity-fields";
+import { IdentityProviderSelect } from "@/components/identity-provider-select";
 import { InitialResourcePermissions } from "@/components/initial-resource-permissions";
+import Link from "@/components/link";
 import { ReinstallConfirmBar } from "@/components/reinstall-confirm-bar";
 import {
   SettingsSection,
@@ -95,18 +98,23 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIdentityProviders } from "@/lib/auth/identity-provider-read.query";
 import { useEnterpriseFeature, useFeature } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
+import dynamic from "@/lib/dynamic";
 import { useEnvironments } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useDefaultEnvironmentSeed } from "@/lib/hooks/use-default-environment-seed";
 import { useK8sImagePullSecrets } from "@/lib/mcp/internal-mcp-catalog.query";
 import { MCP_CONFIG_AUTOCOMPLETE } from "@/lib/mcp/mcp-form-autocomplete";
 import { useMcpDeploymentPermission } from "@/lib/mcp/use-mcp-deployment-permission";
-import { useDefaultEnvironment } from "@/lib/organization.query";
+import {
+  useDefaultEnvironment,
+  useMcpRuntimeTiers,
+} from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 import {
   type CascadeSnapshot,
   computeCascadeOutcome,
 } from "./cascade-decision";
+import { CatalogInstructions } from "./catalog-instructions";
 import {
   compileValidationRegex,
   validateFieldAgainstRegex,
@@ -121,49 +129,19 @@ import {
   transformFormToApiData,
 } from "./mcp-catalog-form.utils";
 
-// Markdown renderer for catalog-supplied setup instructions shown atop the form.
-const INSTRUCTIONS_MARKDOWN_COMPONENTS: Components = {
-  p: ({ node, ...props }) => (
-    <p className="mb-2 text-muted-foreground" {...props} />
-  ),
-  strong: ({ node, ...props }) => (
-    <strong className="font-semibold text-foreground" {...props} />
-  ),
-  ol: ({ node, ...props }) => (
-    <ol
-      className="mb-2 list-decimal space-y-1 pl-5 text-muted-foreground"
-      {...props}
-    />
-  ),
-  ul: ({ node, ...props }) => (
-    <ul
-      className="mb-2 list-disc space-y-1 pl-5 text-muted-foreground"
-      {...props}
-    />
-  ),
-  a: ({ node, children, ...props }) => (
-    <a
-      className="text-primary underline"
-      target="_blank"
-      rel="noreferrer"
-      {...props}
-    >
-      {children}
-    </a>
-  ),
-  pre: ({ node, ...props }) => (
-    <pre
-      className="my-2 overflow-x-auto rounded-md bg-muted p-3 text-xs"
-      {...props}
-    />
-  ),
-  code: ({ node, ...props }) => (
-    <code
-      className="rounded bg-muted px-1 py-0.5 font-mono text-xs"
-      {...props}
-    />
-  ),
-};
+const AwsIamAuthFields = dynamic(() =>
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
+  import("./aws-iam-auth-fields.ee").then((m) => ({
+    default: m.AwsIamAuthFields,
+  })),
+);
+
+const WorkloadGrantAuthFields = dynamic(() =>
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
+  import("./workload-grant-auth-fields.ee").then((m) => ({
+    default: m.WorkloadGrantAuthFields,
+  })),
+);
 
 interface McpCatalogFormProps {
   mode: "create" | "edit";
@@ -207,6 +185,11 @@ interface McpCatalogFormProps {
    * labels are shown; the backend refuses the rest.
    */
   detailsOnly?: boolean;
+  /**
+   * Clone source whose stored secrets the new entry receives on save. Its
+   * secret fields show as saved, the same as when editing it.
+   */
+  inheritSecretsFrom?: archestraApiTypes.GetInternalMcpCatalogResponses["200"][number];
 }
 
 export function McpCatalogForm({
@@ -223,18 +206,23 @@ export function McpCatalogForm({
   wizardPanel = false,
   affectedServerCount = 0,
   detailsOnly = false,
+  inheritSecretsFrom,
 }: McpCatalogFormProps) {
+  const savedSecretsSource = initialValues ?? inheritSecretsFrom;
   // Pre-existing secret env-var keys, used to render a `••••••••` placeholder.
   const storedSecretKeys = useMemo(() => {
-    if (initialValues?.serverType !== "local" || !initialValues.localConfig) {
+    if (
+      savedSecretsSource?.serverType !== "local" ||
+      !savedSecretsSource.localConfig
+    ) {
       return new Set<string>();
     }
     return new Set(
-      (initialValues.localConfig.environment ?? [])
+      (savedSecretsSource.localConfig.environment ?? [])
         .filter((env) => env.type === "secret")
         .map((env) => env.key),
     );
-  }, [initialValues]);
+  }, [savedSecretsSource]);
 
   // Get MCP server base image from backend features endpoint
   const mcpServerBaseImage = useFeature("mcpServerBaseImage") ?? "";
@@ -247,8 +235,7 @@ export function McpCatalogForm({
     "upstream-mcp-server-authentication",
   );
   const mcpAuthTokenExchangeDocsUrl = getFrontendDocsUrl(
-    DocsPage.McpAuthentication,
-    "token-exchange-configuration",
+    DocsPage.McpIdpTokenExchange,
   );
   const mcpAuthJwksDocsUrl = getFrontendDocsUrl(
     DocsPage.McpAuthentication,
@@ -271,9 +258,41 @@ export function McpCatalogForm({
   const defaultIdentityProviderId =
     oidcIdentityProviders.length === 1 ? oidcIdentityProviders[0]?.id : null;
 
+  const hasSavedClientSecret = Boolean(
+    savedSecretsSource?.clientSecretId ||
+    savedSecretsSource?.oauthConfig?.client_secret?.trim(),
+  );
+  const schema = useMemo(
+    () =>
+      formSchema.superRefine((values, ctx) => {
+        if (detailsOnly || values.authMethod !== "oauth") return;
+
+        const { missingClientId, missingClientSecret } =
+          getRequiredOAuthAppCredentialState({
+            serverType: values.serverType,
+            oauthConfig: values.oauthConfig,
+            hasSavedSecret: hasSavedClientSecret,
+          });
+        if (missingClientId) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["oauthConfig", "client_id"],
+            message: "Enter the Client ID.",
+          });
+        }
+        if (missingClientSecret) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["oauthConfig", "client_secret"],
+            message: "Enter the Client Secret.",
+          });
+        }
+      }),
+    [detailsOnly, hasSavedClientSecret],
+  );
   const form = useForm<McpCatalogFormValues>({
-    // biome-ignore lint/suspicious/noExplicitAny: Version mismatch between @hookform/resolvers and Zod
-    resolver: zodResolver(formSchema as any),
+    // oxlint-disable-next-line typescript/no-explicit-any -- Version mismatch between @hookform/resolvers and Zod
+    resolver: zodResolver(schema as any),
     defaultValues: withCreationAccess(
       initialValues
         ? transformCatalogItemToFormValues(initialValues)
@@ -302,9 +321,11 @@ export function McpCatalogForm({
               serviceAccount: "",
               imagePullSecrets: [],
             },
+            desktopConfig: EMPTY_DESKTOP_CONFIG,
             scope: "personal",
             teams: [],
             environmentId: null,
+            sharedEnvironmentIds: [],
           }),
       mode,
     ),
@@ -324,7 +345,6 @@ export function McpCatalogForm({
 
   const authMethod = form.watch("authMethod");
   const { isSubmitted } = form.formState;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: changing auth method changes which retained fields are validated
   useEffect(() => {
     // Recompute errors against the active auth method after a failed submit.
     // Keep validation errors on shared fields and restore errors if the user
@@ -342,6 +362,40 @@ export function McpCatalogForm({
 
   const instructions = form.watch("instructions");
   const currentServerType = form.watch("serverType");
+
+  // Secrets set on the server directly that have no value, typed or saved:
+  // e.g. a clone that did not get the source's saved secrets.
+  const watchedEnvironment = form.watch("localConfig.environment");
+  const secretKeysWithoutValue = (
+    currentServerType === "local" ? (watchedEnvironment ?? []) : []
+  )
+    .filter(
+      (env) =>
+        env.type === "secret" &&
+        !env.promptOnInstallation &&
+        !env.credentialId &&
+        !env.value?.trim() &&
+        env.key.trim() &&
+        !storedSecretKeys.has(env.key),
+    )
+    .map((env) => env.key);
+
+  const requiresOAuthClientCredentials =
+    authMethod === "oauth" &&
+    getRequiredOAuthAppCredentialState({
+      serverType: currentServerType,
+      oauthConfig: {
+        requires_client_credentials: form.watch(
+          "oauthConfig.requires_client_credentials",
+        ),
+      },
+    }).required;
+  // A desktop MCP server runs on each user's own computer: none of the
+  // connection, deployment or authentication sections apply to it.
+  const isDesktopMcp = currentServerType === "desktop_mcp";
+  // Only a self-hosted or remote server can be shared with more environments.
+  const sharesWithEnvironments =
+    currentServerType === "local" || currentServerType === "remote";
   const currentTransportType = form.watch("localConfig.transportType");
   const isMultitenant = Boolean(form.watch("multitenant"));
   const isTenancyLocked = Boolean(initialValues);
@@ -355,6 +409,13 @@ export function McpCatalogForm({
     const previousAuthMethod = form.getValues("authMethod");
     if (nextAuthMethod === previousAuthMethod) return;
     form.setValue("authMethod", nextAuthMethod, { shouldDirty: true });
+    if (nextAuthMethod === "aws_iam" && !form.getValues("awsIamConfig")) {
+      form.setValue(
+        "awsIamConfig",
+        { roleArn: "", region: "", service: "bedrock-agentcore" },
+        { shouldDirty: true },
+      );
+    }
 
     if (nextAuthMethod === "none" || nextAuthMethod === "auth_header") {
       form.setValue("requiresAuth", nextAuthMethod === "auth_header", {
@@ -550,7 +611,9 @@ export function McpCatalogForm({
       isReallyDirty(dirtyFields.authHeaderName) ||
       isReallyDirty(dirtyFields.includeBearerPrefix) ||
       isReallyDirty(dirtyFields.oauthConfig) ||
-      isReallyDirty(dirtyFields.enterpriseManagedConfig));
+      isReallyDirty(dirtyFields.enterpriseManagedConfig) ||
+      isReallyDirty(dirtyFields.awsIamConfig) ||
+      isReallyDirty(dirtyFields.workloadGrantConfig));
   // Env-var dirtiness alone isn't enough to require reinstall — adding an
   // OPTIONAL prompted env var leaves existing installs valid (they just
   // don't fill the new var). Mirror the backend's `promptedEnvVarsChanged`
@@ -590,6 +653,7 @@ export function McpCatalogForm({
   const isHttpPortDirty = deploymentField("httpPort");
   const isHttpPathDirty = deploymentField("httpPath");
   const isImagePullPolicyDirty = deploymentField("imagePullPolicy");
+  const isResourcesDirty = deploymentField("runtimeTier");
 
   // The per-field `is*Dirty` flags below drive `ReinstallHint` badges
   // next to individual inputs. The form-level cascade decision lives in
@@ -646,9 +710,10 @@ export function McpCatalogForm({
   // environment only surfaces here, where it blocks Save until fixed.
   //
   // Only scan the fields actually live for the current server type: env vars
-  // for local, headers for remote. A local server submits no headers and a
-  // remote one submits no localConfig.environment, so scanning the inactive
-  // (and hidden) set would block Save on a field the user can't even see.
+  // for local, headers for remote, neither for desktop MCP. A local server
+  // submits no headers and a remote one submits no localConfig.environment,
+  // so scanning the inactive (and hidden) set would block Save on a field the
+  // user can't even see.
   const watchedEnvVars = form.watch("localConfig.environment");
   const watchedHeaders = form.watch("additionalHeaders");
   const envRuleViolations: string[] = [];
@@ -664,7 +729,7 @@ export function McpCatalogForm({
           envRuleViolations.push(envVar.key);
         }
       }
-    } else {
+    } else if (!isDesktopMcp) {
       for (const header of watchedHeaders ?? []) {
         if (
           !header.promptOnInstallation &&
@@ -684,7 +749,9 @@ export function McpCatalogForm({
   useEffect(() => {
     if (hasEnvRuleViolations) setAdvancedOpen(true);
   }, [hasEnvRuleViolations]);
-  const advancedSummary = detailsOnly ? "Labels" : "Environment and labels";
+  // A desktop MCP server runs on the user's computer, not in an environment.
+  const advancedSummary =
+    detailsOnly || isDesktopMcp ? "Labels" : "Environment and labels";
   // The configuration stays in the form, so its values and checks are what
   // they always were; a details-only editor just does not see it.
   const configurationSectionClass = detailsOnly ? "hidden" : undefined;
@@ -714,8 +781,9 @@ export function McpCatalogForm({
         onClick={(event) => event.stopPropagation()}
       >
         <Badge
+          size="xs"
           variant="secondary"
-          className="text-[10px] tracking-wide hover:bg-secondary/80"
+          className="tracking-wide hover:bg-secondary/80"
         >
           OIDC not configured
           <ExternalLink className="ml-1 h-3 w-3" />
@@ -937,14 +1005,7 @@ export function McpCatalogForm({
           >
             {notice}
             {instructions ? (
-              <div className="rounded-md border border-border bg-muted/40 px-4 py-3 text-sm">
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  components={INSTRUCTIONS_MARKDOWN_COMPONENTS}
-                >
-                  {instructions}
-                </ReactMarkdown>
-              </div>
+              <CatalogInstructions markdown={instructions} />
             ) : null}
             {catalogButton}
 
@@ -963,6 +1024,24 @@ export function McpCatalogForm({
                   <span className="font-mono">
                     {envRuleViolations.join(", ")}
                   </span>
+                </InlineNoticeText>
+              </InlineNotice>
+            )}
+
+            {secretKeysWithoutValue.length > 0 && (
+              <InlineNotice>
+                <AlertTriangle aria-hidden="true" />
+                <span className="font-medium">
+                  No value for{" "}
+                  <span className="font-mono">
+                    {secretKeysWithoutValue.join(", ")}
+                  </span>
+                </span>
+                <InlineNoticeText>
+                  The server starts without{" "}
+                  {secretKeysWithoutValue.length === 1 ? "it" : "them"}. Enter a
+                  value under Environment variables, or ask for it at
+                  installation.
                 </InlineNoticeText>
               </InlineNotice>
             )}
@@ -1058,7 +1137,9 @@ export function McpCatalogForm({
                 description={
                   currentServerType === "local"
                     ? "The container that runs this server, and how the gateway talks to it."
-                    : "Where the gateway reaches this server."
+                    : isDesktopMcp
+                      ? "The gateway reaches this server through the MCP bridge on each user's device."
+                      : "Where the gateway reaches this server."
                 }
               >
                 {mode === "create" && (
@@ -1068,6 +1149,7 @@ export function McpCatalogForm({
                     onChange={(value) => form.setValue("serverType", value)}
                   />
                 )}
+                {isDesktopMcp && <DesktopMcpFields form={form} />}
                 {currentServerType === "remote" && (
                   <FormField
                     control={form.control}
@@ -1327,6 +1409,27 @@ export function McpCatalogForm({
                 )}
               </SettingsSection>
 
+              {currentServerType === "local" && canUpdateAdvancedSettings && (
+                <SettingsSection
+                  className={configurationSectionClass}
+                  title={
+                    <>
+                      Resources
+                      <ReinstallHint show={isResourcesDirty} />
+                    </>
+                  }
+                  description={
+                    initialValues?.deploymentSpecYaml
+                      ? "Resources are configured in the custom Kubernetes deployment YAML."
+                      : "Choose an MCP runtime tier managed in Settings > MCP. Changes apply when the server is installed or reinstalled."
+                  }
+                >
+                  {!initialValues?.deploymentSpecYaml && (
+                    <McpRuntimeTierField form={form} />
+                  )}
+                </SettingsSection>
+              )}
+
               {currentServerType === "local" && (
                 <SettingsSection
                   className={configurationSectionClass}
@@ -1385,8 +1488,9 @@ export function McpCatalogForm({
                   }
                 >
                   {imagePullSecretFields.length === 0 ? (
-                    <EmptyListState
-                      message="No image pull secrets yet."
+                    <EmptyState
+                      variant="inline"
+                      title="No image pull secrets yet."
                       action={addImagePullSecretButton}
                     />
                   ) : (
@@ -1394,12 +1498,12 @@ export function McpCatalogForm({
                       {imagePullSecretFields.map((field, index) => {
                         const watchField = (key: string) =>
                           form.watch(
-                            // biome-ignore lint/suspicious/noExplicitAny: discriminated union paths need cast
+                            // oxlint-disable-next-line typescript/no-explicit-any -- discriminated union paths need cast
                             `localConfig.imagePullSecrets.${index}.${key}` as any,
                           ) ?? "";
                         const setField = (key: string, value: string) =>
                           form.setValue(
-                            // biome-ignore lint/suspicious/noExplicitAny: discriminated union paths need cast
+                            // oxlint-disable-next-line typescript/no-explicit-any -- discriminated union paths need cast
                             `localConfig.imagePullSecrets.${index}.${key}` as any,
                             value,
                           );
@@ -1635,6 +1739,34 @@ export function McpCatalogForm({
                           disabledReason: enterpriseAuthDisabledReason,
                         },
                         {
+                          value: "aws_iam",
+                          title: "AWS IAM (SigV4)",
+                          description:
+                            "Each agent assumes an IAM role to call AWS",
+                          icon: <Cloud className="h-4 w-4" />,
+                          available:
+                            currentServerType === "remote" &&
+                            isEnterpriseCoreEnabled,
+                          disabledReason:
+                            currentServerType === "remote"
+                              ? enterpriseAuthDisabledReason
+                              : null,
+                        },
+                        {
+                          value: "workload_grant",
+                          title: "Workload Authorization Grant",
+                          description:
+                            "Each agent signs in with a grant naming it",
+                          icon: <Fingerprint className="h-4 w-4" />,
+                          available:
+                            currentServerType === "remote" &&
+                            isEnterpriseCoreEnabled,
+                          disabledReason:
+                            currentServerType === "remote"
+                              ? enterpriseAuthDisabledReason
+                              : null,
+                        },
+                        {
                           value: "bearer",
                           title: "Access token header (legacy)",
                           description:
@@ -1712,14 +1844,29 @@ export function McpCatalogForm({
                                     name="oauthConfig.client_id"
                                     render={({ field }) => (
                                       <FormItem>
-                                        <FormLabel>Client ID</FormLabel>
+                                        <FormLabel>
+                                          Client ID
+                                          {requiresOAuthClientCredentials && (
+                                            <span className="text-destructive">
+                                              {" "}
+                                              *
+                                            </span>
+                                          )}
+                                        </FormLabel>
                                         <FormDescription>
-                                          Leave empty if the server supports
-                                          dynamic client registration
+                                          <span>
+                                            {requiresOAuthClientCredentials
+                                              ? "Use the Client ID from the OAuth app you registered."
+                                              : "Leave empty if the server supports dynamic client registration or Client ID Metadata Documents"}
+                                          </span>
                                         </FormDescription>
                                         <FormControl>
                                           <Input
-                                            placeholder="your-client-id (optional for dynamic registration)"
+                                            placeholder={
+                                              requiresOAuthClientCredentials
+                                                ? "your-client-id"
+                                                : "your-client-id (optional for dynamic registration)"
+                                            }
                                             className="font-mono"
                                             {...field}
                                           />
@@ -1734,10 +1881,31 @@ export function McpCatalogForm({
                                       name="oauthConfig.client_secret"
                                       render={({ field }) => (
                                         <FormItem>
-                                          <FormLabel>Client Secret</FormLabel>
+                                          <FormLabel>
+                                            Client Secret
+                                            {requiresOAuthClientCredentials && (
+                                              <span className="text-destructive">
+                                                {" "}
+                                                *
+                                              </span>
+                                            )}
+                                          </FormLabel>
+                                          {hasSavedClientSecret && (
+                                            <FormDescription>
+                                              A value is already stored. Leave
+                                              blank to keep it, or enter a new
+                                              value to replace.
+                                            </FormDescription>
+                                          )}
                                           <FormControl>
                                             <SecretInput
-                                              placeholder="your-client-secret (optional)"
+                                              placeholder={
+                                                hasSavedClientSecret
+                                                  ? "••••••••"
+                                                  : requiresOAuthClientCredentials
+                                                    ? "your-client-secret"
+                                                    : "your-client-secret (optional)"
+                                              }
                                               className="font-mono"
                                               {...field}
                                             />
@@ -1810,27 +1978,23 @@ export function McpCatalogForm({
                                     hasErrors={Boolean(
                                       form.formState.errors.oauthConfig
                                         ?.authServerUrl ||
-                                        form.formState.errors.oauthConfig
-                                          ?.authorizationEndpoint ||
-                                        form.formState.errors.oauthConfig
-                                          ?.tokenEndpoint ||
-                                        form.formState.errors.oauthConfig
-                                          ?.wellKnownUrl ||
-                                        form.formState.errors.oauthConfig
-                                          ?.resource,
+                                      form.formState.errors.oauthConfig
+                                        ?.authorizationEndpoint ||
+                                      form.formState.errors.oauthConfig
+                                        ?.tokenEndpoint ||
+                                      form.formState.errors.oauthConfig
+                                        ?.wellKnownUrl ||
+                                      form.formState.errors.oauthConfig
+                                        ?.resource,
                                     )}
                                     hasValues={Boolean(
                                       form.watch("oauthConfig.authServerUrl") ||
-                                        form.watch(
-                                          "oauthConfig.authorizationEndpoint",
-                                        ) ||
-                                        form.watch(
-                                          "oauthConfig.tokenEndpoint",
-                                        ) ||
-                                        form.watch(
-                                          "oauthConfig.wellKnownUrl",
-                                        ) ||
-                                        form.watch("oauthConfig.resource"),
+                                      form.watch(
+                                        "oauthConfig.authorizationEndpoint",
+                                      ) ||
+                                      form.watch("oauthConfig.tokenEndpoint") ||
+                                      form.watch("oauthConfig.wellKnownUrl") ||
+                                      form.watch("oauthConfig.resource"),
                                     )}
                                   >
                                     <FormField
@@ -2079,6 +2243,13 @@ export function McpCatalogForm({
                                   </div>
                                 </div>
                               )}
+                              {authMethod === "aws_iam" && (
+                                <AwsIamAuthFields form={form} />
+                              )}
+                              {authMethod === "workload_grant" && (
+                                <WorkloadGrantAuthFields form={form} />
+                              )}
+
                               {authMethod === "oauth_client_credentials" && (
                                 <div className="space-y-4 border-t pt-5">
                                   <div>
@@ -2301,8 +2472,9 @@ export function McpCatalogForm({
                   description="Extra values sent with every request to this server."
                 >
                   {additionalHeaderFields.length === 0 ? (
-                    <EmptyListState
-                      message="No headers yet."
+                    <EmptyState
+                      variant="inline"
+                      title="No headers yet."
                       action={addHeaderButton}
                     />
                   ) : (
@@ -2369,7 +2541,9 @@ export function McpCatalogForm({
                 <CollapsibleContent>
                   <SettingsSectionGroup className="border-t pt-8">
                     <SettingsSection
-                      className={configurationSectionClass}
+                      className={
+                        isDesktopMcp ? "hidden" : configurationSectionClass
+                      }
                       title="Environment"
                       description="Where this server runs and which resources it can reach."
                     >
@@ -2380,11 +2554,46 @@ export function McpCatalogForm({
                           <EnvironmentSelector
                             showLabel={false}
                             value={field.value ?? null}
-                            onChange={field.onChange}
+                            onChange={(environmentId) => {
+                              field.onChange(environmentId);
+                              // The server's own environment is never one it
+                              // is shared with.
+                              form.setValue(
+                                "sharedEnvironmentIds",
+                                (
+                                  form.getValues("sharedEnvironmentIds") ?? []
+                                ).filter((id) => id !== environmentId),
+                                { shouldDirty: true },
+                              );
+                            }}
                             resource="mcpRegistry"
                           />
                         )}
                       />
+                      {sharesWithEnvironments ? (
+                        <FormField
+                          control={form.control}
+                          name="sharedEnvironmentIds"
+                          render={({ field }) => (
+                            <EnvironmentSelector
+                              mode="multiple"
+                              className="mt-6"
+                              label="Also available in"
+                              helpText="Agents, MCP gateways and apps in these environments can use this server's tools too. A self-hosted server runs a copy in each of them, under that environment's rules."
+                              placeholder="Its own environment only"
+                              value={field.value ?? []}
+                              onChange={field.onChange}
+                              excludedValues={
+                                watchedEnvironmentId
+                                  ? [watchedEnvironmentId]
+                                  : []
+                              }
+                              resource="mcpRegistry"
+                              hideWhenOnlyDefault
+                            />
+                          )}
+                        />
+                      ) : null}
                     </SettingsSection>
                     <SettingsSection
                       title="Labels"
@@ -2706,20 +2915,14 @@ function EnterpriseIdentityProviderField(params: {
             caller. This is required when the tool uses Resolve at call time or
             Identity Provider Token Exchange.
           </FormDescription>
-          <Select value={field.value ?? ""} onValueChange={field.onChange}>
-            <FormControl>
-              <SelectTrigger>
-                <SelectValue placeholder="Select an OIDC identity provider" />
-              </SelectTrigger>
-            </FormControl>
-            <SelectContent>
-              {params.identityProviders.map((provider) => (
-                <SelectItem key={provider.id} value={provider.id}>
-                  {provider.providerId} ({provider.issuer})
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <FormControl>
+            <IdentityProviderSelect
+              identityProviders={params.identityProviders}
+              value={field.value || null}
+              onChange={(next) => field.onChange(next ?? "")}
+              placeholder="Select an OIDC identity provider"
+            />
+          </FormControl>
           <FormMessage />
         </FormItem>
       )}
@@ -2767,8 +2970,9 @@ function AuthMethodCard(params: {
             {params.customBadge ??
               (params.badge && (
                 <Badge
+                  size="xs"
                   variant={params.badge.variant ?? "default"}
-                  className="text-[10px] tracking-wide"
+                  className="tracking-wide"
                 >
                   {params.badge.label}
                 </Badge>
@@ -2839,7 +3043,7 @@ function applyHeaderDraftToRow(
 ) {
   const set = (name: string, value: unknown) =>
     form.setValue(
-      // biome-ignore lint/suspicious/noExplicitAny: dynamic field path
+      // oxlint-disable-next-line typescript/no-explicit-any -- dynamic field path
       `additionalHeaders.${index}.${name}` as any,
       value,
       { shouldDirty: true },
@@ -2883,17 +3087,50 @@ function withCreationAccess(
 }
 
 /**
- * Remote vs self-hosted: the choice that decides every section below it, so
- * it gets a full-width two-up control rather than a small dropdown.
+ * What a desktop MCP server tells each computer: the command that starts it or
+ * the URL where it listens. The value may stay empty: the item is then saved,
+ * and cannot be added to a computer until it has one.
+ */
+function DesktopMcpFields({
+  form,
+}: {
+  form: UseFormReturn<McpCatalogFormValues>;
+}) {
+  // A draft imported for another hosting has no desktop config yet.
+  const config = form.watch("desktopConfig") ?? EMPTY_DESKTOP_CONFIG;
+  const setConfig = (next: Partial<typeof config>) =>
+    form.setValue(
+      "desktopConfig",
+      { ...config, ...next },
+      { shouldDirty: true, shouldValidate: form.formState.isSubmitted },
+    );
+  return (
+    <DesktopMcpTargetField
+      idPrefix="desktop-mcp-target"
+      kind={config.kind}
+      value={config.value}
+      onValueChange={(value) => setConfig({ value })}
+      error={form.formState.errors.desktopConfig?.value?.message}
+      autoComplete={MCP_CONFIG_AUTOCOMPLETE}
+    />
+  );
+}
+
+const EMPTY_DESKTOP_CONFIG: NonNullable<McpCatalogFormValues["desktopConfig"]> =
+  { kind: "command", value: "" };
+
+/**
+ * Remote, self-hosted or desktop: the choice that decides every section below
+ * it, so it gets a full-width control rather than a small dropdown.
  */
 function HostingChoice({
   value,
   localEnabled,
   onChange,
 }: {
-  value: "local" | "remote";
+  value: McpCatalogFormValues["serverType"];
   localEnabled: boolean;
-  onChange: (value: "local" | "remote") => void;
+  onChange: (value: McpCatalogFormValues["serverType"]) => void;
 }) {
   const options = [
     {
@@ -2902,6 +3139,7 @@ function HostingChoice({
       description: "Connect to a server running elsewhere.",
       icon: Globe,
       disabled: false,
+      beta: false,
     },
     {
       value: "local" as const,
@@ -2911,6 +3149,15 @@ function HostingChoice({
         : LOCAL_MCP_DISABLED_MESSAGE,
       icon: Server,
       disabled: !localEnabled,
+      beta: false,
+    },
+    {
+      value: "desktop_mcp" as const,
+      title: "Desktop",
+      description: "Runs an MCP server installed on a user's device.",
+      icon: Laptop,
+      disabled: false,
+      beta: true,
     },
   ];
   return (
@@ -2919,8 +3166,13 @@ function HostingChoice({
       <RadioGroup
         aria-labelledby="server-hosting-label"
         value={value}
-        onValueChange={(next) => onChange(next as "local" | "remote")}
-        className="grid gap-3 sm:grid-cols-2"
+        onValueChange={(next) =>
+          onChange(next as McpCatalogFormValues["serverType"])
+        }
+        className={cn(
+          "grid gap-3",
+          options.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2",
+        )}
       >
         {options.map((option) => {
           const Icon = option.icon;
@@ -2944,8 +3196,9 @@ function HostingChoice({
                 className="mt-0.5 size-4 shrink-0 text-muted-foreground"
               />
               <span className="min-w-0 space-y-0.5">
-                <span className="block text-sm font-medium">
-                  {option.title}
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <span>{option.title}</span>
+                  {option.beta && <BetaBadge />}
                 </span>
                 <span className="block text-xs text-muted-foreground">
                   {option.description}
@@ -3008,5 +3261,64 @@ function OAuthOverrides({
         {children}
       </CollapsibleContent>
     </Collapsible>
+  );
+}
+
+function McpRuntimeTierField({
+  form,
+}: {
+  form: UseFormReturn<McpCatalogFormValues>;
+}) {
+  const { data: resolved } = useMcpRuntimeTiers();
+  const tiers = resolved?.tiers ?? [];
+  return (
+    <FormField
+      control={form.control}
+      name="localConfig.runtimeTier"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>Runtime tier</FormLabel>
+          <Select
+            value={
+              !resolved
+                ? ""
+                : field.value
+                  ? `tier:${findMcpRuntimeTier(tiers, field.value)?.name ?? field.value}`
+                  : "default"
+            }
+            disabled={!resolved}
+            onValueChange={(tier) =>
+              field.onChange(tier === "default" ? undefined : tier.slice(5))
+            }
+          >
+            <FormControl>
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Loading tiers…" />
+              </SelectTrigger>
+            </FormControl>
+            <SelectContent>
+              <SelectItem value="default">Deployment defaults</SelectItem>
+              {resolved &&
+                field.value &&
+                !findMcpRuntimeTier(tiers, field.value) && (
+                  <SelectItem value={`tier:${field.value}`}>
+                    {field.value} (unavailable)
+                  </SelectItem>
+                )}
+              {tiers.map((tier) => (
+                <SelectItem key={tier.name} value={`tier:${tier.name}`}>
+                  {tier.name}:{" "}
+                  {summarizeAgentRuntimeTier({ ...tier, workspaceGiB: null })}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <FormDescription>
+            Manage MCP runtime tiers in Settings → MCP.
+          </FormDescription>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
   );
 }

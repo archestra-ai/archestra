@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
 } from "@/app/settings/layout";
+import type { ProfileLabelsRef } from "@/components/agent-labels";
 import { ClientRedirect } from "@/components/client-redirect";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -24,11 +24,14 @@ import {
 } from "@/components/unsaved-changes-guard";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useAllPermissions } from "@/lib/auth/auth.query";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useRole, useUpdateRole } from "@/lib/role.query";
 import { allPermissionRows, countGranted } from "./permission-list-model.ee";
 import {
   type RoleFormValues,
   RoleIdentitySection,
+  RoleLabelsSection,
   RolePermissionsSection,
 } from "./role-form.ee";
 
@@ -43,17 +46,23 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
   const { data: role, isPending, isLoadingError, refetch } = useRole(roleId);
   const { data: grantable } = useAllPermissions();
   const updateMutation = useUpdateRole();
-  const detailHref = `/settings/roles/${roleId}`;
+  // Back, Cancel and Save all return to where the edit was opened from: the
+  // roles table (its pencil adds `?from=list`) or the role's own page.
+  const fromList = useSearchParams().get("from") === "list";
+  const returnHref = fromList ? "/settings/roles" : `/settings/roles/${roleId}`;
   const form = useForm<RoleFormValues>({
-    defaultValues: { name: "", description: "", permission: {} },
+    defaultValues: { name: "", description: "", permission: {}, labels: [] },
     values: role
       ? {
           name: role.name,
           description: role.description ?? "",
           permission: role.permission,
+          labels: role.labels.map(({ key, value }) => ({ key, value })),
         }
       : undefined,
   });
+  const labelsRef = useRef<ProfileLabelsRef>(null);
+  const lockedReason = useIacManagedLockReason(role?.labels);
   const isDirty = form.formState.isDirty;
   const selected = countGranted(form.watch("permission"), allPermissionRows);
 
@@ -68,10 +77,23 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
       ),
       documentTitle: role ? `Edit ${role.name}` : "Edit role",
       icon: role ? <RoleTypeIcon predefined={role.predefined} /> : undefined,
-      backLink: <PageBackLink href={detailHref}>Back to role</PageBackLink>,
+      backLink: (
+        <PageBackLink href={returnHref}>
+          {fromList ? "Back to roles" : "Back to role"}
+        </PageBackLink>
+      ),
+      breadcrumb: role
+        ? [
+            {
+              label: <span className="capitalize">{role.name}</span>,
+              href: `/settings/roles/${roleId}`,
+            },
+            { label: "Edit" },
+          ]
+        : undefined,
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, role, detailHref]);
+  }, [setPageHeader, role, roleId, returnHref, fromList]);
 
   // The list page's Create button would otherwise stay in the header.
   useEffect(() => {
@@ -87,7 +109,7 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
       if (open) return;
       const next = pendingHrefRef.current;
       pendingHrefRef.current = null;
-      router.push(next ?? detailHref);
+      router.push(next ?? returnHref);
     },
   });
   const requestNavigate = useCallback(
@@ -109,13 +131,14 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
           name: values.name.trim(),
           description: values.description.trim() || undefined,
           permission: values.permission,
+          labels: labelsRef.current?.saveUnsavedLabel() ?? values.labels,
         },
       } as Parameters<typeof updateMutation.mutate>[0],
       {
         onSuccess: () => {
           // The saved values are the new baseline, so leaving no longer asks.
           form.reset(values);
-          router.push(detailHref);
+          router.push(returnHref);
         },
       },
     );
@@ -139,8 +162,10 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
       </p>
     );
   }
-  if (role.predefined) {
-    return <ClientRedirect to={detailHref} />;
+  // Neither a built-in role nor one managed as code is edited here; the
+  // role's page says why.
+  if (role.predefined || lockedReason) {
+    return <ClientRedirect to={returnHref} />;
   }
   return (
     <Form {...form}>
@@ -148,6 +173,7 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
         <SettingsSectionGroup>
           <RoleIdentitySection form={form} />
           <RolePermissionsSection form={form} grantable={grantable ?? {}} />
+          <RoleLabelsSection ref={labelsRef} form={form} />
         </SettingsSectionGroup>
         <WizardFooter>
           <span className="text-xs text-muted-foreground">
@@ -162,7 +188,7 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
               size="sm"
               type="button"
               variant="outline"
-              onClick={() => requestNavigate(detailHref)}
+              onClick={() => requestNavigate(returnHref)}
             >
               Cancel
             </Button>

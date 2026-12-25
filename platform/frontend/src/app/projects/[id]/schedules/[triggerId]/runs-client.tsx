@@ -1,12 +1,13 @@
 "use client";
 
 import { Loader2, Play } from "lucide-react";
-import { useParams } from "next/navigation";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
+import { isPausedSchedule } from "@/components/scheduled-tasks/schedule-display.utils";
 import { ScheduleRunsList } from "@/components/scheduled-tasks/schedule-runs-list";
 import { useStartScheduleRun } from "@/components/scheduled-tasks/use-start-schedule-run";
 import { Button } from "@/components/ui/button";
+import { useParams } from "@/lib/navigation";
 import { useProject } from "@/lib/projects/projects.query";
 import { useScheduleTrigger } from "@/lib/schedule-trigger.query";
 import { formatCronSchedule } from "@/lib/utils/format-cron";
@@ -20,7 +21,10 @@ export function ProjectScheduleRunsClient() {
   const { data: project } = useProject(projectId);
   const { data: trigger, isLoading: triggerLoading } =
     useScheduleTrigger(triggerId);
-  const runNowMutation = useStartScheduleRun(triggerId);
+  const runNowMutation = useStartScheduleRun(triggerId, {
+    projectId,
+    agent: trigger?.agent,
+  });
 
   const projectName = project?.name ?? "Project";
   const triggerName = trigger?.name ?? "Schedule";
@@ -40,9 +44,8 @@ export function ProjectScheduleRunsClient() {
         trigger ? (
           <>
             {trigger.agent?.name ?? "Default agent"} ·{" "}
-            {trigger.enabled === false
-              ? "Paused — runs only when started manually"
-              : `${formatCronSchedule(trigger.cronExpression)} · ${trigger.timezone}`}
+            {`${formatCronSchedule(trigger.cronExpression)} · ${trigger.timezone}`}
+            {isPausedSchedule(trigger) ? <span> · Paused</span> : null}
           </>
         ) : undefined
       }

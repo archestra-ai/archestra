@@ -4,9 +4,9 @@
 
 import { policyLineHref } from "@/app/openappa/_parts/policy-line-href";
 import { readMcpToolCall } from "@/lib/mcp-logs/tool-call-content";
+import type { OpenAppaYell } from "@/lib/openappa-yells.query";
 import type { ExternalConsult } from "@/lib/openappa/external-consults.query";
 import type { LabelChangeRecord } from "@/lib/openappa/label-changes.query";
-import type { OpenAppaYell } from "@/lib/openappa-yells.query";
 import {
   type Timeline,
   type ToolCallSpan,
@@ -61,6 +61,12 @@ export type TraceConsult = {
 
 export type LabelState = { trust: Trust; audience: Audience };
 
+/**
+ * The label in force at a time. `inferred`: no record precedes that time, so
+ * the label is the first available record's before-state.
+ */
+export type GutterLabel = LabelState & { inferred: boolean };
+
 export type LabelSegment = LabelState & {
   /** Epoch ms; the first segment starts at the session's first span. */
   start: number;
@@ -100,8 +106,6 @@ export type TraceYell = {
   key: string;
   id: string;
   message: string;
-  /** Sent while break the glass was on: guardrails were off from here. */
-  superyell: boolean;
   withTrajectory: boolean;
   hasArchive: boolean;
   /** Epoch ms. */
@@ -119,14 +123,12 @@ export type GuardrailsData = {
   consults: TraceConsult[];
   /** Oldest first. */
   yells: TraceYell[];
-  /** When the first superyell turned guardrails off, epoch ms; else null. */
-  guardrailsOffAt: number | null;
   /** Contiguous, oldest first; empty when no label change was recorded. */
   labels: LabelSegment[];
   /** Maps an epoch-ms time onto the timeline's 0..1 axis (idle folds respected). */
   timeToX: (ms: number) => number;
   /** The label in force at a time, or null without a recorded history. */
-  labelAt: (ms: number) => LabelState | null;
+  labelAt: (ms: number) => GutterLabel | null;
 };
 
 /**
@@ -168,6 +170,10 @@ export function buildGuardrails({
     consults: traceConsults,
     timeToX,
   });
+  // Label history arrives oldest first.
+  const firstRecordAt = labelChanges[0]
+    ? new Date(labelChanges[0].createdAt).getTime()
+    : Number.POSITIVE_INFINITY;
   const spanKeys = new Set(timeline.spans.map((span) => span.key));
   const traceYells = yells
     .map((yell): TraceYell => {
@@ -179,7 +185,6 @@ export function buildGuardrails({
         key: `yell:${yell.id}`,
         id: yell.id,
         message: yell.message,
-        superyell: yell.superyell,
         withTrajectory: yell.withTrajectory,
         hasArchive: yell.hasArchive,
         at,
@@ -193,7 +198,6 @@ export function buildGuardrails({
   return {
     consults: traceConsults,
     yells: traceYells,
-    guardrailsOffAt: traceYells.find((yell) => yell.superyell)?.at ?? null,
     labels,
     timeToX,
     labelAt: (ms) => {
@@ -201,7 +205,11 @@ export function buildGuardrails({
       const hit =
         [...labels].reverse().find((segment) => segment.start <= ms) ??
         labels[0];
-      return { trust: hit.trust, audience: hit.audience };
+      return {
+        trust: hit.trust,
+        audience: hit.audience,
+        inferred: ms < firstRecordAt,
+      };
     },
   };
 }
@@ -601,10 +609,20 @@ function fromRecord({
 const ROLES = ["authority", "annotator", "sanitizer", "audience_source"];
 
 /**
+ * The id Guardrails records name a call by: the provider's, read out of a
+ * trajectory stamp, and Gemini's own where the Gemini translation packed a
+ * thought signature around it (`gemsig-<signature>.<id>`).
+ */
+function modelCallId(id: string): string {
+  const signed = /^gemsig-[^.]*\.(.+)$/.exec(unstamped(id));
+  return signed ? modelCallId(signed[1]) : unstamped(id);
+}
+
+/**
  * The provider's id inside a trajectory stamp (`appat1` + base64url of
  * `<session>\0<call id>` + a 22-character tag), or the id as given.
  */
-function modelCallId(id: string): string {
+function unstamped(id: string): string {
   if (!id.startsWith("appat1") || id.length <= 6 + 22) return id;
   try {
     const payload = id.slice(6, -22).replace(/-/g, "+").replace(/_/g, "/");

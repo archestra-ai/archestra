@@ -22,6 +22,8 @@ import {
 import { YamlConfigContent } from "./yaml-config-dialog";
 
 vi.mock("@/lib/auth/auth.query");
+// The dialog reads the IaC-managed label from the organization.
+vi.mock("@/lib/organization.query");
 vi.mock("@/lib/hooks/use-app-name");
 // Monaco owns its DOM outside React. Exercise the real editor wrapper and
 // form/query state, replacing only that external rendering boundary.

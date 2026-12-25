@@ -1,6 +1,14 @@
 import type { UIMessageChunk } from "ai";
 import { z } from "zod";
 import type { A2AAttachment } from "./a2a-attachment";
+import type { GeneratedImage } from "./generated-image";
+
+/** A file a run saved, with its bytes, ready to post into a chat thread. */
+export type ChatOpsRunFile = {
+  filename: string;
+  mimeType: string;
+  data: Buffer;
+};
 
 /**
  * ChatOps provider types enum
@@ -207,12 +215,8 @@ export interface ChatOpsReplyStream {
   /** Feed one chunk of the agent run. Never throws and never blocks. */
   push(chunk: UIMessageChunk): void;
   /**
-   * Whether the stream put a message in the chat that still needs a final
-   * reply. While false, the manager posts the reply the ordinary way.
-   */
-  readonly isLive: boolean;
-  /**
-   * End the stream with the final reply. The final text is authoritative:
+   * Wait for pending sends and deliver the final reply, posting it normally
+   * if streaming has not started. The final text is authoritative:
    * when it differs from what was streamed (thinking blocks, rewrites), the
    * streamed message is replaced with it.
    */
@@ -225,6 +229,12 @@ export interface ChatOpsReplyStream {
    * agent chose silence, the run failed, or a follow-up superseded it).
    */
   abandon(options: { keepContent: boolean }): Promise<void>;
+  /**
+   * End the streamed message where it is, so what the run writes next starts
+   * a new message below anything posted into the thread meanwhile (a question
+   * the run is waiting on).
+   */
+  startNewMessage?(): Promise<void>;
 }
 
 export interface AddApprovalRequestFormOptions {
@@ -243,9 +253,11 @@ export interface AddApprovalRequestFormOptions {
    * is nothing to show.
    */
   toolArgs?: Record<string, unknown>;
+  /** What approving the reviewed call also accepts, one line per item. */
+  alsoAccepts?: string[];
   /**
    * OpenAPPA's review text for a paused `execute_remedy_plan` call whose review
-   * names no structured tool. Shown in place of the tool and its arguments,
+   * names no structured tool, or whose scope is unknown. Shown in place of the tool and its arguments,
    * which only name the remedy.
    */
   reviewText?: string;
@@ -326,6 +338,45 @@ export interface ChatThreadMessage {
 /**
  * Parameters for fetching thread history
  */
+/**
+ * A channel an agent may use unprompted, through one provider: a channel its
+ * own bot was added to, or one assigned to it.
+ */
+export interface AgentChannel {
+  channelId: string;
+  workspaceId: string | null;
+  /** The name people use for it, such as #alerts. */
+  name: string | null;
+}
+
+/** A message an agent posted unprompted. */
+export interface AgentChannelPost {
+  messageId: string;
+  /** The thread the message is in, to pass as threadId to reply under it. */
+  threadId: string | null;
+  permalink: string | null;
+}
+
+/** A message as an agent reads it from one of its channels. */
+export interface AgentChannelMessage {
+  messageId: string;
+  threadId: string | null;
+  authorId: string | null;
+  authorName: string | null;
+  fromBot: boolean;
+  /** Posted by the bot this agent speaks through. */
+  fromThisAgent: boolean;
+  text: string;
+  replyCount: number;
+  sentAt: string | null;
+}
+
+/**
+ * A provider's plain-language reason for not doing what an agent asked in
+ * one of its channels. The tools return the message as is.
+ */
+export class AgentChannelRefusal extends Error {}
+
 export interface ThreadHistoryParams {
   /** The channel ID */
   channelId: string;
@@ -394,6 +445,15 @@ export interface ChatOpsProvider {
    * reply threads to read, so those run on server-side sessions.
    */
   usesServerSideSessionsFor?(message: IncomingChatMessage): boolean;
+
+  /**
+   * Whether a sender's newer message in this message's conversation replaces
+   * their still-running turn. Only safe when the new run sees the earlier
+   * message on its own, through thread history or a server-side session;
+   * otherwise that message would be lost. Unset: only server-side sessions
+   * (and Slack, whose thread history always has it) replace.
+   */
+  supersedesFollowUpsFor?(message: IncomingChatMessage): boolean;
 
   /**
    * How often to re-send the typing indicator while an agent run is in
@@ -469,6 +529,15 @@ export interface ChatOpsProvider {
    * @returns The message ID of the sent reply
    */
   sendReply(options: ChatReplyOptions): Promise<string>;
+
+  /**
+   * Show the images a reply links with Markdown image syntax, under the
+   * reply. Optional: providers that render those images inline omit it.
+   */
+  postReplyImages?(options: {
+    originalMessage: IncomingChatMessage;
+    text: string;
+  }): Promise<void>;
 
   /**
    * Upload a file into a channel thread so it renders natively (a playable
@@ -562,6 +631,33 @@ export interface ChatOpsProvider {
   ): Promise<void>;
 
   /**
+   * Post images a model drew during the run under its reply (optional).
+   * They are bytes with no public link, so the reply cannot show them itself.
+   */
+  postGeneratedImages?(params: {
+    originalMessage: IncomingChatMessage;
+    images: GeneratedImage[];
+  }): Promise<void>;
+
+  /**
+   * Post the files the run's tools saved (`save_file`, `download_file`, …)
+   * under its reply (optional). A provider without it cannot show them, and
+   * the agent's prompt says so. Throws when the platform refuses the upload.
+   */
+  postRunFiles?(params: {
+    originalMessage: IncomingChatMessage;
+    files: ChatOpsRunFile[];
+  }): Promise<void>;
+
+  /**
+   * Remove the working placeholder this message's run posted, leaving any
+   * thread-wide status alone (optional). Called when a newer message
+   * supersedes the run: Slack's status belongs to the thread, so the newer run
+   * keeps it, but an MS Teams "Thinking..." message belongs to one run.
+   */
+  removeRunPlaceholder?(metadata?: Record<string, unknown>): Promise<void>;
+
+  /**
    * Open a reply stream for this message (optional). The stream posts nothing
    * until the run produces content, so opening one is free when the agent ends
    * up silent.
@@ -576,6 +672,44 @@ export interface ChatOpsProvider {
   getThreadHistory(params: ThreadHistoryParams): Promise<ChatThreadMessage[]>;
 
   /**
+   * Agent channels: what an agent reads and posts unprompted through this
+   * provider, such as a scheduled run reporting to its channel. A provider
+   * without these methods is not offered to agents; one without
+   * `readAgentChannelMessages` cannot be read. A method may throw
+   * AgentChannelRefusal with the reason.
+   *
+   * The channels this agent may use through this provider. Never direct
+   * messages.
+   */
+  listAgentChannels?(agentId: string): Promise<AgentChannel[]>;
+
+  /**
+   * Why this provider's channels cannot be read, when it has no
+   * `readAgentChannelMessages`. Agents are told this instead of a generic
+   * "not supported yet".
+   */
+  readonly agentChannelReadRefusal?: string;
+
+  /** Post a new message, or with `threadId` a reply in that thread. */
+  postAgentChannelMessage?(params: {
+    channel: AgentChannel;
+    text: string;
+    threadId?: string;
+  }): Promise<AgentChannelPost>;
+
+  /**
+   * The newest messages in a channel, or with `threadId` one thread's
+   * messages, oldest first. `after` is a messageId from an earlier read.
+   */
+  readAgentChannelMessages?(params: {
+    channel: AgentChannel;
+    threadId?: string;
+    after?: string;
+    limit: number;
+    cursor?: string;
+  }): Promise<{ messages: AgentChannelMessage[]; nextCursor: string | null }>;
+
+  /**
    * Get a permalink to a specific message in the provider's web UI.
    * Used to surface a clickable URL in the LLM context so tools can reference
    * the originating message. Callers pass the message that triggered the run,
@@ -583,11 +717,15 @@ export interface ChatOpsProvider {
    * (`?thread_ts=`), so the reply link identifies both.
    * @param params.channelId - The channel ID containing the message
    * @param params.messageId - The message ID (Slack ts) to link to
+   * @param params.threadId - The thread root, for providers whose links name it (MS Teams)
+   * @param params.workspaceId - The workspace (MS Teams team), for providers whose links name it
    * @returns Permalink URL, or null if unavailable
    */
   getMessagePermalink?(params: {
     channelId: string;
     messageId: string;
+    threadId?: string;
+    workspaceId?: string | null;
   }): Promise<string | null>;
 
   /**
@@ -624,9 +762,13 @@ export interface ChatOpsProvider {
   /**
    * The description people gave a channel in the chat app (Slack's channel
    * purpose), or null when it has none. Channel members write it, so it is
-   * context for the agent, never instructions.
+   * context for the agent, never instructions. `workspaceId` is the channel's
+   * workspace, for providers that address a channel within it (MS Teams).
    */
-  getChannelDescription?(channelId: string): Promise<string | null>;
+  getChannelDescription?(
+    channelId: string,
+    workspaceId?: string | null,
+  ): Promise<string | null>;
 
   /**
    * Parse an interactive payload (e.g. button click) into a structured selection.

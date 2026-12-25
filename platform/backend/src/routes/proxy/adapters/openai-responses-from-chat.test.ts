@@ -46,67 +46,67 @@ describe.each([
     incompleteDetails: null,
     terminal: "response.completed",
   },
-])("Responses client of a Claude turn ending in $stopReason", ({
-  stopReason,
-  status,
-  incompleteDetails,
-  terminal,
-}) => {
-  it(`gets status ${status} without streaming`, () => {
-    const adapter = anthropicFactory.createResponseAdapter({
-      id: "msg-test",
-      type: "message",
-      role: "assistant",
-      model: "claude-test",
-      content: [{ type: "text", text: "partial", citations: null }],
-      stop_reason: stopReason,
-      stop_sequence: null,
-      usage: { input_tokens: 5, output_tokens: 2 },
+])(
+  "Responses client of a Claude turn ending in $stopReason",
+  ({ stopReason, status, incompleteDetails, terminal }) => {
+    it(`gets status ${status} without streaming`, () => {
+      const adapter = anthropicFactory.createResponseAdapter({
+        id: "msg-test",
+        type: "message",
+        role: "assistant",
+        model: "claude-test",
+        content: [{ type: "text", text: "partial", citations: null }],
+        stop_reason: stopReason,
+        stop_sequence: null,
+        usage: { input_tokens: 5, output_tokens: 2 },
+      });
+
+      expect(adapter.getOriginalResponse()).toMatchObject({
+        status,
+        incomplete_details: incompleteDetails,
+        output: [{ type: "message", status }],
+      });
     });
 
-    expect(adapter.getOriginalResponse()).toMatchObject({
-      status,
-      incomplete_details: incompleteDetails,
-      output: [{ type: "message", status }],
-    });
-  });
+    it(`gets a ${terminal} terminal when streaming`, () => {
+      const adapter = anthropicFactory.createStreamAdapter();
+      const feed = (chunk: unknown) =>
+        adapter.processChunk(
+          chunk as Parameters<typeof adapter.processChunk>[0],
+        );
+      feed({
+        type: "message_start",
+        message: { id: "msg-test", model: "claude-test", usage: {} },
+      });
+      feed({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      });
+      feed({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "partial" },
+      });
+      feed({ type: "content_block_stop", index: 0 });
+      feed({
+        type: "message_delta",
+        delta: { stop_reason: stopReason, stop_sequence: null },
+        usage: { output_tokens: 2 },
+      });
+      feed({ type: "message_stop" });
 
-  it(`gets a ${terminal} terminal when streaming`, () => {
-    const adapter = anthropicFactory.createStreamAdapter();
-    const feed = (chunk: unknown) =>
-      adapter.processChunk(chunk as Parameters<typeof adapter.processChunk>[0]);
-    feed({
-      type: "message_start",
-      message: { id: "msg-test", model: "claude-test", usage: {} },
+      const events = parseEvents(adapter.formatEndSSE());
+      expect(
+        events.find((e) => e.type === "response.output_item.done"),
+      ).toMatchObject({ item: { type: "message", status } });
+      expect(events.at(-1)).toMatchObject({
+        type: terminal,
+        response: { status, incomplete_details: incompleteDetails },
+      });
     });
-    feed({
-      type: "content_block_start",
-      index: 0,
-      content_block: { type: "text", text: "" },
-    });
-    feed({
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "text_delta", text: "partial" },
-    });
-    feed({ type: "content_block_stop", index: 0 });
-    feed({
-      type: "message_delta",
-      delta: { stop_reason: stopReason, stop_sequence: null },
-      usage: { output_tokens: 2 },
-    });
-    feed({ type: "message_stop" });
-
-    const events = parseEvents(adapter.formatEndSSE());
-    expect(
-      events.find((e) => e.type === "response.output_item.done"),
-    ).toMatchObject({ item: { type: "message", status } });
-    expect(events.at(-1)).toMatchObject({
-      type: terminal,
-      response: { status, incomplete_details: incompleteDetails },
-    });
-  });
-});
+  },
+);
 
 describe("Responses client of a streamed Chat Completions turn", () => {
   it("gets response.incomplete when the provider stopped on length", () => {

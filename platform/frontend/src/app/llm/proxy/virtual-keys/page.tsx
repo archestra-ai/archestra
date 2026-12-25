@@ -35,6 +35,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { LabelTags } from "@/components/label-tags";
 import {
   isProviderApiKeyId,
@@ -46,7 +47,6 @@ import {
   RESOURCE_ACCESS_FILTER_PARAMS,
   ResourceAccessFilter,
 } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
 import {
@@ -79,6 +79,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
+import { useAvailableAutoRouters } from "@/lib/auto-routing.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useBulkRangeSelectionController } from "@/lib/bulk-range-selection-context";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -88,8 +89,11 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkCardSelection } from "@/lib/hooks/use-bulk-card-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useModelPools } from "@/lib/model-pools.query";
 import {
   formatRelativeTime,
   formatRelativeTimeFromNow,
@@ -100,6 +104,7 @@ import {
   useBulkDeleteVirtualApiKeys,
   useDeleteVirtualApiKey,
   useFetchVirtualApiKeyValue,
+  useVirtualKey,
 } from "@/lib/virtual-api-keys.query";
 
 type VirtualKeyRow =
@@ -162,7 +167,26 @@ function VirtualKeysTable() {
   const [createKeyType, setCreateKeyType] = useState<VirtualKeyType | null>(
     null,
   );
-  const [editingKey, setEditingKey] = useState<VirtualKeyRow | null>(null);
+  // `?edit=<id>` opens that key's dialog, so a link can land on it; without
+  // the right to edit that key, the link only filters the list.
+  const editParam = searchParams.get("edit");
+  const { data: canEditFromUrl } = useHasPermissions(
+    { llmVirtualKey: ["update"] },
+    editParam ?? undefined,
+  );
+  const editId = canEditFromUrl ? editParam : null;
+  const editKeyFromList = query.data?.data.find((key) => key.id === editId);
+  const { data: editKeyDetail } = useVirtualKey(
+    editKeyFromList ? undefined : (editId ?? undefined),
+  );
+  const {
+    entity: editingKey,
+    open: openEditDialog,
+    close: closeEditDialog,
+  } = useDialogUrlParam<VirtualKeyRow>({
+    paramName: "edit",
+    entityFromUrl: editKeyFromList ?? editKeyDetail ?? null,
+  });
   const [deletingKey, setDeletingKey] = useState<VirtualKeyRow | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
@@ -264,10 +288,10 @@ function VirtualKeysTable() {
   );
   const hasActiveFilters = Boolean(
     searchFromUrl ||
-      keyTypeFilter ||
-      providerApiKeyIdFilter ||
-      labelsFilter ||
-      hasActiveScopeFilters,
+    keyTypeFilter ||
+    providerApiKeyIdFilter ||
+    labelsFilter ||
+    hasActiveScopeFilters,
   );
 
   const clearFilters = useCallback(() => {
@@ -357,24 +381,10 @@ function VirtualKeysTable() {
       header: "Actions",
       size: 100,
       cell: ({ row }) => (
-        <TableRowActions
-          itemName={row.original.name}
-          permissionScope={row.original.id}
-          actions={[
-            {
-              icon: <Pencil className="h-4 w-4" />,
-              label: "Edit",
-              permissions: { llmVirtualKey: ["update"] },
-              onClick: () => setEditingKey(row.original),
-            },
-            {
-              icon: <Trash2 className="h-4 w-4" />,
-              label: "Delete",
-              permissions: { llmVirtualKey: ["delete"] },
-              variant: "destructive",
-              onClick: () => setDeletingKey(row.original),
-            },
-          ]}
+        <VirtualKeyRowActions
+          virtualKey={row.original}
+          onEdit={() => openEditDialog(row.original)}
+          onDelete={() => setDeletingKey(row.original)}
         />
       ),
     },
@@ -566,24 +576,10 @@ function VirtualKeysTable() {
                   {...cardSelection(key)}
                   selectionLabel={`Select ${key.name}`}
                   actions={
-                    <TableRowActions
-                      itemName={key.name}
-                      permissionScope={key.id}
-                      actions={[
-                        {
-                          icon: <Pencil className="h-4 w-4" />,
-                          label: "Edit",
-                          permissions: { llmVirtualKey: ["update"] },
-                          onClick: () => setEditingKey(key),
-                        },
-                        {
-                          icon: <Trash2 className="h-4 w-4" />,
-                          label: "Delete",
-                          permissions: { llmVirtualKey: ["delete"] },
-                          variant: "destructive",
-                          onClick: () => setDeletingKey(key),
-                        },
-                      ]}
+                    <VirtualKeyRowActions
+                      virtualKey={key}
+                      onEdit={() => openEditDialog(key)}
+                      onDelete={() => setDeletingKey(key)}
                     />
                   }
                   footer={
@@ -652,7 +648,7 @@ function VirtualKeysTable() {
         <EditVirtualKeyDialog
           virtualKey={editingKey}
           onOpenChange={(open) => {
-            if (!open) setEditingKey(null);
+            if (!open) closeEditDialog();
           }}
         />
         <DeleteConfirmDialog
@@ -788,6 +784,11 @@ const KEY_TYPE_STYLES = {
   }
 >;
 
+/**
+ * What a key reaches: its providers, then the model pools and auto routers on
+ * it. A key that runs on a pool or a router alone has no provider keys of its
+ * own, so "None" is shown only once both are known to be empty.
+ */
 function VirtualKeyProviders({
   virtualKey,
   label,
@@ -795,14 +796,42 @@ function VirtualKeyProviders({
   virtualKey: VirtualKeyRow;
   label: Parameters<typeof formatProviderKeySummary>[1];
 }) {
-  if (virtualKey.keyType === "passthrough") {
+  const standard = virtualKey.keyType !== "passthrough";
+  const { data: canReadPools } = useHasPermissions({ llmModel: ["read"] });
+  const { data: canReadRouters } = useHasPermissions({
+    llmProviderApiKey: ["read"],
+  });
+  const pools = useModelPools({
+    enabled: standard && canReadPools === true,
+    toastOnError: false,
+  });
+  const routers = useAvailableAutoRouters({
+    enabled: standard && canReadRouters === true,
+  });
+  if (!standard) {
     return <span className="text-muted-foreground">Caller's own key</span>;
   }
-  if (virtualKey.includeFutureProviders)
-    return <span>Current and future providers</span>;
-  return (
-    <span>{formatProviderKeySummary(virtualKey.providerApiKeys, label)}</span>
-  );
+  const onKey = (grants: { name: string; virtualApiKeyIds: string[] }[]) =>
+    grants
+      .filter((grant) => grant.virtualApiKeyIds.includes(virtualKey.id))
+      .map((grant) => grant.name);
+  const names = [
+    ...(virtualKey.includeFutureProviders
+      ? ["Current and future providers"]
+      : virtualKey.providerApiKeys.length > 0
+        ? [formatProviderKeySummary(virtualKey.providerApiKeys, label)]
+        : []),
+    ...onKey(pools.data ?? []),
+    ...onKey(routers.data ?? []),
+  ];
+  // The cell truncates, so the full list is also the tooltip.
+  if (names.length > 0) {
+    return <span title={names.join(", ")}>{names.join(", ")}</span>;
+  }
+  // Pools or routers the viewer cannot read, or that have not loaded, may
+  // still be on the key.
+  if (!pools.isSuccess || !routers.isSuccess) return <span>—</span>;
+  return <span>None</span>;
 }
 
 /** Who pays for the key and its cap, on two lines or one. */
@@ -885,4 +914,46 @@ function VirtualKeyValueCell({
 
 function isKeyType(value: string | null): value is KeyTypeFilter {
   return value === "standard" || value === "passthrough";
+}
+
+/** Edit and Delete for one key; a key managed as code offers neither. */
+function VirtualKeyRowActions({
+  virtualKey,
+  onEdit,
+  onDelete,
+}: {
+  virtualKey: {
+    id: string;
+    name: string;
+    labels: ReadonlyArray<{ key: string; value: string }>;
+  };
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const lockedReason = useIacManagedLockReason(virtualKey.labels);
+  return (
+    <TableRowActions
+      itemName={virtualKey.name}
+      permissionScope={virtualKey.id}
+      actions={[
+        {
+          icon: <Pencil className="h-4 w-4" />,
+          label: "Edit",
+          permissions: { llmVirtualKey: ["update"] },
+          disabled: !!lockedReason,
+          disabledTooltip: lockedReason,
+          onClick: onEdit,
+        },
+        {
+          icon: <Trash2 className="h-4 w-4" />,
+          label: "Delete",
+          permissions: { llmVirtualKey: ["delete"] },
+          variant: "destructive",
+          disabled: !!lockedReason,
+          disabledTooltip: lockedReason,
+          onClick: onDelete,
+        },
+      ]}
+    />
+  );
 }

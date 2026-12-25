@@ -1,6 +1,7 @@
 "use client";
 
 import type { archestraApiTypes } from "@archestra/shared";
+import { Sparkles } from "lucide-react";
 import { ModelSelectorLogo } from "@/components/ai-elements/model-selector";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,17 +11,22 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 
-type AutoRoutingTiers = Extract<
-  archestraApiTypes.GetOrganizationDefaultModelResponses["200"]["autoRouting"],
-  { active: true }
->["tiers"];
+type AutoRoutingTiers =
+  archestraApiTypes.GetOrganizationDefaultModelResponses["200"]["autoRouters"][number]["tiers"];
 
 /**
- * The model control of an agent that has no provider key yet while the
- * organization default is auto routed. It names what the agent runs on in a
+ * The model control of an agent on an auto router, or without a provider key
+ * while the organization default is one. It names the router in a
  * few words that never truncate; the tooltip lists the three routed models.
  */
-export function AutoRoutedModelTrigger({ tiers }: { tiers: AutoRoutingTiers }) {
+export function AutoRoutedModelTrigger({
+  tiers,
+  label = "Auto",
+}: {
+  tiers: AutoRoutingTiers;
+  /** The router's label, e.g. "Auto · support". */
+  label?: string;
+}) {
   const rows = [
     { tier: "Fast", ...tiers.fast },
     { tier: "Normal", ...tiers.normal },
@@ -39,20 +45,8 @@ export function AutoRoutedModelTrigger({ tiers }: { tiers: AutoRoutingTiers }) {
             aria-disabled
             className="cursor-default gap-2 aria-disabled:cursor-default aria-disabled:opacity-100"
           >
-            <span className="flex -space-x-1" aria-hidden>
-              {rows.map((row) => (
-                <span
-                  key={row.tier}
-                  className="grid size-5 place-items-center rounded-full border bg-background"
-                >
-                  <ModelSelectorLogo
-                    provider={row.provider}
-                    className="size-3"
-                  />
-                </span>
-              ))}
-            </span>
-            <span className="text-foreground/80">Auto routed</span>
+            <Sparkles aria-hidden />
+            <span className="text-foreground/80">{label}</span>
             <span className="hidden text-muted-foreground sm:inline">
               3 models
             </span>
@@ -77,9 +71,6 @@ export function AutoRoutedModelTrigger({ tiers }: { tiers: AutoRoutingTiers }) {
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-muted-foreground">
-            Add a provider API key to pick one.
-          </p>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

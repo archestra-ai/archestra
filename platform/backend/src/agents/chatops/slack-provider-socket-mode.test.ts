@@ -3,6 +3,7 @@ import { SocketModeClient } from "@slack/socket-mode";
 import Fastify from "fastify";
 import { describe, expect, test, vi } from "vitest";
 import { internalCallHeader } from "@/clients/internal-call";
+import logger from "@/logging";
 import ChatOpsConfigModel from "@/models/chatops-config";
 import {
   beginLlmProxyDrain,
@@ -157,6 +158,25 @@ test("shutdown disconnects Slack intake and drains an acknowledged turn through 
     await provider.cleanup();
     await fixture.close();
     await app.close();
+  }
+});
+
+test("a reply-only start authenticates without opening a second Socket Mode connection", async () => {
+  // A worker answering a message another replica could not finish must not
+  // also receive the app's events.
+  const fixture = await createSlackSocketFixture();
+  const provider = new SlackProvider(slackConfig);
+  try {
+    await provider.initialize({ intake: false });
+
+    expect(fixture.calls).toContain("auth.test");
+    expect(provider.getBotUserId()).toBe("UBOT_TEST");
+    expect(provider.getWorkspaceId()).toBe("T_TEST");
+    expect(fixture.calls).not.toContain("apps.connections.open");
+    expect(fixture.handshakes).toBe(0);
+  } finally {
+    await provider.cleanup();
+    await fixture.close();
   }
 });
 
@@ -603,6 +623,27 @@ describe("Slack startup cancellation", () => {
       await fixture.close();
     }
   }, 15000);
+
+  test("logs that saved tokens of two different Slack apps will not answer", async () => {
+    const fixture = await createSlackSocketFixture({ botAppId: "A0FIRST" });
+    const logged = vi.spyOn(logger, "error");
+    const provider = new SlackProvider({
+      ...slackConfig,
+      appId: "",
+      appLevelToken: "xapp-1-A0SECOND-1234-abcdef",
+    });
+    try {
+      await provider.initialize();
+      await expect
+        .poll(() => logged.mock.calls.flat().join("\n"))
+        .toMatch(/A0FIRST.*A0SECOND/);
+      expect(provider.getBotUserId()).toBe("UBOT_TEST");
+    } finally {
+      logged.mockRestore();
+      await provider.cleanup();
+      await fixture.close();
+    }
+  });
 
   test("the SDK propagates a failed URL retry to its explicit start caller", async () => {
     const fixture = await createSlackSocketFixture();

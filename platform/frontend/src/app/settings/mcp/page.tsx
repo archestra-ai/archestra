@@ -24,15 +24,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useHasPermissions } from "@/lib/auth/auth.query";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-import { useEnterpriseFeature, useFeature } from "@/lib/config/config.query";
+import { useEnterpriseFeature } from "@/lib/config/config.query";
 // SPDX-SnippetEnd
 import {
   useOrganization,
   useUpdateMcpSettings,
 } from "@/lib/organization.query";
+import { McpRuntimeTiersBlock } from "./_parts/mcp-runtime-tiers-block";
 
 const TOGGLE_OPTION_LABELS = {
   enabled: "Enabled",
@@ -44,14 +46,12 @@ const MCP_SETTINGS_PERMISSIONS: Permissions = {
 };
 
 export default function McpSettingsPage() {
+  const { data: canEditTiers } = useHasPermissions(MCP_SETTINGS_PERMISSIONS);
   const { data: organization, isPending } = useOrganization();
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   const enterpriseCoreActive = useEnterpriseFeature("core");
-  // Idle hibernation ships as a beta feature: with the deployment flag off,
-  // the setting does not exist on this page at all.
-  const hibernationBeta = useFeature("mcpIdleHibernationBetaEnabled");
   // SPDX-SnippetEnd
   const updateMcpSettingsMutation = useUpdateMcpSettings(
     "MCP settings updated",
@@ -106,7 +106,7 @@ export default function McpSettingsPage() {
     personalToolModeChanged ||
     catalogChanged /* SPDX-SnippetBegin */ ||
     /* SPDX-SnippetCopyrightText: 2026 Archestra Inc. */
-    /* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */ hibernationChanged /* SPDX-SnippetEnd */;
+    /* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */ hibernationChanged; /* SPDX-SnippetEnd */
 
   const handleSave = async () => {
     if (!hasChanges) return;
@@ -147,9 +147,7 @@ export default function McpSettingsPage() {
       {/* SPDX-SnippetBegin */}
       {/* SPDX-SnippetCopyrightText: 2026 Archestra Inc. */}
       {/* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
-      {hibernationBeta && (
-        <SmallTeamTierBanner featureName="Idle hibernation" />
-      )}
+      <SmallTeamTierBanner featureName="Idle hibernation" />
       {/* SPDX-SnippetEnd */}
       <SettingsSectionStack>
         <SettingsBlock
@@ -211,24 +209,23 @@ export default function McpSettingsPage() {
         {/* SPDX-SnippetBegin */}
         {/* SPDX-SnippetCopyrightText: 2026 Archestra Inc. */}
         {/* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
-        {/* Only this block is enterprise (and beta) — the catalog setting
-            above stays available to every deployment. */}
-        {hibernationBeta && (
-          <DisabledEnterpriseSection disabled={!enterpriseCoreActive}>
-            <SettingsBlock
-              title="Idle hibernation"
-              description="Hibernates self-hosted MCP servers that go unused, scaling them to zero until the next tool call. Beta feature."
-              control={
-                <ToggleControl
-                  value={hibernationEnabled}
-                  onChange={setHibernationEnabled}
-                  isSaving={updateMcpSettingsMutation.isPending}
-                />
-              }
-            />
-          </DisabledEnterpriseSection>
-        )}
+        {/* Only this block is enterprise — the catalog setting above stays
+            available to every deployment. */}
+        <DisabledEnterpriseSection disabled={!enterpriseCoreActive}>
+          <SettingsBlock
+            title="Idle hibernation"
+            description="Hibernates self-hosted MCP servers that go unused, scaling them to zero until the next tool call."
+            control={
+              <ToggleControl
+                value={hibernationEnabled}
+                onChange={setHibernationEnabled}
+                isSaving={updateMcpSettingsMutation.isPending}
+              />
+            }
+          />
+        </DisabledEnterpriseSection>
         {/* SPDX-SnippetEnd */}
+        <McpRuntimeTiersBlock canEdit={canEditTiers === true} />
         <SettingsSaveBar
           hasChanges={hasChanges}
           isSaving={updateMcpSettingsMutation.isPending}

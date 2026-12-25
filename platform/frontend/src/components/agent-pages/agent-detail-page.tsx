@@ -19,27 +19,28 @@ import {
   TerminalSquare,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { AgentForm, type AgentFormSection } from "@/components/agent-form";
 import { AgentIcon } from "@/components/agent-icon";
+import { AgentRuntimeAccountRow } from "@/components/agent-runtime-account-row";
 import { AgentRuntimeCredentialsDeepLink } from "@/components/agent-runtime-credentials-dialog";
 import { AgentSavedSetupBanner } from "@/components/agent-saved-setup-banner";
 import { AgentVersionHistoryDialog } from "@/components/agent-version-history-dialog";
-import { AudienceChip } from "@/components/audience-chip";
 import { BuiltInAgentBadge } from "@/components/built-in-agent-badge";
-import { RuntimeCapableIndicator } from "@/components/chat/runtime-capable-indicator";
+import { ButtonWithTooltip } from "@/components/button-with-tooltip";
+import { AgentRuntimeBadge } from "@/components/chat/runtime-capable-indicator";
 import { CloneAgentDialog } from "@/components/clone-agent-dialog";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import { KebabItem } from "@/components/kebab-item";
+import { AudienceChip } from "@/components/kit/access/audience-chip";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
+import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
-import { ResourcePermissions } from "@/components/resource-permissions";
 import { AgentSchedulesSection } from "@/components/scheduled-tasks/agent-schedules-section";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -66,13 +67,14 @@ import {
   useGuardedInAppNavigation,
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
+import { AgentWebhookTriggersSection } from "@/components/webhook-triggers/agent-webhook-triggers-section";
 import { WizardFooter } from "@/components/wizard-footer";
+import { useAgentRuns } from "@/lib/agent-runtime.query";
 import {
   useDeleteProfile,
   useExportAgent,
   useProfile,
 } from "@/lib/agent.query";
-import { useAgentRuns } from "@/lib/agent-runtime.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { formatPermissionConstraint } from "@/lib/auth/auth.utils";
 import { useFeature } from "@/lib/config/config.query";
@@ -81,9 +83,12 @@ import {
   notYoursToChange,
 } from "@/lib/design/resource-lexicon";
 import { useEnvironments } from "@/lib/environment.query";
+import { useAgentRunBlock } from "@/lib/hooks/use-agent-run-block";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useDefaultEnvironment } from "@/lib/organization.query";
 import { useResourcePermissions } from "@/lib/resource-permissions.query";
 import { agentAction, getAgentActionModel } from "./agent-actions-model";
+import { AgentChannelToolsNotice } from "./agent-channel-tools-notice";
 import { AgentConnectContent } from "./agent-connect-content";
 import {
   AGENT_PAGE_CONFIGS,
@@ -251,9 +256,11 @@ function AgentDetails({
     resource,
     canModify,
     canEdit,
+    canUpdate,
     canCreate,
     canDelete,
     isBuiltIn,
+    lockedReason,
     isPending: isAccessPending,
   } = useAgentAccess(agent, kind);
   const runtimeFeature = useFeature("agentRuntime");
@@ -275,6 +282,9 @@ function AgentDetails({
   });
   const connectAction = agentAction(actionModel, "connect");
   const chatAction = agentAction(actionModel, "chat");
+  // What stops the reader's runs of this agent now: every control that
+  // starts one shows it instead of acting.
+  const runBlock = useAgentRunBlock(agent.id, chatAction.startsRun === true);
   const cloneAction = agentAction(actionModel, "clone");
   const exportAction = agentAction(actionModel, "export");
   const historyAction = agentAction(actionModel, "history");
@@ -317,6 +327,7 @@ function AgentDetails({
   const steps = getAgentSetupSteps({
     agentType: agent.agentType,
     builtIn: isBuiltIn,
+    canReadTriggers: !!canReadAgentTriggers,
   });
   // A built-in subagent is reached by the agents that delegate to it, never by
   // a person in a channel, so it has no assignments to make.
@@ -497,9 +508,11 @@ function AgentDetails({
   // rather than to the scope check every other record answers to. The name
   // comes from the lexicon rather than from lowercasing the title-case plural,
   // which turned "MCP Gateways" into "mcp gateways".
-  const refusalReason = isBuiltIn
-    ? `Only an administrator can change a built-in ${config.singularInSentence}`
-    : notYoursToChange({ resource: kind, scope: agent.scope });
+  const refusalReason =
+    lockedReason ??
+    (isBuiltIn
+      ? `Only an administrator can change a built-in ${config.singularInSentence}`
+      : notYoursToChange({ resource: kind, scope: agent.scope }));
   // One reason per refusal, and the true one: a reader who holds no `create`
   // is refused by RBAC, not by whose record this is.
   const cloneReason = isBuiltIn
@@ -519,11 +532,13 @@ function AgentDetails({
     ? "A personal MCP gateway is removed with its owner's account"
     : canDelete
       ? undefined
-      : isBuiltIn
-        ? `A built-in ${config.singularInSentence} cannot be deleted`
-        : canModify
-          ? formatPermissionConstraint({ [resource]: ["delete"] })
-          : refusalReason;
+      : lockedReason
+        ? lockedReason
+        : isBuiltIn
+          ? `A built-in ${config.singularInSentence} cannot be deleted`
+          : canModify
+            ? formatPermissionConstraint({ [resource]: ["delete"] })
+            : refusalReason;
 
   const handleExport = () => {
     exportAgent.mutate(agent.id, {
@@ -550,8 +565,6 @@ function AgentDetails({
     showPermissions && kind === "mcp_gateway" && activeFormGroups.length > 0;
   const permissionsBlock = (
     <ResourcePermissions
-      embedded
-      standalone
       resource={permissionResource}
       scope={agent.id}
       onDirtyChange={setPermissionsDirty}
@@ -559,7 +572,7 @@ function AgentDetails({
       lockedReason={
         agent.isPersonalGateway
           ? "A personal MCP gateway is only for its owner."
-          : undefined
+          : lockedReason && `${lockedReason}.`
       }
     />
   );
@@ -594,9 +607,15 @@ function AgentDetails({
               />
             </span>
           )}
-          {hasAgentRuntime && (
+          {hasAgentRuntime && agent.runtime && (
+            // Named, and linked to its settings, for the people who
+            // administer runtimes; the icon for everyone else.
             <span className="hidden sm:contents">
-              <RuntimeCapableIndicator variant="icon" runtime={agent.runtime} />
+              <AgentRuntimeBadge
+                runtime={agent.runtime}
+                appearance="icon"
+                fallback="icon"
+              />
             </span>
           )}
           {kind === "mcp_gateway" && environmentName && (
@@ -680,7 +699,20 @@ function AgentDetails({
               </Button>
             </>
           )}
-          {chatAction.visible && chatAction.href && (
+          {chatAction.visible && chatAction.href && runBlock && (
+            <span className="hidden sm:inline-flex">
+              <ButtonWithTooltip
+                variant="outline"
+                size="sm"
+                disabled
+                disabledText={runBlock}
+              >
+                <TerminalSquare className="h-4 w-4" />
+                <span>{chatAction.label}</span>
+              </ButtonWithTooltip>
+            </span>
+          )}
+          {chatAction.visible && chatAction.href && !runBlock && (
             <Button
               variant="outline"
               size="sm"
@@ -709,12 +741,23 @@ function AgentDetails({
                 chatAction.href &&
                 chatAction.startsRun && (
                   <>
-                    <DropdownMenuItem className="sm:hidden" asChild>
-                      <Link href={chatAction.href}>
-                        <TerminalSquare className="size-4" />
-                        <span>{chatAction.label}</span>
-                      </Link>
-                    </DropdownMenuItem>
+                    {runBlock ? (
+                      <div className="sm:hidden">
+                        <KebabItem
+                          icon={<TerminalSquare className="h-4 w-4" />}
+                          label={chatAction.label}
+                          reason={runBlock}
+                          onSelect={() => {}}
+                        />
+                      </div>
+                    ) : (
+                      <DropdownMenuItem className="sm:hidden" asChild>
+                        <Link href={chatAction.href}>
+                          <TerminalSquare className="size-4" />
+                          <span>{chatAction.label}</span>
+                        </Link>
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuSeparator className="sm:hidden" />
                   </>
                 )}
@@ -758,9 +801,23 @@ function AgentDetails({
     >
       {hasAgentRuntime && !isGone && (
         <div className="mb-4 empty:hidden">
-          <AgentSavedSetupBanner agentId={agent.id} canEditAgent={canEdit} />
+          <AgentSavedSetupBanner
+            agentId={agent.id}
+            // Runtime credentials are secrets people enter by hand, so the
+            // IaC lock leaves them alone: only the grant decides.
+            canEditAgent={canUpdate}
+          />
         </div>
       )}
+      {section === "general" &&
+        kind === "agent" &&
+        !isBuiltIn &&
+        !isGone &&
+        !agent.accessAllTools && (
+          <div className="mb-4 empty:hidden">
+            <AgentChannelToolsNotice agentId={agent.id} canAssign={canEdit} />
+          </div>
+        )}
       {section === "general" && kind === "agent" && !isBuiltIn && !isGone && (
         <div className="mb-4">
           <AgentWorkSources
@@ -771,6 +828,21 @@ function AgentDetails({
               chatAction.visible && chatAction.href ? chatAction.href : null
             }
             onShowA2a={showConnect ? () => setA2aOpen(true) : undefined}
+            runBlock={runBlock}
+            account={
+              hasAgentRuntime &&
+              chatAction.visible &&
+              runtimeEnabled &&
+              agent.runtime ? (
+                <AgentRuntimeAccountRow
+                  agentId={agent.id}
+                  runtime={agent.runtime}
+                  agentClaudeModel={agent.runtime.claudeCode?.model}
+                  declarations={agent.runtime.credentials ?? []}
+                  canEditAgent={canUpdate}
+                />
+              ) : null
+            }
           />
         </div>
       )}
@@ -815,8 +887,18 @@ function AgentDetails({
               kind === "agent" &&
               !isBuiltIn && (
                 <AgentSchedulesSection
+                  runBlock={runBlock}
                   agentId={agent.id}
                   agentName={agent.name}
+                />
+              )}
+            {overviewOnly &&
+              section === "general" &&
+              kind === "agent" &&
+              !isBuiltIn && (
+                <AgentWebhookTriggersSection
+                  agentId={agent.id}
+                  canEdit={canEdit}
                 />
               )}
             {activeFormGroups.length > 0 && (
@@ -912,7 +994,7 @@ function AgentDetails({
           key={agent.id}
           agentId={agent.id}
           declarations={agent.runtime?.credentials ?? []}
-          canEditAgent={canEdit}
+          canEditAgent={canUpdate}
         />
       )}
       {overviewOnly && showConnect && (

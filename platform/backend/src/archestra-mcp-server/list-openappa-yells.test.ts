@@ -43,7 +43,7 @@ describe("list_openappa_yells", () => {
       await seedAndAssignArchestraTools(agent.id);
       const user = await makeUser();
       const role = await makeCustomRole(organizationId, {
-        permission: { log: ["read"] },
+        permission: { guardrailsLog: ["read"] },
       });
       await makeMember(user.id, organizationId, { role: role.role });
       context = {
@@ -58,11 +58,39 @@ describe("list_openappa_yells", () => {
     config.openappa.enabled = originalEnabled;
   });
 
-  test("lists every caller's yells newest first and filters by status and session", async () => {
+  test("filters by agent and user while retaining the caller's access scope", async () => {
+    const own = await seedYell({
+      sessionId: "chat",
+      toolCallId: "own-agent",
+      agentId: context.agent.id,
+    });
+    await seedYell({ sessionId: "chat", toolCallId: "legacy" });
+    await seedYell({
+      sessionId: "chat",
+      toolCallId: "other-user",
+      agentId: context.agent.id,
+      callerId: "user:someone-else",
+    });
+    expect(
+      (await list({ agentId: context.agent.id, userId: context.userId })).yells,
+    ).toEqual([
+      expect.objectContaining({ id: own, agentId: context.agent.id }),
+    ]);
+    expect(
+      (await list({ agentId: context.agent.id, userId: "someone-else" })).yells,
+    ).toEqual([]);
+  });
+
+  test("lists the caller's own yells newest first and filters by status and session", async () => {
     const oldest = await seedYell({
       sessionId: "chat-a",
       toolCallId: "call-1",
       createdAt: new Date("2026-01-01T00:00:00Z"),
+    });
+    await seedYell({
+      sessionId: "chat-a",
+      toolCallId: "call-other",
+      createdAt: new Date("2026-01-04T00:00:00Z"),
       callerId: "user:someone-else",
     });
     const middle = await seedYell({
@@ -104,6 +132,30 @@ describe("list_openappa_yells", () => {
     ).toEqual([]);
   });
 
+  test("lists every caller's yells for a log admin", async ({
+    makeUser,
+    makeMember,
+    makeCustomRole,
+  }) => {
+    const own = await seedYell({ sessionId: "chat", toolCallId: "own" });
+    const other = await seedYell({
+      sessionId: "chat",
+      toolCallId: "other",
+      callerId: "user:someone-else",
+    });
+    expect((await list({})).yells.map((yell) => yell.id)).toEqual([own]);
+
+    const admin = await makeUser();
+    const role = await makeCustomRole(organizationId, {
+      permission: { guardrailsLog: ["read", "admin"] },
+    });
+    await makeMember(admin.id, organizationId, { role: role.role });
+    context = { ...context, userId: admin.id };
+    expect((await list({})).yells.map((yell) => yell.id).sort()).toEqual(
+      [own, other].sort(),
+    );
+  });
+
   test("shortens long messages and pages at a fixed limit", async () => {
     for (let index = 0; index < 21; index++)
       await seedYell({
@@ -126,14 +178,14 @@ describe("list_openappa_yells", () => {
     ).toBe(21);
   });
 
-  test("refuses a caller without log:read", async ({
+  test("refuses a caller without guardrailsLog:read, even a log admin", async ({
     makeUser,
     makeMember,
     makeCustomRole,
   }) => {
     const user = await makeUser();
     const role = await makeCustomRole(organizationId, {
-      permission: { guardrailsPolicy: ["read"] },
+      permission: { guardrailsPolicy: ["read"], log: ["read", "admin"] },
     });
     await makeMember(user.id, organizationId, { role: role.role });
     await seedYell({ sessionId: "chat", toolCallId: "call" });
@@ -149,6 +201,7 @@ describe("list_openappa_yells", () => {
 
   async function seedYell(params: {
     sessionId: string;
+    agentId?: string;
     toolCallId: string;
     callerId?: string;
     message?: string;
@@ -156,6 +209,7 @@ describe("list_openappa_yells", () => {
   }) {
     const row = await OpenAppaYellModel.record({
       organizationId,
+      agentId: params.agentId,
       callerId: params.callerId ?? `user:${context.userId}`,
       sessionId: params.sessionId,
       toolCallId: params.toolCallId,

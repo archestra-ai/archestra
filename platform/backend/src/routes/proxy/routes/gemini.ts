@@ -1,4 +1,4 @@
-import { hasArchestraTokenPrefix, RouteId } from "@archestra/shared";
+import { RouteId } from "@archestra/shared";
 import fastifyHttpProxy from "@fastify/http-proxy";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -6,6 +6,7 @@ import { z } from "zod";
 import config from "@/config";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
+import { ThroughputError } from "@/services/llm-throughput";
 import {
   constructResponseSchema,
   ErrorResponsesSchema,
@@ -19,12 +20,23 @@ import {
   geminiAdapterFactory,
 } from "../adapters/gemini";
 import { PROXY_API_PREFIX, PROXY_BODY_LIMIT } from "../common";
-import {
-  createPassthroughAuthenticator,
-  validateVirtualApiKey,
-} from "../llm-proxy-auth";
+import { createPassthroughAuthenticator } from "../llm-proxy-auth";
 import { handleLLMProxy } from "../llm-proxy-handler";
-import { cleanForwardedBody } from "./proxy-prehandler";
+import {
+  beginPassthroughLog,
+  notePassthroughRequestBody,
+  passthroughReplyOptions,
+} from "../passthrough-log";
+import {
+  isVertexServedMethod,
+  serveGeminiMethodOnVertex,
+  serveVertexOperation,
+  vertexOperationName,
+} from "./gemini-vertex-methods";
+import {
+  assertPassthroughWithinLimits,
+  cleanForwardedBody,
+} from "./proxy-prehandler";
 
 /**
  * NOTE: Gemini uses colon-literals in their routes. For fastify, double colon is used to escape the colon-literal in
@@ -36,23 +48,31 @@ const geminiProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
   logger.debug("[UnifiedProxy] Registering unified Gemini routes");
 
   /**
-   * Register HTTP proxy for all Gemini routes EXCEPT generateContent and streamGenerateContent
-   * This will proxy routes like /v1/gemini/models to https://generativelanguage.googleapis.com/v1beta/models
+   * Register HTTP proxy for all Gemini routes EXCEPT generateContent and streamGenerateContent.
+   * The client's API version is kept: /v1/gemini/v1beta/cachedContents goes to
+   * https://generativelanguage.googleapis.com/v1beta/cachedContents. Several
+   * endpoints, cachedContents among them, exist only on v1beta.
    */
   await fastify.register(fastifyHttpProxy, {
     upstream: config.llm.gemini.baseUrl,
     prefix: `${API_PREFIX}/v1beta`,
-    rewritePrefix: "/v1",
-    preHandler: createGeminiProxyPreHandler(),
-    replyOptions: { rewriteRequestHeaders: stripArchestraHeaders },
+    rewritePrefix: "/v1beta",
+    preHandler: createGeminiProxyPreHandler(API_PREFIX),
+    replyOptions: {
+      rewriteRequestHeaders: stripArchestraHeaders,
+      ...passthroughReplyOptions(),
+    },
   });
 
   await fastify.register(fastifyHttpProxy, {
     upstream: config.llm.gemini.baseUrl,
     prefix: `${API_PREFIX}/:agentId/v1beta`,
-    rewritePrefix: "/v1",
-    preHandler: createGeminiProxyPreHandler(),
-    replyOptions: { rewriteRequestHeaders: stripArchestraHeaders },
+    rewritePrefix: "/v1beta",
+    preHandler: createGeminiProxyPreHandler(API_PREFIX),
+    replyOptions: {
+      rewriteRequestHeaders: stripArchestraHeaders,
+      ...passthroughReplyOptions(),
+    },
   });
 
   const EMBEDDINGS_SUFFIX = "/embeddings";
@@ -317,18 +337,32 @@ const geminiProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
 export default geminiProxyRoutes;
 
-function createGeminiProxyPreHandler() {
+/**
+ * The pass-through routes' preHandler. Every call is authenticated, held to
+ * the caller's limits and logged as a `gemini:passthrough` interaction; on
+ * Vertex AI the methods `gemini-vertex-methods` names are answered there.
+ */
+function createGeminiProxyPreHandler(apiPrefix: string) {
   const authenticateGemini = createPassthroughAuthenticator("gemini");
   return async (request: FastifyRequest, reply: FastifyReply) => {
-    // A virtual key in ?key= is itself a platform credential. Any other
-    // request must pass the same platform check as every catch-all, before
-    // anything below reads the body or forwards it upstream.
-    if (!(await resolveGeminiVirtualQueryKey(request))) {
-      await authenticateGemini({
-        request,
-        agentId: (request.params as { agentId?: string } | undefined)?.agentId,
-      });
-    }
+    // Read before the authenticator strips it: on Vertex AI, the virtual key
+    // names the connection whose project and identity count tokens.
+    const platformToken = config.llm.gemini.vertexAi.enabled
+      ? presentedPlatformToken(request)
+      : null;
+    // Every request passes the platform check before anything below reads the
+    // body or forwards it upstream. Google's SDKs send the key in
+    // x-goog-api-key or ?key=; the authenticator reads a platform key there and
+    // swaps it for the mapped Gemini key in x-goog-api-key.
+    const identity = await authenticateGemini({
+      request,
+      agentId: (request.params as { agentId?: string } | undefined)?.agentId,
+    });
+    beginPassthroughLog(request, {
+      provider: "gemini",
+      identity,
+      pathAndQuery: loggedPathAndQuery(request.url, apiPrefix),
+    });
 
     const urlPath = request.url.split("?")[0];
     if (
@@ -367,53 +401,120 @@ function createGeminiProxyPreHandler() {
       }
     }
 
-    await cleanForwardedBody(request);
+    try {
+      await assertPassthroughWithinLimits({
+        request,
+        identity,
+        provider: "gemini",
+      });
+    } catch (error) {
+      if (!(error instanceof ThroughputError)) throw error;
+      return reply.code(error.status).send({
+        error: {
+          code: error.status,
+          message: error.message,
+          status: error.code,
+        },
+      });
+    }
+
+    await cleanForwardedBody(request, async (forwarded, body) => {
+      notePassthroughRequestBody(forwarded, body);
+    });
+
+    // This route forwards to the Gemini API (AI Studio). On Vertex AI the
+    // connection holds no key for it, so the request would reach a Google
+    // service the deployment does not use, with no credential, and fail.
+    // Serve the methods Vertex AI has instead, and refuse the rest here.
+    if (
+      config.llm.gemini.vertexAi.enabled &&
+      !forwardsGoogleCredential(request)
+    ) {
+      const method = urlPath.match(/\/models\/([^/:]+):([^/:]+)\/?$/);
+      if (
+        request.method === "POST" &&
+        method &&
+        isVertexServedMethod(method[2])
+      ) {
+        return serveGeminiMethodOnVertex({
+          request,
+          reply,
+          model: safeDecode(method[1]),
+          method: method[2],
+          platformToken,
+        });
+      }
+      const operationName =
+        request.method === "GET" ? vertexOperationName(urlPath) : null;
+      if (operationName) {
+        return serveVertexOperation({
+          request,
+          reply,
+          operationName,
+          platformToken,
+        });
+      }
+      return reply.code(400).send({
+        error: {
+          code: 400,
+          message:
+            "Gemini on Vertex AI serves generateContent, streamGenerateContent, countTokens, embedContent, batchEmbedContents, predict, predictLongRunning and operation reads through the proxy, and the OpenAI-compatible /embeddings route. Other Gemini API methods are not available.",
+          status: "FAILED_PRECONDITION",
+        },
+      });
+    }
   };
 }
 
 /**
- * Resolves virtual API keys in Gemini's ?key= query parameter.
- * Gemini uses ?key= for auth (unlike OpenAI which uses Authorization header).
- * If the key is a platform virtual key, resolve it
- * to the real provider API key and rewrite the URL. Real Gemini keys pass through unchanged.
- *
- * Returns true when a virtual key was resolved, i.e. the request presented a
- * valid platform credential in the query.
+ * The upstream path and query a call is logged under: without the API prefix
+ * or agent id, and without a `key` parameter, which can hold a Google key.
  */
-async function resolveGeminiVirtualQueryKey(
-  request: FastifyRequest,
-): Promise<boolean> {
-  const url = request.raw.url;
-  if (!url) return false;
+function loggedPathAndQuery(url: string, apiPrefix: string): string {
+  const relative = url
+    .slice(url.startsWith(apiPrefix) ? apiPrefix.length : 0)
+    .replace(
+      /^\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/)/i,
+      "",
+    );
+  const [path, query = ""] = relative.split(/\?(.*)/s, 2);
+  const params = new URLSearchParams(query);
+  params.delete("key");
+  const kept = params.toString();
+  return kept ? `${path}?${kept}` : path;
+}
 
-  const keyMatch = url.match(/[?&]key=([^&]+)/);
-  if (!keyMatch) return false;
-
-  const keyValue = keyMatch[1];
-  if (!hasArchestraTokenPrefix(keyValue)) return false;
-
+function safeDecode(value: string): string {
   try {
-    const resolved = await validateVirtualApiKey({
-      tokenValue: keyValue,
-      expectedProvider: "gemini",
-      expectedOrganizationId: null,
-    });
-    if (!resolved.apiKey) return false;
-
-    request.raw.url = url.replace(`key=${keyValue}`, `key=${resolved.apiKey}`);
-
-    logger.info(
-      { method: request.method, url: request.url },
-      "Gemini proxy: resolved virtual API key in query parameter",
-    );
-    return true;
-  } catch (error) {
-    logger.warn(
-      { error, method: request.method, url: request.url },
-      "Gemini proxy: failed to resolve virtual API key",
-    );
-    throw error;
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
+}
+
+/** Whether a forwarded request still carries a credential Google can read. */
+function forwardsGoogleCredential(request: FastifyRequest): boolean {
+  const url = request.raw.url ?? "";
+  const query = url.includes("?") ? url.slice(url.indexOf("?") + 1) : "";
+  return Boolean(
+    request.raw.headers["x-goog-api-key"] ||
+    request.raw.headers.authorization ||
+    new URLSearchParams(query).get("key"),
+  );
+}
+
+/** The platform credential a caller sent where Google's SDKs send a key. */
+function presentedPlatformToken(request: FastifyRequest): string | null {
+  const header = request.raw.headers["x-goog-api-key"];
+  const bearer = request.raw.headers.authorization?.match(/^Bearer\s+(.+)$/i);
+  const url = request.raw.url ?? "";
+  const query = url.includes("?") ? url.slice(url.indexOf("?") + 1) : "";
+  return (
+    (typeof header === "string" ? header.trim() : null) ||
+    bearer?.[1]?.trim() ||
+    new URLSearchParams(query).get("key") ||
+    null
+  );
 }
 
 function stripArchestraHeaders(

@@ -1,4 +1,5 @@
 import type { archestraApiTypes } from "@archestra/shared";
+import type { SiteAnnouncementTone } from "@/components/site-announcement";
 import type { ChatLinkEditorValue } from "./chat-links-editor.utils";
 import { sanitizeChatLinks } from "./chat-links-editor.utils";
 import type { OnboardingWizardValue } from "./onboarding-wizards-editor.utils";
@@ -27,6 +28,10 @@ export type AppearanceDraft = Pick<
   chatErrorSupportMessage: string;
   notificationContent: string;
   notificationExpiresAt: Date | null;
+  notificationDismissible: boolean;
+  notificationTone: SiteAnnouncementTone;
+  notificationLinkText: string;
+  notificationLinkUrl: string;
   notificationDeleted: boolean;
 };
 
@@ -54,6 +59,10 @@ export function appearanceDefaults(
     notificationExpiresAt: notification?.expiresAt
       ? new Date(notification.expiresAt)
       : null,
+    notificationDismissible: notification?.dismissible ?? true,
+    notificationTone: notification?.tone ?? "info",
+    notificationLinkText: notification?.linkText ?? "",
+    notificationLinkUrl: notification?.linkUrl ?? "",
     notificationDeleted: false,
   };
 }

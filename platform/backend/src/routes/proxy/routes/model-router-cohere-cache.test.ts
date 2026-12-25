@@ -9,7 +9,6 @@ import { accessGrants, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import modelRouterRoutes from "./model-router";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: lifecycle helper
 const server = useMswServer();
 const marker = { type: "ephemeral" };
 const breakpoint = { mode: "explicit" };

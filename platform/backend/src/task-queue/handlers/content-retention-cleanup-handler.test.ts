@@ -10,7 +10,7 @@ import {
 } from "@/models";
 import { beforeEach, describe, expect, test } from "@/test";
 import type { InteractionRequest, InteractionResponse } from "@/types";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import { handleContentRetentionCleanup } from "./content-retention-cleanup-handler.ee";
 
 const DAY_MS = 24 * 60 * 60 * 1000;

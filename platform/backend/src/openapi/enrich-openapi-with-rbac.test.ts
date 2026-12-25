@@ -47,18 +47,22 @@ describe("enrichOpenApiWithRbac", () => {
     RouteId.UpdateLimit,
     RouteId.ResetLimitUsage,
     RouteId.DeleteLimit,
-  ])("documents %s as dynamically authorized for team admins", (operationId) => {
-    const spec = { paths: { "/api/example": { get: { operationId } } } };
-    const operation = enrichOpenApiWithRbac(spec).paths["/api/example"].get as {
-      description?: string;
-      "x-required-permissions"?: { kind: string; note: string };
-    };
-    expect(operation["x-required-permissions"]).toMatchObject({
-      kind: "dynamic",
-      note: expect.stringContaining("team admin"),
-    });
-    expect(operation.description).toContain("team admin");
-  });
+  ])(
+    "documents %s as dynamically authorized for team admins",
+    (operationId) => {
+      const spec = { paths: { "/api/example": { get: { operationId } } } };
+      const operation = enrichOpenApiWithRbac(spec).paths["/api/example"]
+        .get as {
+        description?: string;
+        "x-required-permissions"?: { kind: string; note: string };
+      };
+      expect(operation["x-required-permissions"]).toMatchObject({
+        kind: "dynamic",
+        note: expect.stringContaining("team admin"),
+      });
+      expect(operation.description).toContain("team admin");
+    },
+  );
   it.each([
     RouteId.ModelRouterImagesWithDefaultAgent,
     RouteId.ModelRouterImageEditsWithAgent,
@@ -89,22 +93,27 @@ describe("enrichOpenApiWithRbac", () => {
     RouteId.AzureCreateFile,
     RouteId.AzureFileContentWithAgent,
     RouteId.AzureDeleteFile,
-  ])("documents %s as requiring a principal and a configured account", (operationId) => {
-    const spec = {
-      paths: {
-        "/v1/azure/files": { post: { operationId, tags: ["LLM Proxy"] } },
-      },
-    };
-    const operation = enrichOpenApiWithRbac(spec).paths["/v1/azure/files"]
-      .post as { description?: string };
-    expect(operation.description).toContain("authenticated platform principal");
-    expect(operation.description).toContain(
-      "provider key alone is insufficient",
-    );
-    expect(operation.description).not.toContain(
-      "either an LLM provider API key",
-    );
-  });
+  ])(
+    "documents %s as requiring a principal and a configured account",
+    (operationId) => {
+      const spec = {
+        paths: {
+          "/v1/azure/files": { post: { operationId, tags: ["LLM Proxy"] } },
+        },
+      };
+      const operation = enrichOpenApiWithRbac(spec).paths["/v1/azure/files"]
+        .post as { description?: string };
+      expect(operation.description).toContain(
+        "authenticated platform principal",
+      );
+      expect(operation.description).toContain(
+        "provider key alone is insufficient",
+      );
+      expect(operation.description).not.toContain(
+        "either an LLM provider API key",
+      );
+    },
+  );
   it("adds permission metadata plus authentication and RBAC guidance for routes with static requirements", () => {
     const spec = {
       paths: {
@@ -141,24 +150,26 @@ describe("enrichOpenApiWithRbac", () => {
     );
   });
 
-  it.each([
-    RouteId.GetAgentOptions,
-    RouteId.GetChatAgentRoster,
-  ])("documents %s as dynamically authorized", (operationId) => {
-    const spec = { paths: { "/api/agents/roster": { get: { operationId } } } };
-    const operation = enrichOpenApiWithRbac(spec).paths["/api/agents/roster"]
-      .get as {
-      description?: string;
-      "x-required-permissions"?: { kind: string; note: string };
-    };
-    expect(operation["x-required-permissions"]).toMatchObject({
-      kind: "dynamic",
-      note: expect.stringContaining("agent:read"),
-    });
-    expect(operation.description).not.toContain(
-      "None (no additional RBAC permission required)",
-    );
-  });
+  it.each([RouteId.GetAgentOptions, RouteId.GetChatAgentRoster])(
+    "documents %s as dynamically authorized",
+    (operationId) => {
+      const spec = {
+        paths: { "/api/agents/roster": { get: { operationId } } },
+      };
+      const operation = enrichOpenApiWithRbac(spec).paths["/api/agents/roster"]
+        .get as {
+        description?: string;
+        "x-required-permissions"?: { kind: string; note: string };
+      };
+      expect(operation["x-required-permissions"]).toMatchObject({
+        kind: "dynamic",
+        note: expect.stringContaining("agent:read"),
+      });
+      expect(operation.description).not.toContain(
+        "None (no additional RBAC permission required)",
+      );
+    },
+  );
 
   it("documents auth-only routes as requiring no additional RBAC permission", () => {
     const spec = {
@@ -339,7 +350,7 @@ describe("enrichOpenApiWithRbac", () => {
     expect(operation["x-required-permissions"]).toEqual({
       kind: "static",
       note: expect.stringContaining("`member:read` includes"),
-      permissions: ["llmCost:read"],
+      permissions: ["usage:read"],
     });
     expect(operation.description).toContain(
       "[`member:read`](/docs/reference/permissions#member:read) includes identified users across the active organization.",

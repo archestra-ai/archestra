@@ -251,9 +251,3 @@ export function getAssignmentComboboxDisabledOptionTestId(
 ): string {
   return `${E2eTestId.AssignmentComboboxDisabledOption}-${comboboxTestId}-${itemName}`;
 }
-
-export function getManageCredentialsAddToTeamOptionTestId(
-  teamName: string,
-): string {
-  return `${E2eTestId.ManageCredentialsAddToTeamOption}-${teamName}`;
-}

@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { useAppName } from "@/lib/hooks/use-app-name";
 
 interface WebCrawlerConfigFieldsProps {
-  // biome-ignore lint/suspicious/noExplicitAny: form type is generic across different connector schemas
+  // oxlint-disable-next-line typescript/no-explicit-any -- form type is generic across different connector schemas
   form: UseFormReturn<any>;
   prefix?: string;
 }
@@ -245,7 +245,7 @@ function NumberField({
   description,
   min = 0,
 }: {
-  // biome-ignore lint/suspicious/noExplicitAny: form type is generic across different connector schemas
+  // oxlint-disable-next-line typescript/no-explicit-any -- form type is generic across different connector schemas
   form: UseFormReturn<any>;
   name: string;
   label: string;

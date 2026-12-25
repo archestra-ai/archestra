@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import type React from "react";
+import Link from "@/components/link";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useExternalMcpSkills } from "@/lib/skills/skill.query";
 import { cn } from "@/lib/utils/tailwind";

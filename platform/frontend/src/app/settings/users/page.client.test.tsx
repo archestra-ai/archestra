@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   impersonateUser: vi.fn(),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/member.query", () => ({
@@ -48,7 +48,6 @@ vi.mock("@/components/search-input", () => ({
 }));
 vi.mock("../layout", () => ({ useSetSettingsAction: () => vi.fn() }));
 
-import { useSearchParams } from "next/navigation";
 import {
   useAllPermissions,
   useHasPermissions,
@@ -56,6 +55,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { useDisableInvitations } from "@/lib/config/config.query";
 import { type Member, useMembersPaginated } from "@/lib/member.query";
+import { useSearchParams } from "@/lib/navigation";
 import {
   useActiveOrganizationId,
   useDeletePendingSignupMember,
@@ -93,7 +93,8 @@ function pendingSignupFor(member: Member) {
     email: member.email,
     image: null,
     role: member.role,
-    provider: "microsoft",
+    provider: "slack",
+    scimProvisioned: false,
     invitationId: "invitation-1",
   };
 }
@@ -104,12 +105,14 @@ function renderPage({
   pendingSignupMembers = [],
   disableInvitations = false,
   searchParams = "",
+  isPending = false,
 }: {
   members: Member[];
   total: number;
   pendingSignupMembers?: ReturnType<typeof pendingSignupFor>[];
   disableInvitations?: boolean;
   searchParams?: string;
+  isPending?: boolean;
 }) {
   vi.mocked(useSearchParams).mockReturnValue(
     new URLSearchParams(searchParams) as ReturnType<typeof useSearchParams>,
@@ -120,8 +123,8 @@ function renderPage({
       data: members,
       pagination: { total },
     },
-    isPending: false,
-    isFetching: false,
+    isPending,
+    isFetching: isPending,
   } as unknown as ReturnType<typeof useMembersPaginated>);
   vi.mocked(useMemberSignupStatus).mockReturnValue({
     data: { pendingSignupMembers },
@@ -169,6 +172,15 @@ beforeEach(() => {
 });
 
 describe("Users settings — members table", () => {
+  it("shows a loading status instead of a blank list while members are pending", () => {
+    renderPage({ members: [], total: 0, isPending: true });
+
+    expect(
+      screen.getByRole("status", { name: "Loading users…" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No users yet")).not.toBeInTheDocument();
+  });
+
   it("offers view-as for every listed member except the caller", () => {
     mocks.canImpersonate.mockReturnValue(true);
     const self = { ...makeMember(1), userId: CURRENT_USER_ID };
@@ -231,7 +243,7 @@ describe("Users settings — members table", () => {
     expect(bodyRows()).toHaveLength(PAGE_SIZE);
     expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
     expect(screen.getAllByText(members[0].email)).toHaveLength(1);
-    expect(screen.getAllByText("Pending (auto-provisioned)")).toHaveLength(2);
+    expect(screen.getAllByText("Pending (Slack)")).toHaveLength(2);
   });
 
   it("marks a pending-signup member on whatever page they sort onto", () => {
@@ -250,9 +262,9 @@ describe("Users settings — members table", () => {
     const row = screen.getByText(members[2].email).closest("tr");
     expect(row).not.toBeNull();
     expect(
-      within(row as HTMLElement).getByText("Pending (auto-provisioned)"),
+      within(row as HTMLElement).getByText("Pending (Slack)"),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("Pending (auto-provisioned)")).toHaveLength(1);
+    expect(screen.getAllByText("Pending (Slack)")).toHaveLength(1);
   });
 });
 
@@ -272,6 +284,17 @@ describe("Users settings — invitations tab", () => {
 
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+  });
+
+  it("keeps the users table on invitation links for users with read access only", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({ data: false } as ReturnType<
+      typeof useHasPermissions
+    >);
+    renderPage({ members, total: 1, searchParams: "tab=invitations" });
+
+    expect(screen.getByText(members[0].email)).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.queryByText("No invitations")).not.toBeInTheDocument();
   });
 
   it("falls back to the users tab for a ?tab=invitations link when invitations are disabled", () => {

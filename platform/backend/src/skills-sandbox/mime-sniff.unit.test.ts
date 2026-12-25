@@ -23,9 +23,14 @@ describe("resolveArtifactMime", () => {
     ["jpeg", JPEG_HEADER, "image/jpeg"],
     ["gif89a", GIF89A_HEADER, "image/gif"],
     ["webp", WEBP_HEADER, "image/webp"],
-  ])("sniffs %s from magic bytes when unclaimed", (_label, buffer, expected) => {
-    expect(resolveArtifactMime({ buffer, claimed: undefined })).toBe(expected);
-  });
+  ])(
+    "sniffs %s from magic bytes when unclaimed",
+    (_label, buffer, expected) => {
+      expect(resolveArtifactMime({ buffer, claimed: undefined })).toBe(
+        expected,
+      );
+    },
+  );
 
   it("keeps the claimed mime when bytes don't match a known image signature", () => {
     // sniff returns null for the HTML bytes, so the claim survives. the

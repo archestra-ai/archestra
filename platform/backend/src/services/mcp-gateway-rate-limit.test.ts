@@ -408,41 +408,41 @@ describe("gateway attempt budgets", () => {
     }
   });
 
-  test.each([
-    "not-deleted",
-    "error",
-  ])("does not reload a known-denied exemption when shared deletion fails (%s)", async (failure) => {
-    const limiter = new McpGatewayRateLimiter();
-    const caller = { credential: randomUUID(), gateway: randomUUID() };
-    await limiter.consume("192.0.2.6", 1, caller);
-    await limiter.recordSuccess(caller);
-    for (let i = 0; i < 99; i += 1) {
-      await limiter.consume("192.0.2.6", 1, {
-        ...caller,
-        credential: randomUUID(),
-      });
-    }
-    // Leave the positive row intact, as a failed best-effort deletion does.
-    const deletion = vi
-      .spyOn(cacheManager, "delete")
-      .mockImplementationOnce(async () => {
-        if (failure === "error") throw new Error("Storage unavailable");
-        return false;
-      });
-    try {
-      await limiter.recordDenial(caller);
-      await expect(
-        limiter.consume("192.0.2.6", 1, caller),
-      ).resolves.toMatchObject({ consumedPoints: 2 });
-      for (let i = 0; i < 8; i += 1)
-        await limiter.consume("192.0.2.6", 1, caller);
-      await expect(
-        limiter.consume("192.0.2.6", 1, caller),
-      ).rejects.toBeInstanceOf(RateLimiterRes);
-    } finally {
-      deletion.mockRestore();
-    }
-  });
+  test.each(["not-deleted", "error"])(
+    "does not reload a known-denied exemption when shared deletion fails (%s)",
+    async (failure) => {
+      const limiter = new McpGatewayRateLimiter();
+      const caller = { credential: randomUUID(), gateway: randomUUID() };
+      await limiter.consume("192.0.2.6", 1, caller);
+      await limiter.recordSuccess(caller);
+      for (let i = 0; i < 99; i += 1) {
+        await limiter.consume("192.0.2.6", 1, {
+          ...caller,
+          credential: randomUUID(),
+        });
+      }
+      // Leave the positive row intact, as a failed best-effort deletion does.
+      const deletion = vi
+        .spyOn(cacheManager, "delete")
+        .mockImplementationOnce(async () => {
+          if (failure === "error") throw new Error("Storage unavailable");
+          return false;
+        });
+      try {
+        await limiter.recordDenial(caller);
+        await expect(
+          limiter.consume("192.0.2.6", 1, caller),
+        ).resolves.toMatchObject({ consumedPoints: 2 });
+        for (let i = 0; i < 8; i += 1)
+          await limiter.consume("192.0.2.6", 1, caller);
+        await expect(
+          limiter.consume("192.0.2.6", 1, caller),
+        ).rejects.toBeInstanceOf(RateLimiterRes);
+      } finally {
+        deletion.mockRestore();
+      }
+    },
+  );
 });
 
 async function isPending(promise: Promise<unknown>): Promise<boolean> {

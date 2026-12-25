@@ -1,8 +1,8 @@
 "use client";
 
 import { act, renderHook } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useDataTableQueryParams } from "./use-data-table-query-params";
 import {
   useQueryParamsAdapter,
@@ -11,7 +11,7 @@ import {
 
 const mockPush = vi.fn();
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const externalAgentParamNames = {
   name: "externalName",
@@ -96,42 +96,42 @@ describe("useQueryParamsAdapter", () => {
     pushState.mockRestore();
   });
 
-  it.each([
-    "regular-first",
-    "external-first",
-  ] as const)("preserves both namespaces when %s adapters patch back-to-back", (order) => {
-    const { result } = renderHook(() => {
-      const controller = useQueryParamsController();
-      return {
-        regular: useQueryParamsAdapter({ controller }),
-        external: useQueryParamsAdapter({
-          controller,
-          paramNames: externalAgentParamNames,
-        }),
-      };
-    });
+  it.each(["regular-first", "external-first"] as const)(
+    "preserves both namespaces when %s adapters patch back-to-back",
+    (order) => {
+      const { result } = renderHook(() => {
+        const controller = useQueryParamsController();
+        return {
+          regular: useQueryParamsAdapter({ controller }),
+          external: useQueryParamsAdapter({
+            controller,
+            paramNames: externalAgentParamNames,
+          }),
+        };
+      });
 
-    act(() => {
-      if (order === "regular-first") {
-        result.current.regular.updateQueryParams({ name: "regular-updated" });
-        result.current.external.updateQueryParams({
-          name: "external-updated",
-        });
-      } else {
-        result.current.external.updateQueryParams({
-          name: "external-updated",
-        });
-        result.current.regular.updateQueryParams({ name: "regular-updated" });
-      }
-    });
+      act(() => {
+        if (order === "regular-first") {
+          result.current.regular.updateQueryParams({ name: "regular-updated" });
+          result.current.external.updateQueryParams({
+            name: "external-updated",
+          });
+        } else {
+          result.current.external.updateQueryParams({
+            name: "external-updated",
+          });
+          result.current.regular.updateQueryParams({ name: "regular-updated" });
+        }
+      });
 
-    expect(mockPush).toHaveBeenCalledTimes(2);
-    const lastHref = mockPush.mock.calls.at(-1)?.[0];
-    if (typeof lastHref !== "string") throw new Error("missing pushed URL");
-    const pushedParams = new URL(lastHref, "http://localhost").searchParams;
-    expect(pushedParams.get("name")).toBe("regular-updated");
-    expect(pushedParams.get("externalName")).toBe("external-updated");
-  });
+      expect(mockPush).toHaveBeenCalledTimes(2);
+      const lastHref = mockPush.mock.calls.at(-1)?.[0];
+      if (typeof lastHref !== "string") throw new Error("missing pushed URL");
+      const pushedParams = new URL(lastHref, "http://localhost").searchParams;
+      expect(pushedParams.get("name")).toBe("regular-updated");
+      expect(pushedParams.get("externalName")).toBe("external-updated");
+    },
+  );
 
   it("preserves the external-agents fragment while updating its filters", () => {
     window.history.replaceState({}, "", "/agents#external-agents");

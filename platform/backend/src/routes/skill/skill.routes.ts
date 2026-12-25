@@ -13,11 +13,17 @@ import {
   ResourceSharedWithQuerySchema,
   ResourceVisibilityScopeSchema,
   RouteId,
+  SKILL_MANIFEST_INVALID_CODE,
+  type SkillManifestInvalidDetails,
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { getAgentTypePermissionChecker } from "@/auth/agent-type-permissions";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import {
   getSkillPermissionChecker,
   requireSkillModifyPermission,
@@ -36,6 +42,7 @@ import {
   AgentSkillModel,
   CreatedByModel,
   lookupCreator,
+  MemberModel,
   OrganizationModel,
   SkillEnvironmentModel,
   SkillFileModel,
@@ -58,6 +65,12 @@ import { assertCanAssignEnvironment } from "@/services/environments/environment"
 import { transferResourceOwnership } from "@/services/resource-ownership";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
+  assertSkillEnvironmentsAssignable,
+  authorizeSkillModify,
+  deleteSkill,
+  findSkillOrThrow,
+} from "@/services/skill-access";
+import {
   builtInSkillShippedWrite,
   findBuiltInSkillBySourceRef,
 } from "@/skills/built-in-skills";
@@ -74,6 +87,8 @@ import {
 } from "@/skills/parser";
 import { skillCatalog } from "@/skills/skill-catalog";
 import {
+  findNewSkillDescriptionProblem,
+  findNewSkillNameProblem,
   isSkillNameConflict,
   refineUniqueFilePaths,
   SkillFileInputSchema,
@@ -292,6 +307,33 @@ const SkillManifestUpdateSchema = SkillManifestFieldsSchema.extend({
     ),
 }).superRefine((data, ctx) => refineUniqueFilePaths(data.files, ctx));
 
+/**
+ * A skill save's responses. Its 400 can say which line of SKILL.md to fix
+ * (`SKILL_MANIFEST_INVALID_CODE`), which the shared 400 has no field for.
+ */
+const skillSaveResponseSchema = {
+  ...constructResponseSchema(SkillDetailSchema),
+  400: z.object({
+    error: z.object({
+      message: z.string(),
+      type: z.literal("api_validation_error"),
+      internal_code: z.string().optional(),
+      details: z
+        .object({
+          line: z
+            .number()
+            .int()
+            .min(1)
+            .describe(
+              "The line of SKILL.md to fix, counted from 1. Sent with " +
+                "`internal_code` `skill_manifest_invalid`.",
+            ),
+        })
+        .optional(),
+    }),
+  }),
+};
+
 const BulkSkillIdsSchema = z
   .array(UuidIdSchema)
   .min(1)
@@ -382,6 +424,13 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
             .describe(
               "Include manifest bodies (default true). False returns empty content for lightweight lists.",
             ),
+          visibleTo: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              "Admin-only: list skills visible to this user in the current organization, using the target user's permissions.",
+            ),
           search: z.string().optional(),
           sourceRepo: z.string().optional(),
           skillIds: z
@@ -461,6 +510,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
           limit,
           offset,
           search,
+          visibleTo,
           sourceRepo,
           includeContent,
           skillIds: requestedSkillIds,
@@ -484,8 +534,26 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
       reply,
     ) => {
+      if (visibleTo !== undefined) {
+        const callerChecker = await getSkillPermissionChecker({
+          userId: user.id,
+          organizationId,
+        });
+        if (!callerChecker.canRead || !callerChecker.isAdmin) {
+          throw new ApiError(
+            403,
+            "Only users who manage all skills can preview another user's skills",
+          );
+        }
+        if (!(await MemberModel.getByUserId(visibleTo, organizationId))) {
+          throw new ApiError(404, "User not found in this organization");
+        }
+      }
+      // Keep all visibility, filter and agent checks in the target's context.
+      // The requesting administrator's broader grants must not affect the preview.
+      const visibilityUserId = visibleTo ?? user.id;
       const checker = await getSkillPermissionChecker({
-        userId: user.id,
+        userId: visibilityUserId,
         organizationId,
       });
 
@@ -507,7 +575,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       let publishableOverMcp = false;
       if (forAgentId === undefined && mcpGatewayEnvironment !== undefined) {
         const agentChecker = await getAgentTypePermissionChecker({
-          userId: user.id,
+          userId: visibilityUserId,
           organizationId,
         });
         agentChecker.require("mcp_gateway", "create");
@@ -516,17 +584,22 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         await assertCanAssignEnvironment({
           environmentId,
           organizationId,
-          userId: user.id,
+          userId: visibilityUserId,
+          resource: "mcpGateway",
         });
         publishedToOrganization = true;
         publishableOverMcp = true;
       } else if (forAgentId !== undefined) {
-        const agent = await AgentModel.findById(forAgentId, user.id, true);
+        const agent = await AgentModel.findById(
+          forAgentId,
+          visibilityUserId,
+          true,
+        );
         if (!agent || agent.organizationId !== organizationId) {
           throw new ApiError(404, "Agent not found");
         }
         const agentChecker = await getAgentTypePermissionChecker({
-          userId: user.id,
+          userId: visibilityUserId,
           organizationId,
         });
         try {
@@ -536,7 +609,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
         if (
           !agentChecker.isAdmin(agent.agentType) &&
-          !(await AgentModel.findById(forAgentId, user.id, false))
+          !(await AgentModel.findById(forAgentId, visibilityUserId, false))
         ) {
           throw new ApiError(404, "Agent not found");
         }
@@ -566,7 +639,9 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
               await assertCanAssignEnvironment({
                 environmentId,
                 organizationId,
-                userId: user.id,
+                userId: visibilityUserId,
+                resource:
+                  agent.agentType === "mcp_gateway" ? "mcpGateway" : "agent",
               });
             }
           } else if (agent.accessAllSkills) {
@@ -615,7 +690,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // Non-admins see only skills within their scope; admins see all.
       let accessibleSkillIds = await SkillTeamModel.getUserAccessibleSkillIds({
         organizationId,
-        userId: user.id,
+        userId: visibilityUserId,
       });
       if (allowedSkillIds !== undefined) {
         const accessibleSet = new Set(accessibleSkillIds);
@@ -640,10 +715,12 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         authorIds: checker.isAdmin ? authorIds : undefined,
         excludeAuthorIds: checker.isAdmin ? excludeAuthorIds : undefined,
         excludeOtherPersonalForUserId:
-          checker.isAdmin && excludeOtherPersonalSkills ? user.id : undefined,
+          checker.isAdmin && excludeOtherPersonalSkills
+            ? visibilityUserId
+            : undefined,
         status,
         access: await ResourcePermissionSubjectModel.resolveAccessFilter({
-          userId: user.id,
+          userId: visibilityUserId,
           organizationId,
           relations: access,
           sharedWith,
@@ -727,7 +804,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         skillPolicies.then((policies) =>
           agentSkillAssignmentService.getPublicationPermissions({
             organizationId,
-            userId: user.id,
+            userId: visibilityUserId,
             skillIds,
             grants: checker.grants,
             policies,
@@ -771,7 +848,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         description: "Create a skill from a raw SKILL.md and resource files",
         tags: ["Skills"],
         body: SkillManifestInputSchema,
-        response: constructResponseSchema(SkillDetailSchema),
+        response: skillSaveResponseSchema,
       },
     },
     async ({ body, organizationId, user }, reply) => {
@@ -785,6 +862,23 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         organizationId,
         environmentIds,
+      });
+
+      await assertNewSkillNameUsable({
+        organizationId,
+        ownerKey: await SkillModel.nameOwnerKeyForPrincipal({
+          organizationId,
+          principalId: user.id,
+        }),
+        name: parsed.name,
+      });
+      assertNewSkillDescriptionUsable(parsed.description);
+
+      await assertLabelsWritable({
+        organizationId,
+        kind: "skill",
+        currentIds: [],
+        nextLabels: body.labels,
       });
 
       const resourceId = crypto.randomUUID();
@@ -966,7 +1060,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         tags: ["Skills"],
         params: z.object({ id: UuidIdSchema }),
         body: SkillManifestUpdateSchema,
-        response: constructResponseSchema(SkillDetailSchema),
+        response: skillSaveResponseSchema,
       },
     },
     async ({ params: { id }, body, organizationId, user }, reply) => {
@@ -978,6 +1072,13 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         organizationId,
       });
+      await assertNotManaged({ organizationId, kind: "skill", ids: [id] });
+      await assertLabelsWritable({
+        organizationId,
+        kind: "skill",
+        currentIds: [id],
+        nextLabels: body.labels,
+      });
 
       // A GitHub-synced skill's content is owned by its source repo: reject
       // manifest/file changes (Archestra-side settings — scope, teams,
@@ -985,6 +1086,21 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // GitHub makes it editable.
       if (existing.githubSyncInterval !== null) {
         assertSyncedSkillContentUnchanged({ existing, parsed, body });
+      }
+
+      // Asked of a rename only: a skill stored under a name the rule would
+      // now refuse keeps saving its other fields.
+      if (parsed.name !== existing.name) {
+        await assertNewSkillNameUsable({
+          organizationId,
+          ownerKey: existing.authorId ?? existing.createdByServiceAccountId,
+          name: parsed.name,
+          excludeSkillId: existing.id,
+        });
+      }
+      // The same for the description: only a new one is asked.
+      if (parsed.description !== existing.description) {
+        assertNewSkillDescriptionUsable(parsed.description);
       }
 
       // Changing a skill's environment assignments is gated like assigning
@@ -1139,19 +1255,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, organizationId, user }, reply) => {
-      const skill = await findSkillOrThrow(id, organizationId);
-
-      await authorizeSkillModify({
-        skill,
-        userId: user.id,
-        organizationId,
-        action: "delete",
-      });
-
-      const success = await SkillModel.delete(id);
-      if (!success) {
-        throw new ApiError(404, "Skill not found");
-      }
+      await deleteSkill({ id, organizationId, userId: user.id });
       return reply.send({ success: true });
     },
   );
@@ -1205,6 +1309,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
             skillId: id,
             action: "delete",
           });
+          await assertNotManaged({ organizationId, kind: "skill", ids: [id] });
         } catch (error) {
           if (error instanceof ApiError) {
             failed.push({ id, name: skill.name, error: error.message });
@@ -1229,6 +1334,81 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
   );
 
   fastify.post(
+    "/api/skills/bulk-restore",
+    {
+      schema: {
+        operationId: RouteId.BulkRestoreSkills,
+        description:
+          "Restore several soft-deleted skills in one request. Each id is " +
+          "authorized exactly as the single-skill restore authorizes its own: " +
+          "an id the caller cannot see or modify is reported in `failed` and " +
+          "the rest of the batch still applies. So is a skill whose name an " +
+          "active skill of the same author has taken since. A skill that is " +
+          "already active counts as restored.",
+        tags: ["Skills"],
+        body: z.object({ skillIds: BulkSkillIdsSchema }),
+        response: constructResponseSchema(BulkSkillOutcomeSchema),
+      },
+    },
+    async (request, reply) => {
+      const { organizationId, user, body } = request;
+      const skillIds = dedupe(body.skillIds);
+
+      const context = await loadBulkSkillContext({
+        skillIds,
+        userId: user.id,
+        organizationId,
+        includeDeleted: true,
+      });
+      request.auditBefore = await buildBulkSkillAuditSnapshot({
+        skillIds,
+        organizationId,
+      });
+
+      const succeeded: BulkSkillOutcomeEntry[] = [];
+      const failed: BulkSkillFailure[] = [];
+
+      // One skill at a time, unlike the bulk delete's single statement: a
+      // restore claims a name, so each one can be refused on its own, by an
+      // active skill or by an earlier skill of this same batch.
+      for (const id of skillIds) {
+        const skill = context.skillsById.get(id);
+        if (
+          !skill ||
+          (!context.isVisible(skill) &&
+            !context.checker.allowsScoped?.(id, "delete"))
+        ) {
+          failed.push({ id, name: null, error: "Skill not found" });
+          continue;
+        }
+        try {
+          requireSkillModifyPermission({
+            checker: context.checker,
+            skillId: id,
+            action: "delete",
+          });
+          // Already active (a repeated request, or someone else restored it
+          // first): nothing to write, and what was asked for is true.
+          if (skill.deletedAt) await restoreDeletedSkill(skill);
+        } catch (error) {
+          if (error instanceof ApiError) {
+            failed.push({ id, name: skill.name, error: error.message });
+            continue;
+          }
+          throw error;
+        }
+        succeeded.push({ id, name: skill.name });
+      }
+
+      request.auditAfter = await buildBulkSkillAuditSnapshot({
+        skillIds,
+        organizationId,
+      });
+      return reply.send({ succeeded, failed });
+    },
+  );
+
+  fastify.post(
     "/api/skills/:id/restore",
     {
       schema: {
@@ -1239,13 +1419,32 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(SkillDetailSchema),
       },
     },
-    async ({ params: { id }, organizationId, user }, reply) => {
+    async (request, reply) => {
+      const {
+        params: { id },
+        organizationId,
+        user,
+      } = request;
       // The soft-deleted row: findById/findSkillOrThrow filter deleted rows and
       // would 404 every restore. Authorize this object directly — junction
       // rows survive soft-delete, so its scope/team lookups still resolve.
       const skill = await SkillModel.findDeletedById(id, organizationId);
       if (!skill) {
-        throw new ApiError(404, "Skill not found");
+        // Restoring a skill that is already active changes nothing, so a
+        // repeated request (a double click, a retry after a lost response)
+        // gets the skill back instead of a "not found" for a restore that
+        // worked. It is authorized exactly like the restore itself, and an id
+        // the caller cannot see is still a 404.
+        const active = await findSkillOrThrow(id, organizationId);
+        await authorizeSkillModify({
+          skill: active,
+          userId: user.id,
+          organizationId,
+          action: "delete",
+        });
+        // Nothing was restored, so there is nothing to audit.
+        request.auditSkip = true;
+        return reply.send(await loadSkillDetail(active));
       }
 
       await authorizeSkillModify({
@@ -1255,26 +1454,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         action: "delete",
       });
 
-      const conflictMessage = await SkillModel.getRestoreConflictMessage(skill);
-      if (conflictMessage) {
-        throw new ApiError(409, conflictMessage);
-      }
-
-      let success: boolean;
-      try {
-        success = await SkillModel.restore(id);
-      } catch (error) {
-        // The pre-check is advisory; the partial unique index is the real
-        // guard. A create can claim the freed name between the check and this
-        // UPDATE — map that violation to a 409 rather than a 500.
-        if (isUniqueConstraintError(error, "skills_org_author_name_idx")) {
-          throw skillNameConflict(skill.name);
-        }
-        throw error;
-      }
-      if (!success) {
-        throw new ApiError(404, "Skill not found");
-      }
+      await restoreDeletedSkill(skill);
 
       // The row is active again, so the normal detail path is safe.
       const restored = await findSkillOrThrow(id, organizationId);
@@ -1319,43 +1499,84 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(404, "Skill not found");
       }
 
-      // A built-in's soft-deleted row IS the opt-out: `SkillModel.findBuiltIn`
-      // includes deleted rows precisely so the startup seeder sees one and
-      // skips it. Destroying the row would hand the skill back on the next
-      // boot, making "permanent" deletion both untrue and silently
-      // opt-out-reverting. 403 rather than 404 — the skill is visibly in the
-      // trash to anyone who can list it, so there is nothing to conceal.
-      if (skill.sourceType === "built_in") {
-        throw new ApiError(
-          403,
-          "Built-in skills cannot be permanently deleted. Deleting one already " +
-            "removes it for good — its retained record is what stops it being " +
-            "recreated on the next restart.",
-        );
-      }
+      await purgeDeletedSkill(skill);
+      return reply.send({ success: true });
+    },
+  );
 
-      if (await SkillVersionModel.hasSandboxMountsForSkill(id)) {
-        throw skillStillMounted();
-      }
-
-      let purged: boolean;
-      try {
-        purged = await SkillModel.purge({ id, organizationId });
-      } catch (error) {
-        // The pre-check above is advisory; the RESTRICT foreign key is the real
-        // guard, and a sandbox can mount the skill between the two. Map that to
-        // the same 409 rather than a 500. Caught HERE, outside the model's
-        // transaction: a foreign-key violation aborts the whole Postgres
-        // transaction, so nothing inside it could have recovered.
-        if (isForeignKeyConstraintError(error)) {
-          throw skillStillMounted();
-        }
-        throw error;
-      }
-      if (!purged) {
+  fastify.post(
+    "/api/skills/bulk-permanent-delete",
+    {
+      schema: {
+        operationId: RouteId.BulkPermanentlyDeleteSkills,
+        description:
+          "Permanently destroy several soft-deleted skills in one request " +
+          "(global admins only). Irreversible, exactly as the single-skill " +
+          "permanent delete is, and refused for the same reasons, per skill: " +
+          "an id that names no soft-deleted skill, a built-in skill, or a " +
+          "skill a sandbox still has mounted is reported in `failed` and the " +
+          "rest of the batch still applies. 404 for a caller who is not a " +
+          "global admin.",
+        tags: ["Skills"],
+        body: z.object({ skillIds: BulkSkillIdsSchema }),
+        response: constructResponseSchema(BulkSkillOutcomeSchema),
+      },
+    },
+    async (request, reply) => {
+      const { organizationId, user, body } = request;
+      // Before anything is read, as on the single route: a caller who is not
+      // a global admin learns nothing about which ids exist.
+      if (!(await isGlobalAdmin(user.id, organizationId))) {
         throw new ApiError(404, "Skill not found");
       }
-      return reply.send({ success: true });
+      const skillIds = dedupe(body.skillIds);
+      const skills = await SkillModel.findByIds(skillIds, {
+        includeDeleted: true,
+      });
+      // Fenced to the organization, and to the trash: a live skill is not
+      // this route's to destroy.
+      const deletedById = new Map(
+        skills
+          .filter(
+            (skill) =>
+              skill.organizationId === organizationId &&
+              skill.deletedAt !== null,
+          )
+          .map((skill) => [skill.id, skill]),
+      );
+      request.auditBefore = await buildBulkSkillAuditSnapshot({
+        skillIds,
+        organizationId,
+      });
+
+      const succeeded: BulkSkillOutcomeEntry[] = [];
+      const failed: BulkSkillFailure[] = [];
+
+      // One skill at a time: each purge is its own transaction, so a skill a
+      // sandbox still mounts is refused without undoing the others.
+      for (const id of skillIds) {
+        const skill = deletedById.get(id);
+        if (!skill) {
+          failed.push({ id, name: null, error: "Skill not found" });
+          continue;
+        }
+        try {
+          await purgeDeletedSkill(skill);
+        } catch (error) {
+          if (error instanceof ApiError) {
+            failed.push({ id, name: skill.name, error: error.message });
+            continue;
+          }
+          throw error;
+        }
+        succeeded.push({ id, name: skill.name });
+      }
+
+      request.auditAfter = await buildBulkSkillAuditSnapshot({
+        skillIds,
+        organizationId,
+      });
+      return reply.send({ succeeded, failed });
     },
   );
 
@@ -1377,6 +1598,11 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // before revealing its sourceType via a 400, matching the update/delete
       // routes and the authorizeSkillModify contract (no scope leak).
       await authorizeSkillModify({ skill, userId: user.id, organizationId });
+      await assertNotManaged({
+        organizationId,
+        kind: "skill",
+        ids: [skill.id],
+      });
 
       if (skill.sourceType !== "built_in") {
         throw new ApiError(400, "Only built-in skills can be reset to default");
@@ -1488,6 +1714,11 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // Scope-visibility first (404), before revealing sync state via a 400 —
       // matching the reset route and the authorizeSkillModify contract.
       await authorizeSkillModify({ skill, userId: user.id, organizationId });
+      await assertNotManaged({
+        organizationId,
+        kind: "skill",
+        ids: [skill.id],
+      });
 
       if (
         skill.githubSyncInterval === null &&
@@ -1987,32 +2218,6 @@ async function assertOnlineSkillCatalogEnabled(
 }
 
 /**
- * Assigning a skill to restricted environments asks for a `use` grant on each
- * environment, the same question the agent and MCP-catalog assignment paths
- * ask. An empty set (skill available in every environment, including the org
- * default) is gated like assigning the default environment. Throws 403/404 if
- * the caller may not assign an environment.
- */
-async function assertSkillEnvironmentsAssignable(params: {
-  userId: string;
-  organizationId: string;
-  environmentIds: string[];
-}): Promise<void> {
-  const { userId, organizationId, environmentIds } = params;
-  if (environmentIds.length === 0) {
-    await assertCanAssignEnvironment({
-      environmentId: null,
-      organizationId,
-      userId,
-    });
-    return;
-  }
-  for (const environmentId of environmentIds) {
-    await assertCanAssignEnvironment({ environmentId, organizationId, userId });
-  }
-}
-
-/**
  * The host and token an import reads with. A stored credential carries its
  * own host (self-hosted GitHub and GitLab); otherwise the provider's cloud,
  * with a transient token when one is given.
@@ -2099,14 +2304,6 @@ function assertSyncedSkillContentUnchanged(params: {
   }
 }
 
-async function findSkillOrThrow(id: string, organizationId: string) {
-  const skill = await SkillModel.findById(id);
-  if (!skill || skill.organizationId !== organizationId) {
-    throw new ApiError(404, "Skill not found");
-  }
-  return skill;
-}
-
 /**
  * Resolve a live skill and enforce the full read-access path: org scoping
  * plus scope/team/author visibility. Every failure is a 404 so existence is
@@ -2181,6 +2378,8 @@ async function loadBulkSkillContext(params: {
   skillIds: string[];
   userId: string;
   organizationId: string;
+  /** Also load soft-deleted skills: the batch is about to restore them. */
+  includeDeleted?: boolean;
 }): Promise<{
   checker: SkillPermissionChecker;
   userTeamIds: string[];
@@ -2193,7 +2392,7 @@ async function loadBulkSkillContext(params: {
 
   const checker = await getSkillPermissionChecker({ userId, organizationId });
   const [skills, userTeamIds, accessibleIds] = await Promise.all([
-    SkillModel.findByIds(skillIds),
+    SkillModel.findByIds(skillIds, { includeDeleted: params.includeDeleted }),
     checker.isAdmin
       ? Promise.resolve<string[]>([])
       : TeamModel.getUserTeamIds(userId),
@@ -2298,68 +2497,6 @@ async function withTeamFkErrorMapped<T>(
   }
 }
 
-/**
- * Authorize a modify (update/delete/reset) on an existing skill: the caller
- * must be able to see it — else 404, not 403, so scope is not leaked to users
- * who cannot see the skill — and hold the action on it through a grant.
- */
-async function authorizeSkillModify(params: {
-  skill: Skill;
-  userId: string;
-  organizationId: string;
-  action?: "update" | "delete";
-}): Promise<void> {
-  const { skill, userId, organizationId } = params;
-
-  const checker = await getSkillPermissionChecker({ userId, organizationId });
-
-  if (!skill.deletedAt) {
-    // SPDX-SnippetBegin
-    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    const effective = await ResourcePermissions.getEffective({
-      organizationId,
-      userId,
-      resource: "skill",
-      scope: skill.id,
-    });
-    // SPDX-SnippetEnd
-    if (
-      !effective.grants.some(
-        (grant) =>
-          grant.action === "read" ||
-          grant.action === (params.action ?? "update"),
-      )
-    )
-      throw new ApiError(404, "Skill not found");
-    if (
-      !effective.grants.some(
-        (grant) => grant.action === (params.action ?? "update"),
-      )
-    )
-      throw new ApiError(
-        403,
-        "You do not have permission to modify this skill",
-      );
-  } else {
-    const visible = await SkillTeamModel.userHasSkillAccess({
-      organizationId,
-      userId,
-      skill,
-    });
-    if (
-      !visible &&
-      !checker.allowsScoped?.(skill.id, params.action ?? "update")
-    )
-      throw new ApiError(404, "Skill not found");
-    requireSkillModifyPermission({
-      checker,
-      skillId: skill.id,
-      action: params.action,
-    });
-  }
-}
-
 /** Explicit `allowedTools` wins over the SKILL.md frontmatter when provided. */
 function resolveAllowedTools(
   body: { allowedTools?: string[] },
@@ -2375,9 +2512,109 @@ function parseManifestOrThrow(raw: string) {
     return parseSkillManifest(raw);
   } catch (error) {
     if (error instanceof SkillParseError) {
-      throw new ApiError(400, error.message);
+      // The line travels with the refusal, so an editor can mark it.
+      const refusal = new ApiError(
+        400,
+        error.message,
+        SKILL_MANIFEST_INVALID_CODE,
+      );
+      refusal.details = {
+        line: error.line,
+      } satisfies SkillManifestInvalidDetails;
+      throw refusal;
     }
     throw error;
+  }
+}
+
+/** Refuse a name a skill is being given for the first time; see the helper. */
+async function assertNewSkillNameUsable(
+  params: Parameters<typeof findNewSkillNameProblem>[0],
+): Promise<void> {
+  const problem = await findNewSkillNameProblem(params);
+  if (problem) throw new ApiError(problem.status, problem.message);
+}
+
+/** Refuse a description a skill is being given for the first time. */
+function assertNewSkillDescriptionUsable(description: string): void {
+  const problem = findNewSkillDescriptionProblem(description);
+  if (problem) throw new ApiError(problem.status, problem.message);
+}
+
+/**
+ * Destroy one soft-deleted skill for good, or throw the reason it cannot be.
+ * The single and the bulk permanent delete both go through here, so a skill
+ * is refused for the same reasons and in the same words either way. The
+ * caller has already checked that the user may purge and that the skill is in
+ * the trash of their organization.
+ */
+async function purgeDeletedSkill(skill: Skill): Promise<void> {
+  // A built-in's soft-deleted row IS the opt-out: `SkillModel.findBuiltIn`
+  // includes deleted rows precisely so the startup seeder sees one and
+  // skips it. Destroying the row would hand the skill back on the next
+  // boot, making "permanent" deletion both untrue and silently
+  // opt-out-reverting. 403 rather than 404 — the skill is visibly in the
+  // trash to anyone who can list it, so there is nothing to conceal.
+  if (skill.sourceType === "built_in") {
+    throw new ApiError(
+      403,
+      "Built-in skills cannot be permanently deleted. Deleting one already " +
+        "removes it for good — its retained record is what stops it being " +
+        "recreated on the next restart.",
+    );
+  }
+
+  if (await SkillVersionModel.hasSandboxMountsForSkill(skill.id)) {
+    throw skillStillMounted();
+  }
+
+  let purged: boolean;
+  try {
+    purged = await SkillModel.purge({
+      id: skill.id,
+      organizationId: skill.organizationId,
+    });
+  } catch (error) {
+    // The pre-check above is advisory; the RESTRICT foreign key is the real
+    // guard, and a sandbox can mount the skill between the two. Map that to
+    // the same 409 rather than a 500. Caught HERE, outside the model's
+    // transaction: a foreign-key violation aborts the whole Postgres
+    // transaction, so nothing inside it could have recovered.
+    if (isForeignKeyConstraintError(error)) {
+      throw skillStillMounted();
+    }
+    throw error;
+  }
+  if (!purged) {
+    throw new ApiError(404, "Skill not found");
+  }
+}
+
+/**
+ * Make one soft-deleted skill active again, or throw the reason it cannot
+ * come back. The single and the bulk restore both write through here, so a
+ * skill is refused for the same reasons and in the same words either way.
+ */
+async function restoreDeletedSkill(skill: Skill): Promise<void> {
+  const conflictMessage = await SkillModel.getRestoreConflictMessage(skill);
+  if (conflictMessage) {
+    throw new ApiError(409, conflictMessage);
+  }
+
+  let success: boolean;
+  try {
+    success = await SkillModel.restore(skill.id);
+  } catch (error) {
+    // The pre-check is advisory; the partial unique index is the real
+    // guard. A create can claim the freed name between the check and this
+    // UPDATE — map that violation to a 409 rather than a 500.
+    if (isUniqueConstraintError(error, "skills_org_author_name_idx")) {
+      throw skillNameConflict(skill.name);
+    }
+    throw error;
+  }
+  if (!success) {
+    throw new ApiError(404, "Skill not found");
   }
 }
 
@@ -2405,7 +2642,10 @@ async function runImport<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
   } catch (error) {
-    if (error instanceof SkillImportError || error instanceof SkillParseError) {
+    if (error instanceof SkillImportError) {
+      throw new ApiError(400, error.message, error.code ?? undefined);
+    }
+    if (error instanceof SkillParseError) {
       throw new ApiError(400, error.message);
     }
     throw error;

@@ -1,48 +1,86 @@
 "use client";
 
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
-import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils";
+import { throwOnApiError } from "@/lib/utils/api";
 
-const { getOpenappaExternalConsult, getOpenappaExternalConsults } =
-  archestraApiSdk;
+const {
+  getOpenappaExternalConsult,
+  getOpenappaExternalConsultSources,
+  getOpenappaExternalConsults,
+  getOpenappaGuardrailEvents,
+} = archestraApiSdk;
 
-type ConsultsQuery = NonNullable<
-  archestraApiTypes.GetOpenappaExternalConsultsData["query"]
->;
 type ConsultsResponse =
   archestraApiTypes.GetOpenappaExternalConsultsResponses["200"];
 
 export type ExternalConsult = ConsultsResponse["data"][number];
 export type ExternalConsultOutcome = ExternalConsult["outcome"];
-export type ExternalConsultFilters = Pick<
-  ConsultsQuery,
-  "search" | "outcome" | "from" | "to"
+
+type GuardrailEventsQuery = NonNullable<
+  archestraApiTypes.GetOpenappaGuardrailEventsData["query"]
+>;
+export type GuardrailEvent =
+  archestraApiTypes.GetOpenappaGuardrailEventsResponses["200"]["data"][number];
+export type GuardrailEventFilters = Pick<
+  GuardrailEventsQuery,
+  | "type"
+  | "search"
+  | "externalName"
+  | "outcome"
+  | "yellStatus"
+  | "from"
+  | "to"
+  | "agentId"
+  | "userId"
 >;
 
-export function useExternalConsults({
+/**
+ * The Guardrails log: consults of external services and the yells agents
+ * raised, in one timeline, newest first.
+ */
+export function useGuardrailEvents({
   filters,
   limit = DEFAULT_TABLE_LIMIT,
   cursor,
 }: {
-  filters: ExternalConsultFilters;
+  filters: GuardrailEventFilters;
   limit?: number;
   cursor?: string;
 }) {
   return useQuery({
-    queryKey: [...EXTERNAL_CONSULTS_QUERY_KEY, { filters, limit, cursor }],
-    // A new page or a minute tick keeps the rows on screen until the
-    // answer lands, so the table never blanks and loses its scroll.
+    // Under the yells' key too, so resolving a yell refreshes its row.
+    queryKey: [...GUARDRAIL_EVENTS_QUERY_KEY, { filters, limit, cursor }],
     placeholderData: keepPreviousData,
     queryFn: async () => {
-      const response = await getOpenappaExternalConsults({
+      const response = await getOpenappaGuardrailEvents({
         query: { ...filters, limit, cursor },
       });
-      // The table renders its own QueryLoadError panel; don't also toast.
       throwOnApiError(response.error, { toastOnError: false });
-      return response.data ?? emptyResponse(limit);
+      return (
+        response.data ?? {
+          data: [],
+          pagination: { limit, nextCursor: null, hasNext: false },
+        }
+      );
+    },
+  });
+}
+const GUARDRAIL_EVENTS_QUERY_KEY = ["openappa-yells", "guardrail-events"];
+
+export type ExternalConsultSource =
+  archestraApiTypes.GetOpenappaExternalConsultSourcesResponses["200"]["data"][number];
+
+/** The externals the viewer's consults asked: the log's source filter choices. */
+export function useExternalConsultSources() {
+  return useQuery({
+    queryKey: [...EXTERNAL_CONSULTS_QUERY_KEY, "sources"],
+    queryFn: async () => {
+      const response = await getOpenappaExternalConsultSources();
+      // The filter simply offers no sources; the table reports its own errors.
+      throwOnApiError(response.error, { toastOnError: false });
+      return response.data?.data ?? [];
     },
   });
 }
@@ -96,51 +134,9 @@ export function useSessionConsults({
   });
 }
 
-/** Downloads every consult matching `filters` (newest first, server-capped) as JSONL. */
-export function useExportExternalConsults() {
-  return useMutation({
-    mutationFn: async (filters: ExternalConsultFilters) => {
-      const { data, error } = await getOpenappaExternalConsults({
-        query: { ...filters, format: "jsonl" },
-        parseAs: "blob",
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-      if (!(data instanceof Blob)) {
-        toast.error("The export did not return a file");
-        throw new Error("The export did not return a file");
-      }
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      saveFile(data, `guardrail-consults-${stamp}.jsonl`);
-    },
-    onSuccess: () => toast.success("Export downloaded"),
-  });
-}
-
 // === Internal helpers ===
 
 const EXTERNAL_CONSULTS_QUERY_KEY = ["openappa-external-consults"] as const;
 
 /** A session's consults are read 100 at a time, up to this many pages. */
 const SESSION_CONSULT_PAGES = 10;
-
-function emptyResponse(limit: number): ConsultsResponse {
-  return { data: [], pagination: { limit, nextCursor: null, hasNext: false } };
-}
-
-function saveFile(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = fileName;
-  anchor.style.display = "none";
-  document.body.append(anchor);
-  anchor.click();
-  // Revoked on a delay: the browser reads the blob asynchronously after the click.
-  setTimeout(() => {
-    anchor.remove();
-    URL.revokeObjectURL(url);
-  }, 10_000);
-}

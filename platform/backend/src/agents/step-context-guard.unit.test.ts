@@ -41,6 +41,12 @@ const overBudgetMessages = (): ModelMessage[] => [
   { role: "user", content: "c".repeat(300) },
 ];
 
+const largeStepMessages = (): ModelMessage[] => [
+  { role: "user", content: "a".repeat(65_000) },
+  { role: "assistant", content: "b".repeat(65_000) },
+  { role: "user", content: "c".repeat(65_000) },
+];
+
 describe("createStepContextGuard — tool result capping", () => {
   test("caps an oversized tool result and keeps its toolCallId pairing", async () => {
     const guard = createStepContextGuard({ contextLength: null });
@@ -112,6 +118,27 @@ describe("createStepContextGuard — summarization compaction", () => {
     expect(result[result.length - 1].content).toBe("c".repeat(300));
     // the summarized turns are gone from the step payload
     expect(result.some((m) => m.content === "a".repeat(300))).toBe(false);
+  });
+
+  test("cuts before the newest tool round when its results fill the recent suffix", async () => {
+    const summarize = vi.fn(
+      async (_p: SummarizeParams): Promise<string | null> => "older work",
+    );
+    const guard = createStepContextGuard({
+      contextLength: 200,
+      summarizeTranscript: summarize,
+    });
+    const round = [assistantToolCall(), toolResultMessage("r".repeat(300))];
+    const { messages: result } = await guard({
+      messages: [
+        { role: "user", content: "a".repeat(300) },
+        { role: "assistant", content: "b".repeat(300) },
+        ...round,
+      ],
+    });
+
+    expect(summarize).toHaveBeenCalledOnce();
+    expect(result.slice(1)).toEqual(round);
   });
 
   test("memoizes the summary across steps and re-summarizes on further growth", async () => {
@@ -302,6 +329,40 @@ describe("createStepContextGuard — summarization compaction", () => {
   });
 });
 
+describe("createStepContextGuard — transcript tool outputs", () => {
+  test.for([
+    { mode: undefined, carriesOutput: false },
+    { mode: "withheld" as const, carriesOutput: false },
+    { mode: "included" as const, carriesOutput: true },
+  ])(
+    "a $mode transcript carries the tool output: $carriesOutput",
+    async ({ mode, carriesOutput }) => {
+      const summarizeTranscript = vi.fn(
+        async (_p: SummarizeParams): Promise<string | null> => "summary",
+      );
+      const guard = createStepContextGuard({
+        contextLength: 200,
+        summarizeTranscript,
+        ...(mode && { transcriptToolOutput: async () => mode }),
+      });
+      await guard({
+        messages: [
+          { role: "user", content: "u".repeat(600) },
+          assistantToolCall(),
+          toolResultMessage("run 7 failed on step deploy"),
+          { role: "user", content: "v".repeat(300) },
+        ],
+      });
+
+      const { transcript } = summarizeTranscript.mock.calls[0][0];
+      expect(transcript).toContain('"repo":"archestra"');
+      expect(transcript.includes("run 7 failed on step deploy")).toBe(
+        carriesOutput,
+      );
+    },
+  );
+});
+
 describe("createStepContextGuard — prompt cache breakpoint", () => {
   const promptCache = {
     provider: "anthropic",
@@ -311,35 +372,35 @@ describe("createStepContextGuard — prompt cache breakpoint", () => {
 
   // null skips the context-window check; 100_000 keeps these steps within
   // budget, which is the path of a run whose model has a known context length.
-  test.each([
-    null,
-    100_000,
-  ])("moves the breakpoint to the newest message of each step (context length %s)", async (contextLength) => {
-    const guard = createStepContextGuard({ contextLength, promptCache });
-    const firstStep: ModelMessage[] = [
-      { role: "user", content: "list the workflow runs" },
-      assistantToolCall("call_1"),
-      toolResultMessage("run 1", "call_1"),
-    ];
-    const { messages: first } = await guard({ messages: firstStep });
-    expect(anthropicCacheControl(first[2])).toEqual({ type: "ephemeral" });
+  test.each([null, 100_000])(
+    "moves the breakpoint to the newest message of each step (context length %s)",
+    async (contextLength) => {
+      const guard = createStepContextGuard({ contextLength, promptCache });
+      const firstStep: ModelMessage[] = [
+        { role: "user", content: "list the workflow runs" },
+        assistantToolCall("call_1"),
+        toolResultMessage("run 1", "call_1"),
+      ];
+      const { messages: first } = await guard({ messages: firstStep });
+      expect(anthropicCacheControl(first[2])).toEqual({ type: "ephemeral" });
 
-    // The SDK passes the loop's own unmarked messages to the next step.
-    const { messages: second } = await guard({
-      messages: [
-        ...firstStep,
-        assistantToolCall("call_2"),
-        toolResultMessage("run 2", "call_2"),
-      ],
-    });
-    expect(anthropicCacheControl(second[4])).toEqual({ type: "ephemeral" });
-    expect(second.slice(0, 4).map(anthropicCacheControl)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ]);
-  });
+      // The SDK passes the loop's own unmarked messages to the next step.
+      const { messages: second } = await guard({
+        messages: [
+          ...firstStep,
+          assistantToolCall("call_2"),
+          toolResultMessage("run 2", "call_2"),
+        ],
+      });
+      expect(anthropicCacheControl(second[4])).toEqual({ type: "ephemeral" });
+      expect(second.slice(0, 4).map(anthropicCacheControl)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    },
+  );
 
   test("marks the newest message of a compacted view", async () => {
     const guard = createStepContextGuard({
@@ -367,6 +428,228 @@ describe("createStepContextGuard — prompt cache breakpoint", () => {
 
     expect(result[0].content).toContain("trimmed");
     expect(result.map(anthropicCacheControl).filter(Boolean)).toEqual([]);
+  });
+});
+
+describe("createStepContextGuard — in-context summaries", () => {
+  type InContextParams = {
+    messages: ModelMessage[];
+    hasPreviousSummary: boolean;
+  };
+
+  test("sends the whole step view, the cached prefix, when it leaves room", async () => {
+    const summarizeMessages = vi.fn(
+      async (_p: InContextParams): Promise<string | null> => "in context",
+    );
+    // budget 192k chars; the window left after the summary request's
+    // instruction and reply is 199,232 chars: the 195k-char view is over the
+    // budget but still fits the window.
+    const messages = largeStepMessages();
+    const guard = createStepContextGuard({
+      contextLength: 60_000,
+      summarizeMessages,
+    });
+    const { messages: result } = await guard({ messages });
+
+    expect(summarizeMessages).toHaveBeenCalledWith({
+      messages,
+      hasPreviousSummary: false,
+    });
+    expect(result.map((m) => m.content)).toEqual([
+      expect.stringContaining("in context"),
+      "c".repeat(65_000),
+    ]);
+  });
+
+  test("sends the prefix when the summary request's tools leave no room for the view", async () => {
+    const summarizeMessages = vi.fn(
+      async (_p: InContextParams): Promise<string | null> => "in context",
+    );
+    const messages = largeStepMessages();
+    const guard = createStepContextGuard({
+      contextLength: 60_000,
+      toolTokens: 2_000,
+      summarizeMessages,
+    });
+    await guard({ messages });
+
+    expect(summarizeMessages.mock.calls[0][0].messages).toEqual(
+      messages.slice(0, 2),
+    );
+  });
+
+  test("sends only the summarized prefix when the whole view would not fit", async () => {
+    const summarizeMessages = vi.fn(
+      async (_p: InContextParams): Promise<string | null> => "in context",
+    );
+    const messages = overBudgetMessages();
+    const guard = createStepContextGuard({
+      contextLength: 200,
+      summarizeMessages,
+    });
+    await guard({ messages });
+
+    expect(summarizeMessages.mock.calls[0][0].messages).toEqual(
+      messages.slice(0, 2),
+    );
+  });
+
+  test("trims when the in-context summary fails", async () => {
+    const summarizeMessages = vi.fn(
+      async (_p: InContextParams): Promise<string | null> => null,
+    );
+    const guard = createStepContextGuard({
+      contextLength: 200,
+      summarizeMessages,
+    });
+    const { messages: result } = await guard({
+      messages: overBudgetMessages(),
+    });
+
+    expect(result.some((m) => m.content === "a".repeat(300))).toBe(false);
+    expect(result.at(-1)?.content).toBe("c".repeat(300));
+  });
+
+  test.for([
+    { failure: "returns no summary", summary: async () => null },
+    {
+      failure: "throws",
+      summary: async (): Promise<string | null> => {
+        throw new Error("provider rejected the tool history");
+      },
+    },
+  ])(
+    "summarizes a transcript when the in-context summary $failure",
+    async ({ summary }) => {
+      const summarizeTranscript = vi.fn(
+        async (_p: SummarizeParams): Promise<string | null> =>
+          "from transcript",
+      );
+      const guard = createStepContextGuard({
+        contextLength: 200,
+        summarizeMessages: summary,
+        summarizeTranscript,
+      });
+      const { messages: result } = await guard({
+        messages: overBudgetMessages(),
+      });
+
+      expect(summarizeTranscript).toHaveBeenCalledOnce();
+      expect(result[0].content).toContain("from transcript");
+      expect(result.at(-1)?.content).toBe("c".repeat(300));
+    },
+  );
+
+  test("a cancelled run ends instead of trimming", async () => {
+    const abort = new AbortController();
+    const guard = createStepContextGuard({
+      contextLength: 200,
+      abortSignal: abort.signal,
+      summarizeMessages: async () => {
+        abort.abort();
+        throw new Error("aborted");
+      },
+    });
+
+    await expect(guard({ messages: overBudgetMessages() })).rejects.toThrow(
+      "aborted",
+    );
+  });
+});
+
+describe("createStepContextGuard — budget", () => {
+  test("counts an inline image at its token estimate, not its base64 size", async () => {
+    const messages: ModelMessage[] = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "what is in this picture?" },
+          { type: "image", image: "A".repeat(400_000), mediaType: "image/png" },
+        ],
+      },
+      assistantToolCall(),
+      toolResultMessage("a cat"),
+    ];
+    const summarize = vi.fn(
+      async (_p: SummarizeParams): Promise<string | null> => "summary",
+    );
+    const guard = createStepContextGuard({
+      contextLength: 10_000,
+      summarizeTranscript: summarize,
+    });
+
+    expect((await guard({ messages })).messages).toBe(messages);
+    expect(summarize).not.toHaveBeenCalled();
+  });
+
+  test("reserves room for tool definitions and the reply", async () => {
+    const summarize = vi.fn(
+      async (_p: SummarizeParams): Promise<string | null> => "summary",
+    );
+    const messages = overBudgetMessages();
+    // 900 chars fit 800 tokens, but not the 100 left after the reservation.
+    const unreserved = createStepContextGuard({
+      contextLength: 1_000,
+      summarizeTranscript: summarize,
+    });
+    expect((await unreserved({ messages })).messages).toBe(messages);
+
+    const reserved = createStepContextGuard({
+      contextLength: 1_000,
+      toolTokens: 300,
+      replyTokens: 400,
+      summarizeTranscript: summarize,
+    });
+    await reserved({ messages });
+    expect(summarize).toHaveBeenCalledOnce();
+  });
+});
+
+describe("createStepContextGuard — measured token density", () => {
+  // Two tool rounds of 1,000 characters each. With the default estimate of 4
+  // characters per token they are ~500 tokens, well inside the budget.
+  const toolRounds = (): ModelMessage[] => [
+    { role: "user", content: "summarize the data" },
+    assistantToolCall("call_1"),
+    toolResultMessage("1".repeat(1000), "call_1"),
+    assistantToolCall("call_2"),
+    toolResultMessage("2".repeat(1000), "call_2"),
+  ];
+  // budget: floor(1000 * 0.8) = 800 tokens.
+  const guardFor = () => createStepContextGuard({ contextLength: 1000 });
+  const stepsReporting = (...inputTokens: number[]) =>
+    inputTokens.map((tokens) => ({ usage: { inputTokens: tokens } }));
+
+  test("keeps the messages when no usage has been reported", async () => {
+    const messages = toolRounds();
+    const { messages: result } = await guardFor()({ messages });
+
+    expect(result).toEqual(messages);
+  });
+
+  test("trims a run whose reported usage shows its tool results are token-dense", async () => {
+    const messages = toolRounds();
+    // The first round cost 600 tokens for ~1,150 characters: under 2 characters
+    // per token, so the two rounds are ~1,200 tokens, over the budget.
+    const { messages: result } = await guardFor()({
+      messages,
+      steps: stepsReporting(50, 650),
+    });
+
+    expect(JSON.stringify(result).length).toBeLessThan(
+      JSON.stringify(messages).length,
+    );
+    expect(JSON.stringify(result)).toContain("trimmed to fit");
+  });
+
+  test("ignores usage that did not grow between the two steps", async () => {
+    const messages = toolRounds();
+    const { messages: result } = await guardFor()({
+      messages,
+      steps: stepsReporting(650, 650),
+    });
+
+    expect(result).toEqual(messages);
   });
 });
 

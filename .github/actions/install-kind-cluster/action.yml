@@ -36,7 +36,7 @@ runs:
       run: docker load < /tmp/kindest-node.tar
 
     - name: Install Kind cluster
-      uses: helm/kind-action@1544676c07bb3570fcb70166beaa07c4528fd4aa # v1.15.1
+      uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
       with:
         config: ${{ inputs.config }}
         cluster_name: ${{ inputs.cluster-name }}
@@ -48,7 +48,7 @@ runs:
         wait: 300s
 
     - name: Configure Docker Hub cache for Kind nodes
-      uses: $/.github/actions/configure-kind-registry-cache
+      uses: archestra-ai/.github/actions/configure-kind-registry-cache@2f31a9a701f4216a87bd0bced579bb9fe22622db # v2.2.0
       with:
         cluster-name: ${{ inputs.cluster-name }}
 

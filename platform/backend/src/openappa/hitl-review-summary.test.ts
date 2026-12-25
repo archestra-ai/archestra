@@ -12,6 +12,7 @@ import {
   ModelModel,
   SecretModel,
 } from "@/models";
+import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import { AppaClaudeCodeAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/claude-code";
 import {
   accessGrants,
@@ -57,8 +58,8 @@ function provisionSummaryModel(
   (config.chat.openai as { apiKey?: string }).apiKey = "test-summary-key";
 }
 
-/** A configured organization default, to prove it is never used. */
-async function provisionOrgDefaultModel(organizationId: string) {
+/** An organization-wide OpenAI key with one linked model. */
+async function provisionKeyWithModel(organizationId: string) {
   const secret = await SecretModel.create({
     name: "openai",
     secret: { apiKey: "openai-key" },
@@ -87,9 +88,24 @@ async function provisionOrgDefaultModel(organizationId: string) {
     lastSyncedAt: new Date(),
   });
   await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [model.id]);
+  return { keyId: key.id, modelId: model.id };
+}
+
+/** The model and key picked in Guardrails settings. */
+async function pickSummaryModelInSettings(organizationId: string) {
+  const { keyId, modelId } = await provisionKeyWithModel(organizationId);
+  await GuardrailsDeploymentModel.set({
+    reviewSummaryModelId: modelId,
+    reviewSummaryLlmApiKeyId: keyId,
+  });
+}
+
+/** A configured organization default, to prove it is never used. */
+async function provisionOrgDefaultModel(organizationId: string) {
+  const { keyId, modelId } = await provisionKeyWithModel(organizationId);
   await db
     .update(schema.organizationsTable)
-    .set({ defaultModelId: model.id, defaultLlmApiKeyId: key.id })
+    .set({ defaultModelId: modelId, defaultLlmApiKeyId: keyId })
     .where(eq(schema.organizationsTable.id, organizationId));
 }
 
@@ -137,7 +153,11 @@ describe("summarizeHitlReview", () => {
     });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await GuardrailsDeploymentModel.set({
+      reviewSummaryModelId: null,
+      reviewSummaryLlmApiKeyId: null,
+    });
     // Disabled is an omitted key, not an undefined one; restore that shape.
     if (savedSummaryConfig === undefined) delete config.openappa.reviewSummary;
     else config.openappa.reviewSummary = savedSummaryConfig;
@@ -227,7 +247,7 @@ describe("summarizeHitlReview", () => {
     }
   });
 
-  test("summary cache is private to the deployment signing key and skips unsigned deployments", async () => {
+  test("summary cache outlives a signing-key rotation and skips unsigned deployments", async () => {
     provisionSummaryModel();
     const secret = config.openappa.offerSigningSecret;
     answer(SUMMARY);
@@ -245,7 +265,7 @@ describe("summarizeHitlReview", () => {
           review: proseReview(),
         }),
       ).toBe(SUMMARY);
-      expect(mockGenerateText).toHaveBeenCalledTimes(2);
+      expect(mockGenerateText).toHaveBeenCalledTimes(1);
       config.openappa.offerSigningSecret = "";
       expect(
         await summarizeHitlReview({
@@ -253,7 +273,7 @@ describe("summarizeHitlReview", () => {
           review: proseReview(),
         }),
       ).toBeUndefined();
-      expect(mockGenerateText).toHaveBeenCalledTimes(2);
+      expect(mockGenerateText).toHaveBeenCalledTimes(1);
     } finally {
       config.openappa.offerSigningSecret = secret;
     }
@@ -361,9 +381,8 @@ describe("summarizeHitlReview", () => {
     expect(mockGenerateText).toHaveBeenCalledTimes(2);
   });
 
-  test("returns undefined when the model fails, logging only a closed-set classification", async () => {
+  test("returns undefined when the model fails, logging the error", async () => {
     provisionSummaryModel();
-    // An upstream error can quote the request; it must never reach the logs.
     mockGenerateText.mockRejectedValue(
       new Error(JSON.stringify({ sensitive: LONG_PROSE })),
     );
@@ -371,7 +390,6 @@ describe("summarizeHitlReview", () => {
       await summarizeHitlReview({ session: session(), review: proseReview() }),
     ).toBeUndefined();
 
-    // An untrusted status code classifies without exposing the message.
     mockGenerateText.mockRejectedValue(
       Object.assign(new Error("bad key sk-live-secret-value"), {
         statusCode: 401,
@@ -394,16 +412,14 @@ describe("summarizeHitlReview", () => {
       }),
     ).toBeUndefined();
 
-    const calls = vi.mocked(logger.warn).mock.calls;
-    const logged = JSON.stringify(calls);
-    expect(logged).not.toContain("sensitive");
-    expect(logged).not.toContain(LONG_PROSE.slice(0, 60));
-    expect(logged).not.toContain("sk-live-secret-value");
-    expect(logged).not.toContain("The operation timed out");
-    const reasons = calls.map(
-      ([metadata]) => (metadata as { reason?: string }).reason,
-    );
-    expect(reasons).toEqual(["unknown", "auth", "timeout"]);
+    const errors = vi
+      .mocked(logger.warn)
+      .mock.calls.map(([metadata]) => (metadata as { err?: unknown }).err);
+    expect(errors).toEqual([
+      expect.any(Error),
+      expect.objectContaining({ statusCode: 401 }),
+      expect.objectContaining({ name: "TimeoutError" }),
+    ]);
   });
 
   test("skips an empty or whitespace-only summary", async () => {
@@ -477,6 +493,37 @@ describe("summarizeHitlReview", () => {
   test("skips the model without explicit summary config, even with an organization default", async () => {
     // The organization default is fully configured and must not be used.
     await provisionOrgDefaultModel(organizationId);
+    answer(SUMMARY);
+    expect(
+      await summarizeHitlReview({ session: session(), review: proseReview() }),
+    ).toBeUndefined();
+    expect(mockGenerateText).not.toHaveBeenCalled();
+  });
+
+  test("uses the model and key picked in Guardrails settings", async () => {
+    await pickSummaryModelInSettings(organizationId);
+    answer(SUMMARY);
+    expect(
+      await summarizeHitlReview({ session: session(), review: proseReview() }),
+    ).toBe(SUMMARY);
+    expect(mockGenerateText).toHaveBeenCalledTimes(1);
+  });
+
+  test("the Guardrails setting replaces the deprecated environment variables", async () => {
+    // The deprecated pair alone would produce no summary: its key is empty.
+    provisionSummaryModel();
+    (config.chat.openai as { apiKey?: string }).apiKey = "";
+    await pickSummaryModelInSettings(organizationId);
+    answer(SUMMARY);
+    expect(
+      await summarizeHitlReview({ session: session(), review: proseReview() }),
+    ).toBe(SUMMARY);
+  });
+
+  test("skips a Guardrails setting whose key belongs to another organization", async ({
+    makeOrganization,
+  }) => {
+    await pickSummaryModelInSettings((await makeOrganization()).id);
     answer(SUMMARY);
     expect(
       await summarizeHitlReview({ session: session(), review: proseReview() }),
@@ -564,7 +611,7 @@ describe("summarizeHitlReview", () => {
       ...ACCEPTED_POLICY_LINES,
     ];
     const NATIVE_REVIEW_TEXT = [
-      "[OpenAPPA] Approve this call?",
+      "Approve this call?",
       'APPA asks you to rule as the authority "hitl".',
       "",
       "What this ruling would cover:",

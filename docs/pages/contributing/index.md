@@ -1,11 +1,11 @@
 ---
 title: Contributing
 description: Propose changes and report bugs through GitHub issues, and report vulnerabilities privately
-order: 9
-lastUpdated: 2026-10-19
+order: 10
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Tell us what to build, and we build it. Describe the change in a GitHub issue. If the maintainers agree, they implement it with coding agents.
 
@@ -20,7 +20,6 @@ Open an issue on [GitHub](https://github.com/archestra-ai/archestra/issues/new/c
 - **Create an issue:** report a bug or propose a change. Include reproduction steps, your Archestra version, and whether you run Docker or Helm.
 - **Add an LLM provider:** request support for a new model provider.
 - **Add a knowledge connector:** request a new data source for knowledge bases.
-- **Add an MCP server to the catalog:** request a new entry in the MCP Catalog. Maintainers add it.
 
 Provider and connector requests need a link to the service's API documentation.
 
@@ -34,10 +33,7 @@ To discuss an idea before you file it, ask in the [Slack community](https://arch
 
 ## Report a Vulnerability
 
-Report security issues privately, never in a public issue, pull request, or Slack channel. Use either channel:
-
-- Email [security@archestra.ai](mailto:security@archestra.ai).
-- Open a private [security advisory](https://github.com/archestra-ai/archestra/security/advisories/new) on GitHub. Only maintainers can see it.
+Send security issues to [security@archestra.ai](mailto:security@archestra.ai), not to public issues, pull requests, or Slack. We keep reports private and never publish them.
 
 Include:
 

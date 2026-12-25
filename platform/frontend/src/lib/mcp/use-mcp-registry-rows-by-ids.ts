@@ -54,7 +54,6 @@ export function useMcpRegistryRowsByIds(
   // to give a new observer inside `useQueries`). Rows already known stay on
   // screen until their new chunk answers; a removed id leaves at once.
   const knownRows = useRef(new Map<string, McpRegistryRow>());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: idsKey stands for sortedIds
   const data = useMemo(() => {
     const requested = new Set(sortedIds);
     const answered = new Set<string>();
@@ -71,6 +70,7 @@ export function useMcpRegistryRowsByIds(
     for (const row of rows) next.set(row.id, row);
     knownRows.current = next;
     return rows;
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- idsKey stands for sortedIds
   }, [results.chunks, idsKey]);
   // An empty id set has nothing to answer: a caller's ids are often empty
   // until its own source loads, so only a real set that answered counts.

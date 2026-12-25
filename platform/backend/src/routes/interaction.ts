@@ -10,14 +10,12 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
-import {
-  InteractionModel,
-  KnowledgeBaseConnectorModel,
-  LlmProviderApiKeyModel,
-  OpenAppaSessionModel,
-  VirtualApiKeyModel,
-} from "@/models";
+import { InteractionModel, OpenAppaSessionModel } from "@/models";
 import RoutingDecisionModel from "@/models/routing-decision";
+import {
+  getLlmProxyLog,
+  listLlmProxyLogSessions,
+} from "@/services/llm-proxy-log";
 import { getSessionHandoffs } from "@/services/session-handoffs";
 import {
   ApiError,
@@ -25,6 +23,7 @@ import {
   createSortingQuerySchema,
   InteractionSummarySchema,
   SelectInteractionSchema,
+  SessionChatErrorsSchema,
   SessionHandoffsSchema,
   SessionLineageSchema,
   SessionSummarySchema,
@@ -131,7 +130,7 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
         "admin",
       );
 
-      fastify.log.info(
+      fastify.log.debug(
         {
           userId: user.id,
           email: user.email,
@@ -164,7 +163,7 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
         },
       );
 
-      fastify.log.info(
+      fastify.log.debug(
         {
           resultCount: result.data.length,
           hasNext: result.pagination.hasNext,
@@ -268,7 +267,7 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetLlmProxyLogSessions,
         description:
-          "List LLM Proxy log sessions with aggregated usage and cost. `log:read` returns the caller's sessions; `log:admin` includes every session in the organization.",
+          "List LLM Proxy log sessions with aggregated usage and cost. `log:read` returns the caller's sessions; `log:admin` includes every session in the organization. `log:read-metadata` alone returns the caller's sessions with `lastUserMessagePreview`, `conversationTitle` and `claudeCodeTitle` set to null. A service account's own sessions are the requests it made.",
         tags: ["LLM Proxy Logs"],
         querystring: z
           .object({
@@ -292,6 +291,22 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
               .describe(
                 "Filter by session ID. A request logged without a session is a session of its own, addressed by its log ID.",
               ),
+            runId: z
+              .string()
+              .min(1)
+              .max(1024)
+              .optional()
+              .describe(
+                "Only the requests of this run (X-Archestra-Run-Id; an A2A task ID, or the messageId of a send without a task). Each session then sums just this run.",
+              ),
+            sessionOrRunId: z
+              .string()
+              .min(1)
+              .max(1024)
+              .optional()
+              .describe(
+                "A session ID or a run ID: lists the session it names, or the sessions holding that run, summarized whole.",
+              ),
             startDate: z
               .string()
               .datetime()
@@ -311,74 +326,24 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (
       {
-        query: {
-          profileId,
-          userId,
-          source,
-          client,
-          sessionId,
-          startDate,
-          endDate,
-          limit,
-          cursor,
-        },
+        query: { startDate, endDate, limit, cursor, ...filters },
         user,
         organizationId,
       },
       reply,
-    ) => {
-      const cursorQuery = { limit, cursor };
-
-      const canSeeAllLogs = await userHasPermission(
-        user.id,
-        organizationId,
-        "log",
-        "admin",
-      );
-
-      fastify.log.info(
-        {
+    ) =>
+      reply.send(
+        await listLlmProxyLogSessions({
           userId: user.id,
-          email: user.email,
-          canSeeAllLogs,
-          profileId,
-          filterUserId: userId,
-          source,
-          client,
-          sessionId,
-          startDate,
-          endDate,
-          cursorQuery,
-        },
-        "GetInteractionSessions request",
-      );
-
-      const result = await InteractionModel.getSessionsCursor(
-        cursorQuery,
-        undefined,
-        undefined,
-        {
           organizationId,
-          profileId,
-          userId: canSeeAllLogs ? userId : user.id,
-          source,
-          client,
-          sessionId,
-          startDate: startDate ? new Date(startDate) : undefined,
-          endDate: endDate ? new Date(endDate) : undefined,
-        },
-      );
-
-      fastify.log.info(
-        {
-          resultCount: result.data.length,
-          hasNext: result.pagination.hasNext,
-        },
-        "GetInteractionSessions result",
-      );
-
-      return reply.send(result);
-    },
+          cursorQuery: { limit, cursor },
+          filters: {
+            ...filters,
+            startDate: startDate ? new Date(startDate) : undefined,
+            endDate: endDate ? new Date(endDate) : undefined,
+          },
+        }),
+      ),
   );
 
   fastify.get(
@@ -407,6 +372,35 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
           ...(canSeeAllLogs ? {} : { callerId: `user:${user.id}` }),
         }),
       );
+    },
+  );
+
+  fastify.get(
+    "/api/llm-proxy-logs/sessions/:sessionId/chat-errors",
+    {
+      schema: {
+        operationId: RouteId.GetLlmProxyLogSessionChatErrors,
+        description:
+          "Get the errors the chat showed for a session's conversation, oldest first. Empty for sessions that are not chat conversations. `log:read` covers the caller's own sessions; `log:admin` covers every session in the organization.",
+        tags: ["LLM Proxy Logs"],
+        params: z.object({ sessionId: z.string().min(1).max(1024) }),
+        response: constructResponseSchema(SessionChatErrorsSchema),
+      },
+    },
+    async ({ params: { sessionId }, user, organizationId }, reply) => {
+      const canSeeAllLogs = await userHasPermission(
+        user.id,
+        organizationId,
+        "log",
+        "admin",
+      );
+      return reply.send({
+        chatErrors: await InteractionModel.findSessionChatErrors({
+          sessionId,
+          organizationId,
+          ...(canSeeAllLogs ? {} : { userId: user.id }),
+        }),
+      });
     },
   );
 
@@ -509,7 +503,9 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (!canSeeAllLogs) {
         // Own-logs view: the only user to filter by is the caller — anything
         // more would enumerate the org roster through a side door.
-        return reply.send([{ id: user.id, name: user.name }]);
+        return reply.send([
+          { id: user.id, name: user.name, email: user.email },
+        ]);
       }
 
       return reply.send(
@@ -588,67 +584,13 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
       { params: { logId: interactionId }, user, organizationId },
       reply,
     ) => {
-      const interaction = await InteractionModel.findById({
-        id: interactionId,
-        organizationId,
-      });
-
-      if (!interaction) {
-        throw new ApiError(404, "Interaction not found");
-      }
-
-      // Own-logs view: a row attributed to someone else (or to nobody — no
-      // X-Archestra-User-Id) does not exist for this caller. 404, not 403,
-      // so existence is not disclosed.
-      const canSeeAllLogs = await userHasPermission(
-        user.id,
-        organizationId,
-        "log",
-        "admin",
+      return reply.send(
+        await getLlmProxyLog({
+          id: interactionId,
+          userId: user.id,
+          organizationId,
+        }),
       );
-      if (!canSeeAllLogs && interaction.userId !== user.id) {
-        throw new ApiError(404, "Interaction not found");
-      }
-
-      // Enrich knowledge-base interactions with their connector metadata.
-      const connector = interaction.connectorId
-        ? await KnowledgeBaseConnectorModel.findById(interaction.connectorId)
-        : null;
-
-      // Name the virtual key(s) this request authenticated with. `auth_method`
-      // alone says only that *a* virtual key was used, which is the least
-      // useful half of the answer when per-user attribution is the reason the
-      // key exists. Scoped to the caller's organization so a stale id can
-      // never surface a name across a tenant boundary.
-      const virtualKeys = await VirtualApiKeyModel.findSummariesByIds({
-        ids: [
-          interaction.virtualKeyId,
-          interaction.passthroughVirtualKeyId,
-        ].filter((id): id is string => id !== null),
-        organizationId,
-      });
-
-      const copilotCredentialSource =
-        interaction.providerApiKeyId &&
-        interaction.type.startsWith("github-copilot:")
-          ? ((
-              await LlmProviderApiKeyModel.findCopilotCredentialSources([
-                interaction.providerApiKeyId,
-              ])
-            ).get(interaction.providerApiKeyId) ?? null)
-          : null;
-
-      return reply.send({
-        ...interaction,
-        copilotCredentialSource,
-        connectorName: connector?.name ?? null,
-        virtualKey: interaction.virtualKeyId
-          ? (virtualKeys.get(interaction.virtualKeyId) ?? null)
-          : null,
-        passthroughVirtualKey: interaction.passthroughVirtualKeyId
-          ? (virtualKeys.get(interaction.passthroughVirtualKeyId) ?? null)
-          : null,
-      });
     },
   );
 

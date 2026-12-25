@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   getArchestraToolFullName,
   TOOL_APP_DATA_DELETE_SHORT_NAME,

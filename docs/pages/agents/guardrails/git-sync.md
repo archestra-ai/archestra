@@ -3,61 +3,34 @@ title: Git Sync
 description: Keep the Guardrails policy in a GitHub or GitLab repository and review every change there
 order: 2
 beta: "Policy syntax and behavior may change as OpenAPPA evolves."
-lastUpdated: 2026-10-20
+enterprise: "Guardrails"
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-With Git sync, every policy change goes through a pull request in your own GitHub or GitLab repository. Sync runs both ways: a change merged in the repository applies here, and a change made here opens a pull request (a merge request on GitLab) instead of saving.
+![Git sync connected to a GitHub repository in Guardrails settings, with auto-merge and MCP Guardrails Self-Service enabled](/docs/automated_screenshots/agents-guardrails-git-sync_settings.webp)
 
-## Set Up Git Sync
+# Git Sync
 
-1. Go to **Settings → Guardrails** and click **Set up Git sync**. After the APPA Keeper saves a policy, the banner in chat links here too.
-2. Pick **GitHub** or **GitLab**, then follow its steps below.
+Git sync stores your Guardrails policy (`appa.toml`) and [validations](/docs/agents/guardrails/policies#validating-the-policy) (`traces/`) in a GitHub or GitLab repository you own, so every policy change goes through a pull request enabling proper GitOps flow. It also lets you upload [custom batteries](/docs/agents/guardrails/policies#write-your-own-battery) (`batteries/`). Configure and monitor it under **Settings → Guardrails** in the **Git sync** card.
 
-When setup is done, the card on **Settings → Guardrails** shows **Connected**.
+## How Sync Works
 
-### GitHub
+Sync runs both ways between Archestra and your repository:
 
-1. Enter the **GitHub URL**, either GitHub.com or your GitHub Enterprise Server address, and the **Organization**. Then choose one:
-   - **Start fresh:** click **Create on GitHub** to create a private repository from the [OpenAPPA template](https://github.com/archestra-ai/openappa-config). On GitHub Enterprise Server, create an empty private repository instead, and setup adds the OpenAPPA files.
-   - **Use an existing repository:** one that already holds an OpenAPPA policy.
-2. Pick a GitHub App: **Use an App I already have**, or **Create a new GitHub App**, which creates one on GitHub with no keys to copy. Install it on the policy repository only.
-3. Choose the repository and click **Connect repository**. To change the **Branch**, **Policy file** (`appa.toml`), **Validations folder** (`traces`), or **Sync schedule**, open **Advanced** first.
+- **Archestra to Git:** when someone asks the APPA Keeper to change rules or validations, the Keeper gives the diff for user review in chat and opens a pull request. The Keeper then tracks the pull request status in chat. If auto-merge is enabled the pull request is merged by Keeper as soon as user approves the diff and all validation checks pass on the pull request.
+- **Git to Archestra:** merged changes apply on the configured schedule (every 15 minutes by default) or can be synced manually in settings.
 
-The App needs **Read & write** on Contents and Pull requests, and on Workflows too on GitHub Enterprise Server. If repository rules block the first commit, setup opens a pull request instead, and your current policy stays active until it merges. Click **Review and merge**, and merge it once its checks pass.
+## Required Permissions
 
-### GitLab
+- **GitHub App:** **Read & write** on Contents, Pull requests, Checks, and Workflows, installed on the policy repository only.
+- **GitLab token:** access token with the `api` scope ([Private Repositories](/docs/agents/skills/importing#private-repositories)), with push access to the target branch.
 
-Git sync works with gitlab.com and self-managed GitLab, through an access token with the `api` scope.
+## MCP Guardrails Self-Service
 
-1. Pick a saved token, or click [**Add a GitLab token**](/docs/agents/skills/importing#private-repositories).
-2. Choose the policy project. To change the branch, policy file, validations folder, or schedule, open **Advanced** first.
-   - **New project:** pick a **Group**, or **Your namespace** for your own account, and enter a **Project name**. Click **Create project**. Setup creates a private project with your current policy.
-   - **Existing project:** pick it and click **Connect project**.
+Self-service lets MCP server editors manage rules for their own servers through APPA Keeper chat without access to the rest of the policy or GitHub even. Each server gets a rules file under `mcp/` by default, included via `mcp/*.toml` in `appa.toml`.
 
-If GitLab refuses the first commit to a protected branch, setup stops with an error. Use a token with the Maintainer role, or allow the first push to that branch.
+### Auto-merge
 
-## Repository Checks
-
-Before you connect, the dialog checks what the repository holds:
-
-- **OpenAPPA template**, **Empty repository**, or **Empty project:** setup copies your current policy into it.
-- **Found appa.toml:** that file replaces your current policy.
-- **No appa.toml:** pick another repository, or set the policy file under **Advanced**.
-- **No access:** the App or token cannot read it. On GitHub, click **Change access** to fix it.
-
-## Validations in Git
-
-With Git sync on, [validation files](/docs/agents/guardrails/policies#validating-the-policy) live in the repository's validations folder, and Archestra loads them from the same commit as the policy. Change the folder with **Edit source** on **Settings → Guardrails**. An edit in Archestra stays a draft until you commit it to the repository.
-
-What to know:
-
-- Credentials never live in the repository. A policy with a `[credentials]` line fails to sync. Bind keys on the [**Batteries**](/docs/agents/guardrails/policies#batteries) tab instead.
-- Validation failures do not block a merge on their own. Set up repository CI if they should.
-
-Required permissions:
-
-- [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) to set up Git sync.
-- [`credential:read`](/docs/reference/permissions#credential:read) to pick a saved GitHub App or GitLab token.
-- [`credential:create`](/docs/reference/permissions#credential:create) to create a GitHub App or save a GitLab token.
+Auto-merge lets the GitHub App merge pull requests opened from APPA Keeper once the author approves the diff in chat and all required pull request checks pass, without granting MCP owners write access to the policy repository.

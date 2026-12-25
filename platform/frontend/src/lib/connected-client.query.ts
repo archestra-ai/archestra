@@ -1,132 +1,93 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
 import {
   keepPreviousData,
-  useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { toast } from "sonner";
-import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import { isDocumentSeedFresh } from "@/lib/shell-deferral";
+import { throwOnApiError } from "@/lib/utils/api";
 
-const {
-  disconnectConnectedClient,
-  getAgentAdoption,
-  getAgentAdoptionUsage,
-  getConnectedClientLog,
-  getConnectedClients,
-} = archestraApiSdk;
+type ConnectedClients = archestraApiTypes.GetConnectedClientsResponses["200"];
 
-export type ConnectedClient =
-  archestraApiTypes.GetConnectedClientsResponses["200"][number];
-
-type ConnectionLogQuery = NonNullable<
-  archestraApiTypes.GetConnectedClientLogData["query"]
+/**
+ * A connected client without when it was last active, which
+ * {@link useConnectedClientsLastSeen} reads.
+ */
+export type ConnectedClient = Omit<
+  ConnectedClients["clients"][number],
+  "lastSeenAt"
 >;
-export type ConnectionLogPage =
-  archestraApiTypes.GetConnectedClientLogResponses["200"];
-export type ConnectionEvent = ConnectionLogPage["data"][number];
-export type ConnectionEventAction = ConnectionEvent["action"];
-export type AgentAdoption = archestraApiTypes.GetAgentAdoptionResponses["200"];
-export type AgentAdoptionMember = AgentAdoption["members"][number];
-export type AgentAdoptionStatus = AgentAdoptionMember["status"];
-/** The span adoption reads; the last 30 days when no start is given. */
-export type AdoptionWindow = { startDate?: string; endDate?: string };
-export type AgentAdoptionUsage =
-  archestraApiTypes.GetAgentAdoptionUsageResponses["200"];
 
-const connectedClientKeys = {
+/**
+ * When each agent was last active, by its client id: null when it was not in
+ * the last 30 days. An agent that is missing was not read yet.
+ */
+export type LastSeenByClient = Readonly<Record<string, string | null>>;
+
+export const connectedClientKeys = {
   all: ["connected-clients"] as const,
   mine: () => [...connectedClientKeys.all, "mine"] as const,
-  log: (query: ConnectionLogQuery) =>
-    [...connectedClientKeys.all, "log", query] as const,
-  adoption: (window: AdoptionWindow) =>
-    [...connectedClientKeys.all, "adoption", window] as const,
-  usage: (window: AdoptionWindow, userId?: string) =>
-    [
-      ...connectedClientKeys.all,
-      "adoption",
-      "usage",
-      window,
-      userId ?? null,
-    ] as const,
+  lastSeen: (clientIds: string[]) =>
+    [...connectedClientKeys.all, "last-seen", clientIds] as const,
 };
 
 /**
- * The signed-in user's connected agents, most recently connected first, each
- * with when its gateway or LLM proxy traffic was last seen.
+ * What the signed-in user connected: whether the `archestra` app is signed
+ * in for them, and their agents, most recently connected first, each with
+ * what the app reported of its newest setup. `refetchInterval` reads it again
+ * while a caller waits for the app to sign in.
  */
-export function useConnectedClients() {
+export function useConnectedClients(
+  params: {
+    refetchInterval?: (data: ConnectedClients | undefined) => number | false;
+  } = {},
+) {
+  const { refetchInterval } = params;
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: connectedClientKeys.mine(),
+    // The app signs in outside this page: coming back to the tab reads again.
+    staleTime: 0,
+    // What came with the document is this page's read.
+    refetchOnMount: (query) => !isDocumentSeedFresh(queryClient, query),
+    refetchInterval: refetchInterval
+      ? (query) => refetchInterval(query.state.data)
+      : undefined,
     queryFn: async () => {
-      const response = await getConnectedClients();
+      const response = await archestraApiSdk.getConnectedClients({
+        query: { lastSeen: "omit" },
+      });
       throwOnApiError(response.error, { toastOnError: false });
-      return response.data ?? [];
+      return response.data ?? { appSignedIn: false, clients: [] };
     },
   });
 }
 
 /**
- * Disconnect one of the signed-in user's agents on the server. Its local
- * config stays until the user runs the cleanup prompt.
+ * When the user's agents were last active. A read of its own: it goes through
+ * a month of their traffic, and no page waits for it. An agent that connects
+ * while the page is open is read once it is listed; the others keep their
+ * times meanwhile.
  */
-export function useDisconnectConnectedClient() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (clientId: ConnectedClient["clientId"]) => {
-      const { data, error } = await disconnectConnectedClient({
-        path: { clientId },
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-      return data;
-    },
-    onSuccess: () => {
-      toast.success("Disconnected.");
-      queryClient.invalidateQueries({ queryKey: connectedClientKeys.all });
-    },
-  });
-}
-
-/** The organization's agent connect and disconnect events, newest first. */
-export function useConnectionLog(query: ConnectionLogQuery) {
+export function useConnectedClientsLastSeen(clientIds: string[]) {
+  const ids = [...clientIds].sort();
   return useQuery({
-    queryKey: connectedClientKeys.log(query),
-    // A new page or a minute tick keeps the rows on screen until the
-    // answer lands, so the table never blanks and loses its scroll.
+    queryKey: connectedClientKeys.lastSeen(ids),
+    enabled: ids.length > 0,
     placeholderData: keepPreviousData,
-    queryFn: async () => {
-      const response = await getConnectedClientLog({ query });
-      throwOnApiError(response.error, { toastOnError: false });
-      return response.data ?? null;
+    queryFn: async (): Promise<LastSeenByClient> => {
+      const { data, error } = await archestraApiSdk.getConnectedClients();
+      throwOnApiError(error, { toastOnError: false });
+      return Object.fromEntries(
+        (data?.clients ?? []).map((c) => [c.clientId, c.lastSeenAt]),
+      );
     },
   });
 }
 
-/** Every member with the agents they set up and their agents' last traffic. */
-export function useAgentAdoption(window: AdoptionWindow) {
-  return useQuery({
-    queryKey: connectedClientKeys.adoption(window),
-    queryFn: async () => {
-      const response = await getAgentAdoption({ query: window });
-      throwOnApiError(response.error, { toastOnError: false });
-      return response.data ?? null;
-    },
-  });
-}
-
-/** Daily gateway and LLM proxy calls for one member, or everyone. */
-export function useAgentAdoptionUsage(window: AdoptionWindow, userId?: string) {
-  return useQuery({
-    queryKey: connectedClientKeys.usage(window, userId),
-    queryFn: async () => {
-      const response = await getAgentAdoptionUsage({
-        query: { ...window, userId },
-      });
-      throwOnApiError(response.error, { toastOnError: false });
-      return response.data ?? null;
-    },
-  });
+/** Reads the connected clients again: another tab approved a sign-in. */
+export function useRefreshConnectedClients(): () => void {
+  const queryClient = useQueryClient();
+  return () =>
+    void queryClient.invalidateQueries({ queryKey: connectedClientKeys.all });
 }

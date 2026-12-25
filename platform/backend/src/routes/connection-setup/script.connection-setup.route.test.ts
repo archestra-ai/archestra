@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   CLAUDE_CODE_CLIENT_ID,
   COPILOT_CLI_CLIENT_ID,
@@ -8,6 +12,7 @@ import {
 } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import JSZip from "jszip";
+import { parse } from "smol-toml";
 import { vi } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
@@ -24,6 +29,10 @@ import {
 } from "@/models";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelModel from "@/models/model";
+import { getAvailableLlmModels } from "@/routes/llm-provider-models";
+import { anthropicAdapterFactory } from "@/routes/proxy/adapters/anthropic";
+import { openaiAdapterFactory } from "@/routes/proxy/adapters/openai";
+import { xaiAdapterFactory } from "@/routes/proxy/adapters/xai";
 import { readVirtualKeyValue } from "@/services/connection-setup";
 import { deriveMarketplaceName } from "@/skills/marketplace/marketplace-name";
 import { resolveMarketplaceViewer } from "@/skills/marketplace/static-marketplace";
@@ -89,12 +98,13 @@ vi.mock("@/cache-manager");
 import { userHasPermission } from "@/auth";
 import config, { parseOpenAppaConfig } from "@/config";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { clientConnectionService } from "@/services/client-connection";
 import {
   connectionSetupReference,
   readVerifiedConnectionProxySetup,
 } from "@/services/connection-proxy-setup-context";
-import { grantEverywhere } from "@/test/wildcard-grants";
+import { loopbackProgram } from "@/test/loopback-program";
 
 const mockUserHasPermission = vi.mocked(userHasPermission);
 
@@ -130,9 +140,8 @@ describe("GET /api/connection-setups/script/:token", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: connectionSetupRoutes } = await import(
-      "./connection-setup.routes"
-    );
+    const { default: connectionSetupRoutes } =
+      await import("./connection-setup.routes");
     await app.register(connectionSetupRoutes);
   });
 
@@ -159,6 +168,143 @@ describe("GET /api/connection-setups/script/:token", () => {
       url: `/api/connection-setups/script/${rawToken}`,
       remoteAddress: nextRemoteAddress(),
     });
+  }
+
+  test("Grok binds an approved setup to the gateway and proxy, and consumes its one-time ticket", async ({
+    makeAgent,
+  }) => {
+    const gateway = await makeAgent({
+      organizationId,
+      agentType: "mcp_gateway",
+    });
+    const { rawToken } = await createSetup({
+      clientId: "grok-build",
+      baseUrl: "http://localhost:9000/v1",
+      mcpGatewayId: gateway.id,
+      provider: "xai",
+      proxyAuth: "provider-key",
+      model: "synthetic-model",
+    });
+    const setup = await ConnectionSetupModel.findByToken(rawToken);
+    expect(setup).toMatchObject({
+      clientId: "grok-build",
+      mcpGatewayId: gateway.id,
+      provider: "xai",
+      includeSkills: false,
+    });
+    const script = await fetchScript(rawToken);
+    expect(script.statusCode, script.body).toBe(200);
+    expect(script.body).toContain("BEGIN ARCHESTRA GROK CONNECTION");
+    expect(script.body).toContain("grok-build");
+    expect(script.body).toContain("{{session_id}}");
+    expect(script.body).toContain("XAI_API_KEY");
+    expect(script.body).not.toContain("--always-approve");
+    expect((await fetchScript(rawToken)).statusCode).toBe(410);
+  });
+
+  for (const provider of ["xai", "openai", "anthropic"] as const) {
+    for (const proxyAuth of ["virtual-key", "provider-key"] as const) {
+      test(`Grok ${provider} ${proxyAuth} carries the catalog's upstream model through the generated TOML to the selected provider request`, async ({
+        makeSecret,
+        makeLlmProviderApiKey,
+      }) => {
+        const key = await makeLlmProviderApiKey(
+          organizationId,
+          (await makeSecret()).id,
+          { provider },
+        );
+        const upstreamModel = `${provider}/synthetic-model:revision`;
+        const model = await ModelModel.create({
+          provider,
+          modelId: upstreamModel,
+          externalId: `catalog/${upstreamModel}`,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportsToolCalling: true,
+        });
+        await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+          model.id,
+        ]);
+        const catalog = await getAvailableLlmModels({
+          query: { provider, apiKeyId: key.id },
+          userId: user.id,
+          organizationId,
+        });
+        const selected = catalog.find((entry) => entry.dbId === model.id);
+        expect(selected).toMatchObject({ id: upstreamModel, dbId: model.id });
+        if (!selected) throw new Error("Expected selected model in catalog");
+        const { rawToken } = await createSetup({
+          clientId: "grok-build",
+          baseUrl: "http://localhost:9000/v1",
+          provider,
+          proxyAuth,
+          model: selected.id,
+        });
+        const response = await fetchScript(rawToken);
+        expect(response.statusCode, response.body).toBe(200);
+        if (proxyAuth === "provider-key") {
+          const setup = await ConnectionSetupModel.findByToken(rawToken);
+          expect(setup?.virtualApiKeyId).toBeTruthy();
+        }
+        const source = response.body.match(
+          /node - <<'ARCHESTRA_NODE_SETUP'\n([\s\S]*?)\nARCHESTRA_NODE_SETUP/,
+        )?.[1];
+        expect(source).toBeTruthy();
+        const home = mkdtempSync(path.join(tmpdir(), "grok-model-contract-"));
+        try {
+          const installed = spawnSync(process.execPath, ["-"], {
+            input: source,
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              HOME: home,
+              GROK_HOME: path.join(home, "grok"),
+            },
+          });
+          expect(installed.status, installed.stderr).toBe(0);
+          const parsed = parse(
+            readFileSync(
+              path.join(home, ".archestra/grok/native/config.toml"),
+              "utf8",
+            ),
+          ) as {
+            model: {
+              archestra: {
+                model: string;
+                base_url: string;
+                api_backend: string;
+              };
+            };
+          };
+          const connection = parsed.model.archestra;
+          expect(new URL(connection.base_url).pathname).toMatch(
+            new RegExp(`/v1/(?:connection-setup/[^/]+/)?${provider}$`),
+          );
+          expect(connection.api_backend).toBe(
+            provider === "anthropic" ? "messages" : "chat_completions",
+          );
+          const body = {
+            model: connection.model,
+            messages: [{ role: "user" as const, content: "Synthetic request" }],
+            max_tokens: 16,
+          };
+          const requestAdapter =
+            provider === "anthropic"
+              ? anthropicAdapterFactory.createRequestAdapter(body)
+              : provider === "xai"
+                ? xaiAdapterFactory.createRequestAdapter(body)
+                : openaiAdapterFactory.createRequestAdapter(body);
+          expect(requestAdapter.getModel()).toBe(upstreamModel);
+          expect(requestAdapter.toProviderRequest()).toMatchObject({
+            model: upstreamModel,
+          });
+          expect(connection.model).not.toBe(model.id);
+          expect(connection.model).not.toBe(`${provider}:${upstreamModel}`);
+        } finally {
+          rmSync(home, { recursive: true, force: true });
+        }
+      });
+    }
   }
 
   test("cursor installer points Cursor at the Model Router with its virtual key", async ({
@@ -636,59 +782,56 @@ describe("GET /api/connection-setups/script/:token", () => {
     expect((await fetchScript(rawToken)).statusCode).toBe(410);
   });
 
-  test.for([
-    "one",
-    "all",
-    "none",
-  ] as const)("Pi delivers exactly the selected shared skills: %s", async (selection, {
-    makeAgent,
-  }) => {
-    const gateway = await makeAgent({
-      organizationId,
-      agentType: "mcp_gateway",
-    });
-    const first = await seedSkill({ organizationId, name: "native-checks" });
-    const second = await seedSkill({ organizationId, name: "native-format" });
-    const ids =
-      selection === "all"
-        ? [first.id, second.id]
-        : selection === "one"
-          ? [first.id]
-          : [];
-    const { rawToken } = await createSetup({
-      clientId: "pi",
-      baseUrl: "http://localhost:9000/v1",
-      mcpGatewayId: gateway.id,
-      provider: "openai",
-      proxyAuth: "provider-key",
-      attributePassthrough: true,
-      model: "openai:gpt-6.1-sol",
-      ...(ids.length ? { skills: { skillIds: ids, ttlDays: 30 } } : {}),
-    });
-    const response = await fetchScript(rawToken);
-    expect(response.statusCode, response.body).toBe(200);
-    const links = await SkillShareLinkModel.listByOrganization({
-      organizationId,
-    });
-    expect(links).toHaveLength(ids.length ? 1 : 0);
-    if (ids.length) {
-      expect(links[0].skills.map((item) => item.id).sort()).toEqual(
-        [...ids].sort(),
-      );
-      expect(response.body).toContain("archestra_skl_");
-    } else {
-      expect(response.body).not.toMatch(/archestra_skl_[A-Za-z0-9_-]{32}/);
-    }
-    // Pi uses a share link, so it must not create a shared-marketplace repo
-    // row with a name the client never registers.
-    expect(
-      await SkillMarketplaceRepoModel.findForViewer({
+  test.for(["one", "all", "none"] as const)(
+    "Pi delivers exactly the selected shared skills: %s",
+    async (selection, { makeAgent }) => {
+      const gateway = await makeAgent({
         organizationId,
-        userId: user.id,
-      }),
-    ).toBeNull();
-    expect((await fetchScript(rawToken)).statusCode).toBe(410);
-  });
+        agentType: "mcp_gateway",
+      });
+      const first = await seedSkill({ organizationId, name: "native-checks" });
+      const second = await seedSkill({ organizationId, name: "native-format" });
+      const ids =
+        selection === "all"
+          ? [first.id, second.id]
+          : selection === "one"
+            ? [first.id]
+            : [];
+      const { rawToken } = await createSetup({
+        clientId: "pi",
+        baseUrl: "http://localhost:9000/v1",
+        mcpGatewayId: gateway.id,
+        provider: "openai",
+        proxyAuth: "provider-key",
+        attributePassthrough: true,
+        model: "openai:gpt-6.1-sol",
+        ...(ids.length ? { skills: { skillIds: ids, ttlDays: 30 } } : {}),
+      });
+      const response = await fetchScript(rawToken);
+      expect(response.statusCode, response.body).toBe(200);
+      const links = await SkillShareLinkModel.listByOrganization({
+        organizationId,
+      });
+      expect(links).toHaveLength(ids.length ? 1 : 0);
+      if (ids.length) {
+        expect(links[0].skills.map((item) => item.id).sort()).toEqual(
+          [...ids].sort(),
+        );
+        expect(response.body).toContain("archestra_skl_");
+      } else {
+        expect(response.body).not.toMatch(/archestra_skl_[A-Za-z0-9_-]{32}/);
+      }
+      // Pi uses a share link, so it must not create a shared-marketplace repo
+      // row with a name the client never registers.
+      expect(
+        await SkillMarketplaceRepoModel.findForViewer({
+          organizationId,
+          userId: user.id,
+        }),
+      ).toBeNull();
+      expect((await fetchScript(rawToken)).statusCode).toBe(410);
+    },
+  );
 
   for (const [platform, withSkills] of [
     ["linux", false],
@@ -968,6 +1111,28 @@ describe("GET /api/connection-setups/script/:token", () => {
       status: "ok",
       viewer: { organizationId, userId: user.id },
     });
+  });
+
+  test("a pending setup follows changes to the member's skill grants", async () => {
+    const skill = await seedSkill({ organizationId, name: "shared-guide" });
+    const { rawToken } = await createSetup({
+      clientId: "chatgpt",
+      baseUrl: "http://localhost:9000/v1",
+      skills: { skillIds: [skill.id], ttlDays: null },
+    });
+
+    const key = { organizationId, resource: "skill" as const, scope: skill.id };
+    const policy = await ResourcePermissionPolicyModel.find(key);
+    if (!policy) throw new Error("Missing skill policy");
+    await ResourcePermissionPolicyModel.replace({
+      ...key,
+      revision: policy.revision,
+      grants: [],
+    });
+    expect((await fetchScript(rawToken)).statusCode).toBe(410);
+    expect(
+      await SkillShareLinkModel.listByOrganization({ organizationId }),
+    ).toHaveLength(0);
   });
 
   test("a caller who cannot read skills at all is refused up front", async ({
@@ -1351,60 +1516,73 @@ describe("GET /api/connection-setups/script/:token", () => {
     expect(allowed.body).toContain("codex mcp add 'gate'");
   });
 
-  test("re-validates plugin:admin before rendering executable hooks", async () => {
-    const originalFeatureState = config.beta;
-    config.beta = false;
-    const plugin = await PluginModel.create({
-      organizationId,
-      userId: user.id,
-      input: {
-        displayName: "Revalidated plugin",
-        description: "Permission revalidation test",
-        clientType: "claude-code",
-        files: [
-          {
-            path: "hooks/hooks.json",
-            content: "{}\n",
-            encoding: "utf8",
-            mode: "100644",
-          },
-        ],
-      },
-    });
-    if (!plugin) throw new Error("failed to seed plugin");
-    const { rawToken } = await ConnectionSetupModel.create({
-      organizationId,
-      userId: user.id,
-      clientId: "claude-code",
-      platform: "macos",
-      baseUrl: "http://localhost:9000/v1",
-      mcpGatewayId: null,
-      llmProxyId: null,
-      provider: null,
-      proxyAuth: "provider-key",
-      model: null,
-      virtualApiKeyId: null,
-      includeSkills: false,
-      skillLinkTtlDays: null,
-      pluginIds: [plugin.id],
-      expiresAt: new Date(Date.now() + 60_000),
-    });
-
-    grantEverywhere(["plugin"], async () =>
-      Boolean(
-        await mockUserHasPermission.getMockImplementation()?.(
-          "",
-          "",
-          "plugin",
-          "admin" as never,
-        ),
-      ),
-    );
-    try {
-      mockUserHasPermission.mockResolvedValue(false);
-      expect((await fetchScript(rawToken)).statusCode).toBe(410);
+  test.each(["claude-code", "grok-build"] as const)(
+    "%s excludes unsupported plugins or re-validates the use grant before rendering executable hooks",
+    async (clientId) => {
+      const plugin = await PluginModel.create({
+        organizationId,
+        userId: user.id,
+        input: {
+          displayName: "Revalidated plugin",
+          description: "Permission revalidation test",
+          clientType: "claude-code",
+          files: [
+            {
+              path: "hooks/hooks.json",
+              content: "{}\n",
+              encoding: "utf8",
+              mode: "100644",
+            },
+          ],
+        },
+      });
+      if (!plugin) throw new Error("failed to seed plugin");
+      const { rawToken } = await ConnectionSetupModel.create({
+        organizationId,
+        userId: user.id,
+        clientId,
+        platform: "macos",
+        baseUrl: "http://localhost:9000/v1",
+        mcpGatewayId: null,
+        llmProxyId: null,
+        provider: null,
+        proxyAuth: "provider-key",
+        model: null,
+        virtualApiKeyId: null,
+        includeSkills: false,
+        skillLinkTtlDays: null,
+        pluginIds: [plugin.id],
+        expiresAt: new Date(Date.now() + 60_000),
+      });
 
       mockUserHasPermission.mockResolvedValue(true);
+      if (clientId === "grok-build") {
+        const response = await fetchScript(rawToken);
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.body).not.toContain(plugin.pluginSlug);
+        return;
+      }
+      // The creator still reads the plugin but may no longer use it.
+      const policyKey = {
+        organizationId,
+        resource: "plugin" as const,
+        scope: plugin.id,
+      };
+      const policy = await ResourcePermissionPolicyModel.find(policyKey);
+      if (!policy) throw new Error("Missing plugin policy");
+      const readOnly = await ResourcePermissionPolicyModel.replace({
+        ...policyKey,
+        revision: policy.revision,
+        grants: [{ subject: { type: "user", id: user.id }, actions: ["read"] }],
+      });
+      expect((await fetchScript(rawToken)).statusCode).toBe(410);
+
+      if (!readOnly) throw new Error("Policy did not change");
+      await ResourcePermissionPolicyModel.replace({
+        ...policyKey,
+        revision: readOnly.revision,
+        grants: policy.grants,
+      });
       const { OrganizationModel } = await import("@/models");
       await OrganizationModel.patch(organizationId, {
         connectionPluginsEnabled: false,
@@ -1417,10 +1595,8 @@ describe("GET /api/connection-setups/script/:token", () => {
       const allowed = await fetchScript(rawToken);
       expect(allowed.statusCode).toBe(200);
       expect(allowed.body).toContain(plugin.pluginSlug);
-    } finally {
-      config.beta = originalFeatureState;
-    }
-  });
+    },
+  );
 
   test("410s when the creator's org membership is gone", async ({
     makeAgent,
@@ -1474,10 +1650,13 @@ describe("GET /api/connection-setups/script/:token", () => {
       expect(direct.statusCode, direct.body).toBe(200);
       expect(direct.body).toContain(prompt);
 
+      const program = loopbackProgram();
       const pending = await clientConnectionService.start({
         clientId: "claude-code",
         platform: "linux",
+        ...program.startFields,
       });
+      if (!("exchangeKey" in pending)) throw new Error("not a request");
       const { rawToken } = await createSetup({
         clientId: "claude-code",
         platform: "linux",
@@ -1486,21 +1665,22 @@ describe("GET /api/connection-setups/script/:token", () => {
       });
       const setup = await ConnectionSetupModel.findByToken(rawToken);
       if (!setup) throw new Error("setup ticket missing");
-      const installerToken = `archestra_con_${pending.deviceCode}`;
-
-      const beforeApproval = await fetchScript(installerToken);
-      expect(beforeApproval.statusCode).toBe(404);
-
+      const decision = await clientConnectionService.decide({
+        id: pending.id,
+        setupId: setup.id,
+        userId: user.id,
+        organizationId,
+      });
+      expect(decision.status).toBe("approved");
+      // The start's exchange key opens nothing: the secret comes with the
+      // exchange of the code the browser brought.
       expect(
-        (
-          await clientConnectionService.decide({
-            id: pending.id,
-            setupId: setup.id,
-            userId: user.id,
-            organizationId,
-          })
-        ).status,
-      ).toBe("approved");
+        (await fetchScript(`archestra_con_${pending.exchangeKey}`)).statusCode,
+      ).toBe(404);
+      const { deviceCode } = await clientConnectionService.exchange(
+        program.tokenBody(decision.redirectTo, pending.exchangeKey),
+      );
+      const installerToken = `archestra_con_${deviceCode}`;
       const approved = await fetchScript(installerToken);
       expect(approved.statusCode, approved.body).toBe(200);
       // Each installation has its own instruction-refresh credential.

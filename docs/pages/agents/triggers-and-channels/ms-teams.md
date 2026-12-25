@@ -2,10 +2,10 @@
 title: MS Teams
 description: Connect Archestra agents to Microsoft Teams channels
 order: 4
-lastUpdated: 2026-11-06
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Mention the bot in Microsoft Teams, and an Archestra agent answers in the thread. Each channel, group chat, and direct message has its own agent. People can ask a different agent for one message.
 
@@ -23,8 +23,7 @@ You need an Azure subscription where you can create an Azure Bot, and a Teams te
 
 What to know:
 
-- Teams must reach Archestra. A local instance can use the wizard's **Configure ngrok** step instead.
-- To expose only the webhook, set [`ARCHESTRA_PUBLIC_ENDPOINTS_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_PUBLIC_ENDPOINTS_PORT). The rest of the API can then stay internal.
+- Teams must reach Archestra from the internet. [Public Webhook Endpoints](/docs/admin/deployment/networking#public-webhook-endpoints) shows how to expose only its webhook. A local instance can use the wizard's **Configure ngrok** step instead.
 - To configure Teams with environment variables, see the [Configuration reference](/docs/admin/deployment/configuration#chatops).
 
 <span id="dedicated-webhook-port"></span><span id="usage"></span><span id="first-message"></span><span id="default-agent"></span><span id="direct-messages"></span>
@@ -71,6 +70,8 @@ The channel keeps its agent. Names match without regard to case or spaces. An un
 Tell the agent how to behave in one channel. Open the channel's **Settings** and write them as you would talk to the agent. For example: "Every message here is a task. Create it at once, and do not ask first."
 
 They come first, before the agent's own instructions. They add to what the agent does, and never remove an ability.
+
+The bot also reads a channel's description from Teams, to know what the channel is about. Anyone who can edit the channel can change it, so it is context, not instructions.
 
 <span id="commands"></span>
 
@@ -146,6 +147,7 @@ What to know:
 | **"You don't have access to this app"** | Your organization blocks custom apps. Ask your Teams admin to allow them in the [Teams Admin Center](https://admin.teams.microsoft.com/). |
 | **The bot does not answer** | Check that [`ARCHESTRA_CHATOPS_MS_TEAMS_ENABLED=true`](/docs/admin/deployment/configuration#ARCHESTRA_CHATOPS_MS_TEAMS_ENABLED), that Teams can reach your URL, and that the app ID and password are correct. |
 | **"Could not verify your identity"** | Add the `TeamMember.Read.Group` and `ChatMember.Read.Chat` permissions to the app manifest. Then install the app again. |
+| **The agent does not know what a channel is about** | Add the `ChannelSettings.Read.Group` permission to the manifest, so the bot can read channel descriptions. Then install the app again. |
 | **No history in a channel thread, or Answer all messages does nothing** | Add the `ChannelMessage.Read.Group` and `ChatMessage.Read.Chat` permissions to the manifest. Install the app again, and have the team owner approve them. |
 | **Direct messages do not work** | Upload the latest app manifest. Older manifests do not include the `personal` scope. |
 | **The agent says it could not read a file from a channel** | Grant that team's site, or turn on sign-in, as in [Read Files in Channels](#read-files-in-channels). A private or shared channel needs its own site. |
@@ -156,7 +158,7 @@ What to know:
 
 ## What to Know
 
-- **Memory:** in a channel, the agent reads the thread. In a direct message or group chat, Archestra keeps the history. See [Conversation History](/docs/agents/triggers-and-channels#conversation-history).
+- **Memory:** in a channel, the agent reads the thread. In a direct message or group chat, Archestra keeps the history, and summarizes it when it gets long. A new conversation starts after 8 hours without messages, or when you send `reset`. A group chat shares one history, but each message runs with its sender's own permissions.
 - **New people:** someone who messages the bot without an Archestra account gets one. It has the organization's default role for new users, set in **Settings → Auth**. Find these accounts in **Settings → Users**.
 - **Welcome message:** the bot DMs a new person a sign-up link, or a sign-in link when you use [SSO](/docs/admin/identity/sso). To turn it off, set [`ARCHESTRA_CHATOPS_SIGNUP_WELCOME_ENABLED=false`](/docs/admin/deployment/configuration#ARCHESTRA_CHATOPS_SIGNUP_WELCOME_ENABLED).
 - **Files:** the agent reads images, PDFs, and text files such as CSV, JSON, and Markdown. With a [code sandbox](/docs/agents#code-sandbox), it can open other files too, such as ZIP archives. Files in channels need [read access to the team's site, or a sign-in](#read-files-in-channels).

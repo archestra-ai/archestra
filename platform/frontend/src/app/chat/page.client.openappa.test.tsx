@@ -5,7 +5,6 @@ import userEvent from "@testing-library/user-event";
 import type { UIMessage } from "ai";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { StrictMode, useState } from "react";
 import {
   afterAll,
@@ -19,17 +18,19 @@ import {
 import { useChatSession, useGlobalChat } from "@/lib/chat/global-chat.context";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import { ConnectivityProvider } from "@/lib/config/connectivity";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { makeAgent } from "@/mocks/data/agents";
 import { makeSession, makeUserPermissions } from "@/mocks/data/auth";
 import { configSeed } from "@/mocks/data/config";
 import { makeLlmProviderApiKey } from "@/mocks/data/llm-keys";
 import {
   appearanceSettingsSeed,
+  organizationDefaultModelSeed,
   organizationSeed,
 } from "@/mocks/data/organization";
 import { ChatPageContent } from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/clients/auth/auth-client");
 // The streaming chat session is the transport boundary: record what the page
@@ -102,6 +103,9 @@ const server = setupServer(
   ),
   http.get("/api/resource-permissions", () => HttpResponse.json([])),
   http.get("/api/organization", () => HttpResponse.json(organizationSeed)),
+  http.get("/api/organization/default-model", () =>
+    HttpResponse.json(organizationDefaultModelSeed),
+  ),
   http.get("/api/organization/appearance-settings", () =>
     HttpResponse.json(appearanceSettingsSeed),
   ),
@@ -210,12 +214,10 @@ test("a configuration agent launch uses ordinary creation and chat controls", as
   // under a loaded CI runner.
   await waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
   expect(createBodies).toEqual([
-    expect.objectContaining({
-      agentId: agent.id,
-      modelId: "test-model",
-      chatApiKeyId: "test-llm-key",
-    }),
+    expect.objectContaining({ agentId: agent.id }),
   ]);
+  expect(createBodies[0]).not.toHaveProperty("modelId");
+  expect(createBodies[0]).not.toHaveProperty("chatApiKeyId");
   expect(createBodies[0]).not.toHaveProperty("origin");
   expect(`${window.location.pathname}${window.location.search}`).toBe(
     "/chat/configuration-conversation",
@@ -250,43 +252,43 @@ test("a configuration agent launch uses ordinary creation and chat controls", as
   });
 });
 
-test.each([
-  "plain chat",
-  "configuration launch",
-])("a new %s lets the user switch away from the configuration agent", async (launch) => {
-  const user = userEvent.setup();
-  vi.mocked(useSearchParams).mockReturnValue(
-    new URLSearchParams(
-      launch === "configuration launch" ? { agentId: agent.id } : {},
-    ) as unknown as ReturnType<typeof useSearchParams>,
-  );
-  server.use(
-    http.get("/api/agents/chat-roster", () =>
-      HttpResponse.json([agent, otherAgent]),
-    ),
-    http.get(`/api/agents/${otherAgent.id}`, () =>
-      HttpResponse.json(otherAgent),
-    ),
-  );
-  renderChat();
+test.each(["plain chat", "configuration launch"])(
+  "a new %s lets the user switch away from the configuration agent",
+  async (launch) => {
+    const user = userEvent.setup();
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(
+        launch === "configuration launch" ? { agentId: agent.id } : {},
+      ) as unknown as ReturnType<typeof useSearchParams>,
+    );
+    server.use(
+      http.get("/api/agents/chat-roster", () =>
+        HttpResponse.json([agent, otherAgent]),
+      ),
+      http.get(`/api/agents/${otherAgent.id}`, () =>
+        HttpResponse.json(otherAgent),
+      ),
+    );
+    renderChat();
 
-  await user.click(
-    await screen.findByRole("combobox", {
-      name:
-        launch === "configuration launch" ? "APPA Keeper" : "Research Agent",
-    }),
-  );
-  expect(
-    await screen.findByRole("option", { name: /APPA Keeper/ }),
-  ).toBeInTheDocument();
-  await user.click(
-    await screen.findByRole("option", { name: /Research Agent/ }),
-  );
-  expect(
-    await screen.findByRole("combobox", { name: "Research Agent" }),
-  ).toBeEnabled();
-  expect(createBodies).toHaveLength(0);
-});
+    await user.click(
+      await screen.findByRole("combobox", {
+        name:
+          launch === "configuration launch" ? "APPA Keeper" : "Research Agent",
+      }),
+    );
+    expect(
+      await screen.findByRole("option", { name: /APPA Keeper/ }),
+    ).toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("option", { name: /Research Agent/ }),
+    );
+    expect(
+      await screen.findByRole("combobox", { name: "Research Agent" }),
+    ).toBeEnabled();
+    expect(createBodies).toHaveLength(0);
+  },
+);
 
 test("a fresh stack selects My Assistant while offering APPA Keeper in the picker", async () => {
   const user = userEvent.setup();
@@ -337,10 +339,8 @@ test("an ordinary launch ready on mount creates and sends once under StrictMode"
   // Match the async session/agent/model bootstrap budget of the launch test above.
   await waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
   expect(createBodies).toHaveLength(1);
-  expect(createBodies[0]).toMatchObject({
-    agentId: agent.id,
-    modelId: "test-model",
-  });
+  expect(createBodies[0]).toMatchObject({ agentId: agent.id });
+  expect(createBodies[0]).not.toHaveProperty("modelId");
   expect(window.location.pathname).toBe("/chat/configuration-conversation");
 });
 
@@ -468,11 +468,9 @@ test("a thin roster waits for selected settings before an automatic chat launch"
   expect(createBodies).toEqual([]);
   release?.();
   await waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
-  expect(createBodies[0]).toMatchObject({
-    agentId: agent.id,
-    modelId: "test-model",
-    chatApiKeyId: "test-llm-key",
-  });
+  expect(createBodies[0]).toMatchObject({ agentId: agent.id });
+  expect(createBodies[0]).not.toHaveProperty("modelId");
+  expect(createBodies[0]).not.toHaveProperty("chatApiKeyId");
 });
 
 test("selected settings provide suggested prompts without loading catalogue-wide prompts", async () => {

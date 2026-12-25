@@ -1,6 +1,10 @@
 "use client";
 
-import { CornerDownRight, MessageSquareText } from "lucide-react";
+import {
+  CornerDownRight,
+  MessageSquareText,
+  MessageSquareWarning,
+} from "lucide-react";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -125,6 +129,7 @@ export function RequestWaterfall({
   onOpenRequest,
   ranOn = null,
   poolKeyNames,
+  chatErrorsByRowId,
 }: {
   /**
    * Where the session's work ran, when it was handed to Agent Runtime: its
@@ -133,6 +138,11 @@ export function RequestWaterfall({
   ranOn?: { view: RanOnView; parties: RanOnParties } | null;
   /** Pool members' key names by provider key id, to name a pooled row's key. */
   poolKeyNames?: Map<string, string>;
+  /**
+   * How many chat errors followed each request id: the request was the last
+   * one logged before the chat showed the error.
+   */
+  chatErrorsByRowId?: Map<string, number>;
   /** The session's guardrail checks and label history, when OpenAPPA is on. */
   guardrails?: GuardrailsData | null;
   /** The consult open in the details pane below, if any. */
@@ -178,7 +188,7 @@ export function RequestWaterfall({
    */
   revealHighlighted?: boolean;
 }) {
-  const spans = timeline?.spans ?? [];
+  const spans = useMemo(() => timeline?.spans ?? [], [timeline?.spans]);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const scrollerRef = useRef<HTMLDivElement>(null);
   const selected = spans.find((span) => span.key === selectedKey) ?? null;
@@ -621,7 +631,6 @@ export function RequestWaterfall({
                     gutter: gutterFor(entry),
                     note: notesByKey.get(entry.key) ?? null,
                     yell: yellByKey.get(span.key) ?? null,
-                    guardrailsOffAt: guardrails?.guardrailsOffAt ?? null,
                     highlighted: span.key === highlightedKey,
                     ranOn: ranOn
                       ? {
@@ -655,6 +664,7 @@ export function RequestWaterfall({
                           ? poolKeyNames?.get(span.row.providerApiKeyId)
                           : undefined
                       }
+                      chatErrorCount={chatErrorsByRowId?.get(span.row.id) ?? 0}
                       {...rowProps}
                     />
                   ) : (
@@ -883,8 +893,6 @@ type RowProps = {
   note?: LabelChange[] | null;
   /** The yell this row's call sent. */
   yell?: TraceYell | null;
-  /** When a superyell turned guardrails off, epoch ms. */
-  guardrailsOffAt?: number | null;
   highlighted: boolean;
   /** Where this row ran, when the session was handed to Agent Runtime. */
   ranOn?: {
@@ -906,7 +914,6 @@ function RowShell({
   gutter = null,
   note = null,
   yell = null,
-  guardrailsOffAt = null,
   highlighted,
   ranOn = null,
   buttonRef,
@@ -938,22 +945,12 @@ function RowShell({
   const grid = GRIDS[layout];
   const tools = layout === "tools";
   const latencyPlacement = placeLatency(span);
-  const off =
-    Boolean(yell?.superyell) ||
-    (guardrailsOffAt !== null && span.start >= guardrailsOffAt);
   return (
     <li className="relative">
       {ranOn ? <RanOnLane runtime={ranOn.runtime} knob={ranOn.knob} /> : null}
       {edge}
-      {yell || off ? (
-        <YellRowMarks
-          yell={yell}
-          off={off}
-          guardrailsOffAt={guardrailsOffAt}
-          hasGutter={Boolean(gutter)}
-          selected={selected}
-          onSelectRow={onSelect}
-        />
+      {yell ? (
+        <YellRowMarks hasGutter={Boolean(gutter)} selected={selected} />
       ) : null}
       {gutter ? <LabelRail {...gutter} onSelectRow={onSelect} /> : null}
       <UnstyledButton
@@ -961,7 +958,7 @@ function RowShell({
         tabIndex={selected ? 0 : -1}
         aria-current={selected ? "true" : undefined}
         onClick={onSelect}
-        aria-label={`${label}${gutterWords(gutter, note)}${off ? ", guardrails off" : ""}`}
+        aria-label={`${label}${gutterWords(gutter, note)}`}
         className={cn(
           "group grid h-11 w-full scroll-mt-8 scroll-mb-1 border-b border-border/40 text-left text-xs outline-none transition-colors duration-100 lg:h-10",
           grid,
@@ -1102,9 +1099,12 @@ function RequestRow({
   isConversation,
   joinsRowAbove,
   poolKeyName,
+  chatErrorCount,
   ...rowProps
 }: RowProps & {
   span: RequestSpan;
+  /** Chat errors shown right after this request, the last one before them. */
+  chatErrorCount: number;
   profileName: string | null;
   isConversation: boolean;
   /** A pool retry of the failed attempt in the row right above it. */
@@ -1129,13 +1129,22 @@ function RequestRow({
   const failedOver = row.attemptOutcome === "failed_over";
   const failure = failedOver ? poolFailureLabel(row.failureReason) : null;
   const retry = Boolean(row.modelPoolId) && (row.attempt ?? 0) > 1;
+  // A failed-over attempt already says so; anything else that stored an
+  // error response failed outright.
+  const failed = row.failed && !failedOver;
 
   return (
     <RowShell
       span={span}
       {...rowProps}
-      label={`${label}, ${modelName}, ${latency}${failedOver ? `, failed over${failure ? ` (${poolFailureText(failure)})` : ""}` : ""}${retry ? ", retry" : ""}${isConversation ? ", latest conversation" : ""}`}
-      barClassName={failedOver ? FAILED_ATTEMPT_BAR : undefined}
+      label={`${label}, ${modelName}, ${latency}${failedOver ? `, failed over${failure ? ` (${poolFailureText(failure)})` : ""}` : ""}${failed ? ", failed" : ""}${chatErrorCount > 0 ? ", then the turn failed" : ""}${retry ? ", retry" : ""}${isConversation ? ", latest conversation" : ""}`}
+      barClassName={
+        failedOver
+          ? FAILED_ATTEMPT_BAR
+          : failed
+            ? FAILED_REQUEST_BAR
+            : undefined
+      }
       edge={joinsRowAbove ? <RetryBracket /> : null}
       name={
         <>
@@ -1154,6 +1163,25 @@ function RequestRow({
               title={`Failed over to the next pool member${row.failureReason ? `: ${row.failureReason}` : ""}`}
             >
               {failure ? poolFailureText(failure) : "Failed over"}
+            </span>
+          ) : null}
+          {failed ? (
+            <span
+              className="shrink-0 rounded-sm bg-red-500/10 px-1 text-[10px] leading-4 font-medium text-red-700 dark:text-red-400"
+              title="The request failed. The Response tab has the error."
+            >
+              Failed
+            </span>
+          ) : null}
+          {chatErrorCount > 0 ? (
+            <span
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-sm bg-red-500/10 px-1 text-[10px] leading-4 font-medium text-red-700 tabular-nums dark:text-red-400"
+              title="The turn failed after this request, the last one logged before the error the user saw. See Failed turns above."
+            >
+              <MessageSquareWarning className="size-2.5" aria-hidden="true" />
+              {chatErrorCount === 1
+                ? "Turn failed"
+                : `${chatErrorCount} turns failed`}
             </span>
           ) : null}
           {retry ? (
@@ -1267,6 +1295,9 @@ function requestAbove(
 const FAILED_ATTEMPT_BAR =
   "bg-red-500/20 bg-[repeating-linear-gradient(135deg,rgb(239_68_68/0.7)_0_2px,transparent_2px_4px)] dark:bg-red-400/20 dark:bg-[repeating-linear-gradient(135deg,rgb(248_113_113/0.7)_0_2px,transparent_2px_4px)]";
 
+/** A request that failed outright: solid red, with no retry to answer it. */
+const FAILED_REQUEST_BAR = "bg-red-500/70 dark:bg-red-400/70";
+
 /** Joins a pool retry to the failed attempt in the row above it. */
 function RetryBracket() {
   return (
@@ -1311,7 +1342,7 @@ function ToolCallRow({
             {name}
           </span>
           <McpCallChip method={content.method} />
-          {rowProps.yell ? <YellChip yell={rowProps.yell} /> : null}
+          {rowProps.yell ? <YellChip /> : null}
           {marked ? <McpToolCallStatusIcon status={status} /> : null}
         </>
       }
@@ -1448,7 +1479,6 @@ function useAxisLabelsClear(
   ticks: Timeline["ticks"],
   breaks: Timeline["breaks"],
 ) {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the labels and pills are read from the DOM, so a change to them must re-measure too.
   useLayoutEffect(() => {
     const axis = axisRef.current;
     if (!axis) return;

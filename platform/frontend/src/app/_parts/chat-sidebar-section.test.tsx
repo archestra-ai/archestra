@@ -4,9 +4,16 @@ import {
   getChatItemUnreadIndicatorTestId,
 } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { format } from "date-fns/format";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { subDays } from "date-fns/subDays";
+import { toast } from "sonner";
 import {
   afterEach,
   beforeAll,
@@ -19,11 +26,11 @@ import {
 import { preloadConversationActionParts } from "@/components/chat/conversation-actions";
 
 // Mock ResizeObserver used by Radix UI components
-global.ResizeObserver = vi.fn().mockImplementation(() => ({
-  observe: vi.fn(),
-  unobserve: vi.fn(),
-  disconnect: vi.fn(),
-}));
+global.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 const mockRouterPush = vi.fn();
 const mockRouterPrefetch = vi.fn();
@@ -43,7 +50,7 @@ const mockChatState: {
   sessionStatusById: {},
 };
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/auth/use-is-authenticated", () => ({
   useIsAuthenticated: () => true,
@@ -82,6 +89,7 @@ let mockConversations: Array<{
   projectName?: string | null;
   projectIcon?: string | null;
   unread?: boolean;
+  encryptedChat?: boolean;
   origin?: string;
   scheduledRun?: {
     id: string;
@@ -117,10 +125,15 @@ let mockAppsLoading = false;
 let mockRuns: Array<Record<string, unknown>> = [];
 
 let useRealRunsQuery = false;
+let useRealRunActions = false;
+let mockSelectedRun: Record<string, unknown> | undefined;
+vi.mock("sonner");
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
   getMyAgentRuns: vi.fn(),
   getMyAgentRun: vi.fn(),
+  cancelAgentRun: vi.fn(),
+  deleteAgentRun: vi.fn(),
 }));
 vi.mock("@/lib/agent-runtime.query", async (importOriginal) => {
   const actual =
@@ -128,26 +141,32 @@ vi.mock("@/lib/agent-runtime.query", async (importOriginal) => {
   return {
     useMyAgentRun: (taskId: string, enabled: boolean) =>
       useRealRunsQuery
-        ? // biome-ignore lint/correctness/useHookAtTopLevel: Test mode is fixed before mounting.
-          actual.useMyAgentRun(taskId, enabled)
-        : { data: undefined },
+        ? actual.useMyAgentRun(taskId, enabled)
+        : { data: mockSelectedRun },
     useMyAgentRuns: (enabled: boolean, options: { pinned?: boolean }) =>
       useRealRunsQuery
-        ? // biome-ignore lint/correctness/useHookAtTopLevel: Test mode is selected before mounting and never changes during a render.
-          actual.useMyAgentRuns(enabled, options)
+        ? actual.useMyAgentRuns(enabled, options)
         : { data: mockRuns, isLoading: false },
     useUpdateAgentRun: () => ({
       mutate: mockUpdateRunMutate,
       mutateAsync: mockUpdateRunMutateAsync,
     }),
-    useCancelAgentRun: () => ({
-      mutateAsync: vi.fn(),
-      isPending: false,
-    }),
-    useDeleteAgentRun: () => ({
-      mutateAsync: vi.fn(),
-      isPending: false,
-    }),
+    useCancelAgentRun: () =>
+      useRealRunActions
+        ? actual.useCancelAgentRun()
+        : {
+            mutate: vi.fn(),
+            mutateAsync: vi.fn(),
+            isPending: false,
+          },
+    useDeleteAgentRun: () =>
+      useRealRunActions
+        ? actual.useDeleteAgentRun()
+        : {
+            mutate: vi.fn(),
+            mutateAsync: vi.fn(),
+            isPending: false,
+          },
   };
 });
 
@@ -288,8 +307,8 @@ vi.mock("@/components/ui/sidebar", () => ({
     children: React.ReactNode;
     className?: string;
   }) => <ul>{children}</ul>,
-  SidebarMenuSubItem: ({ children }: { children: React.ReactNode }) => (
-    <li>{children}</li>
+  SidebarMenuSubItem: ({ children, ...props }: React.ComponentProps<"li">) => (
+    <li {...props}>{children}</li>
   ),
   SidebarMenuSubButton: ({
     children,
@@ -397,13 +416,19 @@ vi.mock("lucide-react", async (importOriginal) => {
   };
 });
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 // Import after mocks
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import {
+  isNavigationPending,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "@/lib/navigation";
 import { ChatSidebarSection } from "./chat-sidebar-section";
 
 beforeEach(() => {
+  vi.mocked(isNavigationPending).mockReturnValue(false);
   // Pin the clock (midday, local time) so date-bucket labels are deterministic
   // — no flakes when a run crosses midnight or a DST transition.
   vi.useFakeTimers();
@@ -427,7 +452,49 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  window.history.replaceState(null, "", "/");
 });
+
+/**
+ * Stands in for the browser's IntersectionObserver (jsdom has none) and
+ * returns a way to scroll a run-list loader into view. Like the real one, an
+ * observer reports straight away on an element that is already in view: once
+ * the list is scrolled to its end, any row observed there counts as visible.
+ */
+function stubSidebarLoaderObserver() {
+  const observed = new Map<Element, IntersectionObserverCallback>();
+  let scrolledToEnd = false;
+  const report = (element: Element, callback: IntersectionObserverCallback) =>
+    callback([{ isIntersecting: true, target: element } as never], {} as never);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(element: Element) {
+        observed.set(element, this.callback);
+        if (scrolledToEnd) {
+          setTimeout(() => {
+            if (observed.get(element) === this.callback) {
+              report(element, this.callback);
+            }
+          });
+        }
+      }
+      disconnect() {
+        for (const [element, callback] of observed) {
+          if (callback === this.callback) observed.delete(element);
+        }
+      }
+    },
+  );
+  return async (label: string) => {
+    const element = screen.getByRole("status", { name: label });
+    scrolledToEnd = true;
+    const callback = observed.get(element);
+    if (callback) report(element, callback);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  };
+}
 
 function makeConv(
   id: string,
@@ -469,6 +536,8 @@ describe("ChatSidebarSection", () => {
     mockAppsLoading = false;
     mockRuns = [];
     useRealRunsQuery = false;
+    useRealRunActions = false;
+    mockSelectedRun = undefined;
     mockChatState.pathname = "/chat";
     mockChatState.sessionStatusById = {};
   });
@@ -486,8 +555,9 @@ describe("ChatSidebarSection", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows current runs and old pins immediately, then reaches older runs on demand", async () => {
+  it("shows current runs and old pins immediately, then loads older runs as their list scrolls into view", async () => {
     useRealRunsQuery = true;
+    const scrollIntoView = stubSidebarLoaderObserver();
     const makeRun = (
       taskId: string,
       title: string,
@@ -503,15 +573,21 @@ describe("ChatSidebarSection", () => {
       agent: { id: "agent-1", name: "Runtime", icon: null },
     });
     vi.mocked(archestraApiSdk.getMyAgentRuns).mockImplementation(
-      async ({ query } = {}) =>
+      async ({
+        query,
+      }: Parameters<typeof archestraApiSdk.getMyAgentRuns>[0] = {}) =>
         ({
           data: {
             data: query?.pinned
-              ? [makeRun("old-pin", "Old pinned run", daysAgo(200))]
+              ? [
+                  query.offset
+                    ? makeRun("older-pin", "Older pinned run", daysAgo(300))
+                    : makeRun("old-pin", "Old pinned run", daysAgo(200)),
+                ]
               : query?.offset
                 ? [makeRun("older", "Older run")]
                 : [makeRun("current", "Current run")],
-            pagination: { hasNext: query?.pinned ? false : !query?.offset },
+            pagination: { hasNext: !query?.offset },
           },
           error: undefined,
         }) as never,
@@ -528,12 +604,83 @@ describe("ChatSidebarSection", () => {
     expect(screen.getByText("Current run")).toBeInTheDocument();
     expect(screen.getByText("Old pinned run")).toBeInTheDocument();
     expect(screen.queryByText("Older run")).not.toBeInTheDocument();
+    expect(screen.queryByText("Older pinned run")).not.toBeInTheDocument();
     expect(archestraApiSdk.getMyAgentRuns).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole("button", { name: "More runs" }));
-    await act(() => vi.advanceTimersByTimeAsync(0));
+    await scrollIntoView("Loading more runs");
     expect(screen.getByText("Older run")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("status", { name: "Loading more runs" }),
+    ).not.toBeInTheDocument();
+    await scrollIntoView("Loading more pinned runs");
+    expect(screen.getByText("Older pinned run")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(archestraApiSdk.getMyAgentRuns).toHaveBeenCalledTimes(4);
     fireEvent.click(screen.getByText("Older run"));
     expect(mockRouterPush).toHaveBeenCalledWith("/chat/runs/older");
+    queryClient.clear();
+  });
+
+  it("stops loading older runs after a failed page until the retry row is clicked", async () => {
+    useRealRunsQuery = true;
+    const scrollIntoView = stubSidebarLoaderObserver();
+    let olderPageFails = true;
+    const run = (taskId: string, title: string) => ({
+      taskId,
+      title,
+      pinnedAt: null,
+      startedAt: daysAgo(2),
+      endedAt: daysAgo(1),
+      stateChangedAt: daysAgo(1),
+      state: "TASK_STATE_COMPLETED",
+      agent: { id: "agent-1", name: "Runtime", icon: null },
+    });
+    vi.mocked(archestraApiSdk.getMyAgentRuns).mockImplementation(
+      async ({
+        query,
+      }: Parameters<typeof archestraApiSdk.getMyAgentRuns>[0] = {}) => {
+        if (query?.pinned) {
+          return {
+            data: { data: [], pagination: { hasNext: false } },
+            error: undefined,
+          } as never;
+        }
+        if (query?.offset && olderPageFails) {
+          return {
+            data: undefined,
+            error: { error: { message: "unavailable" } },
+          } as never;
+        }
+        return {
+          data: {
+            data: [
+              query?.offset
+                ? run("older", "Older run")
+                : run("current", "Current run"),
+            ],
+            pagination: { hasNext: !query?.offset },
+          },
+          error: undefined,
+        } as never;
+      },
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ChatSidebarSection fadeIn={fadeIn} />
+      </QueryClientProvider>,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await scrollIntoView("Loading more runs");
+    const calls = vi.mocked(archestraApiSdk.getMyAgentRuns).mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(archestraApiSdk.getMyAgentRuns).toHaveBeenCalledTimes(calls);
+    expect(screen.queryByText("Older run")).not.toBeInTheDocument();
+    olderPageFails = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry loading runs" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("Older run")).toBeInTheDocument();
     queryClient.clear();
   });
 
@@ -601,102 +748,119 @@ describe("ChatSidebarSection", () => {
     expect(mockRouterPrefetch).toHaveBeenCalledWith("/chat/policy-session");
   });
 
-  it("collapses pinned and date groups independently and restores their chats", () => {
+  it("lists pinned chats first with no heading, and folds each history group by its label", () => {
     mockConversations = [
       makeConv("pinned", "Pinned chat", { pinnedAt: new Date().toISOString() }),
       makeConv("today", "Today's chat"),
+      makeConv("week", "This week's chat", { lastMessageAt: daysAgo(3) }),
     ];
     render(<ChatSidebarSection fadeIn={fadeIn} />);
-    const pinned = screen.getByRole("button", { name: "Pinned" });
+    // The pin control already says what these are.
+    expect(screen.queryByRole("heading", { name: "Pinned" })).toBeNull();
+    const pinned = screen.getByRole("region", { name: "Pinned" });
+    expect(pinned).toHaveTextContent("Pinned chat");
     const today = screen.getByRole("button", { name: "Today" });
-    fireEvent.click(pinned);
-    expect(pinned).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Pinned chat")).not.toBeInTheDocument();
-    expect(screen.getByText("Today's chat")).toBeInTheDocument();
+    const week = screen.getByRole("button", { name: "Previous 7 days" });
     fireEvent.click(today);
-    expect(screen.queryByText("Today's chat")).not.toBeInTheDocument();
-    fireEvent.click(pinned);
-    expect(screen.getByText("Pinned chat")).toBeInTheDocument();
     expect(today).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Today's chat")).not.toBeInTheDocument();
+    expect(screen.getByText("This week's chat")).toBeInTheDocument();
+    expect(screen.getByText("Pinned chat")).toBeInTheDocument();
+    fireEvent.click(week);
+    expect(screen.queryByText("This week's chat")).not.toBeInTheDocument();
+    fireEvent.click(today);
+    expect(screen.getByText("Today's chat")).toBeInTheDocument();
   });
 
-  it.each([
-    { pinned: true, firstLabel: "Pinned" },
-    { pinned: false, firstLabel: "Today" },
-  ])("puts search on the first group label ($firstLabel) and opens the palette from it", ({
-    pinned,
-    firstLabel,
-  }) => {
+  it("starts a chat's title at the row's edge, with its marks after it", () => {
     mockConversations = [
-      ...(pinned
-        ? [makeConv("pinned", "Pinned chat", { pinnedAt: daysAgo(0) })]
-        : []),
-      makeConv("today", "Today's chat"),
-      makeConv("older", "Older chat", { lastMessageAt: daysAgo(3) }),
+      makeConv("plain", "Plain chat"),
+      { ...makeConv("locked", "Locked chat"), encryptedChat: true },
+      { ...makeConv("unread-chat", "Unread chat"), unread: true },
     ];
-    const onOpen = vi.fn();
-    window.addEventListener("open-conversation-search", onOpen);
     render(<ChatSidebarSection fadeIn={fadeIn} />);
-
-    const searchButtons = screen.getAllByRole("button", { name: "Search" });
-    expect(searchButtons).toHaveLength(1);
-    // The label button and search share the label row.
+    const contentOf = (title: string) =>
+      screen.getByText(title).closest("a")?.querySelector("span");
+    // No empty icon slot in front of the title.
+    expect(contentOf("Plain chat")?.firstElementChild).toHaveTextContent(
+      "Plain chat",
+    );
+    const locked = contentOf("Locked chat");
+    expect(locked?.firstElementChild).toHaveTextContent("Locked chat");
     expect(
-      screen.getByRole("button", { name: firstLabel }).parentElement,
-    ).toContainElement(searchButtons[0]);
-
-    fireEvent.click(searchButtons[0]);
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    window.removeEventListener("open-conversation-search", onOpen);
+      within(locked as HTMLElement).getByRole("img", { name: "Encrypted" }),
+    ).toBeInTheDocument();
+    // Unread is a neutral mark named in words, not an attention colour.
+    const unread = screen.getByRole("img", { name: "Unread" });
+    expect(unread.innerHTML).not.toMatch(/amber/);
   });
 
-  it.each([
-    false,
-    true,
-  ])("shows one task and opens its newest run (pinned: %s)", (pinned) => {
-    mockConversations = [
-      {
-        ...makeConv("older-chat", "Repeated prompt"),
-        origin: "schedule_trigger",
-        scheduledRun: {
-          id: "older-run",
-          triggerId: "trigger-1",
-          createdAt: "2025-01-01T00:00:00Z",
-          runKind: "due",
-          scheduleName: "Daily summary",
-        },
-      },
-      {
-        ...makeConv(
-          "scheduled-chat",
-          "Repeated prompt",
-          pinned ? { pinnedAt: new Date().toISOString() } : undefined,
-        ),
-        origin: "schedule_trigger",
-        projectId: "project-1",
-        projectName: "Reports",
-        scheduledRun: {
-          id: "run-1",
-          triggerId: "trigger-1",
-          createdAt: new Date().toISOString(),
-          runKind: "manual",
-          scheduleName: "Daily summary",
-        },
-      },
-    ];
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
-    expect(screen.getAllByLabelText("Scheduled task")).toHaveLength(1);
-    expect(screen.getByRole("link", { name: /Daily summary/ })).toHaveAttribute(
-      "href",
-      "/chat/scheduled-chat?scheduleTriggerId=trigger-1&scheduleRunId=run-1",
+  it("puts chat search on the history's first label", () => {
+    mockConversations = [makeConv("plain", "Plain chat")];
+    render(
+      <ChatSidebarSection
+        fadeIn={fadeIn}
+        searchAction={<button type="button">Search chats</button>}
+      />,
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open project Reports" }),
-    );
-    expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith(
-      "/projects/project-1",
+    // Beside the "Today" label's fold button, on the same row.
+    const row = screen.getByRole("button", { name: "Search chats" })
+      .parentElement as HTMLElement;
+    expect(within(row).getByRole("button", { name: /^Today/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
     );
   });
+
+  it.each([false, true])(
+    "shows one task and opens its newest run (pinned: %s)",
+    (pinned) => {
+      mockConversations = [
+        {
+          ...makeConv("older-chat", "Repeated prompt"),
+          origin: "schedule_trigger",
+          scheduledRun: {
+            id: "older-run",
+            triggerId: "trigger-1",
+            createdAt: "2025-01-01T00:00:00Z",
+            runKind: "due",
+            scheduleName: "Daily summary",
+          },
+        },
+        {
+          ...makeConv(
+            "scheduled-chat",
+            "Repeated prompt",
+            pinned ? { pinnedAt: new Date().toISOString() } : undefined,
+          ),
+          origin: "schedule_trigger",
+          projectId: "project-1",
+          projectName: "Reports",
+          scheduledRun: {
+            id: "run-1",
+            triggerId: "trigger-1",
+            createdAt: new Date().toISOString(),
+            runKind: "manual",
+            scheduleName: "Daily summary",
+          },
+        },
+      ];
+      render(<ChatSidebarSection fadeIn={fadeIn} />);
+      expect(screen.getAllByLabelText("Scheduled task")).toHaveLength(1);
+      expect(
+        screen.getByRole("link", { name: /Daily summary/ }),
+      ).toHaveAttribute(
+        "href",
+        "/chat/scheduled-chat?scheduleTriggerId=trigger-1&scheduleRunId=run-1",
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open project Reports" }),
+      );
+      expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith(
+        "/projects/project-1",
+      );
+    },
+  );
 
   it("interweaves a durable run with chats and opens its terminal", () => {
     mockConversations = [
@@ -740,6 +904,163 @@ describe("ChatSidebarSection", () => {
     fireEvent.click(screen.getByText("Add export command"));
     expect(mockRouterPush).toHaveBeenCalledWith("/chat/runs/task-1");
   });
+
+  it.each(["Stop", "Delete"] as const)(
+    "keeps a refused %s open for retry and leaves the current run only after successful deletion",
+    async (action) => {
+      vi.useRealTimers();
+      useRealRunActions = true;
+      mockChatState.pathname = "/chat/runs/session-1";
+      window.history.replaceState(null, "", mockChatState.pathname);
+      mockRuns = [
+        {
+          taskId: "task-1",
+          sessionId: "session-1",
+          title: "Synthetic run",
+          pinnedAt: null,
+          startedAt: new Date().toISOString(),
+          endedAt: action === "Stop" ? null : new Date().toISOString(),
+          state:
+            action === "Stop" ? "TASK_STATE_WORKING" : "TASK_STATE_COMPLETED",
+          stateChangedAt: new Date().toISOString(),
+        },
+      ];
+      const request = vi.mocked(
+        action === "Stop"
+          ? archestraApiSdk.cancelAgentRun
+          : archestraApiSdk.deleteAgentRun,
+      );
+      request
+        .mockResolvedValueOnce({
+          error: {
+            error: {
+              message: "The run changed. Try again.",
+              type: "api_conflict_error",
+            },
+          },
+        } as never)
+        .mockResolvedValueOnce({ data: {} } as never);
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          mutations: { retry: false },
+          queries: { retry: false },
+        },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ChatSidebarSection fadeIn={fadeIn} />
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: action }));
+      const dialog = screen.getByRole("dialog");
+      const confirm = within(dialog).getByRole("button", {
+        name: `${action} run`,
+      });
+      fireEvent.submit(confirm.closest("form")!);
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(screen.getByRole("dialog")).toBeVisible();
+      expect(mockRouterPush).not.toHaveBeenCalled();
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+      fireEvent.submit(confirm.closest("form")!);
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      if (action === "Delete") {
+        expect(mockRouterPush).toHaveBeenCalledWith("/chat");
+      } else {
+        expect(mockRouterPush).not.toHaveBeenCalled();
+      }
+      queryClient.clear();
+    },
+  );
+
+  it.each([
+    "same run",
+    "another run",
+    "unmounted",
+    "older task URL",
+    "another alias",
+    "loading another page",
+  ] as const)(
+    "checks the live route after a delayed deletion (%s)",
+    async (destination) => {
+      vi.useRealTimers();
+      useRealRunActions = true;
+      mockChatState.pathname =
+        destination === "older task URL"
+          ? "/chat/runs/older-task"
+          : "/chat/runs/session-1";
+      window.history.replaceState(null, "", mockChatState.pathname);
+      mockRuns = [
+        {
+          taskId: "task-1",
+          sessionId: "session-1",
+          title: "Synthetic delayed deletion",
+          pinnedAt: null,
+          startedAt: new Date().toISOString(),
+          endedAt: new Date().toISOString(),
+          state: "TASK_STATE_COMPLETED",
+          stateChangedAt: new Date().toISOString(),
+        },
+      ];
+      mockSelectedRun = { ...mockRuns[0], viewerRole: "owner" };
+      let finishDelete: (() => void) | undefined;
+      vi.mocked(archestraApiSdk.deleteAgentRun).mockReturnValueOnce(
+        new Promise<never>((resolve) => {
+          finishDelete = () => resolve({ data: { deleted: true } } as never);
+        }),
+      );
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          mutations: { retry: false },
+          queries: { retry: false },
+        },
+      });
+      const view = render(
+        <QueryClientProvider client={queryClient}>
+          <ChatSidebarSection fadeIn={fadeIn} />
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.submit(
+        within(dialog)
+          .getByRole("button", { name: "Delete run" })
+          .closest("form")!,
+      );
+      await waitFor(() => expect(finishDelete).toBeDefined());
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      if (destination === "another run") {
+        window.history.replaceState(null, "", "/chat/runs/other-run");
+      } else if (destination === "loading another page") {
+        vi.mocked(isNavigationPending).mockReturnValue(true);
+      } else if (destination === "another alias") {
+        mockChatState.pathname = "/chat/runs/older-task";
+        window.history.replaceState(null, "", mockChatState.pathname);
+        view.rerender(
+          <QueryClientProvider client={queryClient}>
+            <ChatSidebarSection fadeIn={fadeIn} />
+          </QueryClientProvider>,
+        );
+      } else if (destination === "unmounted") {
+        view.unmount();
+      }
+      await act(async () => finishDelete?.());
+      if (
+        destination === "another run" ||
+        destination === "loading another page"
+      ) {
+        expect(mockRouterPush).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() =>
+          expect(mockRouterPush).toHaveBeenCalledWith("/chat"),
+        );
+      }
+      queryClient.clear();
+    },
+  );
 
   it("requests a durable pin from a run's sidebar menu", () => {
     mockRuns = [
@@ -833,8 +1154,9 @@ describe("ChatSidebarSection", () => {
 
     render(<ChatSidebarSection fadeIn={fadeIn} />);
 
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
-    expect(screen.getByText("Pinned run")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pinned" })).toHaveTextContent(
+      "Pinned run",
+    );
     expect(screen.queryByText("Today")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Unpin" }));
     expect(mockUpdateRunMutate).toHaveBeenCalledWith({
@@ -886,9 +1208,9 @@ describe("ChatSidebarSection", () => {
 
     render(<ChatSidebarSection fadeIn={fadeIn} />);
 
-    // Section labels: recents render under a date bucket, not "Recents"
+    // Pinned rows have no label; recents render under an age bucket
     // (2026-01-02 is long past, so it lands in "Older").
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pinned" })).toBeInTheDocument();
     expect(screen.getByText("Older")).toBeInTheDocument();
 
     // Pinned chats are not capped by the recents budget — all 3 show...
@@ -940,7 +1262,7 @@ describe("ChatSidebarSection", () => {
 
     render(<ChatSidebarSection fadeIn={fadeIn} />);
 
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pinned" })).toBeInTheDocument();
     expect(screen.getByText("Pinned A")).toBeInTheDocument();
     expect(screen.getByText("Pinned B")).toBeInTheDocument();
 
@@ -950,23 +1272,24 @@ describe("ChatSidebarSection", () => {
     expect(screen.queryByText("More")).not.toBeInTheDocument();
   });
 
-  it("groups recents into per-day date sections by lastMessageAt", () => {
+  it("groups recents into Today, Previous 7 days, Previous 30 days and Older, not one label per day", () => {
     mockConversations = [
       makeConv("c1", "Today Chat", { lastMessageAt: daysAgo(0) }),
       makeConv("c2", "Yesterday Chat", { lastMessageAt: daysAgo(1) }),
       makeConv("c3", "This Week Chat", { lastMessageAt: daysAgo(3) }),
-      makeConv("c4", "Old Chat", { lastMessageAt: daysAgo(30) }),
+      makeConv("c5", "This Month Chat", { lastMessageAt: daysAgo(20) }),
+      makeConv("c4", "Old Chat", { lastMessageAt: daysAgo(60) }),
     ];
 
-    render(<ChatSidebarSection slots={4} fadeIn={fadeIn} />);
+    render(<ChatSidebarSection slots={5} fadeIn={fadeIn} />);
 
-    expect(screen.getByText("Today")).toBeInTheDocument();
-    expect(screen.getByText("Yesterday")).toBeInTheDocument();
-    // Days 2-6 back get their own "Jul 14"-style section.
     expect(
-      screen.getByText(format(subDays(new Date(), 3), "MMM d")),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Older")).toBeInTheDocument();
+      screen
+        .getAllByRole("button", { expanded: true })
+        .map((label) => label.textContent),
+    ).toEqual(["Today", "Previous 7 days", "Previous 30 days", "Older"]);
+    expect(screen.queryByText("Yesterday")).not.toBeInTheDocument();
+    expect(screen.getByText("This Month Chat")).toBeInTheDocument();
 
     expect(screen.getByText("Today Chat")).toBeInTheDocument();
     expect(screen.getByText("Yesterday Chat")).toBeInTheDocument();
@@ -1090,7 +1413,7 @@ describe("ChatSidebarSection", () => {
 
     render(<ChatSidebarSection fadeIn={fadeIn} />);
 
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pinned" })).toBeInTheDocument();
     expect(screen.getByText("Sprint Board")).toBeInTheDocument();
     expect(screen.getByText("Archestra PM / show_board")).toBeInTheDocument();
     expect(screen.queryByText("Unpinned App")).not.toBeInTheDocument();
@@ -1118,12 +1441,12 @@ describe("ChatSidebarSection", () => {
     const { rerender } = render(<ChatSidebarSection fadeIn={fadeIn} />);
     // Chats are in, apps are not: showing the chat now would push it down a
     // row as soon as the more recently pinned app lands.
-    expect(screen.queryByText("Pinned")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull();
     expect(screen.queryByText("Pinned chat")).not.toBeInTheDocument();
 
     mockAppsLoading = false;
     rerender(<ChatSidebarSection fadeIn={fadeIn} />);
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pinned" })).toBeInTheDocument();
     const boardRow = screen.getByText("Sprint Board");
     const chatRow = screen.getByText("Pinned chat");
     expect(

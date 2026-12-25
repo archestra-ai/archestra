@@ -43,17 +43,6 @@
   transform: translateY(12px) rotate(14deg);
 }
 
-/* The glass was broken: head and shades over the edge, leaning back. Low
-   enough that the tilted ears stay inside the window. */
-.shades {
-  transform: translateY(10px) rotate(-10deg);
-}
-
-.shades:hover,
-.shades[aria-expanded="true"] {
-  transform: translateY(6px) rotate(-6deg);
-}
-
 /* The sleeping mark's z's rise a little and fade, then start over. */
 .zzz {
   animation: zzz-drift 2.8s ease-in-out infinite;

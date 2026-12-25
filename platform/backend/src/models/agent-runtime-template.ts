@@ -1,14 +1,21 @@
 import type { PopularAgentOverrides } from "@archestra/shared";
-import { ApiError, sameAgentRuntimeTierName } from "@archestra/shared";
+import {
+  ApiError,
+  sameAgentRuntimeTierName,
+  TimeInMs,
+} from "@archestra/shared";
 import { eq } from "drizzle-orm";
+import { LRUCacheManager } from "@/cache-manager";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import type { Organization } from "@/types";
 import type {
   RuntimeTemplateEditorSettings,
   RuntimeTemplateSettings,
+  RuntimeTemplateSettingsInput,
 } from "@/types/agent-runtime-template";
 import { RuntimeTemplateSettingsSchema } from "@/types/agent-runtime-template";
 import OrganizationModel from "./organization";
+import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import SecretModel from "./secret";
 
 class AgentRuntimeTemplateModel {
@@ -26,7 +33,7 @@ class AgentRuntimeTemplateModel {
         .for("share");
       if (!row) throw new ApiError(404, "Organization not found");
       return {
-        ...(await AgentRuntimeTemplateModel.readStoredSettings(
+        ...(await AgentRuntimeTemplateModel.readSettingsOnce(
           organizationId,
           tx,
         )),
@@ -37,9 +44,10 @@ class AgentRuntimeTemplateModel {
 
   static async saveSettings(params: {
     organizationId: string;
-    settings: RuntimeTemplateSettings;
+    settings: RuntimeTemplateSettingsInput;
     popularAgentOverrides: PopularAgentOverrides | null;
   }): Promise<RuntimeTemplateEditorSettings> {
+    const input = RuntimeTemplateSettingsSchema.parse(params.settings);
     const saved = await withDbTransaction(async (tx) => {
       const [row] = await tx
         .select({ id: schema.organizationsTable.id })
@@ -51,20 +59,28 @@ class AgentRuntimeTemplateModel {
         params.organizationId,
         tx,
       );
-      if (current.revision !== params.settings.revision)
+      if (current.revision !== input.revision)
         throw new ApiError(
           409,
           "Runtime templates changed. Reload the settings before saving again.",
         );
-      const settings = {
-        revision: params.settings.revision + 1,
-        templates: params.settings.templates,
-      };
+      const settings = { ...input, revision: input.revision + 1 };
       await AgentRuntimeTemplateModel.writeStoredSettings(
         params.organizationId,
         settings,
         tx,
       );
+      // A removed custom runtime takes its permissions with it, so a new one
+      // can never inherit them.
+      const kept = new Set(settings.templates.map(({ id }) => id));
+      for (const { id } of current.templates) {
+        if (kept.has(id)) continue;
+        await ResourcePermissionPolicyModel.deleteForTarget({
+          tx,
+          resources: ["agentRuntime"],
+          scope: id,
+        });
+      }
       await tx
         .update(schema.organizationsTable)
         .set({
@@ -140,6 +156,7 @@ class AgentRuntimeTemplateModel {
     return {
       revision: settings.revision,
       popularAgentOverrides: settings.popularAgentOverrides,
+      builtIns: settings.builtIns,
       templates: settings.templates.map(({ runtime, ...template }) => ({
         ...template,
         icon: template.icon ? "(set)" : null,
@@ -165,8 +182,11 @@ class AgentRuntimeTemplateModel {
     const settings = await withDbTransaction((tx) =>
       AgentRuntimeTemplateModel.readStoredSettings(params.organizationId, tx),
     );
-    return settings.templates.filter(
-      ({ runtime }) =>
+    return [
+      ...settings.templates.map(({ runtime }) => runtime),
+      ...Object.values(settings.builtIns).map((builtIn) => builtIn.settings),
+    ].filter(
+      (runtime) =>
         (runtime.tier && sameAgentRuntimeTierName(runtime.tier, params.name)) ||
         (runtime.maxTier &&
           sameAgentRuntimeTierName(runtime.maxTier, params.name)),
@@ -188,29 +208,128 @@ class AgentRuntimeTemplateModel {
       params.tx,
     );
     let changed = false;
-    const templates = settings.templates.map((template) => {
-      const runtime = { ...template.runtime };
+    const renamed = <
+      T extends { tier?: string | null; maxTier?: string | null },
+    >(
+      runtime: T,
+    ): T => {
+      const next = { ...runtime };
       for (const field of ["tier", "maxTier"] as const) {
-        const name = runtime[field];
+        const name = next[field];
         const rename = name
           ? params.renames.find(({ from }) =>
               sameAgentRuntimeTierName(name, from),
             )
           : undefined;
         if (rename) {
-          runtime[field] = rename.to;
+          next[field] = rename.to;
           changed = true;
         }
       }
-      return { ...template, runtime };
-    });
+      return next;
+    };
+    const templates = settings.templates.map((template) => ({
+      ...template,
+      runtime: renamed(template.runtime),
+    }));
+    const builtIns = Object.fromEntries(
+      Object.entries(settings.builtIns).map(([id, builtIn]) => [
+        id,
+        { ...builtIn, settings: renamed(builtIn.settings) },
+      ]),
+    );
     if (changed) {
       await AgentRuntimeTemplateModel.writeStoredSettings(
         params.organizationId,
-        { ...settings, templates },
+        { ...settings, templates, builtIns },
         params.tx,
       );
     }
+  }
+
+  /**
+   * Each organization's runtimes that were locked before runtime permissions
+   * replaced locking, clearing the retired `locked` flags from its stored
+   * settings. Used once, by the upgrade that turns them into permissions.
+   */
+  static async takeRetiredLocks(
+    tx: Transaction,
+  ): Promise<
+    { organizationId: string; locked: Set<string>; templateIds: string[] }[]
+  > {
+    const organizations = await tx
+      .select({ id: schema.organizationsTable.id })
+      .from(schema.organizationsTable);
+    const result = [];
+    for (const { id } of organizations) {
+      const row = await SecretModel.findByName(
+        AgentRuntimeTemplateModel.secretName(id),
+        tx,
+      );
+      if (!row) continue;
+      const stored = row.secret as {
+        templates?: { id: string; locked?: boolean }[];
+        builtIns?: Record<string, { locked?: boolean } | undefined>;
+      };
+      const templates = stored.templates ?? [];
+      const builtIns = Object.entries(stored.builtIns ?? {});
+      const locked = new Set([
+        ...templates.filter((item) => item.locked).map((item) => item.id),
+        ...builtIns.filter(([, item]) => item?.locked).map(([key]) => key),
+      ]);
+      if (
+        templates.some((item) => "locked" in item) ||
+        builtIns.some(([, item]) => item && "locked" in item)
+      )
+        await AgentRuntimeTemplateModel.writeStoredSettings(
+          id,
+          RuntimeTemplateSettingsSchema.parse(stored),
+          tx,
+        );
+      result.push({
+        organizationId: id,
+        locked,
+        templateIds: templates.map((item) => item.id),
+      });
+    }
+    return result;
+  }
+
+  /**
+   * The stored settings, decrypted and parsed once for each change. A read
+   * asks only when the secret last changed, so every replica sees a save at
+   * once. They are kept in this process's memory and never in the shared
+   * cache, which would store them outside their secret. What is returned is
+   * shared between readers, so it is frozen.
+   */
+  private static async readSettingsOnce(
+    organizationId: string,
+    tx: Transaction,
+  ): Promise<RuntimeTemplateSettings> {
+    const name = AgentRuntimeTemplateModel.secretName(organizationId);
+    const changedAt = await SecretModel.findUpdatedAtByName(name, tx);
+    if (!changedAt) return AgentRuntimeTemplateModel.emptySettings();
+    const cached = AgentRuntimeTemplateModel.settingsCache.get(organizationId);
+    if (cached?.changedAt === changedAt.getTime()) return cached.settings;
+    const row = await SecretModel.findByName(name, tx);
+    if (!row) return AgentRuntimeTemplateModel.emptySettings();
+    const settings = deepFreeze(
+      RuntimeTemplateSettingsSchema.parse(row.secret),
+    );
+    AgentRuntimeTemplateModel.settingsCache.set(organizationId, {
+      changedAt: row.updatedAt.getTime(),
+      settings,
+    });
+    return settings;
+  }
+
+  private static readonly settingsCache = new LRUCacheManager<{
+    changedAt: number;
+    settings: RuntimeTemplateSettings;
+  }>({ maxSize: 16, defaultTtl: TimeInMs.Day });
+
+  private static emptySettings(): RuntimeTemplateSettings {
+    return { revision: 0, templates: [], builtIns: {} };
   }
 
   private static secretName(organizationId: string) {
@@ -227,7 +346,7 @@ class AgentRuntimeTemplateModel {
     );
     return row
       ? RuntimeTemplateSettingsSchema.parse(row.secret)
-      : { revision: 0, templates: [] };
+      : AgentRuntimeTemplateModel.emptySettings();
   }
 
   private static async writeStoredSettings(
@@ -243,3 +362,12 @@ class AgentRuntimeTemplateModel {
 }
 
 export default AgentRuntimeTemplateModel;
+
+/** Freezes a parsed value and everything in it. */
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreeze(child);
+  }
+  return value;
+}

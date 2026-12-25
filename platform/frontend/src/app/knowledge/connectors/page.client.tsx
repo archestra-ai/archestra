@@ -14,8 +14,6 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { KnowledgePageLayout } from "@/app/knowledge/_parts/knowledge-page-layout";
@@ -33,7 +31,9 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { LabelTags } from "@/components/label-tags";
+import Link from "@/components/link";
 import {
   PERMANENT_DELETE_LABEL,
   permanentDeleteRowAction,
@@ -43,7 +43,6 @@ import {
   RESOURCE_ACCESS_FILTER_PARAMS,
   ResourceAccessFilter,
 } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   ResourceDeletedStatusFilter,
   useScopeFilterParams,
@@ -79,6 +78,10 @@ import {
 import { useBulkCardSelection } from "@/lib/hooks/use-bulk-card-selection";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { useKnowledgeConnectorCatalog } from "@/lib/integration-overrides";
 import {
   useAllMatchingConnectors,
@@ -90,6 +93,7 @@ import {
   usePermanentlyDeleteConnector,
   useRestoreConnector,
 } from "@/lib/knowledge/connector.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { formatCronSchedule } from "@/lib/utils/format-cron";
@@ -194,6 +198,7 @@ function ConnectorsList() {
   // Resolved once here rather than inside a cell renderer, as the shared
   // permanent-delete action requires.
   const admin = useIsGlobalAdmin();
+  const iacManagedLabel = useIacManagedLabel();
 
   const items = connectors?.data ?? [];
   const pagination = connectors?.pagination;
@@ -301,24 +306,35 @@ function ConnectorsList() {
     router.push(`${pathname}?${params.toString()}`, { scroll: false });
   }, [searchParams, router, pathname]);
 
-  const connectorActions = (connector: ConnectorItem) => (
-    <TableRowActions
-      itemName={connector.name}
-      actions={[
-        {
-          icon: <Pencil className="h-4 w-4" />,
-          label: "Edit connector",
-          onClick: () => openEditDialog(connector),
-        },
-        {
-          icon: <Trash2 className="h-4 w-4" />,
-          label: "Delete connector",
-          variant: "destructive",
-          onClick: () => setDeletingConnectorId(connector.id),
-        },
-      ]}
-    />
-  );
+  const connectorActions = (connector: ConnectorItem) => {
+    const lockedReason = iacManagedLockReason(
+      connector.labels,
+      iacManagedLabel,
+    );
+    const lockedState = lockedReason
+      ? { disabled: true, disabledTooltip: lockedReason }
+      : {};
+    return (
+      <TableRowActions
+        itemName={connector.name}
+        actions={[
+          {
+            icon: <Pencil className="h-4 w-4" />,
+            label: "Edit connector",
+            ...lockedState,
+            onClick: () => openEditDialog(connector),
+          },
+          {
+            icon: <Trash2 className="h-4 w-4" />,
+            label: "Delete connector",
+            variant: "destructive",
+            ...lockedState,
+            onClick: () => setDeletingConnectorId(connector.id),
+          },
+        ]}
+      />
+    );
+  };
 
   const columns: ColumnDef<ConnectorItem>[] = [
     createSelectColumn<ConnectorItem>({
@@ -805,18 +821,23 @@ function SalesforceAuthMigrationNotice() {
   const { data: hasLegacyConnector } = useHasLegacySalesforceConnector();
   if (!hasLegacyConnector) return null;
   return (
-    <InlineNotice variant="warning" className="mb-4 sm:mb-6">
+    <InlineNotice
+      variant="warning"
+      className="mb-4 sm:mb-6"
+      action={
+        <Link
+          href="/knowledge/connectors?connectorType=salesforce"
+          className="underline underline-offset-4"
+        >
+          Review Salesforce connectors
+        </Link>
+      }
+    >
       <AlertTriangle />
       <InlineNoticeText>
         Salesforce password login retires in Summer ’27. Migrate existing
         connectors to OAuth.
       </InlineNoticeText>
-      <Link
-        href="/knowledge/connectors?connectorType=salesforce"
-        className="underline underline-offset-4"
-      >
-        Review Salesforce connectors
-      </Link>
     </InlineNotice>
   );
 }

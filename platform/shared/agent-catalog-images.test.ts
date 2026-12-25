@@ -3,8 +3,10 @@ import {
   AGENT_CATALOG_IMAGE_REGISTRY,
   followAgentCatalogImage,
   getAgentCatalogImages,
+  maintainedImageTagConflict,
   pinReleaseImage,
   resolveAgentCatalogId,
+  workspaceFollowsImage,
 } from "./agent-catalog-images";
 
 describe("resolveAgentCatalogId", () => {
@@ -123,6 +125,21 @@ describe("followAgentCatalogImage", () => {
     ).toBe(current.codex);
   });
 
+  test("moves CI registry images to a mirror of it", () => {
+    const mirror =
+      "us-central1-docker.pkg.dev/friendly-path-465518-r6/ghcr/archestra-ai/ci";
+    const catalogImages = getAgentCatalogImages({
+      registry: mirror,
+      tag: "def456",
+    });
+    expect(
+      followAgentCatalogImage({
+        image: "ghcr.io/archestra-ai/ci/agent-codex:abc123",
+        catalogImages,
+      }),
+    ).toBe(`${mirror}/agent-codex:def456`);
+  });
+
   test("moves maintained legacy registry tags to this release while preserving digest pins", () => {
     const legacy =
       "europe-west1-docker.pkg.dev/friendly-path-465518-r6/archestra-public/agent-codex";
@@ -183,5 +200,93 @@ describe("followAgentCatalogImage", () => {
     ]) {
       expect(followAgentCatalogImage({ image, catalogImages })).toBe(image);
     }
+  });
+});
+
+describe("workspaceFollowsImage", () => {
+  const catalogImages = getAgentCatalogImages({
+    registry: AGENT_CATALOG_IMAGE_REGISTRY,
+    tag: "1.4.0-rc.37",
+  });
+  const own = "us-central1-docker.pkg.dev/project/private/team-agent";
+
+  test("continues on a release of the Agent's own image", () => {
+    expect(
+      workspaceFollowsImage({
+        saved: `${own}:3f1c2a9`,
+        next: `${own}:8e7d6b5`,
+        catalogImages,
+      }),
+    ).toBe(true);
+    expect(
+      workspaceFollowsImage({
+        saved: `${own}@sha256:${"a".repeat(64)}`,
+        next: `${own}:1.2.0@sha256:${"b".repeat(64)}`,
+        catalogImages,
+      }),
+    ).toBe(true);
+  });
+
+  test("continues a maintained image on the current catalog image", () => {
+    expect(
+      workspaceFollowsImage({
+        saved: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-claude-code:1.4.0-rc.36`,
+        next: catalogImages["claude-code"],
+        catalogImages,
+      }),
+    ).toBe(true);
+  });
+
+  test("refuses an image from another repository", () => {
+    expect(
+      workspaceFollowsImage({
+        saved: `${own}:3f1c2a9`,
+        next: "registry.example/team/custom-agent:2",
+        catalogImages,
+      }),
+    ).toBe(false);
+    expect(
+      workspaceFollowsImage({
+        saved: `${own}-lite:3f1c2a9`,
+        next: `${own}:3f1c2a9`,
+        catalogImages,
+      }),
+    ).toBe(false);
+    // A registry port is not a tag.
+    expect(
+      workspaceFollowsImage({
+        saved: "registry.example:5000/team/agent",
+        next: "registry.example:5001/team/agent",
+        catalogImages,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("maintainedImageTagConflict", () => {
+  const catalogImages = getAgentCatalogImages({
+    registry: AGENT_CATALOG_IMAGE_REGISTRY,
+    tag: "1.6.0-rc.3",
+  });
+
+  test("explains that a hand-typed tag of a maintained image runs as this release", () => {
+    expect(
+      maintainedImageTagConflict({
+        image: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode:1.6.0-rc.1`,
+        catalogImages,
+      }),
+    ).toBe(
+      `Every tag of ${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode runs as this deployment's release, ${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode:1.6.0-rc.3. To run a different build, pin it by digest: ${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode@sha256:<digest>.`,
+    );
+  });
+
+  test("has nothing to say about images that launch as saved", () => {
+    for (const image of [
+      catalogImages.opencode,
+      `${catalogImages.opencode}@sha256:${"a".repeat(64)}`,
+      `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode@sha256:${"b".repeat(64)}`,
+      "registry.example.test/my-agent:1.0.0",
+    ])
+      expect(maintainedImageTagConflict({ image, catalogImages })).toBeNull();
   });
 });

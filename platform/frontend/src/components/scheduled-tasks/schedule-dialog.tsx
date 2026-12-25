@@ -1,12 +1,16 @@
 "use client";
 
 import { type ReactNode, useRef, useState } from "react";
+import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
+import { AdvancedSection } from "@/components/advanced-section";
+import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { AgentSelector } from "@/components/agent-selector";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
@@ -15,15 +19,18 @@ import {
   useUpdateScheduleTrigger,
 } from "@/lib/schedule-trigger.query";
 import {
+  RunAsField,
+  RunAsSummary,
+  scheduleServiceAccountId,
+} from "./run-as-field";
+import { ScheduleTriggerPicker } from "./schedule-trigger-picker";
+import {
   DEFAULT_FORM_STATE,
   isValidCronExpression,
   type ScheduleTriggerFormState,
 } from "./schedule-trigger.utils";
-import { ScheduleTriggerPicker } from "./schedule-trigger-picker";
 
-export type ScheduleDialogDefaults = Partial<
-  ScheduleTriggerFormState & { enabled: boolean }
->;
+export type ScheduleDialogDefaults = Partial<ScheduleTriggerFormState>;
 
 export function ScheduleDialog({
   projectId,
@@ -32,7 +39,7 @@ export function ScheduleDialog({
   open,
   onOpenChange,
   title,
-  description = "Run an agent manually or on a recurring schedule in this project.",
+  description = "Run an agent on a recurring schedule in this project.",
   submitLabel,
   initialValues,
   fixedAgent,
@@ -53,7 +60,7 @@ export function ScheduleDialog({
   submitLabel?: string;
   initialValues?: ScheduleDialogDefaults;
   fixedAgent?: { id: string; name: string };
-  /** Caller-owned project selection; omitted in an existing project. */
+  /** Caller-owned project selection, shown under Advanced; omitted in an existing project. */
   projectField?: ReactNode;
   /** Resolves or creates the destination only when the form is submitted. */
   resolveProjectId?: () => Promise<string>;
@@ -66,9 +73,13 @@ export function ScheduleDialog({
   const { data: canReadAgents } = useHasPermissions({ agent: ["read"] });
   const createSchedule = useCreateScheduleTrigger();
   const updateSchedule = useUpdateScheduleTrigger();
-  const [enabled, setEnabled] = useState(
-    schedule?.enabled ?? initialValues?.enabled ?? false,
-  );
+  // New schedules start active; only an edit can pause or resume one.
+  const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
+  // Who a new schedule runs as; an existing one keeps its actor.
+  const [serviceAccountId, setServiceAccountId] = useState<string | null>(null);
+  const actingServiceAccountId = schedule
+    ? scheduleServiceAccountId(schedule.actorUserId)
+    : null;
   const [form, setForm] = useState<ScheduleTriggerFormState>(() =>
     schedule
       ? {
@@ -86,6 +97,11 @@ export function ScheduleDialog({
         },
   );
 
+  const [labels, setLabels] = useState<ProfileLabel[]>(
+    () => schedule?.labels?.map(({ key, value }) => ({ key, value })) ?? [],
+  );
+  const labelsRef = useRef<ProfileLabelsRef>(null);
+
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
@@ -93,8 +109,9 @@ export function ScheduleDialog({
   const update = (patch: Partial<ScheduleTriggerFormState>) =>
     setForm((current) => ({ ...current, ...patch }));
 
+  // A new schedule left unnamed is named by the server.
   const isValid =
-    form.name.trim().length > 0 &&
+    (!isEditing || form.name.trim().length > 0) &&
     form.messageTemplate.trim().length > 0 &&
     isValidCronExpression(form.cronExpression) &&
     (!!fixedAgent || canReadAgents !== true || form.agentId.length > 0);
@@ -113,12 +130,14 @@ export function ScheduleDialog({
         : canReadAgents === true && form.agentId
           ? { agentId: form.agentId }
           : {};
+      const name = form.name.trim();
       const fields = {
-        name: form.name.trim(),
+        ...(name ? { name } : {}),
         enabled,
         messageTemplate: form.messageTemplate.trim(),
         cronExpression: form.cronExpression.trim(),
         timezone: form.timezone.trim(),
+        labels: labelsRef.current?.saveUnsavedLabel() ?? labels,
         ...agentFields,
       };
       let result: ScheduleTrigger | null;
@@ -136,6 +155,7 @@ export function ScheduleDialog({
         result = await createSchedule.mutateAsync({
           ...fields,
           projectId: targetProjectId,
+          ...(serviceAccountId ? { serviceAccountId } : {}),
         });
       }
       if (!result)
@@ -166,7 +186,7 @@ export function ScheduleDialog({
       preventCloseOnInteractOutside={isPending}
       size="medium"
       onSubmit={onSubmit}
-      bodyClassName="space-y-3"
+      bodyClassName="space-y-4"
       footer={
         <>
           <Button
@@ -193,24 +213,24 @@ export function ScheduleDialog({
           <InlineNoticeText>{disabledReason ?? error}</InlineNoticeText>
         </InlineNotice>
       )}
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <Label htmlFor="schedule-name">
-          Name <RequiredMark />
+          Name {isEditing && <RequiredMark />}
         </Label>
         <Input
           id="schedule-name"
           autoComplete="off"
           data-1p-ignore="true"
-          aria-required
+          aria-required={isEditing}
           value={form.name}
           onChange={(e) => update({ name: e.target.value })}
-          placeholder="Weekly summary"
+          placeholder={isEditing ? undefined : "Named automatically if empty"}
           maxLength={256}
         />
       </div>
 
       {!fixedAgent && canReadAgents === true && (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <Label>
             Agent <RequiredMark />
           </Label>
@@ -228,7 +248,19 @@ export function ScheduleDialog({
         </div>
       )}
 
-      <div className="space-y-1.5">
+      {actingServiceAccountId ? (
+        <RunAsSummary serviceAccountId={actingServiceAccountId} />
+      ) : (
+        !isEditing && (
+          <RunAsField
+            value={serviceAccountId}
+            onValueChange={setServiceAccountId}
+            open={open}
+          />
+        )
+      )}
+
+      <div className="space-y-2">
         <Label htmlFor="schedule-prompt">
           Task prompt <RequiredMark />
         </Label>
@@ -244,23 +276,51 @@ export function ScheduleDialog({
         />
       </div>
 
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <ScheduleTriggerPicker
           value={{
-            enabled,
             cronExpression: form.cronExpression,
             timezone: form.timezone,
           }}
-          onChange={(next) => {
-            setEnabled(next.enabled);
+          onChange={(next) =>
             update({
               cronExpression: next.cronExpression,
               timezone: next.timezone,
-            });
-          }}
+            })
+          }
+          paused={!enabled}
         />
       </div>
-      {projectField}
+      {isEditing && (
+        <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
+          <div className="min-w-0">
+            <Label htmlFor="schedule-active">Active</Label>
+            <p className="text-xs text-muted-foreground">
+              {enabled ? (
+                <span>Runs on this schedule.</span>
+              ) : (
+                <span>Paused. Runs only when you start it.</span>
+              )}
+            </p>
+          </div>
+          <Switch
+            id="schedule-active"
+            checked={enabled}
+            onCheckedChange={setEnabled}
+          />
+        </div>
+      )}
+      {/* One Advanced holds the caller's project choice and the labels. */}
+      <AdvancedSection keepMounted defaultOpen={labels.length > 0}>
+        <div className="space-y-4">
+          {projectField}
+          <AdvancedLabelsSection
+            ref={labelsRef}
+            labels={labels}
+            onLabelsChange={setLabels}
+          />
+        </div>
+      </AdvancedSection>
     </StandardFormDialog>
   );
 }

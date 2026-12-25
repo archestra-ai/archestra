@@ -176,7 +176,7 @@ test("requires cost permission for organization usage and never widens a caller-
     cost: "50",
   });
   const role = await makeCustomRole(organizationId, {
-    permission: { llmCost: ["read"] },
+    permission: { usage: ["read"] },
   });
   await MemberModel.updateRole(user.id, organizationId, role.role);
   const people = await app.inject({

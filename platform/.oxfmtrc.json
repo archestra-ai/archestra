@@ -1,0 +1,45 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "useTabs": false,
+  "tabWidth": 2,
+  "printWidth": 80,
+  "singleQuote": false,
+  "jsxSingleQuote": false,
+  "quoteProps": "as-needed",
+  "trailingComma": "all",
+  "semi": true,
+  "arrowParens": "always",
+  "bracketSameLine": false,
+  "bracketSpacing": true,
+  "sortPackageJson": false,
+  "sortImports": {
+    "groups": [
+      "builtin",
+      "external",
+      [
+        "internal",
+        "subpath"
+      ],
+      "parent",
+      [
+        "sibling",
+        "index"
+      ],
+      "unknown"
+    ],
+    "newlinesBetween": false,
+    "partitionByNewline": true
+  },
+  "ignorePatterns": [
+    "*",
+    "!*/",
+    "!*.ts",
+    "!*.tsx",
+    "!e2e-tests/**/*.mts",
+    "!benchmarks/**/*.mjs",
+    "helm/",
+    "*.gen.ts",
+    "*.generated.ts",
+    "**/archestra-rs/*/index.d.ts"
+  ]
+}

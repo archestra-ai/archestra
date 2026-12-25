@@ -111,6 +111,11 @@ export const CONSULT_BACKEND_TERMS: Record<
     explanation:
       "The platform's built-in labeler, which asks the agent's model (or the organization's default).",
   },
+  stock: {
+    label: "Auto-approve",
+    explanation:
+      "The policy approves these calls without asking anyone and records each approval.",
+  },
 };
 
 /**
@@ -145,16 +150,46 @@ export function consultAnswerSummary(consult: ExternalConsult): string | null {
     });
     return parts.length ? `Removed ${parts.join(", ")}` : null;
   }
+  // A labeler answers with the label flat (`delta_trust`) or nested (`delta`).
+  const delta =
+    fields.delta && typeof fields.delta === "object"
+      ? (fields.delta as Record<string, unknown>)
+      : {};
+  const trust = fields.delta_trust ?? delta.trust;
+  const audience = fields.delta_audience ?? delta.audience;
   const label = [
-    typeof fields.delta_trust === "string"
-      ? `Trust ${fields.delta_trust}`
-      : null,
-    typeof fields.delta_audience === "string"
-      ? `audience ${fields.delta_audience}`
+    typeof trust === "string" ? `Trust ${trust}` : null,
+    typeof audience === "string" ||
+    (Array.isArray(audience) && audience.length > 0)
+      ? `audience ${answerValueText(audience)}`
       : null,
   ].filter(Boolean);
   if (label.length) return capitalize(label.join(" · "));
   return null;
+}
+
+/**
+ * One value of a consult's answer as a short line of text. An answer nests
+ * objects and lists, such as a labeler's `delta`, which `String()` would
+ * print as `[object Object]`.
+ */
+export function answerValueText(value: unknown, nested = false): string {
+  if (value === null || value === undefined) return "none";
+  if (Array.isArray(value)) {
+    return value.length
+      ? value.map((item) => answerValueText(item, true)).join(", ")
+      : "none";
+  }
+  if (typeof value === "object") {
+    if (nested) return JSON.stringify(value);
+    const entries = Object.entries(value);
+    return entries.length
+      ? entries
+          .map(([key, item]) => `${key} ${answerValueText(item, true)}`)
+          .join(" · ")
+      : "no change";
+  }
+  return String(value);
 }
 
 // ============================================================================

@@ -16,7 +16,7 @@ import {
 } from "./chat-controls";
 import { validateChatLink } from "./chat-links-editor.utils";
 import { validateOnboardingWizard } from "./onboarding-wizards-editor.utils";
-import { OnboardingGuide, SiteAnnouncement } from "./welcome-controls";
+import { OnboardingGuide, SiteAnnouncementSetting } from "./welcome-controls";
 
 export function AppearanceEditor({
   id,
@@ -166,18 +166,30 @@ export function AppearanceEditor({
       break;
     case "notification":
       content = (
-        <SiteAnnouncement
+        <SiteAnnouncementSetting
           content={draft.notificationContent}
           expiresAt={draft.notificationExpiresAt}
+          dismissible={draft.notificationDismissible}
+          tone={draft.notificationTone}
+          linkText={draft.notificationLinkText}
+          linkUrl={draft.notificationLinkUrl}
           disabled={!canEdit}
-          onChange={(content, expiresAt) => {
-            change("notificationContent", content);
-            change("notificationExpiresAt", expiresAt);
+          onChange={(value) => {
+            change("notificationContent", value.content);
+            change("notificationExpiresAt", value.expiresAt);
+            change("notificationDismissible", value.dismissible);
+            change("notificationTone", value.tone);
+            change("notificationLinkText", value.linkText);
+            change("notificationLinkUrl", value.linkUrl);
             change("notificationDeleted", false);
           }}
           onRemove={() => {
             change("notificationContent", "");
             change("notificationExpiresAt", null);
+            change("notificationDismissible", true);
+            change("notificationTone", "info");
+            change("notificationLinkText", "");
+            change("notificationLinkUrl", "");
             change("notificationDeleted", true);
           }}
         />

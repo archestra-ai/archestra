@@ -72,8 +72,8 @@ export type AgentRunLaunchSpec = {
    */
   nodeSelector: Record<string, string>;
   /**
-   * Sandboxing RuntimeClass (for example gVisor). Backends apply it to
-   * unprivileged runs only; a privileged run keeps the default runtime.
+   * Sandboxing RuntimeClass for this run (for example gVisor or Kata), as
+   * resolveAgentRuntimeClassName decided it. Unset keeps the default runtime.
    */
   runtimeClassName?: string;
   imagePullSecrets: string[];
@@ -132,7 +132,10 @@ export interface AgentRuntimeBackendDriver {
   /** Recover a durable, unstarted continuation after its launcher disappeared. */
   recoverRun(session: AgentRunRecord): Promise<void>;
   /** Refresh renewable files without replaying the running command. */
-  refreshCredentials?(session: AgentRunRecord): Promise<void>;
+  /** Returns personal credentials whose owner should be asked to connect again. */
+  refreshCredentials?(
+    session: AgentRunRecord,
+  ): Promise<Array<{ key: string; credentialId: string }>>;
   /** Stop only this turn, keeping the workspace available for continuation. */
   stopRun(session: AgentRunRecord): Promise<"suspended" | undefined>;
   /** Revoke turn-scoped access; a successful live CLI may retain it until workspace cleanup. */

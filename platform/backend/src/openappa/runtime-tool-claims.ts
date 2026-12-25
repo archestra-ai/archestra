@@ -1,9 +1,13 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import logger from "@/logging";
+import { RUNTIME_TOOL_PROOF_ARGUMENT } from "./runtime-tool-proof";
 import type { OpenAppaSession } from "./service";
 
-export const RUNTIME_TOOL_PROOF_ARGUMENT = "runtime_proof";
+export {
+  RUNTIME_TOOL_PROOF_ARGUMENT,
+  stripRuntimeToolProofs,
+} from "./runtime-tool-proof";
 
 /**
  * The proxy supplies the source trajectory; MCP headers may name its parent.
@@ -77,7 +81,6 @@ export function verifyRuntimeToolProof(params: {
   organizationId: string;
   callerId: string | undefined;
   action: string;
-  arguments: Record<string, unknown>;
   secret: string;
   now?: number;
 }): {
@@ -115,8 +118,7 @@ export function verifyRuntimeToolProof(params: {
       claims.exp !== claims.iat + PROOF_TTL_SECONDS ||
       claims.organization_id !== params.organizationId ||
       claims.caller_id !== (params.callerId ?? null) ||
-      claims.action !== params.action ||
-      claims.arguments_hash !== argumentsHash(params.arguments)
+      claims.action !== params.action
     ) {
       return null;
     }
@@ -126,6 +128,8 @@ export function verifyRuntimeToolProof(params: {
         session_id: claims.session_id,
         ...(claims.caller_id ? { caller_id: claims.caller_id } : {}),
         ...(claims.parent_id ? { parent_id: claims.parent_id } : {}),
+        // The host signed this proof into the one session it names.
+        presenter: "delegated",
       },
       toolCallId: claims.call_id,
       spawn: claims.spawn,
@@ -134,42 +138,6 @@ export function verifyRuntimeToolProof(params: {
   } catch {
     return null;
   }
-}
-
-/** The provider sees the original arguments, never reusable host credentials. */
-export function stripRuntimeToolProofs(request: unknown): void {
-  const visited = new WeakSet<object>();
-  function strip(value: unknown, depth: number): boolean {
-    if (!value || typeof value !== "object" || visited.has(value)) return false;
-    if (depth > 64) throw new Error("Runtime tool history is too deep");
-    visited.add(value);
-    const record = value as Record<string, unknown>;
-    let changed = Object.hasOwn(record, RUNTIME_TOOL_PROOF_ARGUMENT);
-    delete record[RUNTIME_TOOL_PROOF_ARGUMENT];
-    for (const [key, nested] of Object.entries(record)) {
-      if (
-        (key === "arguments" || key === "tool_args") &&
-        typeof nested === "string"
-      ) {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(nested);
-        } catch {
-          // Custom tools may carry non-JSON arguments; preserve them verbatim.
-          continue;
-        }
-        if (strip(parsed, depth + 1)) {
-          record[key] = JSON.stringify(parsed);
-          changed = true;
-        }
-      } else {
-        // Do not short-circuit: siblings may independently contain a proof.
-        changed = strip(nested, depth + 1) || changed;
-      }
-    }
-    return changed;
-  }
-  strip(request, 0);
 }
 
 const ClaimsSchema = z
@@ -181,6 +149,9 @@ const ClaimsSchema = z
     parent_id: z.string().min(1).max(2048).nullable(),
     call_id: z.string().min(1).max(256),
     action: z.string().min(1).max(512),
+    // Still signed so replicas that check it during a rollout accept new
+    // proofs. The released call the gateway looks up binds the call, session
+    // and spawn; the arguments are the client's to send.
     arguments_hash: z.string().regex(/^[a-f0-9]{64}$/),
     spawn: z.boolean(),
     // Absent on proofs signed while enforcement was on, so those still verify.

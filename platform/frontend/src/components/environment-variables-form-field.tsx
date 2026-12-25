@@ -12,10 +12,12 @@ import type {
   UseFormSetValue,
   UseFormWatch,
 } from "react-hook-form";
+import { CredentialVariableDialog } from "@/components/credential-variable-dialog";
 import {
-  AddListItemButton,
-  EmptyListState,
-} from "@/components/empty-list-state";
+  AddEnvironmentEntryButtons,
+  AddEnvironmentEntryMenu,
+} from "@/components/deployment-environment-variables-editor";
+import { AddListItemButton, EmptyState } from "@/components/empty-state";
 import {
   EnvFromDialog,
   type EnvFromDraft,
@@ -32,15 +34,12 @@ import {
 } from "@/components/secret-file-dialog";
 import { Button } from "@/components/ui/button";
 import { FormDescription } from "@/components/ui/form";
-import {
-  useCanAttachCredential,
-  useRuntimeCredentials,
-} from "@/lib/runtime-credentials.query";
+import { useCredentialBindings } from "@/components/use-credential-bindings";
 
 interface EnvironmentVariablesFormFieldProps<TFieldValues extends FieldValues> {
-  // biome-ignore lint/suspicious/noExplicitAny: Generic field array types require any for flexibility
+  // oxlint-disable-next-line typescript/no-explicit-any -- Generic field array types require any for flexibility
   fields: FieldArrayWithId<TFieldValues, any, "id">[];
-  // biome-ignore lint/suspicious/noExplicitAny: Generic field array types require any for flexibility
+  // oxlint-disable-next-line typescript/no-explicit-any -- Generic field array types require any for flexibility
   append: UseFieldArrayAppend<TFieldValues, any>;
   remove: UseFieldArrayRemove;
   fieldNamePrefix: string;
@@ -71,7 +70,7 @@ interface EnvironmentVariablesFormFieldProps<TFieldValues extends FieldValues> {
   validateValue?: (value: string) => string | null;
   /** Optional envFrom field array for injecting env from K8s Secrets/ConfigMaps */
   envFrom?: {
-    // biome-ignore lint/suspicious/noExplicitAny: Generic field array types require any for flexibility
+    // oxlint-disable-next-line typescript/no-explicit-any -- Generic field array types require any for flexibility
     fields: FieldArrayWithId<any, any, "id">[];
     append: (value: {
       type: "secret" | "configMap";
@@ -79,16 +78,16 @@ interface EnvironmentVariablesFormFieldProps<TFieldValues extends FieldValues> {
       prefix: string;
     }) => void;
     remove: (index: number) => void;
-    // biome-ignore lint/suspicious/noExplicitAny: Generic form watch/setValue/register require any
+    // oxlint-disable-next-line typescript/no-explicit-any -- Generic form watch/setValue/register require any
     watch: (name: any) => any;
     setValue: (
-      // biome-ignore lint/suspicious/noExplicitAny: Generic form watch/setValue/register require any
+      // oxlint-disable-next-line typescript/no-explicit-any -- Generic form watch/setValue/register require any
       name: any,
-      // biome-ignore lint/suspicious/noExplicitAny: Generic form watch/setValue/register require any
+      // oxlint-disable-next-line typescript/no-explicit-any -- Generic form watch/setValue/register require any
       value: any,
       options?: { shouldDirty: boolean },
     ) => void;
-    // biome-ignore lint/suspicious/noExplicitAny: Generic form watch/setValue/register require any
+    // oxlint-disable-next-line typescript/no-explicit-any -- Generic form watch/setValue/register require any
     register: (name: any) => any;
     fieldNamePrefix: string;
   };
@@ -112,29 +111,43 @@ export function EnvironmentVariablesFormField<
   validateValue,
   envFrom,
 }: EnvironmentVariablesFormFieldProps<TFieldValues>) {
-  const { data: credentials = [] } = useRuntimeCredentials();
-  const canAttach = useCanAttachCredential();
-  const credentialBindingOptions = credentials
-    .filter(
-      (credential) =>
-        !disablePromptOnInstallation || credential.allowOrganization,
-    )
-    .map((credential) => ({
-      id: credential.key,
-      label: credential.name,
-      description: credential.description,
-      icon: credential.icon,
-      defaultKey: credential.kind?.startsWith("github_")
-        ? "GITHUB_TOKEN"
-        : credential.key.toUpperCase().replace(/[^A-Z0-9_]/g, "_"),
-      allowedScopes: credential.allowOrganization
-        ? ["static" as const]
-        : ["installation" as const],
-      canAttach: canAttach(credential.id),
-    }));
+  const bindings = useCredentialBindings();
+  // A server every installation shares cannot take each person's own value.
+  const credentialBindingOptions = bindings.options.filter(
+    (option) =>
+      !disablePromptOnInstallation || option.allowedScopes.includes("static"),
+  );
   const [envVarDialog, setEnvVarDialog] = useState<
-    { mode: "add" } | { mode: "edit"; index: number } | null
+    | { mode: "add"; type: "secret" | "plain_text" }
+    | { mode: "edit"; index: number }
+    | null
   >(null);
+  const editingDraft =
+    envVarDialog?.mode === "edit"
+      ? readRowAsDraft(form, fieldNamePrefix, envVarDialog.index)
+      : null;
+  // Secrets open the credential dialog; plain settings the generic one.
+  const editsCredential =
+    envVarDialog !== null &&
+    (envVarDialog.mode === "add"
+      ? envVarDialog.type === "secret"
+      : editingDraft?.type === "secret");
+  const otherKeys = readOtherKeys(
+    form,
+    fieldNamePrefix,
+    fields,
+    envVarDialog?.mode === "edit" ? envVarDialog.index : null,
+  );
+  const confirmEnvVar = (draft: EnvVarDraft) => {
+    if (envVarDialog?.mode === "add") {
+      (append as (value: unknown) => void)(draftToRow(draft));
+    } else if (envVarDialog?.mode === "edit") {
+      applyDraftToRow(form, fieldNamePrefix, envVarDialog.index, draft);
+    }
+    setEnvVarDialog(null);
+  };
+  const addCredential = () => setEnvVarDialog({ mode: "add", type: "secret" });
+  const addSetting = () => setEnvVarDialog({ mode: "add", type: "plain_text" });
   const [envFromDialog, setEnvFromDialog] = useState<
     { mode: "add" } | { mode: "edit"; index: number } | null
   >(null);
@@ -168,17 +181,17 @@ export function EnvironmentVariablesFormField<
             });
           const envVarCount = envVarIndexes.length;
 
-          const addVariableButton = (
-            <AddListItemButton
-              label="Add Variable"
-              onClick={() => setEnvVarDialog({ mode: "add" })}
-            />
-          );
           if (envVarCount === 0) {
             return (
-              <EmptyListState
-                message="No environment variables yet."
-                action={addVariableButton}
+              <EmptyState
+                variant="inline"
+                title="No credentials or settings yet."
+                action={
+                  <AddEnvironmentEntryButtons
+                    onCredential={addCredential}
+                    onSetting={addSetting}
+                  />
+                }
               />
             );
           }
@@ -187,14 +200,14 @@ export function EnvironmentVariablesFormField<
             <>
               {showDescription && (
                 <FormDescription className="text-xs">
-                  Configure environment variables for the MCP server. Use
-                  "Secret" type for sensitive values.
+                  Credentials are tokens or keys, hidden after saving. Settings
+                  are plain values.
                 </FormDescription>
               )}
               {/* TODO(e2e): existing tests in platform/e2e-tests drive the inline
                 inputs (placeholder "API_KEY", inline Type Select, inline scope
                 checkbox). After this refactor those interactions live in
-                EnvironmentVariableDialog — tests must click "Add Variable"
+                EnvironmentVariableDialog — tests must click "Add setting"
                 first, then operate inside the modal. */}
               <EnvironmentVariablesReadOnlyTable
                 credentialLabels={Object.fromEntries(
@@ -208,43 +221,64 @@ export function EnvironmentVariablesFormField<
                 rowIndexes={envVarIndexes}
                 fieldNamePrefix={fieldNamePrefix}
                 secretKeysWithStoredValue={secretKeysWithStoredValue}
+                credentialStatus={Object.fromEntries(
+                  credentialBindingOptions.map((option) => [
+                    option.id,
+                    {
+                      connected: option.connected,
+                      canConnect: option.canConnect,
+                    },
+                  ]),
+                )}
                 onEdit={(index) => setEnvVarDialog({ mode: "edit", index })}
+                onConnect={(index) => setEnvVarDialog({ mode: "edit", index })}
                 onDelete={(index) => remove(index)}
               />
-              {addVariableButton}
+              <AddEnvironmentEntryMenu
+                onCredential={addCredential}
+                onSetting={addSetting}
+              />
             </>
           );
         })()}
       </div>
 
+      <CredentialVariableDialog
+        target="server"
+        open={editsCredential}
+        mode={envVarDialog?.mode === "edit" ? "edit" : "add"}
+        initial={editingDraft}
+        existingKeys={otherKeys}
+        options={credentialBindingOptions}
+        requiredDescription="Block installation until the user supplies a value."
+        createCredential={bindings.createCredential}
+        connectCredential={bindings.connectCredential}
+        connectGitHub={bindings.connectGitHub}
+        oneOffValue={{
+          storedKeys: secretKeysWithStoredValue,
+          validate: validateValue,
+        }}
+        perPersonDisabledReason={
+          disablePromptOnInstallation
+            ? (disablePromptOnInstallationReason ??
+              "Not available for this server.")
+            : undefined
+        }
+        onClose={() => setEnvVarDialog(null)}
+        onConfirm={confirmEnvVar}
+      />
       <EnvironmentVariableDialog
         credentialBindingOptions={credentialBindingOptions}
-        open={envVarDialog !== null}
+        open={envVarDialog !== null && !editsCredential}
         mode={envVarDialog?.mode === "edit" ? "edit" : "add"}
-        initial={
-          envVarDialog?.mode === "edit"
-            ? readRowAsDraft(form, fieldNamePrefix, envVarDialog.index)
-            : null
-        }
-        existingKeys={readOtherKeys(
-          form,
-          fieldNamePrefix,
-          fields,
-          envVarDialog?.mode === "edit" ? envVarDialog.index : null,
-        )}
+        initial={editingDraft}
+        existingKeys={otherKeys}
         secretKeysWithStoredValue={secretKeysWithStoredValue}
         disableInstallation={disablePromptOnInstallation}
         disableInstallationReason={disablePromptOnInstallationReason}
         validateValue={validateValue}
         onClose={() => setEnvVarDialog(null)}
-        onConfirm={(draft) => {
-          if (envVarDialog?.mode === "add") {
-            (append as (value: unknown) => void)(draftToRow(draft));
-          } else if (envVarDialog?.mode === "edit") {
-            applyDraftToRow(form, fieldNamePrefix, envVarDialog.index, draft);
-          }
-          setEnvVarDialog(null);
-        }}
+        onConfirm={confirmEnvVar}
       />
 
       {/* Environment From k8s Secrets / ConfigMaps Section */}
@@ -256,8 +290,9 @@ export function EnvironmentVariablesFormField<
           />
 
           {envFrom.fields.length === 0 ? (
-            <EmptyListState
-              message="No sources yet."
+            <EmptyState
+              variant="inline"
+              title="No sources yet."
               action={
                 <AddListItemButton
                   label="Add Source"
@@ -285,9 +320,9 @@ export function EnvironmentVariablesFormField<
                     `${envFrom.fieldNamePrefix}.${index}.prefix`,
                   ) as string | undefined;
                   return (
-                    // biome-ignore lint/a11y/useSemanticElements: row contains a nested delete <button>
                     <div
                       key={field.id}
+                      // oxlint-disable-next-line archestra/use-semantic-elements -- row contains a nested delete <button>
                       role="button"
                       tabIndex={0}
                       onClick={() => setEnvFromDialog({ mode: "edit", index })}
@@ -381,8 +416,9 @@ export function EnvironmentVariablesFormField<
 
           if (secretFileIndices.length === 0) {
             return (
-              <EmptyListState
-                message="No secret files yet."
+              <EmptyState
+                variant="inline"
+                title="No secret files yet."
                 action={addSecretFileButton}
               />
             );
@@ -481,7 +517,7 @@ function readRowAsDraft<TFieldValues extends FieldValues>(
 function readOtherKeys<TFieldValues extends FieldValues>(
   form: { watch: UseFormWatch<TFieldValues> },
   prefix: string,
-  // biome-ignore lint/suspicious/noExplicitAny: field arrays require generic any
+  // oxlint-disable-next-line typescript/no-explicit-any -- field arrays require generic any
   fields: FieldArrayWithId<TFieldValues, any, "id">[],
   excludeIndex: number | null,
 ): string[] {
@@ -606,7 +642,7 @@ function readSecretFileRowAsDraft<TFieldValues extends FieldValues>(
 function readOtherSecretFileKeys<TFieldValues extends FieldValues>(
   form: { watch: UseFormWatch<TFieldValues> },
   prefix: string,
-  // biome-ignore lint/suspicious/noExplicitAny: field arrays require generic any
+  // oxlint-disable-next-line typescript/no-explicit-any -- field arrays require generic any
   fields: FieldArrayWithId<TFieldValues, any, "id">[],
   excludeIndex: number | null,
 ): string[] {

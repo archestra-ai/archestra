@@ -43,11 +43,17 @@ class AgentRunAttentionNoticeModel {
           ),
           inArray(schema.chatopsChannelBindingsTable.provider, [
             "slack",
+            "ms-teams",
             "jira",
           ]),
         ),
       );
-    if (!binding?.workspaceId) return;
+    // MS Teams posts through the run's saved conversation, which a 1:1 chat
+    // has without a team (workspace) id.
+    if (!binding) return;
+    if (binding.provider === "ms-teams") {
+      if (!target.conversationReference) return;
+    } else if (!binding.workspaceId) return;
     if (
       binding.provider === "slack" &&
       (!/^\d+\.\d+$/.test(target.threadId) ||

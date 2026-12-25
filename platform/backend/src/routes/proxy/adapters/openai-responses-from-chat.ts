@@ -41,9 +41,9 @@ const COMPLETED_STOP_REASONS = new Set([
   "STOP_SEQUENCE",
 ]);
 
-class ResponsesFromChatAdapter<TResponse>
-  implements LLMResponseAdapter<TResponse>
-{
+class ResponsesFromChatAdapter<
+  TResponse,
+> implements LLMResponseAdapter<TResponse> {
   readonly provider: SupportedProvider;
   private inner: LLMResponseAdapter<TResponse>;
   // The inner logged-domain response after a policy change. For nested
@@ -147,9 +147,10 @@ class ResponsesFromChatAdapter<TResponse>
   }
 }
 
-class ResponsesFromChatStreamAdapter<TChunk, TResponse>
-  implements LLMStreamAdapter<TChunk, TResponse>
-{
+class ResponsesFromChatStreamAdapter<
+  TChunk,
+  TResponse,
+> implements LLMStreamAdapter<TChunk, TResponse> {
   readonly provider: SupportedProvider;
   private inner: LLMStreamAdapter<TChunk, TResponse>;
   private ctx: OpenaiResponsesContext;

@@ -5,7 +5,6 @@ import {
   LABELS_VALUE_DELIMITER,
 } from "@archestra/shared";
 import { Check, ChevronDown, Search, X } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,6 +16,7 @@ import {
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import type { QueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
 import { parseLabelsParam } from "@/lib/labels-param";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 export interface LabelSelectProps {

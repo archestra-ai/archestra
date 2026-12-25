@@ -1,6 +1,5 @@
 import {
   and,
-  desc,
   eq,
   inArray,
   isNotNull,
@@ -8,6 +7,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
 import logger from "@/logging";
 import {
@@ -24,43 +24,162 @@ const table = schema.openappaSessionsTable;
 
 /**
  * Lineage queries and session-receipt tokens for OpenAPPA runtime records.
- * The native runtime writes every row. The proxy reads these rows to
- * attach a new session to an existing history.
+ * The native runtime owns session rows. The host also retains immutable
+ * identity indexes and receipts in the shared operations ledger.
  */
 class OpenAppaSessionModel {
-  /** Reads retained bytes only for their authenticated recipient after enforcement is waived. */
-  static async waivedPeerBody(params: {
+  /**
+   * Bind an observed native Grok ID after verified child admission. Resuming a
+   * transcript changes its native ID while retaining the governed actor.
+   * This index contains identity only, never a message body or authorization.
+   */
+  static async retainGrokChildIdentity(params: {
     organizationId: string;
-    callerId: string;
-    sessionId: string;
-    parentId?: string;
-    messageId: string;
-  }): Promise<string | null> {
-    const peer = schema.openappaEmbeddedPeerMessagesTable;
-    const [row] = await db
-      .select({ body: peer.body })
-      .from(peer)
-      .innerJoin(
-        table,
-        and(
-          eq(table.root, peer.root),
-          sql`${peer.recipient} = CASE WHEN ${table.parentId} IS NULL THEN ${table.root} ELSE ${table.actor} END`,
-        ),
-      )
+    callerId?: string;
+    parentId: string;
+    childSessionId: string;
+    nativeId: string;
+  }): Promise<void> {
+    const existing = await OpenAppaSessionModel.grokChildIdentity(params);
+    if (existing) {
+      if (existing !== params.childSessionId)
+        throw new ApiError(409, "Grok native child identity is already bound.");
+      return;
+    }
+    const operations = schema.openappaOperationsTable;
+    await db.execute(sql`
+      INSERT INTO ${operations} (organization_id, session_id, caller_id, root, operation_id, status, input, decision)
+      SELECT child.organization_id, child.parent_id, child.caller_id, child.root,
+        ${`${GROK_CHILD_IDENTITY}${params.nativeId}`}, 'complete',
+        ${JSON.stringify({ childSessionId: params.childSessionId })}::jsonb,
+        '{"decision":"ack"}'::jsonb
+      FROM ${table} AS child
+      WHERE child.organization_id = ${params.organizationId}
+        AND child.session_id = ${params.childSessionId}
+        AND child.parent_id = ${params.parentId}
+        AND child.caller_id IS NOT DISTINCT FROM ${params.callerId ?? null}
+      ON CONFLICT DO NOTHING
+    `);
+    const retained = await OpenAppaSessionModel.grokChildIdentity(params);
+    if (retained && retained !== params.childSessionId)
+      throw new ApiError(409, "Grok native child identity is already bound.");
+  }
+
+  static async grokChildIdentity(params: {
+    organizationId: string;
+    callerId?: string;
+    parentId: string;
+    nativeId: string;
+  }): Promise<string | undefined> {
+    const operations = schema.openappaOperationsTable;
+    const rows = await db.execute<{ childSessionId: string }>(sql`
+      SELECT child.session_id AS "childSessionId"
+      FROM ${operations} AS binding
+      JOIN ${table} AS child
+        ON child.organization_id = binding.organization_id
+        AND child.root = binding.root
+        AND child.parent_id = binding.session_id
+        AND child.caller_id IS NOT DISTINCT FROM binding.caller_id
+        AND child.session_id = binding.input->>'childSessionId'
+      WHERE binding.organization_id = ${params.organizationId}
+        AND binding.session_id = ${params.parentId}
+        AND binding.caller_id IS NOT DISTINCT FROM ${params.callerId ?? null}
+        AND binding.operation_id = ${`${GROK_CHILD_IDENTITY}${params.nativeId}`}
+        AND binding.status = 'complete'
+      LIMIT 2
+    `);
+    return rows.rows.length === 1 ? rows.rows[0].childSessionId : undefined;
+  }
+
+  /**
+   * The native Grok ids among `nativeIds` that name a child of `parentId`.
+   * Wider than `grokChildIdentity` on purpose: any retained binding counts, so
+   * an id in doubt reads as a child's.
+   */
+  static async grokChildNativeIds(params: {
+    organizationId: string;
+    parentId: string;
+    nativeIds: readonly string[];
+  }): Promise<Set<string>> {
+    if (params.nativeIds.length === 0) return new Set();
+    const operations = schema.openappaOperationsTable;
+    const rows = await db
+      .select({ operationId: operations.operationId })
+      .from(operations)
       .where(
         and(
-          eq(table.organizationId, params.organizationId),
-          eq(table.callerId, params.callerId),
-          eq(table.sessionId, params.sessionId),
-          params.parentId
-            ? eq(table.parentId, params.parentId)
-            : isNull(table.parentId),
-          eq(peer.id, params.messageId),
-          sql`${peer.expiresAt} > ${Math.floor(Date.now() / 1000)}`,
+          eq(operations.organizationId, params.organizationId),
+          eq(operations.sessionId, params.parentId),
+          inArray(
+            operations.operationId,
+            params.nativeIds.map((id) => `${GROK_CHILD_IDENTITY}${id}`),
+          ),
+        ),
+      );
+    return new Set(
+      rows.map((row) => row.operationId.slice(GROK_CHILD_IDENTITY.length)),
+    );
+  }
+
+  /** Immutable host receipt, indexed by the existing session/operation key. */
+  static async retainChildBinding(params: {
+    session: {
+      organization_id: string;
+      session_id: string;
+      caller_id?: string;
+    };
+    digest: string;
+    footer: string;
+  }): Promise<void> {
+    const operations = schema.openappaOperationsTable;
+    const { session, digest, footer } = params;
+    await db.execute(sql`
+      INSERT INTO ${operations} (organization_id, session_id, caller_id, root, operation_id, status, input, decision)
+      SELECT organization_id, session_id, caller_id, root,
+        ${`host-child-binding:${digest}`}, 'complete',
+        ${JSON.stringify({ event: "host_child_binding", footer })}::jsonb, '{"decision":"ack"}'::jsonb
+      FROM ${table}
+      WHERE organization_id = ${session.organization_id}
+        AND session_id = ${session.session_id}
+        AND caller_id IS NOT DISTINCT FROM ${session.caller_id ?? null}
+      ON CONFLICT DO NOTHING
+    `);
+    const retained = await OpenAppaSessionModel.childBinding({
+      organizationId: session.organization_id,
+      sessionId: session.session_id,
+      callerId: session.caller_id,
+      digest,
+    });
+    if (retained !== footer)
+      throw new ApiError(503, "OpenAPPA could not retain the child binding");
+  }
+
+  static async childBinding(params: {
+    organizationId: string;
+    sessionId: string;
+    callerId?: string;
+    digest: string;
+  }): Promise<string | undefined> {
+    const operations = schema.openappaOperationsTable;
+    const [row] = await db
+      .select({
+        footer: sql<string>`${operations.input}->>'footer'`,
+      })
+      .from(operations)
+      .where(
+        and(
+          eq(operations.organizationId, params.organizationId),
+          eq(operations.sessionId, params.sessionId),
+          params.callerId
+            ? eq(operations.callerId, params.callerId)
+            : isNull(operations.callerId),
+          eq(operations.operationId, `host-child-binding:${params.digest}`),
+          eq(operations.status, "complete"),
+          sql`${operations.input}->>'event' = 'host_child_binding'`,
         ),
       )
       .limit(1);
-    return row?.body ?? null;
+    return typeof row?.footer === "string" ? row.footer : undefined;
   }
 
   static async hasAncestor(params: {
@@ -319,55 +438,6 @@ class OpenAppaSessionModel {
     return row ?? null;
   }
 
-  /** Retained denial for an offer, including expired or already resolved offers. */
-  static async recordedOfferDecisions(params: {
-    organizationId: string;
-    sessionId: string;
-    callerId: string;
-    parentId?: string;
-    offerId: string;
-  }): Promise<Array<{ operationId: string; decision: unknown }>> {
-    const operations = schema.openappaOperationsTable;
-    const rows = await db
-      .select({
-        operationId: operations.operationId,
-        decision: operations.decision,
-      })
-      .from(operations)
-      .innerJoin(
-        table,
-        and(
-          eq(table.organizationId, operations.organizationId),
-          eq(table.sessionId, operations.sessionId),
-          eq(table.root, operations.root),
-        ),
-      )
-      .where(
-        and(
-          eq(operations.organizationId, params.organizationId),
-          eq(operations.sessionId, params.sessionId),
-          eq(operations.callerId, params.callerId),
-          eq(table.callerId, params.callerId),
-          params.parentId
-            ? eq(table.parentId, params.parentId)
-            : isNull(table.parentId),
-          eq(operations.status, "complete"),
-          // Encrypted and plaintext-escaped receipts must be opened by the
-          // native storage cipher before their offers can be inspected.
-          sql`(${operations.decision}->'offers' @> ${JSON.stringify([{ offer_id: params.offerId }])}::jsonb OR ${operations.decision} ? '__appa_encrypted')`,
-        ),
-      )
-      .orderBy(desc(operations.createdAt))
-      .limit(10_001);
-    if (rows.length > 10_000) {
-      throw new ApiError(
-        503,
-        "OpenAPPA offer lookup exceeds the retained receipt budget",
-      );
-    }
-    return rows;
-  }
-
   /** Call rulings recorded by this exact session, never inherited fork history. */
   static async recordedToolCallDecisions(params: {
     organizationId: string;
@@ -376,12 +446,26 @@ class OpenAppaSessionModel {
     parentId?: string;
     toolCallIds: readonly string[];
   }): Promise<Map<string, unknown>> {
+    const calls = await OpenAppaSessionModel.recordedToolCalls(params);
+    return new Map([...calls].map(([id, call]) => [id, call.decision]));
+  }
+
+  /** Scoped runtime receipts; original inputs are read only when history needs restoration. */
+  static async recordedToolCalls(params: {
+    organizationId: string;
+    sessionId: string;
+    callerId?: string;
+    parentId?: string;
+    toolCallIds: readonly string[];
+    includeInput?: boolean;
+  }): Promise<Map<string, { decision: unknown; input?: unknown }>> {
     if (params.toolCallIds.length === 0) return new Map();
     const operations = schema.openappaOperationsTable;
     const rows = await db
       .select({
         operationId: operations.operationId,
         decision: operations.decision,
+        input: params.includeInput ? operations.input : sql<null>`NULL`,
       })
       .from(operations)
       .innerJoin(
@@ -419,15 +503,19 @@ class OpenAppaSessionModel {
     return new Map(
       rows.map((row) => [
         row.operationId.replace(/^(?:peer-read-)?call:/, ""),
-        openPlainJson(row.decision),
+        {
+          decision: openPlainJson(row.decision),
+          ...(params.includeInput ? { input: openPlainJson(row.input) } : {}),
+        },
       ]),
     );
   }
 
   /**
-   * Maps each requested offer id to the operation id of the denied call that
-   * issued it in this session. Sibling offers of one denied call share the
-   * same operation id.
+   * Maps each requested offer id to the operation id of the denied call it is
+   * for. All offers for one denied call share the same operation id, also one
+   * that opened only after another was ruled on: a remedy's receipt holds it,
+   * and names the call.
    */
   static async deniedCallOperationsByOfferId(params: {
     organizationId: string;
@@ -473,13 +561,18 @@ class OpenAppaSessionModel {
     for (const row of rows) {
       const decision = openPlainJson(row.decision);
       if (!decision || typeof decision !== "object") continue;
-      const offers = (decision as { offers?: unknown }).offers;
+      const { offers, blocked_call: blockedCall } = decision as {
+        offers?: unknown;
+        blocked_call?: { operation?: unknown };
+      };
       if (!Array.isArray(offers)) continue;
+      const denied = blockedCall?.operation;
+      const operationId = typeof denied === "string" ? denied : row.operationId;
       for (const offer of offers) {
         if (!offer || typeof offer !== "object") continue;
         const offerId = (offer as { offer_id?: unknown }).offer_id;
         if (typeof offerId === "string" && wanted.has(offerId)) {
-          result.set(offerId, row.operationId);
+          result.set(offerId, operationId);
         }
       }
     }
@@ -675,6 +768,55 @@ class OpenAppaSessionModel {
   }
 
   /**
+   * The session a client session ID names, in a family `callerId` started, or
+   * any caller's when it is omitted. The family's top-level session must be
+   * the caller's too, since its export carries the whole family. Refuses an ID
+   * that names more than one family, since a guess could attach another
+   * caller's session.
+   */
+  static async findByClientSessionId(params: {
+    organizationId: string;
+    clientSessionId: string;
+    callerId?: string;
+  }): Promise<string | null> {
+    const topLevel = alias(table, "top_level");
+    const rows = await db
+      .selectDistinctOn([table.root], { sessionId: table.sessionId })
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, params.organizationId),
+          eq(clientId(table.sessionId), params.clientSessionId),
+          params.callerId
+            ? and(
+                eq(table.callerId, params.callerId),
+                inArray(
+                  table.root,
+                  db
+                    .select({ root: topLevel.root })
+                    .from(topLevel)
+                    .where(
+                      and(
+                        eq(topLevel.organizationId, params.organizationId),
+                        isNull(topLevel.parentId),
+                        eq(topLevel.callerId, params.callerId),
+                      ),
+                    ),
+                ),
+              )
+            : undefined,
+        ),
+      )
+      .limit(2);
+    if (rows.length > 1)
+      throw new ApiError(
+        409,
+        `Session ID "${params.clientSessionId}" names more than one session`,
+      );
+    return rows[0]?.sessionId ?? null;
+  }
+
+  /**
    * Returns fork lineage for a client session ID.
    * If callerId is provided, queries only sessions for that caller.
    * When callerId is omitted, the client session ID must resolve to exactly one caller.
@@ -781,6 +923,9 @@ function clientId(
 ): SQL {
   return sql`substr(${column}, strpos(${column}, '|') + 1)`;
 }
+
+/** Prefix of the operation that binds a native Grok id to a child session. */
+const GROK_CHILD_IDENTITY = "grok-child-identity:";
 
 /** Maximum number of forks returned for a session. */
 const MAX_LISTED_FORKS = 100;

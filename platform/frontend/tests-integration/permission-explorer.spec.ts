@@ -17,6 +17,7 @@ const customRole: archestraApiTypes.GetRoleResponses["200"] = {
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: null,
   predefined: false,
+  labels: [],
 };
 const adminRole = {
   ...customRole,
@@ -172,7 +173,13 @@ test("read-only roles and personal access expose permissions and keyboard source
   ).toHaveCount(3);
   await expect(
     personalAgents.getByTitle("From Admin", { exact: true }),
-  ).toHaveCount(1);
+  ).toHaveCount(0);
+  // Skills come from Admin alone.
+  await expect(
+    personal
+      .getByRole("region", { name: "Skills", exact: true })
+      .getByTitle("From Admin", { exact: true }),
+  ).toHaveCount(adminPermissions.skill.length);
   await expect(personal.getByRole("checkbox")).toHaveCount(0);
   await personal.getByRole("button", { name: "Other", exact: true }).click();
   await expect(
@@ -210,9 +217,7 @@ for (const viewport of [
     await capture(page, `role-edit-${viewport.width}`);
     // Leaving a dirty form asks first.
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Discard changes", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
     await expect(page).toHaveURL(
       new RegExp(`/settings/roles/${customRole.id}$`),
     );

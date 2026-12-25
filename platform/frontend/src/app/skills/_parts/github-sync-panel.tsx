@@ -21,8 +21,8 @@ import {
 } from "@/components/git/git-source-edit-dialog";
 import { Button } from "@/components/ui/button";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import { useUpdateSkillGithubSync } from "@/lib/skills/skill.query";
 import { skillSourcePath } from "@/lib/skills/skill-source";
+import { useUpdateSkillGithubSync } from "@/lib/skills/skill.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 
 export type SkillDetail = archestraApiTypes.GetSkillResponses["200"];

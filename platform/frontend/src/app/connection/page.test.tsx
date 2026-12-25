@@ -1,14 +1,7 @@
-import {
-  archestraApiClient,
-  archestraApiSdk,
-  DocsPage,
-  getDocsUrl,
-} from "@archestra/shared";
-import { NATIVE_SESSION_CLIENT_LABELS } from "@archestra/shared/connection-setup";
+import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
-  cleanup,
   fireEvent,
   render as rtlRender,
   screen,
@@ -17,7 +10,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useSearchParams } from "next/navigation";
 import type { ReactElement, ReactNode } from "react";
 import {
   afterAll,
@@ -30,60 +22,38 @@ import {
   vi,
 } from "vitest";
 import { useDefaultMcpGateway, useProfile } from "@/lib/agent.query";
-import { useAgentOptionsByIds } from "@/lib/agent-options.query";
-import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useConfig } from "@/lib/config/config.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+  useSession,
+} from "@/lib/auth/auth.query";
+import {
+  type ConnectManifest,
+  useConnectManifest,
+} from "@/lib/connect-program.query";
 import { postConnected } from "@/lib/connect-signal";
+import {
+  type ConnectedClient,
+  useConnectedClients,
+  useConnectedClientsLastSeen,
+} from "@/lib/connected-client.query";
+import { useConnectedDevices } from "@/lib/connected-device.query";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
-import {
-  useAllCatalogTools,
-  useInternalMcpCatalog,
-} from "@/lib/mcp/internal-mcp-catalog.query";
-import { organizationKeys, useOrganization } from "@/lib/organization.query";
+import { LocalModeProvider } from "@/lib/local-mode.context";
+import { useInternalMcpCatalog } from "@/lib/mcp/internal-mcp-catalog.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
+import { useOrganization } from "@/lib/organization.query";
 import { usePlugins } from "@/lib/plugins/plugin.query";
-import { markShellSeeded } from "@/lib/shell-deferral";
-import { saveConnectChoices } from "./connect-choices";
+import { useSkillsPaginated } from "@/lib/skills/skill.query";
 import ConnectionPage from "./page";
 
-const connectionFlowMock = vi.fn((_props: unknown) => (
-  <div data-testid="connection-flow">
-    <input aria-label="Selected gateway" defaultValue="Default gateway" />
-  </div>
-));
 const refetchOrganizationMock = vi.fn();
+const refreshConnectedMock = vi.fn();
 
-const { catalogHookMock, rowsByIdsCache } = vi.hoisted(() => ({
-  catalogHookMock: vi.fn(),
-  rowsByIdsCache: new WeakMap<object, Map<string, unknown>>(),
-}));
-
-vi.mock("next/navigation");
-// The page loads each view as its own chunk. Resolve both before the tests
-// render, so a test sees the view on its first render, as a server-rendered
-// document does.
-const dynamicViews = vi.hoisted(() => [] as Promise<unknown>[]);
-vi.mock("next/dynamic", () => ({
-  default: (load: () => Promise<React.ComponentType<object>>) => {
-    let View: React.ComponentType<object> | null = null;
-    dynamicViews.push(
-      load().then((loaded) => {
-        View = loaded;
-      }),
-    );
-    return (props: object) => (View ? <View {...props} /> : null);
-  },
-}));
-beforeAll(async () => {
-  await Promise.all(dynamicViews);
-});
-vi.mock("@/lib/clipboard");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/agent.query");
-vi.mock("@/lib/agent-options.query", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agent-options.query")>()),
-  useAgentOptionsByIds: vi.fn(),
-}));
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/guardrails-deployment.query");
@@ -91,43 +61,23 @@ vi.mock("@/lib/plugins/plugin.query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/plugins/plugin.query")>()),
   usePlugins: vi.fn(),
 }));
+vi.mock("@/lib/skills/skill.query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/skills/skill.query")>()),
+  useSkillsPaginated: vi.fn(),
+}));
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/llm-proxy.query");
 vi.mock("@/lib/mcp/internal-mcp-catalog.query", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@/lib/mcp/internal-mcp-catalog.query")
   >()),
-  useAllCatalogTools: vi.fn(),
-  useInternalMcpCatalog: catalogHookMock,
+  useInternalMcpCatalog: vi.fn(),
 }));
-// A gateway's own catalogs are read by id; answer from the catalog mock.
 vi.mock("@/lib/mcp/use-mcp-registry-rows-by-ids", () => ({
-  useMcpRegistryRowsByIds: (ids: string[]) => {
-    // Stable for the same rows and ids, as the real hook's result is.
-    const rows = (catalogHookMock().data ?? []) as Array<{ id: string }>;
-    const key = ids.join(",");
-    let byIds = rowsByIdsCache.get(rows);
-    if (!byIds) {
-      byIds = new Map();
-      rowsByIdsCache.set(rows, byIds);
-    }
-    let result = byIds.get(key);
-    if (!result) {
-      result = {
-        data: rows.filter((row) => ids.includes(row.id)),
-        isPending: false,
-        isError: false,
-      };
-      byIds.set(key, result);
-    }
-    return result;
-  },
+  useMcpRegistryRowsByIds: () => NO_ROWS,
 }));
+const NO_ROWS = { data: [], isPending: false, isError: false };
 vi.mock("@/lib/organization.query");
-vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
-  getSkills: vi.fn(async () => ({ data: null })),
-}));
 vi.mock("@/components/page-layout", () => ({
   PageLayout: ({
     children,
@@ -145,31 +95,23 @@ vi.mock("@/components/page-layout", () => ({
     </>
   ),
 }));
-vi.mock("./connect-command-panel", () => ({
-  ConnectCommandPanel: (props: {
-    variant?: string;
-    exclude?: readonly string[];
-    onStarted?: () => void;
-    terminal?: boolean;
-    platform?: string;
-  }) => (
-    <div
-      data-testid={props.variant === "download" ? "desktop-download" : "panel"}
-      data-exclude={props.exclude?.join(",")}
-      data-terminal={props.terminal ? "true" : undefined}
-      data-platform={props.platform}
-    >
-      {props.onStarted && (
-        <button type="button" onClick={props.onStarted}>
-          Installer downloaded
-        </button>
-      )}
-    </div>
-  ),
+// The deployment's answer about the `archestra` app: none unless a test
+// says otherwise.
+vi.mock("@/lib/connect-program.query", () => ({
+  useConnectManifest: vi.fn(),
 }));
-vi.mock("./connection-flow", () => ({
-  ConnectionFlow: (props: unknown) => connectionFlowMock(props),
+vi.mock("@/lib/connected-client.query", () => ({
+  useConnectedClients: vi.fn(),
+  useConnectedClientsLastSeen: vi.fn(),
+  useRefreshConnectedClients: () => refreshConnectedMock,
 }));
+vi.mock("@/lib/connected-device.query", () => ({
+  useConnectedDevices: vi.fn(),
+  usePrefetchConnectedDevices: vi.fn(),
+  useRevokeConnectedDevice: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
+const routerReplace = vi.fn();
 
 function render(ui: ReactElement) {
   const queryClient = new QueryClient({
@@ -180,14 +122,6 @@ function render(ui: ReactElement) {
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),
   });
-}
-
-/** Tool definitions and token counting start only after opening server details. */
-async function requestToolCounts() {
-  await userEvent.click(
-    screen.getByRole("button", { name: /^\d+ MCP servers?$/ }),
-  );
-  await userEvent.keyboard("{Escape}");
 }
 
 function mockOrganization(overrides: Record<string, unknown>) {
@@ -204,11 +138,21 @@ function mockOrganization(overrides: Record<string, unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The reader's browser is on a Mac, whatever system runs the tests.
+  vi.spyOn(Navigator.prototype, "platform", "get").mockReturnValue("MacIntel");
   Element.prototype.scrollIntoView = vi.fn();
   vi.mocked(useAppName).mockReturnValue("Example Platform");
+  vi.mocked(useRouter).mockReturnValue({
+    replace: routerReplace,
+  } as unknown as ReturnType<typeof useRouter>);
+  mockDevices([]);
+  mockLastSeen({ data: {} });
   vi.mocked(useHasPermissions).mockReturnValue({
     data: false,
   } as ReturnType<typeof useHasPermissions>);
+  vi.mocked(useScopedCapabilities).mockReturnValue({
+    data: [],
+  } as unknown as ReturnType<typeof useScopedCapabilities>);
   vi.mocked(useSearchParams).mockReturnValue(
     new URLSearchParams(
       "connectRequest=request&clientId=claude-code",
@@ -228,1696 +172,934 @@ beforeEach(() => {
   vi.mocked(useInternalMcpCatalog).mockReturnValue({
     data: [],
   } as unknown as ReturnType<typeof useInternalMcpCatalog>);
-  vi.mocked(useAllCatalogTools).mockReturnValue({
-    data: undefined,
-  } as ReturnType<typeof useAllCatalogTools>);
-  vi.mocked(useAgentOptionsByIds).mockReturnValue({
-    data: [],
-  } as unknown as ReturnType<typeof useAgentOptionsByIds>);
-  vi.mocked(useConfig).mockReturnValue({
-    data: undefined,
-  } as ReturnType<typeof useConfig>);
   vi.mocked(usePlugins).mockReturnValue({
     data: undefined,
   } as ReturnType<typeof usePlugins>);
+  vi.mocked(useSkillsPaginated).mockReturnValue({
+    data: undefined,
+  } as ReturnType<typeof useSkillsPaginated>);
   vi.mocked(useGuardrailsDeployment).mockReturnValue({
     data: undefined,
   } as ReturnType<typeof useGuardrailsDeployment>);
+  mockApp({ manifest: null });
+  mockConnected({ appSignedIn: false, clients: [] });
 });
 
-describe("ConnectPage gateway footprint", () => {
-  const api = setupServer();
-  const previewUrl = "http://localhost:9000/api/agents/gw-1/mcp-tool-preview";
+/** What the deployment says about the `archestra` app (null: not offered). */
+function mockApp(params: { manifest: ConnectManifest | null }) {
+  vi.mocked(useConnectManifest).mockReturnValue({
+    data: params.manifest,
+    isPending: false,
+  } as unknown as ReturnType<typeof useConnectManifest>);
+}
 
-  beforeAll(() => api.listen({ onUnhandledRequest: "bypass" }));
-  afterEach(() => api.resetHandlers());
-  afterAll(() => api.close());
+/** What the reader connected. */
+/** The reader's devices: the computers the app is signed in on. */
+function mockDevices(
+  names: string[],
+  options?: { online?: boolean; offline?: string[] },
+) {
+  vi.mocked(useConnectedDevices).mockReturnValue({
+    data: names.map((name) => ({
+      id: name,
+      name,
+      platform: "macos",
+      signedInAt: "2026-01-01T00:00:00.000Z",
+      lastActiveAt: "2026-01-02T00:00:00.000Z",
+      online: options?.online ?? !options?.offline?.includes(name),
+      agents: [{ clientId: "claude-code", name: "Claude Code" }],
+      programVersion: "0.4.0",
+      programUpdate: null,
+      programAutoUpdate: true,
+      servers: [],
+    })),
+    isLoadingError: false,
+  } as unknown as ReturnType<typeof useConnectedDevices>);
+}
 
-  function show(progressive = false) {
-    archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
-    window.localStorage.clear();
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("clientId=claude-code") as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
-      typeof useHasPermissions
-    >);
-    vi.mocked(useProfile).mockReturnValue({
-      data: {
-        id: "gw-1",
-        name: "Team gateway",
-        slug: "team",
-        accessAllTools: progressive,
-        toolExposureMode: progressive ? "search_and_run_only" : "full",
-        tools: ["read", "write", "hidden"].map((name) => ({
-          name: `example__${name}`,
-          catalogId: "catalog-1",
-          description: name,
-        })),
-      },
-      isPending: false,
-    } as unknown as ReturnType<typeof useProfile>);
-    vi.mocked(useInternalMcpCatalog).mockReturnValue({
-      data: [
-        {
-          id: "catalog-1",
-          name: "Example server",
-          serverType: "remote",
-          toolCount: 3,
-        },
-      ],
-    } as unknown as ReturnType<typeof useInternalMcpCatalog>);
-    mockOrganization({
-      data: {
-        connectionDefaultMcpGatewayId: "gw-1",
-        connectionShownClientIds: ["claude-code", "codex"],
-      },
-    });
-    return render(<ConnectionPage />);
-  }
+function mockConnected(data: {
+  appSignedIn: boolean;
+  clients: ConnectedClient[];
+}) {
+  vi.mocked(useConnectedClients).mockReturnValue({
+    data,
+    isPending: false,
+  } as unknown as ReturnType<typeof useConnectedClients>);
+}
 
-  const listed = (tokens: number) => ({
-    toolExposureMode: "full",
-    tools: [
-      {
-        name: "example__read",
-        catalogId: "catalog-1",
-        description: "Read items",
-        tokens,
-      },
-      {
-        name: "example__write",
-        catalogId: "catalog-1",
-        description: "Write items",
-        tokens,
-      },
-    ],
+/** When the reader's agents were last active, which is read on its own. */
+function mockLastSeen(state: {
+  data?: Record<string, string | null>;
+  isFetching?: boolean;
+}) {
+  vi.mocked(useConnectedClientsLastSeen).mockReturnValue({
+    isFetching: false,
+    ...state,
+  } as unknown as ReturnType<typeof useConnectedClientsLastSeen>);
+}
+
+/** A deployment that serves the app and connects these agents with it. */
+function appManifest(
+  overrides: Partial<ConnectManifest> = {},
+): ConnectManifest {
+  const app = (
+    id: ConnectManifest["apps"][number]["id"],
+  ): ConnectManifest["apps"][number] => ({
+    id,
+    label: id,
+    enabled: true,
+    hasPlan: true,
+    revision: 1,
+    minProgramVersion: null,
+    command: id,
+    detect: [],
+    footprint: [],
+    quitsApp: false,
   });
+  return {
+    format: 1,
+    deploymentId: null,
+    appName: "Example Platform",
+    programVersion: "0.4.0",
+    programSha256: null,
+    appTargets: ["darwin-arm64", "darwin-x86_64"],
+    minProgramVersion: "0.2.0",
+    mcpToolPrefix: "archestra__",
+    resultFields: ["parts", "signIn"],
+    startFields: ["exclude"],
+    setupRefresh: true,
+    cliGrant: true,
+    platformVersion: "1.6.0",
+    apps: [app("claude-code"), app("cursor"), app("codex")],
+    ...overrides,
+  };
+}
 
-  it("counts served tools instead of catalog rows and changes the estimate with the client", async () => {
-    let requests = 0;
-    api.use(
-      http.get(previewUrl, ({ request }) => {
-        requests++;
-        return HttpResponse.json(
-          listed(
-            new URL(request.url).searchParams.get("client") === "claude-code"
-              ? 1200
-              : 550,
-          ),
-        );
-      }),
-    );
-    show();
-    expect(screen.getByText("View tool counts and context cost")).toBeVisible();
-    expect(requests).toBe(0);
-    await requestToolCounts();
-    const summary = screen.getByRole("complementary", {
-      name: "What Claude Code gets",
-    });
-    expect(await within(summary).findByText("2 tools")).toBeVisible();
-    expect(within(summary).getByText("~2.4K tokens")).toBeVisible();
-    expect(within(summary).queryByText("3 tools")).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: /Codex CLI$/ }));
-    await requestToolCounts();
-    expect(await screen.findByText("~1.1K tokens")).toBeVisible();
-  });
-
-  it("uses the preview's loading mode even when the cached profile has the old mode", async () => {
-    api.use(
-      http.get(previewUrl, () =>
-        HttpResponse.json({
-          ...listed(1200),
-          toolExposureMode: "search_and_run_only",
-        }),
-      ),
-    );
-    show();
-    await requestToolCounts();
-    const summary = screen.getByRole("complementary", {
-      name: "What Claude Code gets",
-    });
-    expect(
-      await within(summary).findByText("2 tools loaded, more on demand"),
-    ).toBeVisible();
-    expect(within(summary).getByText("~2.4K tokens")).toBeVisible();
-  });
-
-  it.each([
-    [11732, "~11.7K tokens"],
-    [0, "~0 tokens"],
-  ])("shows provider total %i instead of summing fallback estimates", async (total, label) => {
-    api.use(
-      http.get(previewUrl, () =>
-        HttpResponse.json({
-          ...listed(8443),
-          tokenCount: {
-            total,
-            source: "claude-provider",
-            model: "claude-sonnet-5-5",
-            observedAt: "2026-10-09T12:00:00.000Z",
-          },
-        }),
-      ),
-    );
-    show();
-    await requestToolCounts();
-    const summary = screen.getByRole("complementary", {
-      name: "What Claude Code gets",
-    });
-    expect(await within(summary).findByText(label)).toBeVisible();
-    await userEvent.hover(
-      within(summary).getByRole("button", { name: "How tools load" }),
-    );
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Last matching provider count for claude-sonnet-5-5",
-    );
-    await userEvent.click(
-      within(summary).getByRole("button", { name: "1 MCP server" }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Example server")).toBeVisible();
-    expect(within(dialog).queryByText(/16\.9K tokens/)).toBeNull();
-  });
-
-  it("links each server name to its registry page and lists no tool names", async () => {
-    api.use(http.get(previewUrl, () => HttpResponse.json(listed(1200))));
-    show();
-    await requestToolCounts();
-    const summary = screen.getByRole("complementary", {
-      name: "What Claude Code gets",
-    });
-    await userEvent.click(
-      await within(summary).findByRole("button", { name: "1 MCP server" }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    const row = within(dialog).getByRole("listitem");
-    expect(
-      within(row).getByRole("link", { name: "Example server" }),
-    ).toHaveAttribute("href", "/mcp/registry/catalog-1");
-    expect(within(row).getByText("2 tools")).toBeVisible();
-    // The server page lists the tools; the dialog stays one line per server.
-    expect(within(dialog).queryByText("example__read")).toBeNull();
-  });
-
-  it("shows an empty gateway instead of retaining catalog counts", async () => {
-    api.use(
-      http.get(previewUrl, () =>
-        HttpResponse.json({ toolExposureMode: "full", tools: [] }),
-      ),
-    );
-    show();
-    await requestToolCounts();
-    expect(await screen.findByText("0 tools")).toBeVisible();
-    expect(screen.queryByText("3 tools")).toBeNull();
-    expect(screen.queryByText("Example server")).toBeNull();
-  });
-
-  it("does not substitute catalog totals when the preview fails", async () => {
-    api.use(
-      http.get(previewUrl, () =>
-        HttpResponse.json(
-          { error: { message: "Unavailable" } },
-          { status: 503 },
-        ),
-      ),
-    );
-    show();
-    await requestToolCounts();
-    expect(await screen.findByText("Tool counts unavailable")).toBeVisible();
-    expect(screen.queryByText("3 tools")).toBeNull();
-  });
-});
-
-describe("ConnectPage saved agent order", () => {
-  it("renders saved order in tiles, including agents previously in Other agents", async () => {
-    const user = userEvent.setup();
-    window.localStorage.clear();
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams() as ReturnType<typeof useSearchParams>,
-    );
-    mockOrganization({
-      data: {
-        connectionClientOrder: ["n8n", "codex", "claude-code"],
-        connectionDefaultClientId: "codex",
-        connectionShownClientIds: ["claude-code", "n8n", "codex"],
-      },
-    });
-    render(<ConnectionPage />);
-    const names = screen
-      .getAllByRole("button")
-      .map((button) => button.textContent?.trim());
-    const tileNames = names.filter((name) =>
-      ["n8n", "Codex CLI", "Claude Code"].includes(name ?? ""),
-    );
-    expect(tileNames).toEqual(["n8n", "Codex CLI", "Claude Code"]);
-    expect(screen.getByRole("button", { name: /Codex CLI$/ })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await user.click(screen.getByRole("button", { name: "Other agents" }));
-    await user.click(screen.getByRole("option", { name: /Generic client/ }));
-    expect(
-      screen.getByRole("button", { name: "Generic client, change agent" }),
-    ).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("keeps saved order in the overflow search when tiles do not fit", async () => {
-    const width = vi
-      .spyOn(Element.prototype, "clientWidth", "get")
-      .mockReturnValue(320);
-    try {
-      vi.mocked(useSearchParams).mockReturnValue(
-        new URLSearchParams() as ReturnType<typeof useSearchParams>,
-      );
-      mockOrganization({
-        data: {
-          connectionClientOrder: [
-            "n8n",
-            "codex",
-            "openclaw",
-            "cursor",
-            "claude-code",
-          ],
-          connectionShownClientIds: [
-            "claude-code",
-            "cursor",
-            "codex",
-            "n8n",
-            "openclaw",
-          ],
-        },
-      });
-      render(<ConnectionPage />);
-      const user = userEvent.setup();
-      await user.click(screen.getByRole("button", { name: "Other agents" }));
-      expect(
-        screen
-          .getAllByRole("option")
-          .map((option) => option.getAttribute("data-value")),
-      ).toEqual(["openclaw", "cursor", "claude-code", "generic"]);
-      await user.type(screen.getByPlaceholderText("Search agents"), "cl");
-      expect(
-        screen
-          .getAllByRole("option")
-          .map((option) => option.getAttribute("data-value")),
-      ).toEqual(["openclaw", "claude-code", "generic"]);
-      await user.click(screen.getByRole("option", { name: /Claude Code/ }));
-      expect(
-        within(
-          screen.getByRole("button", { name: "Claude Code, change agent" }),
-        ).getByRole("img", { name: "Supports LLM proxy guardrails" }),
-      ).toBeVisible();
-    } finally {
-      width.mockRestore();
-    }
-  });
-});
-
-describe("ConnectPage guardrails chip", () => {
-  const api = setupServer();
-  beforeAll(() => api.listen({ onUnhandledRequest: "bypass" }));
-  afterEach(() => api.resetHandlers());
-  afterAll(() => api.close());
-
-  function renderPage(
-    clientId: string,
-    deployment: {
-      active: boolean;
-      unsupportedClientAction: "bypass" | "block";
-      featureEnabled?: boolean;
-    },
-  ) {
-    window.localStorage.clear();
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams() as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useLlmProxy).mockReturnValue({
-      data: { id: "proxy-1" },
-    } as unknown as ReturnType<typeof useLlmProxy>);
-    vi.mocked(useGuardrailsDeployment).mockReturnValue({
-      data: {
-        featureEnabled: true,
-        ...deployment,
-        enabled: deployment.active,
-      },
-    } as ReturnType<typeof useGuardrailsDeployment>);
-    mockOrganization({
-      data: {
-        connectionShownClientIds: [clientId],
-        connectionLlmProxyEnabled: true,
-      },
-    });
-    render(<ConnectionPage />);
-  }
-
-  function setup(
-    clientId: string,
-    deployment: {
-      active: boolean;
-      unsupportedClientAction: "bypass" | "block";
-    },
-  ) {
-    renderPage(clientId, deployment);
-    // The chip is status only; its info button sits inside it.
-    const chip = screen
-      .getByRole("button", { name: "What the guardrails do" })
-      .closest("[data-status-chip]");
-    expect(chip).toHaveTextContent("Guardrails");
-    expect(chip).not.toHaveTextContent("OpenAPPA");
-    return chip as HTMLElement;
-  }
-
-  it("says guardrails are not enforced when enforcement is off", () => {
-    expect(
-      setup("claude-code", { active: false, unsupportedClientAction: "block" }),
-    ).toHaveTextContent("Not enforced");
-  });
-
-  it("is enforced for an agent the guardrails recognize", () => {
-    expect(
-      setup("claude-code", { active: true, unsupportedClientAction: "block" }),
-    ).toHaveTextContent("Enforced");
-  });
-
-  it.each(
-    Object.entries(NATIVE_SESSION_CLIENT_LABELS),
-  )("marks %s as supporting guardrails even before enforcement is enabled", async (clientId, label) => {
-    setup(clientId, { active: false, unsupportedClientAction: "block" });
-    const clientLabel = clientId === "codex" ? "Codex CLI" : label;
-    const tile = screen.getByRole("button", {
-      name: new RegExp(`${clientLabel}$`),
-    });
-    const badge = within(tile).getByRole("img", {
-      name: "Supports LLM proxy guardrails",
-    });
-    expect(badge).toBeVisible();
-    // Separate from the label text so the shield does not shift the agent name.
-    expect(within(tile).getByText(clientLabel)).not.toContainElement(badge);
-    await userEvent.hover(badge);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Enforcement depends on your organization's settings.",
-    );
-  });
-
-  it("stacks the last connected mark below the guardrails mark in the same corner", async () => {
-    archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
-    const now = new Date().toISOString();
-    api.use(
-      http.get("http://localhost:9000/api/connected-clients", () =>
-        HttpResponse.json([
-          {
-            clientId: "codex",
-            name: "Codex",
-            lastConnectedAt: now,
-            deviceNames: [],
-            lastSeenAt: now,
-          },
-        ]),
-      ),
-    );
-    setup("codex", { active: true, unsupportedClientAction: "block" });
-    const tile = screen.getByRole("button", { name: "Codex CLI" });
-    const lastConnected = await within(tile).findByRole("img", {
-      name: "Last connected",
-    });
-    const guardrails = within(tile).getByRole("img", {
-      name: "Supports LLM proxy guardrails",
-    });
-    const corner = guardrails.parentElement;
-    expect(lastConnected.parentElement).toBe(corner);
-    expect(within(tile).getByText("Codex CLI")).not.toContainElement(
-      guardrails,
-    );
-    expect(
-      within(corner as HTMLElement)
-        .getAllByRole("img")
-        .map((mark) => mark.getAttribute("aria-label")),
-    ).toEqual(["Supports LLM proxy guardrails", "Last connected"]);
-  });
-
-  it("does not mark an unsupported client as supporting guardrails", () => {
-    setup("cursor", { active: true, unsupportedClientAction: "block" });
-    expect(
-      screen.queryByRole("img", { name: "Supports LLM proxy guardrails" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("keeps the selected client button name concise when it has a support hint", () => {
-    setup("codex", { active: true, unsupportedClientAction: "block" });
-    const tile = screen.getByRole("button", { name: "Codex CLI" });
-    expect(tile).toHaveAttribute("aria-pressed", "true");
-    expect(tile).toHaveAccessibleDescription("Supports LLM proxy guardrails");
-  });
-
-  it.each(
-    Object.keys(NATIVE_SESSION_CLIENT_LABELS),
-  )("omits the supported-client notice for %s", async (clientId) => {
-    setup(clientId, { active: true, unsupportedClientAction: "block" });
-    await userEvent.hover(
-      screen.getByRole("button", { name: "What the guardrails do" }),
-    );
-    expect(await screen.findByRole("tooltip")).not.toHaveTextContent(
-      "LLM proxy guardrails support only",
-    );
-  });
-
-  it.each([
-    "block",
-    "bypass",
-  ] as const)("lists the supported clients for an unrecognized agent (%s)", async (unsupportedClientAction) => {
-    setup("cursor", { active: true, unsupportedClientAction });
-    await userEvent.hover(
-      screen.getByRole("button", { name: "What the guardrails do" }),
-    );
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent("LLM proxy guardrails support only");
-    for (const label of Object.values(NATIVE_SESSION_CLIENT_LABELS)) {
-      expect(tooltip).toHaveTextContent(label);
-    }
-    expect(within(tooltip).getAllByRole("link")[0]).toHaveAttribute(
-      "href",
-      getDocsUrl(DocsPage.PlatformAiToolGuardrailsClients),
-    );
-    expect(
-      within(tooltip).getByRole("link", {
-        name: "add APPA session headers",
-      }),
-    ).toHaveAttribute(
-      "href",
-      getDocsUrl(DocsPage.PlatformAiToolGuardrailsClients, "session-headers"),
-    );
-  });
-
-  it("says guardrails are not enforced for an allowed unrecognized agent", () => {
-    expect(
-      setup("cursor", { active: true, unsupportedClientAction: "bypass" }),
-    ).toHaveTextContent("Not enforced");
-  });
-
-  it("hides the chip while the guardrails beta is off", () => {
-    renderPage("claude-code", {
-      active: false,
-      unsupportedClientAction: "block",
-      featureEnabled: false,
-    });
-    expect(
-      screen.queryByRole("button", { name: "What the guardrails do" }),
-    ).toBeNull();
-  });
-
-  it("says an unrecognized agent is blocked", () => {
-    expect(
-      setup("cursor", { active: true, unsupportedClientAction: "block" }),
-    ).toHaveTextContent("Blocked");
-  });
-});
+/** The page with no connect request: the Connect page itself. */
+function openConnectPage() {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams() as ReturnType<typeof useSearchParams>,
+  );
+  mockOrganization({});
+  return render(<ConnectionPage />);
+}
 
 describe("ConnectPage (no connect request)", () => {
-  beforeEach(() => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams() as ReturnType<typeof useSearchParams>,
-    );
-  });
-
-  it.each([
-    true,
-    false,
-    undefined,
-  ])("shows the settings link only with read access (%s)", (allowed) => {
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: permissions.organizationSettings?.includes("read")
-            ? allowed
-            : false,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    const link = screen.queryByRole("link", { name: "Settings" });
-    if (allowed) {
-      expect(link).toHaveAttribute("href", "/settings/connection");
-    } else {
-      expect(link).not.toBeInTheDocument();
-    }
-  });
-
-  it.each([
-    true,
-    false,
-  ])("shows the Statistics link only to log admins (%s)", (allowed) => {
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: permissions.log?.includes("admin") ? allowed : false,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    const link = screen.queryByRole("link", { name: "Statistics" });
-    if (allowed) {
-      expect(link).toHaveAttribute("href", "/connections/logs");
-    } else {
-      expect(link).not.toBeInTheDocument();
-    }
-  });
-
-  it("offers only the agents the admin shows", () => {
-    mockOrganization({ data: { connectionShownClientIds: ["cursor"] } });
-    render(<ConnectionPage />);
-    expect(
-      screen.getByRole("heading", {
-        name: "Connect your agent to Example Platform",
-      }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: /Cursor/, pressed: true }),
-    ).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Claude Code/ })).toBeNull();
-    expect(connectionFlowMock).not.toHaveBeenCalled();
-  });
-
-  it("carries what the user left out in the installer command", () => {
-    window.localStorage.clear();
-    saveConnectChoices("cursor", {
-      tools: false,
-      skills: false,
-      proxy: true,
-      plugins: false,
-    });
-    mockOrganization({ data: { connectionShownClientIds: ["cursor"] } });
-    render(<ConnectionPage />);
-    // Tools are always included, whatever was saved.
-    expect(
-      screen.getByText(/--client cursor --exclude skills,plugins$/),
-    ).toBeVisible();
-    expect(screen.getByText("Run the command in your terminal")).toBeVisible();
-    // The installer is the only way in: no prompt to switch to.
-    expect(screen.queryByRole("button", { name: "Prompt" })).toBeNull();
-  });
-
-  it("shows the LLM proxy as on for supported agents, not active when the admin turned it off", () => {
-    window.localStorage.clear();
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useLlmProxy).mockReturnValue({
-      data: { id: "proxy-1" },
-    } as unknown as ReturnType<typeof useLlmProxy>);
-    mockOrganization({
-      data: {
-        connectionShownClientIds: ["claude-code", "hermes-agent"],
-        connectionLlmProxyEnabled: true,
-      },
-    });
-    const { unmount } = render(<ConnectionPage />);
-    expect(screen.getByText("On")).toBeVisible();
-    unmount();
-
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("clientId=hermes-agent") as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    const other = render(<ConnectionPage />);
-    expect(screen.getByText("On")).toBeVisible();
-    other.unmount();
-
-    mockOrganization({
-      data: {
-        connectionShownClientIds: ["claude-code", "hermes-agent"],
-        connectionLlmProxyEnabled: false,
-      },
-    });
-    render(<ConnectionPage />);
-    expect(screen.getByText("Not active")).toBeVisible();
-  });
-
-  it("Pi keeps model routing required and includes shared skills while excluding plugins", async () => {
-    window.localStorage.clear();
-    saveConnectChoices("pi", {
-      tools: true,
-      proxy: false,
-      skills: true,
-      plugins: true,
-    });
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("clientId=pi") as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
-      typeof useHasPermissions
-    >);
-    vi.mocked(useLlmProxy).mockReturnValue({
-      data: { id: "proxy-1" },
-    } as unknown as ReturnType<typeof useLlmProxy>);
-    mockOrganization({
-      data: {
-        connectionShownClientIds: ["pi"],
-        connectionLlmProxyEnabled: true,
-        connectionSkillsEnabled: true,
-        connectionPluginsEnabled: true,
-      },
-    });
-    vi.mocked(archestraApiSdk.getSkills).mockResolvedValue({
-      data: {
-        data: [
-          {
-            id: "native-checks",
-            name: "native-checks",
-            description: "Check arithmetic",
-            usageCount: 0,
-          },
-        ],
-        pagination: { total: 1, limit: 10, offset: 0 },
-      },
-    } as unknown as Awaited<ReturnType<typeof archestraApiSdk.getSkills>>);
-    render(<ConnectionPage />);
-    expect(screen.getByText(/--client pi --exclude plugins$/)).toBeVisible();
-    expect(screen.getByText(/Open a new terminal and run arcpi/)).toBeVisible();
-    await userEvent.click(
-      screen.getByRole("button", { name: /Choose what to include/ }),
-    );
-    expect(screen.getByRole("switch", { name: /LLM proxy/ })).toBeDisabled();
-    expect(screen.getByRole("switch", { name: /LLM proxy/ })).toBeChecked();
-    expect(await screen.findByRole("switch", { name: /Skills/ })).toBeChecked();
-  });
-
-  it("lets any agent leave the LLM proxy out", async () => {
-    window.localStorage.clear();
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useLlmProxy).mockReturnValue({
-      data: { id: "proxy-1" },
-    } as unknown as ReturnType<typeof useLlmProxy>);
-    mockOrganization({
-      data: {
-        connectionShownClientIds: ["claude-code", "hermes-agent"],
-        connectionLlmProxyEnabled: true,
-      },
-    });
-    for (const id of ["claude-code", "hermes-agent"]) {
-      vi.mocked(useSearchParams).mockReturnValue(
-        new URLSearchParams(`clientId=${id}`) as ReturnType<
-          typeof useSearchParams
-        >,
-      );
-      const { unmount } = render(<ConnectionPage />);
-      await userEvent.click(
-        screen.getByRole("button", { name: /Choose what to include/ }),
-      );
-      await userEvent.click(screen.getByRole("switch", { name: /LLM proxy/ }));
-      expect(screen.getByText("Off")).toBeVisible();
-      expect(
-        screen.getByText(/^Off\. .+ calls its model provider directly\.$/),
-      ).toBeVisible();
-      // Other agents' prompt is covered by the generic prompt tests.
-      if (id === "claude-code")
-        expect(
-          screen.getByText(/--client claude-code --exclude proxy$/),
-        ).toBeVisible();
-      unmount();
-    }
-  });
-
-  it("gives other agents the generic prompt with the gateway to set up", () => {
-    window.localStorage.clear();
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useProfile).mockReturnValue({
-      data: { id: "gw-1", name: "Team gateway", slug: "team", tools: [] },
-      isPending: false,
-    } as unknown as ReturnType<typeof useProfile>);
-    mockOrganization({
-      data: {
-        connectionShownClientIds: ["hermes-agent"],
-        connectionDefaultMcpGatewayId: "gw-1",
-      },
-    });
-    render(<ConnectionPage />);
-    expect(
-      screen.getByText(
-        /connect\.md\?client=generic&gateway=team&exclude=skills,proxy(&base=[^ ]+)? and connect Hermes Agent\./,
-      ),
-    ).toBeVisible();
-  });
-
-  it("sets the generic client up by hand", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("clientId=generic") as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    expect(screen.getByText("Follow the steps for your agent")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Prompt" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
-  });
-
-  it("gives other agents the prompt only, even when linked to manual setup", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("clientId=hermes-agent&mode=manual") as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    expect(
-      screen.getByText("Paste the prompt into Hermes Agent"),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Manual setup" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("opens Claude Desktop on its installer download when linked", async () => {
-    window.localStorage.clear();
-    saveConnectChoices("claude-desktop", {
-      tools: true,
-      skills: false,
-      proxy: true,
-      plugins: true,
-    });
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("clientId=claude-desktop") as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    expect(
-      screen.getByRole("button", { name: /Claude Desktop/, pressed: true }),
-    ).toBeVisible();
-    expect(
-      screen.getByText("Download the installer for Claude Desktop"),
-    ).toBeVisible();
-    expect(await screen.findByTestId("desktop-download")).toHaveAttribute(
-      "data-exclude",
-      "skills",
-    );
-  });
-
-  it("offers ChatGPT one desktop command and keeps web plugin setup separate", async () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("clientId=chatgpt") as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useProfile).mockReturnValue({
-      data: { id: "gw-1", name: "Team gateway", slug: "team", tools: [] },
-      isPending: false,
-    } as unknown as ReturnType<typeof useProfile>);
-    mockOrganization({ data: { connectionDefaultMcpGatewayId: "gw-1" } });
-    render(<ConnectionPage />);
-    const band = screen.getByRole("region", { name: "Connect" });
-    expect(band).toHaveTextContent("Run the command in your terminal");
-    expect(band).toHaveTextContent("--client chatgpt");
-    expect(band).not.toHaveTextContent("--exclude plugins");
-    expect(band).toHaveTextContent("Quit ChatGPT");
-    expect(
-      within(band).queryByRole("button", { name: "Download ChatGPT plugin" }),
-    ).not.toBeInTheDocument();
-    await userEvent.click(
-      within(band).getByRole("button", {
-        name: "Using ChatGPT on the web? Download the plugin",
-      }),
-    );
-    expect(
-      within(band).getByRole("heading", {
-        name: "Download the plugin for ChatGPT",
-      }),
-    ).toBeVisible();
-    expect(
-      within(band).queryByRole("button", { name: "Copy" }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(band).getByRole("button", { name: "Download ChatGPT plugin" }),
-    ).toBeVisible();
-    expect(
-      within(band).queryByRole("button", {
-        name: "Use the Windows command",
-      }),
-    ).not.toBeInTheDocument();
-    await userEvent.click(
-      within(band).getByRole("button", {
-        name: "Using the desktop app? Use terminal setup",
-      }),
-    );
-    expect(within(band).getByRole("button", { name: "Copy" })).toBeVisible();
-    await userEvent.click(
-      within(band).getByRole("button", { name: "Use the Windows command" }),
-    );
-    expect(band).toHaveTextContent("irm ");
-    await userEvent.click(
-      within(band).getByRole("button", {
-        name: "Using ChatGPT on the web? Download the plugin",
-      }),
-    );
-    await userEvent.click(
-      within(band).getByRole("button", {
-        name: "Using the desktop app? Use terminal setup",
-      }),
-    );
-    expect(
-      within(band).getByRole("button", {
-        name: "Use the macOS / Linux command",
-      }),
-    ).toBeVisible();
-  });
-
-  it("re-reads the connection settings when the tab comes back", () => {
-    mockOrganization({});
-    render(<ConnectionPage />);
-    refetchOrganizationMock.mockClear();
-    act(() => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    expect(refetchOrganizationMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("holds the connect band while settings are re-read, but not the picker", () => {
-    mockOrganization({ data: {}, isFetching: true });
-    render(<ConnectionPage />);
-    const band = screen.getByRole("region", { name: "Connect" });
-    expect(band).toHaveAttribute("inert");
-    const tile = screen.getByRole("button", { name: /Cursor/ });
-    expect(tile.closest("[inert]")).toBeNull();
-  });
-
-  it("does not wait on the gateway reference lookup when there is no gateway to resolve", () => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    // A disabled query without IDs stays pending forever.
-    vi.mocked(useAgentOptionsByIds).mockImplementation(
-      (params) =>
-        ({
-          data: undefined,
-          isPending: params.ids.length === 0,
-        }) as unknown as ReturnType<typeof useAgentOptionsByIds>,
-    );
-    render(<ConnectionPage />);
-    expect(useAgentOptionsByIds).toHaveBeenCalledWith(
-      expect.objectContaining({ ids: [] }),
-    );
-    expect(screen.getByRole("button", { name: /Cursor/ })).toBeVisible();
-  });
-
-  it("waits for the organization settings before offering agents", () => {
-    mockOrganization({ data: undefined, isPending: true });
-    render(<ConnectionPage />);
-    expect(
-      screen.queryByRole("heading", {
-        name: "Connect your agent to Example Platform",
-      }),
-    ).toBeNull();
-    expect(screen.queryByRole("button", { name: /Cursor/ })).toBeNull();
-  });
-});
-
-describe("ConnectionPage (connect request approval)", () => {
-  it("keeps connection settings off the approval page", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(
-        "connectRequest=request&clientId=cursor",
-      ) as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useOrganization).mockReturnValue({
-      data: {},
-      isFetchedAfterMount: true,
-      isFetching: false,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ConnectionPage />);
+  it("offers the app's download for the reader's system", () => {
+    mockApp({ manifest: appManifest() });
+    openConnectPage();
 
     expect(
       screen.getByRole("heading", {
-        name: "Connect Cursor to Example Platform",
+        name: "Bring the agents on your computer into Example Platform",
       }),
+    ).toBeVisible();
+    // The agents the app connects, by their marks.
+    expect(
+      within(
+        screen.getByRole("list", { name: "Agents the app connects" }),
+      ).getAllByRole("listitem"),
+    ).toHaveLength(3);
+    // A computer that has the app connects by a link with this address.
+    expect(
+      screen.getByRole("link", { name: "Connect this computer" }),
+    ).toHaveAttribute(
+      "href",
+      `archestra://connect?url=${encodeURIComponent(window.location.origin)}`,
+    );
+    const download = screen.getByRole("link", {
+      name: "Get the Archestra app",
+    });
+    expect(download).toHaveAttribute(
+      "href",
+      "/api/archestra-cli/darwin-arm64/app",
+    );
+    expect(download).toHaveAttribute("download", "Archestra.dmg");
+    // Nothing is listed until an agent is connected.
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("offers no download where the deployment does not offer the app", () => {
+    mockApp({ manifest: null });
+    openConnectPage();
+
+    expect(
+      screen.queryByRole("link", { name: "Get the Archestra app" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("The Archestra app is not available here yet"),
+    ).toBeVisible();
+    expect(
+      screen.getByText("This deployment does not offer its download."),
     ).toBeVisible();
     expect(
       screen.queryByRole("link", { name: "Settings" }),
     ).not.toBeInTheDocument();
   });
 
-  it("opens setup directly for the requested client", () => {
+  it("offers no download where the deployment serves no program", () => {
+    mockApp({ manifest: appManifest({ programVersion: null }) });
+    openConnectPage();
+
+    expect(
+      screen.queryByRole("link", { name: "Get the Archestra app" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("downloads with one click, and opens no dialog", () => {
+    mockApp({ manifest: appManifest() });
+    openConnectPage();
+
+    fireEvent.click(
+      screen.getByRole("link", { name: "Get the Archestra app" }),
+    );
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("switches the card to the CLI's one command, and back", async () => {
+    mockApp({ manifest: appManifest() });
+    openConnectPage();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "CLI installation" }),
+    );
+
+    // The command takes the download's place in the card: no dialog, and no
+    // line of text beside it. It installs the app and signs it in to this
+    // deployment, which is also how a computer that has the app connects.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Get the Archestra app" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Already have the app/)).not.toBeInTheDocument();
+    const prompt = screen.getByRole("region", { name: "CLI installation" });
+    expect(prompt).toHaveTextContent("/api/archestra-cli/install.sh");
+    expect(prompt).toHaveTextContent(
+      `archestra login --url ${window.location.origin}`,
+    );
+    // The Windows command is a toggle away.
+    await userEvent.click(screen.getByRole("tab", { name: "Windows" }));
+    expect(prompt).toHaveTextContent("/api/archestra-cli/install.ps1");
+    expect(prompt).toHaveTextContent(`login --url ${window.location.origin}`);
+
+    await userEvent.click(screen.getByRole("button", { name: "Desktop app" }));
+    expect(
+      screen.getByRole("link", { name: "Get the Archestra app" }),
+    ).toBeVisible();
+    expect(screen.getByText(/Already have the app/)).toBeVisible();
+  });
+
+  it("shows the reader's agents, with what each has, once the app is signed in", () => {
+    mockApp({ manifest: appManifest() });
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+          parts: [
+            { part: "tools", label: "MCP gateway", state: "done" },
+            {
+              part: "proxy",
+              label: "LLM proxy",
+              state: "needs_step",
+              detail: "Sign in to Claude Code once.",
+            },
+          ],
+        },
+        // The app took this one off its computer: it is not connected.
+        {
+          clientId: "codex",
+          name: "Codex",
+          lastConnectedAt: "2026-01-01T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+          disconnectedAt: "2026-01-03T00:00:00.000Z",
+        },
+      ],
+    });
+    openConnectPage();
+
+    // No card and no download: what the agents get, then the agents.
+    expect(
+      screen.queryByRole("region", { name: "The Archestra app" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Get the Archestra app" }),
+    ).not.toBeInTheDocument();
+    const agents = screen.getByRole("region", {
+      name: "Your local agents (work-laptop)",
+    });
+    // The header, then one row for each connected agent.
+    const rows = within(agents).getAllByRole("row");
+    expect(rows).toHaveLength(2);
+    const cells = within(rows[1]).getAllByRole("cell");
+    expect(cells[0]).toHaveTextContent("Claude Code");
+    // What is the agent's own: a part of its setup still needs a step.
+    expect(cells[1]).toHaveTextContent("Needs a step");
+  });
+
+  it("an agent whose computers are all offline has the dot of an offline device", () => {
+    mockApp({ manifest: appManifest() });
+    mockDevices(["work-laptop"], { online: false });
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+        },
+        // Signed in to the gateway by hand: on no computer of the app.
+        {
+          clientId: "codex",
+          name: "Codex",
+          lastConnectedAt: "2026-01-01T00:00:00.000Z",
+          deviceNames: [],
+        },
+      ],
+    });
+    const page = openConnectPage();
+
+    const dot = (label: string) =>
+      within(screen.getByRole("region", { name: /Your local agents/ }))
+        .getByText(label)
+        .closest("tr")
+        ?.querySelector("[data-state]")
+        ?.getAttribute("data-state");
+    expect(dot("Claude Code")).toBe("offline");
+    expect(dot("Codex CLI")).toBe("online");
+
+    // Back online: the agent is too.
+    page.unmount();
+    mockDevices(["work-laptop"], { online: true });
+    openConnectPage();
+    expect(dot("Claude Code")).toBe("online");
+  });
+
+  it("an agent on several computers is online while one of them is", () => {
+    mockApp({ manifest: appManifest() });
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop", "home-desktop"],
+        },
+      ],
+    });
+    const dot = () =>
+      within(screen.getByRole("region", { name: "Your local agents" }))
+        .getByText("Claude Code")
+        .closest("tr")
+        ?.querySelector("[data-state]")
+        ?.getAttribute("data-state");
+
+    mockDevices(["work-laptop", "home-desktop"], { offline: ["home-desktop"] });
+    const page = openConnectPage();
+    expect(dot()).toBe("online");
+
+    page.unmount();
+    mockDevices(["work-laptop", "home-desktop"], { online: false });
+    openConnectPage();
+    expect(dot()).toBe("offline");
+  });
+
+  it("Codex's gateway sign-in follows the computer where the app connected ChatGPT", () => {
+    mockApp({ manifest: appManifest() });
+    vi.mocked(useConnectedDevices).mockReturnValue({
+      data: [
+        {
+          id: "work-laptop",
+          name: "work-laptop",
+          platform: "macos",
+          signedInAt: "2026-01-01T00:00:00.000Z",
+          lastActiveAt: "2026-01-02T00:00:00.000Z",
+          online: false,
+          agents: [{ clientId: "chatgpt", name: "ChatGPT" }],
+          programVersion: "0.4.0",
+          programUpdate: null,
+          programAutoUpdate: true,
+          servers: [],
+        },
+      ],
+      isLoadingError: false,
+    } as unknown as ReturnType<typeof useConnectedDevices>);
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "codex",
+          name: "Codex",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: [],
+        },
+      ],
+    });
+    openConnectPage();
+
+    expect(
+      within(screen.getByRole("region", { name: /Your local agents/ }))
+        .getByText("Codex CLI")
+        .closest("tr")
+        ?.querySelector("[data-state]")
+        ?.getAttribute("data-state"),
+    ).toBe("offline");
+  });
+
+  it("an agent shows no dot while the devices are not known", () => {
+    mockApp({ manifest: appManifest() });
+    vi.mocked(useConnectedDevices).mockReturnValue({
+      data: undefined,
+      isLoadingError: true,
+    } as unknown as ReturnType<typeof useConnectedDevices>);
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+        },
+      ],
+    });
+    openConnectPage();
+
+    expect(
+      within(screen.getByRole("region", { name: /Your local agents/ }))
+        .getByText("Claude Code")
+        .closest("tr")
+        ?.querySelector("[data-state]")
+        ?.getAttribute("data-state"),
+    ).toBe("unknown");
+    expect(
+      within(screen.getByRole("region", { name: /Your local agents/ }))
+        .getByText("Claude Code")
+        .closest("tr")
+        ?.querySelector("[data-state]"),
+    ).toHaveClass("invisible");
+  });
+
+  it("the local app does not read the organization's computers for the dots", () => {
+    vi.mocked(useConnectedDevices).mockReturnValue({
+      data: undefined,
+    } as unknown as ReturnType<typeof useConnectedDevices>);
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+        },
+      ],
+    });
+    render(
+      <LocalModeProvider>
+        <ConnectionPage />
+      </LocalModeProvider>,
+    );
+
+    expect(
+      screen.getByRole("region", { name: /Your local agents/ }),
+    ).toHaveTextContent("Claude Code");
+    expect(useConnectedDevices).toHaveBeenCalledWith({ enabled: false });
+  });
+
+  it("ends the devices with a row for a new device: its button connects this computer, then the app as a download or with the CLI", async () => {
+    mockApp({ manifest: appManifest() });
+    mockConnected({ appSignedIn: true, clients: [] });
+    mockDevices(["work-laptop"]);
     vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(
-        "connectRequest=request&clientId=codex",
-      ) as ReturnType<typeof useSearchParams>,
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
     );
     mockOrganization({});
     render(<ConnectionPage />);
-    expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
-    expect(connectionFlowMock).toHaveBeenCalled();
-  });
 
-  it("fails closed while a persisted enabled value is being revalidated", () => {
-    vi.mocked(useOrganization).mockReturnValue({
-      data: {
-        connectionSkillsEnabled: true,
-        connectionLlmProxyEnabled: true,
-        connectionPluginsEnabled: true,
-      },
-      isFetchedAfterMount: false,
-      isFetching: true,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ConnectionPage />);
-
-    expect(useOrganization).toHaveBeenCalledWith(true, { fresh: true });
-    expect(useLlmProxy).toHaveBeenCalledWith({ enabled: false });
-    expect(connectionFlowMock).not.toHaveBeenCalled();
+    const devices = screen.getByRole("region", { name: "Your devices" });
+    // The last row of the table, after the reader's devices.
+    const rows = within(devices).getAllByRole("row");
+    const last = rows[rows.length - 1];
+    expect(rows[rows.length - 2]).toHaveTextContent("work-laptop");
+    expect(last).toHaveTextContent("Connect new device");
+    // In this order, and nothing more: no headline, no card of the app.
     expect(
-      screen.getByRole("status", { name: "Checking connection settings" }),
-    ).toBeInTheDocument();
+      [
+        ...within(last).getAllByRole("button"),
+        ...within(last).getAllByRole("link"),
+      ]
+        .sort((a, b) =>
+          a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+            ? -1
+            : 1,
+        )
+        .map((control) => control.textContent),
+    ).toEqual(["Connect new device", "Download app", "CLI install"]);
+    // "Connect new device" connects this computer, which has the app.
+    await userEvent.click(
+      within(last).getByRole("button", { name: "Connect new device" }),
+    );
+    expect(
+      document.querySelector('iframe[src^="archestra://connect?url="]'),
+    ).not.toBeNull();
+    expect(
+      within(last).queryByRole("button", { name: "Connect this computer" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(last).getByRole("link", { name: "Download app" }),
+    ).toHaveAttribute("href", "/api/archestra-cli/darwin-arm64/app");
+    expect(
+      screen.queryByRole("region", { name: "The Archestra app" }),
+    ).not.toBeInTheDocument();
+
+    // The CLI's command shows only when the reader asks for it.
+    expect(within(last).queryByText(/install\.sh/)).not.toBeInTheDocument();
+    await userEvent.click(
+      within(last).getByRole("button", { name: "CLI install" }),
+    );
+    expect(within(last).getByText(/install\.sh/)).toBeVisible();
+    expect(within(last).getByText(/archestra login --url/)).toBeVisible();
   });
 
-  it("renders the flow at once from the settings the server read for this document", () => {
+  it("has the row for a new device also with no device to list, and none where the app is not offered", () => {
+    mockApp({ manifest: appManifest() });
+    mockConnected({ appSignedIn: true, clients: [] });
+    mockDevices([]);
     vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(
-        "connectRequest=request&clientId=opencode",
-      ) as ReturnType<typeof useSearchParams>,
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
     );
-    const settings = {
-      connectionSkillsEnabled: true,
-      connectionLlmProxyEnabled: true,
-      connectionPluginsEnabled: true,
-    };
-    // No read has happened since mount: only the server seed holds the data.
-    vi.mocked(useOrganization).mockReturnValue({
-      data: settings,
-      isFetchedAfterMount: false,
-      isFetching: false,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-    const seeded = new QueryClient();
-    markShellSeeded(seeded);
-    seeded.setQueryData(organizationKeys.details(), settings);
+    mockOrganization({});
+    const { unmount } = render(<ConnectionPage />);
 
-    rtlRender(<ConnectionPage />, {
-      wrapper: ({ children }) => (
-        <QueryClientProvider client={seeded}>{children}</QueryClientProvider>
+    expect(
+      within(screen.getByRole("region", { name: "Your devices" })).getByText(
+        "Connect new device",
       ),
-    });
+    ).toBeVisible();
+    unmount();
 
-    expect(
-      screen.queryByRole("status", { name: "Checking connection settings" }),
-    ).toBeNull();
-    expect(connectionFlowMock).toHaveBeenCalledWith(
-      expect.objectContaining({ skillsEnabled: true, llmProxyEnabled: true }),
-    );
+    mockApp({ manifest: null });
+    render(<ConnectionPage />);
+    expect(screen.queryByText("Connect new device")).not.toBeInTheDocument();
   });
 
-  it("keeps the flow visible during revalidation without dropping selections", () => {
-    const query = {
+  it("says on each tile how its part is connected, once the app is signed in", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    mockApp({ manifest: appManifest() });
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+          parts: [{ part: "proxy", label: "LLM proxy", state: "done" }],
+        },
+      ],
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
+    mockOrganization({
       data: {
-        connectionSkillsEnabled: true,
+        connectionSkillsEnabled: false,
         connectionLlmProxyEnabled: true,
         connectionPluginsEnabled: true,
       },
-      isFetchedAfterMount: true,
-      isFetching: false,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>;
-    vi.mocked(useOrganization).mockReturnValue(query);
-    const { rerender } = render(<ConnectionPage />);
-    fireEvent.change(screen.getByLabelText("Selected gateway"), {
-      target: { value: "Chosen gateway" },
     });
+    vi.mocked(usePlugins).mockReturnValue({
+      data: [],
+    } as unknown as ReturnType<typeof usePlugins>);
+    vi.mocked(useScopedCapabilities).mockReturnValue({
+      data: [{ resource: "plugin", action: "use", scope: "*" }],
+    } as unknown as ReturnType<typeof useScopedCapabilities>);
+    render(<ConnectionPage />);
 
-    vi.mocked(useOrganization).mockReturnValue({ ...query, isFetching: true });
-    rerender(<ConnectionPage />);
-    expect(screen.getByTestId("connection-flow")).toBeVisible();
+    const tiles = within(
+      screen.getByRole("region", { name: "What your agents get" }),
+    )
+      .getAllByRole("listitem")
+      .map((tile) => tile.textContent);
+    // The app connected the LLM proxy and left the rest out.
+    expect(tiles).toContain("LLM proxyOnConnected");
+    expect(tiles.some((tile) => tile?.endsWith("Not connected"))).toBe(true);
+  });
+
+  it("opens what a tile holds: a dialog for the servers, the page for the LLM proxy and the guardrails", async () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useGuardrailsDeployment).mockReturnValue({
+      data: { featureEnabled: true, active: false, mode: "enforce" },
+    } as unknown as ReturnType<typeof useGuardrailsDeployment>);
+    vi.mocked(useDefaultMcpGateway).mockReturnValue({
+      data: { id: "gateway-1" },
+    } as ReturnType<typeof useDefaultMcpGateway>);
+    vi.mocked(useProfile).mockReturnValue({
+      data: { id: "gateway-1", accessAllTools: false, tools: [] },
+      isPending: false,
+    } as unknown as ReturnType<typeof useProfile>);
+    mockApp({ manifest: appManifest() });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
+    mockOrganization({ data: { connectionLlmProxyEnabled: true } });
+    render(<ConnectionPage />);
+
+    // These two have pages of their own: no dialog in between.
+    expect(screen.getByRole("link", { name: /LLM proxy/ })).toHaveAttribute(
+      "href",
+      "/llm/proxy",
+    );
+    expect(screen.getByRole("link", { name: /Guardrails/ })).toHaveAttribute(
+      "href",
+      "/openappa",
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /MCP tools/ }));
+
+    // The dialog of that tile, and of no other.
+    const dialog = await screen.findByRole("dialog", { name: "MCP servers" });
+    expect(within(dialog).queryByRole("tab")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("status", { name: "Checking connection settings" }),
-    ).toBeNull();
-    expect(connectionFlowMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        skillsEnabled: true,
-        llmProxyEnabled: true,
-        pluginsEnabled: true,
-      }),
+      within(dialog).getByRole("textbox", { name: "Search servers" }),
+    ).toBeVisible();
+  });
+
+  it("shows what the organization has ready, and leaves out what it turned off", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useGuardrailsDeployment).mockReturnValue({
+      data: { featureEnabled: true, active: true, mode: "observe" },
+    } as unknown as ReturnType<typeof useGuardrailsDeployment>);
+    mockApp({ manifest: appManifest() });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
     );
-
-    vi.mocked(useOrganization).mockReturnValue(query);
-    rerender(<ConnectionPage />);
-    expect(screen.getByTestId("connection-flow")).toBeVisible();
-    expect(screen.getByLabelText("Selected gateway")).toHaveValue(
-      "Chosen gateway",
-    );
-  });
-
-  it("offers retry instead of a partial setup when settings cannot be verified", () => {
-    vi.mocked(useOrganization).mockReturnValue({
+    mockOrganization({
       data: {
-        connectionSkillsEnabled: true,
-        connectionLlmProxyEnabled: true,
-        connectionPluginsEnabled: true,
-      },
-      isFetchedAfterMount: true,
-      isFetching: false,
-      isError: true,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-    render(<ConnectionPage />);
-    expect(connectionFlowMock).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(refetchOrganizationMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("refreshes organization settings when the Connect tab visibility changes", () => {
-    vi.mocked(useOrganization).mockReturnValue({
-      data: undefined,
-      isFetchedAfterMount: true,
-      isFetching: false,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ConnectionPage />);
-    act(() => document.dispatchEvent(new Event("visibilitychange")));
-
-    expect(refetchOrganizationMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("fails closed for plugins while preserving a non-plugin Connect flow", () => {
-    vi.mocked(useOrganization).mockReturnValue({
-      data: {
-        connectionSkillsEnabled: true,
+        connectionSkillsEnabled: false,
         connectionLlmProxyEnabled: true,
         connectionPluginsEnabled: false,
       },
-      isFetchedAfterMount: true,
-      isFetching: false,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-
+    });
     render(<ConnectionPage />);
 
-    expect(connectionFlowMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ pluginsEnabled: false }),
-    );
+    const ready = screen.getByRole("region", { name: "Ready for you now" });
+    const tiles = within(ready)
+      .getAllByRole("listitem")
+      .map((tile) => tile.textContent);
+    expect(tiles).toEqual(["LLM proxyOn", "GuardrailsObserve only"]);
+  });
+
+  it("reads the connected agents again when another tab approves the sign-in", async () => {
+    mockApp({ manifest: appManifest() });
+    openConnectPage();
+
+    act(() => postConnected());
+
+    await vi.waitFor(() => expect(refreshConnectedMock).toHaveBeenCalled());
   });
 });
 
-describe("ConnectPage guardrails for members", () => {
-  it("reads the guardrails status without organization settings access", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams() as ReturnType<typeof useSearchParams>,
-    );
-    mockOrganization({ data: { connectionShownClientIds: ["claude-code"] } });
-    render(<ConnectionPage />);
-    expect(useGuardrailsDeployment).toHaveBeenCalledWith({ anyMember: true });
-  });
-});
-
-describe("ConnectPage gateway pick", () => {
+describe("ConnectPage (the app's sign-in request)", () => {
+  const origin = "http://localhost:9000";
   const api = setupServer();
   beforeAll(() => api.listen({ onUnhandledRequest: "bypass" }));
+  afterAll(() => {
+    api.close();
+    archestraApiClient.setConfig({ baseUrl: "" });
+  });
   afterEach(() => api.resetHandlers());
-  afterAll(() => api.close());
-
-  it("connects through a picked gateway outside the bounded preview and counts its tools", async () => {
-    archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
-    let previewRequests = 0;
-    api.use(
-      http.get(
-        "http://localhost:9000/api/agents/options/page",
-        ({ request }) => {
-          const query = new URL(request.url).searchParams;
-          expect(query.get("limit")).toBe("20");
-          expect(query.has("cursor")).toBe(false);
-          previewRequests++;
-          return HttpResponse.json({
-            data: [
-              {
-                id: "default-gateway",
-                name: "Default gateway",
-                slug: "default-gateway",
-                agentType: "mcp_gateway",
-              },
-            ],
-            pagination: { limit: 20, nextCursor: "later", hasNext: true },
-          });
-        },
-      ),
-      http.get(
-        "http://localhost:9000/api/agents/:id/mcp-tool-preview",
-        ({ params, request }) => {
-          expect(new URL(request.url).searchParams.get("client")).toBe(
-            "claude-code",
-          );
-          return HttpResponse.json({
-            toolExposureMode: "full",
-            tools: [
-              {
-                name: "example__read",
-                catalogId: null,
-                description: "Read",
-                tokens: params.id === "coding-gateway" ? 2300 : 100,
-              },
-            ],
-          });
-        },
-      ),
-    );
-    window.localStorage.clear();
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams() as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    const gateway = (id: string, name: string) => ({
-      id,
-      name,
-      slug: id,
-      agentType: "mcp_gateway",
-      tools: [],
-      accessAllTools: false,
-    });
-    const gateways = [
-      gateway("default-gateway", "Default gateway"),
-      gateway("coding-gateway", "Coding gateway"),
-    ];
-    vi.mocked(useDefaultMcpGateway).mockReturnValue({
-      data: gateways[0],
-    } as unknown as ReturnType<typeof useDefaultMcpGateway>);
-    vi.mocked(useAgentOptionsByIds).mockImplementation(
-      (params) =>
-        ({
-          data: gateways.filter((gateway) => params.ids.includes(gateway.id)),
-          isPending: false,
-        }) as unknown as ReturnType<typeof useAgentOptionsByIds>,
-    );
-    vi.mocked(useProfile).mockImplementation(
-      (id) =>
-        ({
-          data: gateways.find((g) => g.id === id),
-          isPending: false,
-        }) as unknown as ReturnType<typeof useProfile>,
-    );
-    mockOrganization({ data: { connectionShownClientIds: ["claude-code"] } });
-    saveConnectChoices(
-      "claude-code",
-      { tools: true, skills: true, proxy: true, plugins: true },
-      { gatewayId: "coding-gateway", pluginIds: null },
-    );
-    render(<ConnectionPage />);
-    expect(
-      await screen.findByText(/--client claude-code --gateway coding-gateway$/),
-    ).toBeVisible();
-    await requestToolCounts();
-    expect(await screen.findByText("~2.3K tokens")).toBeVisible();
-    expect(previewRequests).toBe(1);
-    expect(useAgentOptionsByIds).toHaveBeenCalledWith(
-      expect.objectContaining({ ids: ["coding-gateway", "default-gateway"] }),
-    );
-  });
-});
-
-describe("ConnectPage plugins", () => {
-  const plugin = (
-    id: string,
-    clientType: string,
-    supportedPlatforms: string[],
-  ) => ({
-    id,
-    pluginSlug: `plugin-${id}`,
-    displayName: `Plugin ${id}`,
-    description: null,
-    clientType,
-    supportedPlatforms,
-    enabled: true,
-    contentHash: "h",
-    approvedContentHash: "h",
-  });
-
-  function setup(clientId: string, extra: ReturnType<typeof plugin>[] = []) {
-    window.localStorage.clear();
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams() as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useConfig).mockReturnValue({
-      data: { features: { plugins: true } },
-    } as unknown as ReturnType<typeof useConfig>);
-    vi.mocked(usePlugins).mockReturnValue({
-      data: [
-        plugin("a", "claude-code", ["posix", "windows"]),
-        plugin("b", "claude-code", ["windows"]),
-        plugin("c", "codex", ["posix"]),
-        ...extra,
-      ],
-    } as unknown as ReturnType<typeof usePlugins>);
-    mockOrganization({
-      data: {
-        connectionShownClientIds: [clientId],
-        connectionPluginsEnabled: true,
-      },
-    });
-    render(<ConnectionPage />);
-  }
-
-  it("lists the agent's plugins for this computer's OS", () => {
-    setup("claude-code");
-    expect(screen.getByText("+1 plugin")).toBeVisible();
-    expect(screen.getByText("Plugin a")).toBeVisible();
-    expect(screen.queryByText("Plugin b")).toBeNull();
-  });
-
-  it("leaves plugins out of the command when switched off", async () => {
-    setup("claude-code");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Choose what to include" }),
-    );
-    await userEvent.click(screen.getByRole("switch", { name: /Plugins/ }));
-    expect(screen.getByText("Plugins off")).toBeVisible();
-    expect(
-      screen.getByText(/--client claude-code --exclude plugins$/),
-    ).toBeVisible();
-  });
-
-  it("keeps only the plugins picked in the dialog", async () => {
-    setup("claude-code", [plugin("d", "claude-code", ["posix", "windows"])]);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Choose what to include" }),
-    );
-    const dialog = screen.getByRole("dialog");
-    expect(
-      within(dialog).getByText(/All 2 plugins your org approved/),
-    ).toBeVisible();
-    // Only these starts from nothing picked, in the pane over the dialog.
-    await userEvent.click(
-      within(dialog).getByRole("radio", { name: /Only these/ }),
-    );
-    const pane = screen.getByRole("region", { name: "Pick plugins" });
-    await userEvent.click(
-      within(pane).getByRole("checkbox", { name: /Plugin a/ }),
-    );
-    await userEvent.click(within(pane).getByRole("button", { name: "Done" }));
-    expect(within(dialog).getByText(/1 of 2 plugins/)).toBeVisible();
-    expect(
-      screen.getByText(/--client claude-code --plugins plugin-a$/),
-    ).toBeVisible();
-    // Removing the last pick is leaving plugins out.
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Remove Plugin a" }),
-    );
-    expect(within(dialog).getByText("No plugins picked")).toBeVisible();
-    expect(
-      within(dialog).getByText(/^Off\. Claude Code gets none of the 2 plugins/),
-    ).toBeVisible();
-    expect(
-      screen.getByText(/--client claude-code --exclude plugins$/),
-    ).toBeVisible();
-  });
-
-  it("shows no plugins for an agent without any", () => {
-    setup("cursor");
-    expect(screen.queryByText(/plugin/i)).toBeNull();
-  });
-});
-
-describe("ConnectPage Amp", () => {
-  it("offers Amp with the LLM proxy not supported", () => {
-    window.localStorage.clear();
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("clientId=amp") as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useLlmProxy).mockReturnValue({
-      data: { id: "proxy-1" },
-    } as unknown as ReturnType<typeof useLlmProxy>);
-    vi.mocked(useGuardrailsDeployment).mockReturnValue({
-      data: {
-        active: true,
-        enabled: true,
-        featureEnabled: true,
-        unsupportedClientAction: "block",
-      },
-    } as ReturnType<typeof useGuardrailsDeployment>);
-    mockOrganization({
-      data: {
-        connectionShownClientIds: ["amp"],
-        connectionLlmProxyEnabled: true,
-      },
-    });
-    render(<ConnectionPage />);
-    const chip = screen
-      .getByRole("button", { name: "What the LLM proxy does" })
-      .closest("[data-status-chip]");
-    expect(chip).toHaveTextContent("Not supported");
-    // The proxy never sees Amp, so the block setting can't apply to it.
-    const guard = screen
-      .getByRole("button", { name: "What the guardrails do" })
-      .closest("[data-status-chip]");
-    expect(guard).toHaveTextContent("Not enforced");
-  });
-});
-
-describe("ConnectPage loading", () => {
-  it("waits for the default gateway instead of rendering twice", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams() as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useDefaultMcpGateway).mockReturnValue({
-      data: undefined,
-      isLoading: true,
-    } as ReturnType<typeof useDefaultMcpGateway>);
-    mockOrganization({ data: { connectionShownClientIds: ["claude-code"] } });
-    render(<ConnectionPage />);
-    expect(
-      screen.queryByRole("heading", { name: /Connect your agent/ }),
-    ).toBeNull();
-  });
-});
-
-describe("ConnectPage after copying the command", () => {
-  // Cursor's installer registers the gateway under its name; Generic client
-  // picks its own, so its prompt names no server.
-  const welcome =
-    "Read http://localhost:3000/welcome.md?server=team_gateway and show me what I can do with Example Platform. Do not call, test, reconnect or sign in to my other MCP servers. Leave them out of your answer.";
-  const genericWelcome =
-    "Read http://localhost:3000/welcome.md and show me what I can do with Example Platform.";
-
   beforeEach(() => {
-    window.localStorage.clear();
-  });
-
-  function show(clientIds: string[], query = "") {
+    archestraApiClient.setConfig({ baseUrl: origin });
+    // The app's link names its request, and no agent.
     vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(query) as ReturnType<typeof useSearchParams>,
+      new URLSearchParams(
+        "platform=macos&connectRequest=request-1",
+      ) as ReturnType<typeof useSearchParams>,
     );
-    // A gateway, so other agents' prompt has something to set up.
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useProfile).mockReturnValue({
-      data: { id: "gw-1", name: "Team gateway", slug: "team", tools: [] },
-      isPending: false,
-    } as unknown as ReturnType<typeof useProfile>);
-    mockOrganization({
-      data: {
-        connectionShownClientIds: clientIds,
-        connectionDefaultMcpGatewayId: "gw-1",
-      },
+    vi.mocked(useSession).mockReturnValue({
+      data: { user: { email: "ada@example.com" } },
+    } as ReturnType<typeof useSession>);
+    mockOrganization({});
+    mockApp({ manifest: appManifest() });
+    // Another computer of the reader is signed in already.
+    mockDevices(["home-desktop"]);
+    api.use(
+      http.get(`${origin}/api/client-connections/request-1`, () =>
+        HttpResponse.json({
+          id: "request-1",
+          clientId: "claude-code",
+          platform: "macos",
+          exclude: [],
+          gateway: null,
+          plugins: null,
+          deviceName: "work-laptop",
+          expiresAt: "2099-01-01T00:00:00Z",
+          kind: "batch",
+          signIn: true,
+          clients: [
+            {
+              clientId: "claude-code",
+              mode: "new",
+              previous: null,
+              revokedInArchestra: false,
+            },
+          ],
+        }),
+      ),
+      http.post(`${origin}/api/client-connections/request-1/decision`, () =>
+        HttpResponse.json({
+          status: "approved",
+          clientId: "claude-code",
+          platform: "macos",
+        }),
+      ),
+    );
+  });
+
+  it("shows the approval before the reader's agents have loaded", async () => {
+    // What the reader connected is slow to come; the approval needs none of it.
+    vi.mocked(useConnectedClients).mockReturnValue({
+      data: undefined,
+      isPending: true,
+    } as unknown as ReturnType<typeof useConnectedClients>);
+    render(<ConnectionPage />);
+
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    const approval = await screen.findByRole("region", {
+      name: "Approve the sign-in",
     });
-    return render(<ConnectionPage />);
-  }
-
-  const copyCommand = () =>
-    userEvent.click(screen.getByRole("button", { name: /^(Copy|Copied)$/ }));
-  const status = () =>
-    screen.queryByRole("region", { name: "Connection status" });
-  const approveElsewhere = async () => {
-    postConnected();
-    await screen.findByText(/^Connected\./);
-  };
-
-  it("waits for approval once the command is copied, then offers the welcome prompt", async () => {
-    show(["cursor"]);
-    expect(status()).toBeNull();
-    await copyCommand();
-    expect(status()).toHaveTextContent(
-      "Waiting for approvalThe command opens a browser page. Approve there and this card moves on by itself.",
-    );
-
-    await approveElsewhere();
-    expect(status()).toHaveTextContent(
-      "Connected. Next, ask Cursor what it can do now",
-    );
-    expect(status()).toHaveTextContent(
-      "Once your terminal says setup is done, paste this into a new Cursor session.",
-    );
-    expect(screen.getByText(welcome)).toBeVisible();
-    // The connect band steps back.
-    expect(screen.getByRole("region", { name: "Connect" })).toHaveClass(
-      "opacity-50",
-    );
-    // Copying the welcome prompt doesn't start waiting again.
-    await userEvent.click(
-      within(status() as HTMLElement).getByRole("button", {
-        name: "Copy prompt",
-      }),
-    );
-    expect(status()).toHaveTextContent("Connected.");
-
-    await userEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(status()).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Show the starter prompt" }),
-    ).toBeVisible();
+      await within(approval).findByRole("button", {
+        name: "Connect this computer",
+      }),
+    ).toBeEnabled();
   });
 
-  it("lists Claude Desktop's steps after setup, and offers the starter prompt once its installer downloads", async () => {
-    show(["claude-desktop"]);
-    const band = screen.getByRole("region", { name: "Connect" });
-    expect(band).toHaveTextContent(
-      "Open Claude Desktop Settings → Extensions and install the downloaded .MCPB file.",
-    );
-    expect(band).toHaveTextContent(
-      "When it finishesIf Desktop doesn't restart after extension installation, quit it and open it again.Open Settings → Connectors in Desktop and connect the new team_gateway connector.",
-    );
-    expect(band).toHaveTextContent(
-      "In a new conversation, open + → Connectors and turn on team_gateway if it is off.",
-    );
-    expect(screen.queryByRole("region", { name: "Next steps" })).toBeNull();
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Installer downloaded" }),
-    );
-    // No approval page reports back from Desktop, so nothing waits for one.
-    expect(status()).toBeNull();
-    const next = screen.getByRole("region", { name: "Next steps" });
-    expect(next).toHaveTextContent(
-      "Next, ask Claude Desktop what it can do now",
-    );
-    expect(next).toHaveTextContent(
-      "Once team_gateway is connected and turned on in Desktop, paste this into a new conversation.",
-    );
-    expect(within(next).getByText(welcome)).toBeVisible();
-    await userEvent.click(within(next).getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("region", { name: "Next steps" })).toBeNull();
-  });
+  it("asks to approve the sign-in in the main card, with no setup options, then shows the agents", async () => {
+    const { rerender } = render(<ConnectionPage />);
 
-  it("switches Claude Desktop to terminal setup for third-party mode", async () => {
-    show(["claude-desktop"]);
-    // The band stacks each version of a spot in one place, so only the
-    // shown one counts: the others are hidden from people and screen readers.
-    const shown = (text: RegExp) =>
-      expect(screen.getByText(text).closest("[aria-hidden]")).toHaveAttribute(
-        "aria-hidden",
-        "false",
-      );
-    await userEvent.click(
-      screen.getByRole("button", {
-        name: "Desktop in third-party mode? Use terminal setup",
-      }),
-    );
+    // The same page and card: the request takes the place of the headline
+    // and the download.
     expect(
-      screen.getByRole("heading", { name: "Run the command in your terminal" }),
+      screen.getByRole("region", { name: "The Archestra app" }),
     ).toBeVisible();
     expect(
       screen.queryByRole("heading", {
-        name: "Download the installer for Claude Desktop",
+        name: "Bring the agents on your computer into Example Platform",
       }),
-    ).toBeNull();
-    expect(screen.getByTestId("desktop-download")).toHaveAttribute(
-      "data-terminal",
-      "true",
-    );
-    shown(/^Run it in a terminal on the computer where you use Claude Desktop/);
-    // The terminal command follows the page's shared OS switch.
-    expect(screen.getByTestId("desktop-download")).toHaveAttribute(
-      "data-platform",
-      "macos",
-    );
+    ).not.toBeInTheDocument();
+    const approval = screen.getByRole("region", {
+      name: "Approve the sign-in",
+    });
+    expect(await within(approval).findByText("work-laptop")).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: "Get the Archestra app" }),
+    ).not.toBeInTheDocument();
+    // Nothing is chosen per agent here.
+    expect(screen.queryByText(/Setup options/)).not.toBeInTheDocument();
+    // Nothing is compared with the computer either.
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+
     await userEvent.click(
-      screen.getByRole("button", { name: "Use the Windows command" }),
+      within(approval).getByRole("button", { name: "Connect this computer" }),
     );
-    expect(screen.getByTestId("desktop-download")).toHaveAttribute(
-      "data-platform",
-      "windows",
+
+    // Approved: the address loses the request, and the page is the reader's
+    // agents and devices from here on.
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/connection"),
     );
-    shown(/^When the terminal asks, choose Exit from the Claude icon/);
     expect(
-      screen.getByRole("button", { name: "Use the macOS / Linux command" }),
+      await screen.findByRole("region", { name: "Your local agents" }),
     ).toBeVisible();
-    await userEvent.click(
-      screen.getByRole("button", {
-        name: "Desktop in standard mode? Download the installer",
-      }),
-    );
+    // The approved computer has its row at once, before its app signed in.
+    const devices = screen.getByRole("region", { name: "Your devices" });
     expect(
-      screen.getByRole("heading", {
-        name: "Download the installer for Claude Desktop",
-      }),
+      within(devices).getByRole("row", { name: /work-laptop/ }),
+    ).toHaveTextContent("Connecting…");
+    expect(
+      screen.getByText("The app is connecting the agents on your computer…"),
     ).toBeVisible();
-    // The installer runs where it is downloaded: no OS choice, and the steps
-    // are for this computer's OS again.
-    expect(screen.getByTestId("desktop-download")).not.toHaveAttribute(
-      "data-platform",
+    expect(
+      screen.queryByRole("region", { name: "Approve the sign-in" }),
+    ).not.toBeInTheDocument();
+
+    // The app signed in and its computer is listed: the row is the device.
+    mockConnected({ appSignedIn: true, clients: [] });
+    mockDevices(["work-laptop"]);
+    rerender(<ConnectionPage />);
+    await vi.waitFor(() =>
+      expect(screen.queryByText("Connecting…")).not.toBeInTheDocument(),
     );
     expect(
-      screen.queryByRole("button", { name: "Use the macOS / Linux command" }),
-    ).toBeNull();
-    shown(
-      /^If Desktop doesn't restart after extension installation, quit it and open it again/,
-    );
+      screen.queryByText("The app is connecting the agents on your computer…"),
+    ).not.toBeInTheDocument();
+    // Revoked later: the computer is gone, and no "Connecting…" comes back.
+    mockDevices([]);
+    rerender(<ConnectionPage />);
+    expect(screen.queryByText("Connecting…")).not.toBeInTheDocument();
   });
 
-  it("starts waiting when the command text is copied by hand", () => {
-    show(["cursor"]);
-    fireEvent.copy(screen.getByText(/--client cursor$/));
-    expect(status()).toHaveTextContent("Waiting for approval");
+  it("stops showing an approved computer as connecting after 30 s with no sign-in", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({
+        advanceTimers: vi.advanceTimersByTime,
+      });
+      render(<ConnectionPage />);
+      const approval = await screen.findByRole("region", {
+        name: "Approve the sign-in",
+      });
+      await within(approval).findByText("work-laptop");
+      await user.click(
+        within(approval).getByRole("button", { name: "Connect this computer" }),
+      );
+      expect(await screen.findByText("Connecting…")).toBeVisible();
+
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(screen.queryByText("Connecting…")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("moves on with Done, and goes back to the link on Cancel", async () => {
-    show(["cursor"]);
-    await copyCommand();
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(status()).toBeNull();
+  it("is the page from before the sign-in while it asks for the approval, whatever else is signed in", async () => {
+    mockConnected({ appSignedIn: true, clients: [] });
+    render(<ConnectionPage />);
 
-    await copyCommand();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Done? Show the next step" }),
-    );
-    expect(status()).toHaveTextContent("Connected.");
-  });
-
-  it("stops waiting when the agent changes, and the connected card follows the selected agent", async () => {
-    show(["cursor", "codex"]);
-    await copyCommand();
-    await userEvent.click(screen.getByRole("button", { name: /Codex/ }));
-    expect(status()).toBeNull();
-
-    await userEvent.click(screen.getByRole("button", { name: /Cursor/ }));
-    await copyCommand();
-    await approveElsewhere();
-    await userEvent.click(screen.getByRole("button", { name: /Codex/ }));
-    expect(status()).toBeNull();
-    expect(screen.getByRole("region", { name: "Connect" })).not.toHaveClass(
-      "opacity-50",
-    );
     expect(
-      screen.getByRole("button", { name: "Show the starter prompt" }),
+      await screen.findByRole("button", { name: "Connect this computer" }),
     ).toBeVisible();
-
-    await userEvent.click(screen.getByRole("button", { name: /Cursor/ }));
-    expect(status()).toHaveTextContent(
-      "Connected. Next, ask Cursor what it can do now",
-    );
+    expectNoSignedInState();
   });
 
-  it("stops waiting when the gateway server name changes, but keeps a connected prompt", async () => {
-    const view = show(["cursor"]);
-    await copyCommand();
-    expect(status()).toHaveTextContent("Waiting for approval");
-
-    const rename = (name: string) => {
-      vi.mocked(useProfile).mockReturnValue({
-        data: { id: "gw-1", name, slug: "team", tools: [] },
-        isPending: false,
-      } as unknown as ReturnType<typeof useProfile>);
-      view.rerender(<ConnectionPage />);
-    };
-    rename("Renamed gateway");
-    expect(status()).toBeNull();
-
-    await copyCommand();
-    await approveElsewhere();
-    const renamedWelcome = welcome.replace("team_gateway", "renamed_gateway");
-    expect(screen.getByText(renamedWelcome)).toBeVisible();
-
-    rename("Another gateway name");
-    expect(screen.getByText(renamedWelcome)).toBeVisible();
-  });
-
-  it("shows the starter prompt from the link", async () => {
-    show(["generic"]);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Show the starter prompt" }),
+  it("goes on as the usual page, with no request in its address, when the request is gone", async () => {
+    mockConnected({ appSignedIn: true, clients: [] });
+    api.use(
+      http.get(`${origin}/api/client-connections/request-1`, () =>
+        HttpResponse.json({ error: { message: "gone" } }, { status: 410 }),
+      ),
     );
-    const card = screen.getByRole("region", { name: "Starter prompt" });
-    expect(card).toHaveTextContent(
-      "Works once your agent is connected. If it isn't yet, it points you back to the Connect page.",
-    );
-    expect(within(card).getByText(genericWelcome)).toBeVisible();
-    await userEvent.click(within(card).getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("region", { name: "Starter prompt" })).toBeNull();
-  });
+    render(<ConnectionPage />);
 
-  it("offers the starter prompt in manual setup, but not for n8n", () => {
-    show(["generic"]);
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/connection"),
+    );
+    // Signed in on another computer: the page is the signed-in one, and
+    // offers no download.
     expect(
-      screen.getByRole("button", { name: "Show the starter prompt" }),
+      await screen.findByRole("region", { name: "Your local agents" }),
     ).toBeVisible();
-    cleanup();
-    show(["n8n"]);
+    expect(screen.getByRole("region", { name: "Your devices" })).toBeVisible();
     expect(
-      screen.queryByRole("button", { name: "Show the starter prompt" }),
-    ).toBeNull();
+      screen.queryByRole("heading", { name: "Connection request expired" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Get the Archestra app" }),
+    ).not.toBeInTheDocument();
   });
 });
 
-describe("Connect skill catalogue preview", () => {
-  it("shows the full count while fetching only one preview page", async () => {
-    window.localStorage.clear();
+describe("ConnectPage (back from the app after a sign-in)", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    mockOrganization({});
+    mockApp({ manifest: appManifest() });
+    mockConnected({ appSignedIn: false, clients: [] });
+  });
+
+  function landOn(result: string) {
     vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("clientId=claude-code") as ReturnType<
+      new URLSearchParams(`signIn=${result}`) as ReturnType<
         typeof useSearchParams
       >,
     );
-    vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
-      typeof useHasPermissions
-    >);
-    mockOrganization({ data: { connectionSkillsEnabled: true } });
-    const skills = Array.from({ length: 10 }, (_, index) => ({
-      id: `preview-${index}`,
-      name: `Preview skill ${index}`,
-      description: "Useful instructions",
-      scope: "org",
-      usageCount: 10 - index,
-    }));
-    vi.mocked(archestraApiSdk.getSkills).mockResolvedValueOnce({
-      data: {
-        data: skills,
-        pagination: { total: 10000, limit: 10, offset: 0 },
-      },
-    } as never);
     render(<ConnectionPage />);
-    expect(await screen.findByText("+10,000 skills")).toBeVisible();
-    expect(screen.getByText("Preview skill 0")).toBeVisible();
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(archestraApiSdk.getSkills).toHaveBeenCalledTimes(1);
-    expect(archestraApiSdk.getSkills).toHaveBeenCalledWith({
-      query: { limit: 10, offset: 0, includeContent: false },
-    });
+  }
+
+  it("says the computer this tab approved is connected, and its address loses the result", () => {
+    sessionStorage.setItem(
+      "connect:approved-computer",
+      JSON.stringify({ name: "work-laptop", platform: "macos" }),
+    );
+
+    landOn("approved");
+
+    expect(
+      screen.getByRole("heading", {
+        name: "work-laptop is connected to Example Platform",
+      }),
+    ).toBeVisible();
+    expect(routerReplace).toHaveBeenCalledWith("/connection");
+    expect(sessionStorage.getItem("connect:approved-computer")).toBeNull();
+  });
+
+  it("closes the notice", async () => {
+    landOn("approved");
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    expect(
+      screen.queryByRole("heading", { name: /is connected to/ }),
+    ).toBeNull();
+  });
+
+  it("names no computer when this tab approved none", () => {
+    landOn("approved");
+
+    expect(
+      screen.getByRole("heading", {
+        name: "Your computer is connected to Example Platform",
+      }),
+    ).toBeVisible();
+  });
+
+  it("says the sign-in was denied", () => {
+    landOn("denied");
+
+    expect(
+      screen.getByRole("heading", { name: "Sign-in denied" }),
+    ).toBeVisible();
+    expectNoSignedInState();
+  });
+
+  it("ignores a result it does not know", () => {
+    landOn("anything");
+
+    expect(
+      screen.queryByRole("heading", { name: /is connected to/ }),
+    ).toBeNull();
+    expect(routerReplace).not.toHaveBeenCalled();
   });
 });
+
+/** No agents, and tiles that say what is ready, not what is connected. */
+function expectNoSignedInState() {
+  expect(
+    screen.queryByRole("region", { name: "Your local agents" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("region", { name: "What your agents get" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("region", { name: "Your devices" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+  expect(screen.queryByText("Not connected")).not.toBeInTheDocument();
+}

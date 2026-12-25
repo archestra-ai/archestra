@@ -2,7 +2,7 @@ import { Cron } from "croner";
 import type { ScheduleTrigger } from "@/lib/schedule-trigger.query";
 
 export function nextScheduleDate(schedule: ScheduleTrigger, now = new Date()) {
-  if (!schedule.enabled) return null;
+  if (isPausedSchedule(schedule)) return null;
   try {
     return new Cron(schedule.cronExpression, {
       timezone: schedule.timezone,
@@ -22,8 +22,18 @@ export function scheduleDateTime(date: Date | string, timezone: string) {
   }).format(new Date(date));
 }
 
+/**
+ * A paused schedule keeps its cadence and resumes on it, but runs only when
+ * someone starts it until then.
+ */
+export function isPausedSchedule(schedule: Pick<ScheduleTrigger, "enabled">) {
+  return !schedule.enabled;
+}
+
+export const PAUSED_SCHEDULE_LABEL = "Paused";
+
 export function nextScheduleTime(schedule: ScheduleTrigger) {
-  if (!schedule.enabled) return "Paused";
+  if (isPausedSchedule(schedule)) return PAUSED_SCHEDULE_LABEL;
   const next = nextScheduleDate(schedule);
   return next ? scheduleDateTime(next, schedule.timezone) : "Unavailable";
 }

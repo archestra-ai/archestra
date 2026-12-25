@@ -2,22 +2,25 @@
 title: Guardrails and OpenAPPA Metrics
 description: Monitor OpenAPPA hooks and engine operations through Archestra's standard Prometheus endpoint.
 order: 9
-lastUpdated: 2026-10-31
 ---
 
-Track [Guardrails](/docs/agents/guardrails) hooks and OpenAPPA engine operations through Archestra's standard Prometheus `/metrics` endpoint.
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
+
+When you roll out [Guardrails](/docs/agents/guardrails) to a team, two questions come up almost right away: is our policy blocking people from getting work done, and is it slowing agents down?
+
+Archestra exports Guardrails metrics on its standard Prometheus `/metrics` endpoint so you can answer both in Grafana and set up alerts. You can track how many tool calls are allowed vs. denied, how much latency policy checks and annotator models add, and get alerted right away when agents file a [yell](/docs/agents/guardrails/policies#yells) because a rule got in their way. Everything is already on the same `/metrics` endpoint you scrape for the rest of Archestra, with no extra exporter to run.
 
 ## Collection Setup
 
 Scrape every Archestra web and worker pod using the [standard metrics endpoints and authentication](/docs/admin/observability/metrics#scraping). Hook and engine metrics are included in the same response. No additional exporter, receiver, or data source is required.
 
-If your collector filters metric names, retain `openappa_hook_*`, `appa_*`, and [`agent_runtime_crossing_refusals_total`](/docs/admin/observability/metrics/agent-runtime#agent_runtime_crossing_refusals_total), including histogram `_bucket`, `_sum`, and `_count` series. Preserve the metric labels and pod identity labels.
+If your collector filters metric names, retain `openappa_hook_*`, `openappa_yells_total`, `appa_*`, and [`agent_runtime_crossing_refusals_total`](/docs/admin/observability/metrics/agent-runtime#agent_runtime_crossing_refusals_total), including histogram `_bucket`, `_sum`, and `_count` series. Preserve the metric labels and pod identity labels.
 
 Exercise a Guardrails-enabled request, then query `sum by (hook, decision) (openappa_hook_dispatches_total)` and `sum by (outcome) (appa_policy_decisions_total)` in Prometheus. Select that Prometheus source as **Metrics** on the Guardrails & OpenAPPA dashboard. Metrics appear when their corresponding operations run; an absent event-driven series is not a successful zero.
 
 ## Embedded Hook Metrics
 
-Archestra exposes two metric families on its standard Prometheus scrape endpoint (`:9050/metrics` on web pods and `:9000/metrics` on worker pods; see [Scraping](/docs/admin/observability/metrics#scraping)).
+Archestra exposes two metric families on its standard Prometheus scrape endpoint (`:9050/metrics` on web pods and `:3000/metrics` on worker pods; see [Scraping](/docs/admin/observability/metrics#scraping)).
 
 | Metric | Type | Labels | Measures |
 | --- | --- | --- | --- |
@@ -36,8 +39,8 @@ Both families use closed label sets to keep cardinality bounded and never emit o
 
 | Label | Values |
 | --- | --- |
-| `hook` | `session_start`, `prompt`, `tool_call`, `tool_result`, `turn_end`, `cancel_call`, `child_address`, `child_end`, `child_return`, yell, or `other` for an unrecognized hook |
-| `decision` | `ack`, `allow_call`, `pass_control`, `deny_call`, `block`, `replace_output`, `deliver_value`, `child_return`, `context`, `refuse`, `mcp_result`, `other` for an unrecognized decision, or `error` when the dispatch rejects |
+| `hook` | `session_start`, `prompt`, `tool_call`, `tool_result`, `turn_end`, `cancel_call`, `child_address`, `child_end`, `child_return`, [`yell`](/docs/reference/archestra-mcp-server#yell), or `other` for an unrecognized hook |
+| `decision` | `ack`, `allow_call`, `pass_control`, `deny_call`, `block`, `replace_output`, `deliver_value`, `child_return`, `defer_return`, `context`, `refuse`, `mcp_result`, `other` for an unrecognized decision, or `error` when the dispatch rejects |
 
 Related boundary counters on other pages track downstream effects: [`llm_blocked_tools_total`](/docs/admin/observability/metrics/llm#llm_blocked_tools_total) counts tool calls blocked at the LLM Proxy, and [`agent_runtime_crossing_refusals_total`](/docs/admin/observability/metrics/agent-runtime#agent_runtime_crossing_refusals_total) counts runtime boundary refusals.
 
@@ -61,6 +64,21 @@ histogram_quantile(
   0.95,
   sum by (le, hook) (rate(openappa_hook_dispatch_duration_seconds_bucket[5m]))
 )
+```
+
+## Yell Metrics
+
+Alert on [yells](/docs/agents/guardrails/policies#yells) with `openappa_yells_total`. It counts what the Yells log records.
+
+| Metric | Type | Labels | Measures |
+| --- | --- | --- | --- |
+| <span id="openappa_yells_total"></span>`openappa_yells_total` | Counter | none | Committed yells: one per agent [`yell`](/docs/reference/archestra-mcp-server#yell) call or client-failure report. A retried report counts nothing. |
+
+The counter is recorded only while yells are enabled ([`ARCHESTRA_OPENAPPA_YELL_ENABLED`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_YELL_ENABLED)).
+
+```promql
+# Any yell in the last 15 minutes
+sum(increase(openappa_yells_total[15m])) > 0
 ```
 
 ## Engine Metrics

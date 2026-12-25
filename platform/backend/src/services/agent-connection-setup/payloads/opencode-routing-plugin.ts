@@ -1,4 +1,8 @@
-import { DEFAULT_APP_NAME, OPENCODE_AGENT_HEADER } from "@archestra/shared";
+import {
+  DEFAULT_APP_NAME,
+  OPENCODE_AGENT_HEADER,
+  ReasoningEffortLevelSchema,
+} from "@archestra/shared";
 import { VIRTUAL_KEY_HEADER } from "@archestra/shared/consts";
 import { OPENCODE_CLIENT, type OpenCodeFamilyClient } from "../opencode-family";
 import type { ManagedRuntimeCatalog } from "./opencode-primary-config";
@@ -299,6 +303,10 @@ export const ${OPENCODE_V1_PROXY_EXPORT} = async () => ({
               id: catalogModelRouter[providerId].provider + ":" + model.id,
               ...(model.context > 0 || model.output > 0 ? { limit: { context: model.context > 0 ? model.context : 0, output: model.output > 0 ? model.output : 0 } } : {}),
               ...(model.inputModalities?.length ? { modalities: { input: model.inputModalities, output: ["text"] }, attachment: model.inputModalities.some((modality) => modality !== "text") } : {}),
+              // OpenCode adds its own effort variants to a reasoning model; the
+              // levels this model does not take are switched off so only the
+              // ones the Unified Model API forwards are offered.
+              ...(model.reasoningEfforts?.length ? { reasoning: true, variants: Object.fromEntries(${JSON.stringify(ReasoningEffortLevelSchema.options)}.map((effort) => [effort, model.reasoningEfforts.includes(effort) ? { reasoningEffort: effort } : { disabled: true }])) } : {}),
             }])),
           } : {}),
           options: { ...options, baseURL, apiKey: managedKey, headers: { ...headers, ...headersFor(providerId) } },
@@ -549,6 +557,7 @@ export default {
             return { ...defaults, name: model.name, modelID: sdk.Model.ID.make(definition.provider + ":" + model.id),
               limit: { ...defaults.limit, ...(model.context > 0 ? { context: model.context } : {}), ...(model.output > 0 ? { output: model.output } : {}) },
               ...(model.inputModalities?.length ? { capabilities: { ...defaults.capabilities, input: [...model.inputModalities] } } : {}),
+              ...(model.reasoningEfforts?.length ? { variants: model.reasoningEfforts.map((effort) => ({ id: sdk.Model.VariantID.make(effort), settings: { reasoningEffort: effort } })) } : {}),
             };
           });
           const info = { ...sdk.Provider.Info.empty(providerID), name: definition.name, activation: "enabled",

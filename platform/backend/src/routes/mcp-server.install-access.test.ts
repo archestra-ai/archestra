@@ -1,4 +1,4 @@
-import { ADMIN_ROLE_NAME, MEMBER_ROLE_NAME } from "@archestra/shared";
+import { MEMBER_ROLE_NAME } from "@archestra/shared";
 import { vi } from "vitest";
 import { hasPermission, userHasPermission } from "@/auth/utils";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
@@ -112,7 +112,7 @@ describe("MCP Server Install - catalog access", () => {
     const member = await makeUser();
     await makeMember(member.id, organizationId, { role: MEMBER_ROLE_NAME });
     const team = await makeTeam(organizationId, member.id);
-    await makeTeamMember(team.id, member.id, { role: MEMBER_ROLE_NAME });
+    await makeTeamMember(team.id, member.id);
     const catalog = await makeInternalMcpCatalog({
       organizationId,
       authorId: member.id,
@@ -141,7 +141,7 @@ describe("MCP Server Install - catalog access", () => {
     const child = await makeTeam(organizationId, member.id, {
       parentId: parent.id,
     });
-    await makeTeamMember(child.id, member.id, { role: MEMBER_ROLE_NAME });
+    await makeTeamMember(child.id, member.id);
     const catalog = await makeInternalMcpCatalog({
       organizationId,
       authorId: member.id,
@@ -167,7 +167,7 @@ describe("MCP Server Install - catalog access", () => {
     const teamAdmin = await makeUser();
     await makeMember(teamAdmin.id, organizationId, { role: MEMBER_ROLE_NAME });
     const team = await makeTeam(organizationId, teamAdmin.id);
-    await makeTeamMember(team.id, teamAdmin.id, { role: ADMIN_ROLE_NAME });
+    await makeTeamMember(team.id, teamAdmin.id, { manages: true });
     const catalog = await makeInternalMcpCatalog({
       organizationId,
       authorId: teamAdmin.id,
@@ -196,7 +196,7 @@ describe("MCP Server Install - catalog access", () => {
     const teamAdmin = await makeUser();
     await makeMember(teamAdmin.id, organizationId, { role: MEMBER_ROLE_NAME });
     const team = await makeTeam(organizationId, teamAdmin.id);
-    await makeTeamMember(team.id, teamAdmin.id, { role: ADMIN_ROLE_NAME });
+    await makeTeamMember(team.id, teamAdmin.id, { manages: true });
     const catalog = await makeInternalMcpCatalog({
       organizationId,
       authorId: teamAdmin.id,

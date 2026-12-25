@@ -6,23 +6,24 @@ import { sql } from "drizzle-orm";
 import config from "@/config";
 import db, { schema } from "@/database";
 import logger from "@/logging";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import ContentEncryptionStateModel from "@/models/content-encryption-state.ee";
 import EncryptionKeyCanaryModel from "@/models/encryption-key-canary";
 import MessageModel from "@/models/message";
 import { beforeEach, describe, expect, test } from "@/test";
 import { spyOnLogger } from "@/test/logging";
 import type { InteractionRequest, InteractionResponse } from "@/types";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import { runContentEncryptionBackfill } from "./backfill.ee";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import { verifyContentEncryptionKey } from "./guard.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import {
   _resetContentKeys,
   decryptContentValue,
   encryptContentValue,
   isContentEnvelope,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
+  isContentUnderPreviousKey,
 } from "./index.ee";
 
 const SECRET_A = "content-secret-a-0123456789012345";
@@ -135,6 +136,85 @@ describe("content encryption", () => {
       expect(decryptContentValue(impostor, "messages.content")).toEqual(
         impostor,
       );
+    });
+  });
+
+  describe("compressed envelopes", () => {
+    const longRequest = {
+      model: "claude-sonnet-5",
+      messages: Array.from({ length: 20 }, (_, index) => ({
+        role: index % 2 === 0 ? "user" : "assistant",
+        content: `turn ${index}: ${"the same long context ".repeat(50)}`,
+      })),
+    };
+    const versionOf = (stored: unknown) =>
+      isContentEnvelope(stored) ? stored.__encrypted.slice(0, 3) : null;
+
+    test("a log column written with compress on is a smaller `v2:` envelope that reads back", () => {
+      setKeys(SECRET_A);
+      const compressed = encryptContentValue(
+        longRequest,
+        "interactions.request",
+        { compress: true },
+      );
+      const plain = encryptContentValue(longRequest, "interactions.request");
+
+      expect(versionOf(compressed)).toBe("v2:");
+      expect(versionOf(plain)).toBe("v1:");
+      expect(JSON.stringify(compressed).length).toBeLessThan(
+        JSON.stringify(plain).length / 5,
+      );
+      expect(decryptContentValue(compressed, "interactions.request")).toEqual(
+        longRequest,
+      );
+    });
+
+    test.each([
+      [
+        "the writer does not ask for it, as the log archive",
+        false,
+        "interactions.request",
+        longRequest,
+      ],
+      ["the column is not a log column", true, "messages.content", longRequest],
+      ["compressing would not shrink it", true, "interactions.request", "x"],
+    ] as const)("stays `v1:` when %s", (_, compress, context, value) => {
+      setKeys(SECRET_A);
+      const stored = encryptContentValue(value, context, { compress });
+      expect(versionOf(stored)).toBe("v1:");
+      expect(decryptContentValue(stored, context)).toEqual(value);
+    });
+
+    test("a rotation finds `v2:` values under the previous key and they still read", () => {
+      setKeys(SECRET_A);
+      const stored = encryptContentValue(longRequest, "interactions.response", {
+        compress: true,
+      });
+      setKeys(SECRET_B, SECRET_A);
+      expect(isContentUnderPreviousKey(stored, "interactions.response")).toBe(
+        true,
+      );
+      expect(decryptContentValue(stored, "interactions.response")).toEqual(
+        longRequest,
+      );
+    });
+
+    test("an envelope relabelled to the other version does not read", () => {
+      setKeys(SECRET_A);
+      const v2 = encryptContentValue(longRequest, "interactions.request", {
+        compress: true,
+      }) as { __encrypted: string };
+      const v1 = encryptContentValue(longRequest, "interactions.request") as {
+        __encrypted: string;
+      };
+      for (const relabelled of [
+        { __encrypted: `v1${v2.__encrypted.slice(2)}` },
+        { __encrypted: `v2${v1.__encrypted.slice(2)}` },
+      ]) {
+        expect(() =>
+          decryptContentValue(relabelled, "interactions.request"),
+        ).toThrow(/Failed to decrypt/);
+      }
     });
   });
 
@@ -441,6 +521,28 @@ describe("content encryption", () => {
       const raw = await rawInteraction(interactionId);
       expect(decryptContentValue(raw.request, "interactions.request")).toEqual(
         request,
+      );
+    });
+
+    test("compresses the log columns it encrypts when compression is on", async () => {
+      const longRequest = {
+        ...request,
+        messages: [{ role: "user", content: "a long question ".repeat(200) }],
+      } as unknown as InteractionRequest;
+      const [row] = await db
+        .insert(schema.interactionsTable)
+        .values({ request: longRequest, response, type: "anthropic:messages" })
+        .returning({ id: schema.interactionsTable.id });
+      setKeys(SECRET_A);
+      await dropTrgmIndex();
+      await runContentEncryptionBackfill({});
+
+      const raw = await rawInteraction(row.id);
+      expect(
+        isContentEnvelope(raw.request) && raw.request.__encrypted.slice(0, 3),
+      ).toBe("v2:");
+      expect(decryptContentValue(raw.request, "interactions.request")).toEqual(
+        longRequest,
       );
     });
 

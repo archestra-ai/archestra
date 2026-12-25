@@ -18,7 +18,7 @@ export function RowClickShield({
   className?: string;
 }) {
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: not interactive itself; it exists to stop its children's events reaching the row
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- not interactive itself; it exists to stop its children's events reaching the row
     <div
       className={className}
       onClick={(e) => e.stopPropagation()}

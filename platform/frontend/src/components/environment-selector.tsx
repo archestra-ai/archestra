@@ -1,11 +1,15 @@
 "use client";
 
-import { E2eTestId, type Resource } from "@archestra/shared";
-import Link from "next/link";
+import {
+  E2eTestId,
+  EnvironmentDeployKindSchema,
+  type Resource,
+} from "@archestra/shared";
 import { type ReactNode, useId } from "react";
+import Link from "@/components/link";
+import { SearchableMultiSelect } from "@/components/searchable-multi-select";
 import { FieldDescription } from "@/components/ui/field-description";
 import { Label } from "@/components/ui/label";
-import { MultiSelectCombobox } from "@/components/ui/multi-select-combobox";
 import {
   Select,
   SelectContent,
@@ -34,6 +38,11 @@ export function EnvironmentSelector(props: EnvironmentSelectorProps) {
   const { data: canManageEnvironments } = useHasPermissions({
     environment: ["update"],
   });
+  // Deploying is granted per kind of object, so the picker for one kind asks
+  // about that kind. The LLM proxy deploys as an agent, as the API gates it.
+  const deployKind = EnvironmentDeployKindSchema.safeParse(
+    resource === "llmProxy" ? "agent" : resource,
+  ).data;
   const generatedId = useId();
   const id = props.id ?? generatedId;
   const multiple = props.mode === "multiple";
@@ -69,16 +78,23 @@ export function EnvironmentSelector(props: EnvironmentSelectorProps) {
             deployable: true,
           },
         ];
+  // An environment the caller rules out, such as the one a shared MCP server
+  // already lives in.
+  const excludedValues = multiple ? (props.excludedValues ?? []) : [];
   const options = [
     ...fallbackOptions,
-    ...environments.map((environment) => ({
-      value: environment.id,
-      label: environment.name,
-      description: environment.description ?? "",
-      // Answered per environment by the API, so one restricted environment can
-      // be offered while its neighbour stays disabled.
-      deployable: environment.canDeploy,
-    })),
+    ...environments
+      .filter((environment) => !excludedValues.includes(environment.id))
+      .map((environment) => ({
+        value: environment.id,
+        label: environment.name,
+        description: environment.description ?? "",
+        // Answered per environment by the API, so one restricted environment
+        // can be offered while its neighbour stays disabled.
+        deployable: deployKind
+          ? environment.deployKinds.includes(deployKind)
+          : environment.canDeploy,
+      })),
   ].map((option) => {
     const requiresPermission = !!resource && !option.deployable;
     const taken = scope && props.takenValues?.has(option.value);
@@ -155,13 +171,31 @@ export function EnvironmentSelector(props: EnvironmentSelectorProps) {
         <FieldDescription>{selectedDescription}</FieldDescription>
       ) : null}
       {props.mode === "multiple" ? (
-        <MultiSelectCombobox
+        <SearchableMultiSelect
+          chipVariant="neutral"
+          // Restricted assignments can only be removed from their chips.
+          maxBadgeDisplay={options.length}
           id={id}
           ariaLabel={label}
-          options={options}
+          items={options.map((option) => ({
+            value: option.value,
+            label: option.label,
+            disabled: option.disabled,
+            // The description can be a node (the restricted-environment
+            // explanation), so it rides in `content` rather than the
+            // string-only `description` slot.
+            content: option.description ? (
+              <span>
+                <span className="block">{option.label}</span>
+                <span className="block whitespace-normal break-words text-xs text-muted-foreground">
+                  {option.description}
+                </span>
+              </span>
+            ) : undefined,
+          }))}
           value={props.value}
-          onChange={props.onChange}
-          placeholder="All environments"
+          onValueChange={props.onChange}
+          placeholder={props.placeholder ?? "All environments"}
           emptyMessage="No environments found."
           disabled={props.disabled}
         />
@@ -254,6 +288,10 @@ type EnvironmentSelectorProps = CommonProps &
         resource: Resource;
         value: string[];
         onChange: (value: string[]) => void;
+        /** Environment ids left out of the options. */
+        excludedValues?: string[];
+        /** Shown while nothing is selected. Defaults to "All environments". */
+        placeholder?: string;
       }
     | {
         mode: "default";

@@ -2,16 +2,9 @@ import { WEBSITE_URL } from "./consts";
 
 export function getDocsBaseUrl(): string {
   if (typeof process !== "undefined" && process.env) {
-    const customDocsUrl =
-      process.env.NEXT_PUBLIC_ARCHESTRA_DOCS_URL ||
-      process.env.ARCHESTRA_DOCS_URL;
+    const customDocsUrl = process.env.ARCHESTRA_DOCS_URL;
     if (customDocsUrl) {
       return customDocsUrl.replace(/\/+$/, "");
-    }
-    const websiteUrl = process.env.NEXT_PUBLIC_WEBSITE_URL;
-    if (websiteUrl) {
-      const base = websiteUrl.replace(/\/+$/, "");
-      return base.endsWith("/docs") ? base : `${base}/docs`;
     }
     if (process.env.NODE_ENV === "test" || process.env.VITEST) {
       return `${WEBSITE_URL}/docs`;
@@ -21,10 +14,7 @@ export function getDocsBaseUrl(): string {
   if (typeof window !== "undefined" && window.location) {
     const host = window.location.hostname || "";
     if (host.startsWith("stack") && host.includes(".localhost")) {
-      const port =
-        (typeof process !== "undefined" &&
-          process.env?.NEXT_PUBLIC_ARCHESTRA_DOCS_PORT) ||
-        `305${host.replace(/^stack(\d+)\..*/, "$1")}`;
+      const port = `305${host.replace(/^stack(\d+)\..*/, "$1")}`;
       return `${window.location.protocol}//${host}:${port}/docs`;
     }
   }
@@ -41,6 +31,7 @@ export const COMMUNITY_DOCS_URL = getDocsUrl("get-started");
 export const DocsPage = {
   Contributing: "contributing",
   McpAuthentication: "mcp/authentication",
+  McpIdpTokenExchange: "mcp/authentication/idp-token-exchange",
   McpGatewayAuthentication: "mcp/authentication/gateway",
   Security: "contributing",
   // Platform
@@ -48,6 +39,8 @@ export const DocsPage = {
   PlatformAddingLlmProviders: "contributing/extending-archestra",
   PlatformAgentTriggersEmail: "agents/triggers-and-channels/email",
   PlatformAgentTriggersWebhookA2a: "agents/triggers-and-channels/webhook-a2a",
+  PlatformAgentTriggersWebhookTriggers:
+    "agents/triggers-and-channels/webhook-triggers",
   PlatformAgentHooks: "agents/hooks",
   PlatformAgentRuntime: "agents/runtime",
   PlatformAgentRuntimeSetup: "agents/runtime/setup",
@@ -56,12 +49,14 @@ export const DocsPage = {
   PlatformApps: "chat/apps",
   PlatformArchestraMcpServer: "reference/archestra-mcp-server",
   PlatformApiReference: "reference/api",
+  PlatformBlobProviders: "admin/blob-providers",
   PlatformBuiltInSubagents: "agents/subagents/built-in",
   PlatformChat: "chat",
   PlatformClaudeCodeExample: "integrations/ai-clients/claude-code",
   PlatformClaudeDesktopExample: "integrations/ai-clients/claude-desktop",
   PlatformConnection: "get-started/connect",
-  PlatformCostsAndLimits: "llm-proxy/costs-and-limits",
+  PlatformCostExports: "llm-proxy/cost-controls/exports",
+  PlatformCostsAndLimits: "llm-proxy/cost-controls",
   PlatformDeployment: "admin/deployment",
   PlatformDeploymentConfiguration: "admin/deployment/configuration",
   PlatformDeploymentNetworking: "admin/deployment/networking",
@@ -71,6 +66,11 @@ export const DocsPage = {
   PlatformAiToolGuardrailsGitSync: "agents/guardrails/git-sync",
   PlatformAiToolGuardrailsPolicies: "agents/guardrails/policies",
   PlatformEnterpriseManagedAuth: "admin/identity/sso",
+  PlatformAgentIdentity: "agents/identity",
+  PlatformAgentIdentityActorTokens: "agents/identity/actor-tokens",
+  PlatformAgentIdentityOkta: "agents/identity/okta",
+  PlatformAgentIdentitySpiffe: "agents/identity/spiffe",
+  PlatformEntraAgentId: "agents/identity/entra",
   PlatformEnvironments: "admin/environments",
   PlatformFoundry: "integrations/ai-clients/foundry",
   PlatformIdentityProviders: "admin/identity",
@@ -85,9 +85,10 @@ export const DocsPage = {
   PlatformLlmProxyModelPools: "llm-proxy/model-pools",
   PlatformMastraExample: "integrations/sdks-and-frameworks",
   PlatformMcpGateway: "mcp/gateway",
-  PlatformMigrateYourAgents: "get-started/migrate",
+  PlatformMigrateYourAgents: "agents/migrate-from-openclaw",
   PlatformMsTeams: "agents/triggers-and-channels/ms-teams",
   PlatformN8nExample: "integrations/web-ui-and-automation",
+  PlatformLogs: "insights/logs",
   PlatformObservability: "admin/observability",
   PlatformObservabilityMetrics: "admin/observability/metrics",
   PlatformOpenwebuiExample: "integrations/web-ui-and-automation",

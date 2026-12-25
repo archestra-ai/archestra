@@ -50,7 +50,6 @@ let provider: JiraProvider;
 let canonicalComment: ReturnType<typeof comment>;
 let restrictedIssue: boolean;
 let issueLabels: string[];
-// biome-ignore lint/correctness/useHookAtTopLevel: test network lifecycle helper
 const server = useMswServer(
   http.get(`${siteUrl}/rest/api/3/myself`, () =>
     HttpResponse.json({

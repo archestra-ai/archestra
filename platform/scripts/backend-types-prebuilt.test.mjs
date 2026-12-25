@@ -141,7 +141,7 @@ test("corrupt bytes, duplicate paths, and traversal are rejected before writing 
 
 test("a packed declaration cache remains usable after moving the checkout", () => {
   const compiler = fileURLToPath(
-    new URL("../backend/node_modules/.bin/tsc", import.meta.url),
+    new URL("../backend/node_modules/.bin/tsrs", import.meta.url),
   );
   write(
     "platform/backend/tsconfig.json",

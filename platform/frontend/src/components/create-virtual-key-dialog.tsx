@@ -1,41 +1,38 @@
 "use client";
 
 import { type archestraApiTypes, E2eTestId } from "@archestra/shared";
-import { Loader2 } from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
 import { AdvancedSection } from "@/components/advanced-section";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
+import { useCanSetAutoRouters } from "@/components/credential-billing/auto-routers-field";
 import {
   BudgetFields,
   type SpendCapValue,
 } from "@/components/credential-billing/budget-fields";
 import { ExpirySelect } from "@/components/credential-billing/expiry-select";
-import {
-  ModelPoolsField,
-  useCanSetModelPools,
-} from "@/components/credential-billing/model-pools-field";
+import { useCanSetModelPools } from "@/components/credential-billing/model-pools-field";
 import { primaryKeyMappings } from "@/components/credential-billing/provider-key-data";
-import { ProviderKeyList } from "@/components/credential-billing/provider-key-list";
+import { VirtualKeyAccessField } from "@/components/credential-billing/virtual-key-access-field";
 import { FormDialog } from "@/components/form-dialog";
 import type { InitialPermissionGrant } from "@/components/initial-resource-permissions";
 import type { LlmProviderApiKeyResponse } from "@/components/llm-provider-api-key-form";
-import { ProviderAccessField } from "@/components/provider-access-field";
 import type { ProviderApiKeyMappings } from "@/components/provider-key-mappings-field";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { Button } from "@/components/ui/button";
 import { DialogBody, DialogStickyFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { hasUnsavedChanges } from "@/components/unsaved-changes-guard-utils";
 import { useConnectionBaseUrl } from "@/components/virtual-key-connection-base-url";
 import { VirtualKeyConnectionGuide } from "@/components/virtual-key-connection-guide";
 import { useScopedCapabilities, useSession } from "@/lib/auth/auth.query";
+import { copyToClipboard } from "@/lib/clipboard";
 import { useFeature } from "@/lib/config/config.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
-import { useMyTeams } from "@/lib/teams/team.query";
+import { useManagedTeams } from "@/lib/teams/team.query";
 import { formatRelativeTime } from "@/lib/utils/date-time";
 import {
   useAllVirtualApiKeys,
@@ -83,8 +80,7 @@ export function CreateVirtualKeyDialogWithData({
   const connectionBaseUrl = useConnectionBaseUrl();
   const { data: existingKeys } = useAllVirtualApiKeys({
     keyType,
-    limit: 100,
-    offset: 0,
+    everyPage: true,
     enabled: open && keyType === "standard",
     toastOnError: false,
   });
@@ -165,10 +161,20 @@ export function CreateVirtualKeyDialog({
   const [grants, setGrants] = useState<InitialPermissionGrant[]>([]);
   const [modelPoolIds, setModelPoolIds] = useState<string[]>([]);
   const canSetModelPools = useCanSetModelPools();
+  const [autoRouterIds, setAutoRouterIds] = useState<string[]>([]);
+  const canSetAutoRouters = useCanSetAutoRouters();
   const [labels, setLabels] = useState<ProfileLabel[]>([]);
   const labelsRef = useRef<ProfileLabelsRef>(null);
-  const [createdKey, setCreatedKey] = useState<CreatedVirtualKey | null>(null);
-  const createdKeyValue = createdKey?.value ?? null;
+  const [createdKey, setCreatedKey] = useState<{
+    key: CreatedVirtualKey;
+    hasGrantedRoutes: boolean;
+    /** Someone else owns it, so only they can copy it again later. */
+    ownedByOther: boolean;
+  } | null>(null);
+  // After creating: the key and Copy first, the connection guide on request.
+  const [showGuide, setShowGuide] = useState(false);
+  const revealedKey = createdKey?.key;
+  const createdKeyValue = revealedKey?.value ?? null;
 
   // False so a dialog mounted already open is seeded too.
   const prevOpenRef = useRef(false);
@@ -187,7 +193,9 @@ export function CreateVirtualKeyDialog({
 
   const isPassthrough = keyType === "passthrough";
   const [ownerId, setOwnerId] = useState<string | undefined>();
-  const { data: myTeams = [] } = useMyTeams({ includeDescendants: true });
+  const { data: managedTeams = [] } = useManagedTeams({
+    includeDescendants: true,
+  });
   const isKeyAdmin = capabilities?.some(
     (grant) =>
       grant.resource === "llmVirtualKey" &&
@@ -197,11 +205,10 @@ export function CreateVirtualKeyDialog({
   const canChooseOwner =
     isKeyAdmin ||
     (!!billingTeamId &&
-      myTeams.some(
+      managedTeams.some(
         (team) =>
-          team.myRole === "admin" &&
-          (team.id === billingTeamId ||
-            team.descendantTeams?.some((child) => child.id === billingTeamId)),
+          team.id === billingTeamId ||
+          team.descendantTeams?.some((child) => child.id === billingTeamId),
       ));
   const effectiveOwnerId = canChooseOwner
     ? (ownerId ?? currentUser?.id)
@@ -227,6 +234,7 @@ export function CreateVirtualKeyDialog({
     prevOpenRef.current = open;
     if (open && !wasOpen) {
       setCreatedKey(null);
+      setShowGuide(false);
       setOwnerId(undefined);
       setIncludeFutureProviders(false);
       const initialExpiresAt = computeDefaultExpiresAt(
@@ -249,6 +257,7 @@ export function CreateVirtualKeyDialog({
       setSpendCap(null);
       setGrants([]);
       setModelPoolIds([]);
+      setAutoRouterIds([]);
       setLabels([]);
       initialSnapshotRef.current = {
         keyType,
@@ -260,6 +269,7 @@ export function CreateVirtualKeyDialog({
         spendCap: null,
         grants: [],
         modelPoolIds: [],
+        autoRouterIds: [],
         labels: [],
         ownerId: undefined,
       };
@@ -300,12 +310,14 @@ export function CreateVirtualKeyDialog({
     });
   }, [createdKeyValue, generatedName, open]);
 
-  const hasProviderKeys =
-    isPassthrough || includeFutureProviders || providerApiKeyIds.length > 0;
+  const hasAccess =
+    isPassthrough ||
+    includeFutureProviders ||
+    providerApiKeyIds.length > 0 ||
+    (canSetModelPools && modelPoolIds.length > 0) ||
+    (canSetAutoRouters && autoRouterIds.length > 0);
   const canSubmit =
-    newKeyName.trim().length > 0 &&
-    hasProviderKeys &&
-    !createMutation.isPending;
+    newKeyName.trim().length > 0 && hasAccess && !createMutation.isPending;
 
   // Once the key is created the form is replaced by the reveal view, so there
   // is nothing left to lose — only guard the editable form.
@@ -322,6 +334,7 @@ export function CreateVirtualKeyDialog({
       spendCap,
       grants,
       modelPoolIds,
+      autoRouterIds,
       labels,
       ownerId,
     });
@@ -355,6 +368,8 @@ export function CreateVirtualKeyDialog({
                 }),
               ),
               ...(canSetModelPools && { modelPoolIds }),
+              ...(canSetAutoRouters &&
+                autoRouterIds.length > 0 && { autoRouterIds }),
             },
       });
       setNewKeyName("");
@@ -365,7 +380,14 @@ export function CreateVirtualKeyDialog({
           onCreated(result);
           onOpenChange(false);
         } else {
-          setCreatedKey(result);
+          setCreatedKey({
+            key: result,
+            hasGrantedRoutes:
+              !isPassthrough &&
+              ((canSetModelPools && modelPoolIds.length > 0) ||
+                (canSetAutoRouters && autoRouterIds.length > 0)),
+            ownedByOther: effectiveOwnerId !== currentUser?.id,
+          });
         }
       }
     } catch {
@@ -380,6 +402,8 @@ export function CreateVirtualKeyDialog({
     expiresAt,
     grants,
     modelPoolIds,
+    canSetAutoRouters,
+    autoRouterIds,
     isPassthrough,
     labels,
     includeFutureProviders,
@@ -392,7 +416,7 @@ export function CreateVirtualKeyDialog({
   ]);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
-  const noProviderKeys = !isPassthrough && parentableKeys.length === 0;
+  const noProviderKeys = !hasAccess && parentableKeys.length === 0;
 
   return (
     <FormDialog
@@ -400,23 +424,42 @@ export function CreateVirtualKeyDialog({
       onOpenChange={onOpenChange}
       initialFocusRef={nameInputRef}
       title={
-        createdKeyValue
-          ? isPassthrough
-            ? "Passthrough Virtual Key Created"
-            : "Standard Virtual Key Created"
-          : `New ${isPassthrough ? "passthrough key" : "virtual key"}${
-              targetLabel ? ` for ${targetLabel}` : ""
-            }`
+        revealedKey ? (
+          <span className="flex items-center gap-2">
+            <Check
+              className="size-5 shrink-0 text-green-600 dark:text-green-500"
+              aria-hidden
+            />
+            <span>{createdKeyTitle(revealedKey.name)}</span>
+          </span>
+        ) : (
+          `New ${isPassthrough ? "passthrough key" : "virtual key"}${
+            targetLabel ? ` for ${targetLabel}` : ""
+          }`
+        )
       }
       description={
-        createdKeyValue
-          ? undefined
+        revealedKey && createdKey
+          ? showGuide
+            ? undefined
+            : createdKeyDescription({
+                isPassthrough: revealedKey.keyType === "passthrough",
+                ownedByOther: createdKey.ownedByOther,
+              })
           : isPassthrough
             ? "It links requests that carry your own provider key to you."
-            : "Requests with this key go through the provider keys below."
+            : "Requests with this key use the provider keys, model pools and auto routers selected below."
       }
-      size={createdKeyValue ? "large" : "small"}
-      className={createdKeyValue ? "max-w-4xl" : "sm:max-w-[720px]"}
+      size={showGuide ? "large" : "small"}
+      className={
+        showGuide
+          ? "h-auto max-w-4xl"
+          : createdKeyValue
+            ? "sm:max-w-[600px]"
+            : "sm:max-w-[720px]"
+      }
+      headerClassName={createdKeyValue && !showGuide ? "border-b-0" : undefined}
+      hideCloseButton={!!createdKeyValue && !showGuide}
       isDirty={isDirty}
     >
       <form
@@ -431,26 +474,32 @@ export function CreateVirtualKeyDialog({
           className="space-y-6"
           data-testid={E2eTestId.VirtualKeyCreateDialog}
         >
-          {createdKey ? (
+          {createdKeyValue && !showGuide ? (
+            <CreatedKeyValue value={createdKeyValue} />
+          ) : revealedKey && createdKey ? (
             <VirtualKeyConnectionGuide
-              keyValue={createdKey.value}
-              keyType={createdKey.keyType}
-              mappedProviderKeys={createdKey.providerApiKeys}
-              includeFutureProviders={createdKey.includeFutureProviders}
+              keyValue={revealedKey.value}
+              keyType={revealedKey.keyType}
+              virtualApiKeyId={revealedKey.id}
+              mappedProviderKeys={revealedKey.providerApiKeys}
+              includeFutureProviders={revealedKey.includeFutureProviders}
+              hasGrantedRoutes={createdKey.hasGrantedRoutes}
+              editKeyHref={`/llm/proxy/virtual-keys?edit=${revealedKey.id}`}
+              onEditKeyNavigate={() => onOpenChange(false)}
               connectionBaseUrl={connectionBaseUrl}
-              name={createdKey.name}
-              expiration={formatExpiration(createdKey.expiresAt)}
+              name={revealedKey.name}
+              expiration={formatExpiration(revealedKey.expiresAt)}
               visibleTo={
-                createdKey.keyType === "passthrough" ? null : "Only you"
+                revealedKey.keyType === "passthrough" ? null : "Only you"
               }
             />
           ) : (
             <>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                <div className="space-y-2">
-                  <Label htmlFor="virtual-key-name">Name</Label>
+                <div>
                   <Input
                     id="virtual-key-name"
+                    aria-label="Name"
                     ref={nameInputRef}
                     value={newKeyName}
                     onChange={(event) => setNewKeyName(event.target.value)}
@@ -459,52 +508,42 @@ export function CreateVirtualKeyDialog({
                     }
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="virtual-key-expires">Expires</Label>
+                <div>
                   <ExpirySelect
                     id="virtual-key-expires"
                     value={expiresAt}
                     onChange={setExpiresAt}
+                    inlineLabel
                   />
                 </div>
               </div>
               {!isPassthrough && (
-                <ProviderAccessField
-                  surface="create"
-                  canIncludeFutureProviders={canIncludeFutureProviders}
+                <VirtualKeyAccessField
+                  providerApiKeys={parentableKeys}
+                  value={providerApiKeyIds}
+                  onChange={setProviderApiKeyIds}
                   includeFutureProviders={includeFutureProviders}
                   onIncludeFutureProvidersChange={(value) => {
                     setIncludeFutureProviders(value);
                     if (value) setProviderApiKeyIds([]);
                   }}
-                  current={
-                    <ProviderKeyList
-                      alwaysOpen
-                      emptyLabel={
-                        includeFutureProviders
-                          ? "Uses primary API keys — add a provider to choose a different key"
-                          : "No providers selected — add one below"
-                      }
-                      value={providerApiKeyIds}
-                      onChange={setProviderApiKeyIds}
-                      providerApiKeys={parentableKeys}
-                    />
-                  }
-                />
-              )}
-              {!isPassthrough && canSetModelPools && (
-                <ModelPoolsField
-                  value={modelPoolIds}
-                  onChange={setModelPoolIds}
+                  canIncludeFutureProviders={canIncludeFutureProviders}
+                  modelPoolIds={modelPoolIds}
+                  onModelPoolIdsChange={setModelPoolIds}
+                  canSetModelPools={canSetModelPools}
+                  autoRouterIds={autoRouterIds}
+                  onAutoRouterIdsChange={setAutoRouterIds}
+                  canSetAutoRouters={canSetAutoRouters}
                 />
               )}
               {canChooseOwner && (
                 <div className="space-y-2">
-                  <Label>Key owner</Label>
                   <RemoteUserSelect
+                    valuePrefix="Owned by"
                     value={effectiveOwnerId ?? ""}
                     onValueChange={setOwnerId}
                     ariaLabel="Key owner"
+                    className="w-full"
                     pinnedOption={
                       currentUser
                         ? {
@@ -556,12 +595,21 @@ export function CreateVirtualKeyDialog({
         <DialogStickyFooter className="mt-0">
           {noProviderKeys && !createdKeyValue && (
             <p className="mr-auto text-xs text-muted-foreground">
-              <span>Add a provider key first.</span>
+              <span>
+                {canSetModelPools
+                  ? "Add a provider key or select a model pool."
+                  : "Add a provider key first."}
+              </span>
             </p>
           )}
           <DialogCancelButton>
-            {createdKeyValue ? "Close" : "Cancel"}
+            {showGuide ? "Close" : createdKeyValue ? "Done" : "Cancel"}
           </DialogCancelButton>
+          {createdKeyValue && !showGuide && (
+            <Button type="button" onClick={() => setShowGuide(true)}>
+              See how to use it
+            </Button>
+          )}
           {!createdKeyValue && (
             <Button type="submit" disabled={!canSubmit}>
               {createMutation.isPending && (
@@ -573,6 +621,58 @@ export function CreateVirtualKeyDialog({
         </DialogStickyFooter>
       </form>
     </FormDialog>
+  );
+}
+
+/** "Support bot key created"; a name that already says "key" keeps it once. */
+function createdKeyTitle(name: string): string {
+  return /\bkey(\s*\(\d+\))?$/i.test(name.trim())
+    ? `${name} created`
+    : `${name} key created`;
+}
+
+function createdKeyDescription({
+  isPassthrough,
+  ownedByOther,
+}: {
+  isPassthrough: boolean;
+  ownedByOther: boolean;
+}): string {
+  const use = isPassthrough
+    ? "Send it alongside your own provider key so requests are attributed to you."
+    : "Use it in your app in place of a provider key.";
+  const again = ownedByOther
+    ? "Its owner can copy it again later from Virtual Keys."
+    : "You can copy it again later from Virtual Keys.";
+  return `${use} ${again}`;
+}
+
+/** The new key's value and Copy, right after it's created. */
+function CreatedKeyValue({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await copyToClipboard(value);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <code
+        className="min-w-0 flex-1 truncate rounded-md border bg-muted/50 px-3 py-2 font-mono text-sm"
+        data-testid={E2eTestId.VirtualKeyValue}
+      >
+        {value}
+      </code>
+      <Button
+        type="button"
+        variant="outline"
+        aria-label="Copy key"
+        onClick={copy}
+      >
+        {copied && <Check />}
+        <span>{copied ? "Copied" : "Copy key"}</span>
+      </Button>
+    </div>
   );
 }
 

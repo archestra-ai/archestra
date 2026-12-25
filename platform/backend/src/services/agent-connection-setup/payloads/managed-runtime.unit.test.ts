@@ -132,34 +132,34 @@ afterEach(async () => {
 });
 
 describe("managed runtime trust boundary", () => {
-  test.each([
-    OPENCODE_CLIENT,
-    KILO_CLIENT,
-  ])("$clientId installs the TUI half without replacing other plugins or preferences", async (client) => {
-    const files = await fixture({ client });
-    const tui = path.join(path.dirname(files.configPath), "tui.json");
-    const original = JSON.parse(await readFile(tui, "utf8"));
-    expect(original.plugin).toHaveLength(1);
-    expect(original.plugin[0]).toContain("/tui.mjs");
-    await writeFile(
-      tui,
-      "\uFEFF" +
-        JSON.stringify({
-          ...original,
-          theme: "custom",
-          plugin: ["other-plugin", ...original.plugin],
-        }),
-    );
-    await exec(process.execPath, [files.installPath], { env: files.env });
-    expect(JSON.parse(await readFile(tui, "utf8"))).toEqual({
-      theme: "custom",
-      plugin: ["other-plugin", ...original.plugin],
-    });
-    const parameters = JSON.parse(
-      await readFile(path.join(files.root, "params.json"), "utf8"),
-    );
-    expect(parameters.questionCards).toBe(true);
-  });
+  test.each([OPENCODE_CLIENT, KILO_CLIENT])(
+    "$clientId installs the TUI half without replacing other plugins or preferences",
+    async (client) => {
+      const files = await fixture({ client });
+      const tui = path.join(path.dirname(files.configPath), "tui.json");
+      const original = JSON.parse(await readFile(tui, "utf8"));
+      expect(original.plugin).toHaveLength(1);
+      expect(original.plugin[0]).toContain("/tui.mjs");
+      await writeFile(
+        tui,
+        "\uFEFF" +
+          JSON.stringify({
+            ...original,
+            theme: "custom",
+            plugin: ["other-plugin", ...original.plugin],
+          }),
+      );
+      await exec(process.execPath, [files.installPath], { env: files.env });
+      expect(JSON.parse(await readFile(tui, "utf8"))).toEqual({
+        theme: "custom",
+        plugin: ["other-plugin", ...original.plugin],
+      });
+      const parameters = JSON.parse(
+        await readFile(path.join(files.root, "params.json"), "utf8"),
+      );
+      expect(parameters.questionCards).toBe(true);
+    },
+  );
 
   test("stores the passthrough key apart from any route", async () => {
     // A setup that knew no passthrough route still keeps the key, so a route
@@ -193,16 +193,19 @@ describe("managed runtime trust boundary", () => {
     [OPENCODE_CLIENT, 2, "2.0.25"],
     [KILO_CLIENT, 1, "7.7.0"],
     [KILO_CLIENT, 1, "unknown"],
-  ] as const)("unsupported $0.clientId $2 keeps native questions", async (client, major, version) => {
-    const files = await fixture({ client, apiMajor: major, version });
-    const parameters = JSON.parse(
-      await readFile(path.join(files.root, "params.json"), "utf8"),
-    );
-    expect(parameters.questionCards).toBe(false);
-    await expect(
-      readFile(path.join(path.dirname(files.configPath), "tui.json")),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-  });
+  ] as const)(
+    "unsupported $0.clientId $2 keeps native questions",
+    async (client, major, version) => {
+      const files = await fixture({ client, apiMajor: major, version });
+      const parameters = JSON.parse(
+        await readFile(path.join(files.root, "params.json"), "utf8"),
+      );
+      expect(parameters.questionCards).toBe(false);
+      await expect(
+        readFile(path.join(path.dirname(files.configPath), "tui.json")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
 
   test("JSONC preferences are preserved and the manual TUI entry remains available", async () => {
     const files = await fixture();
@@ -325,42 +328,39 @@ console.log(JSON.stringify({ updated: cfg.updatedGeneration, headers: output.hea
     });
   });
 
-  test.each([
-    "offline",
-    "partial",
-    "hash",
-    "wrong-installation",
-    "redirect",
-  ])("%s download retains verified cached code", async (failure) => {
-    const files = await fixture();
-    const original = await readFile(
-      path.join(files.root, "current.json"),
-      "utf8",
-    );
-    const manifest = JSON.parse(original);
-    if (failure === "hash")
-      manifest.artifacts["launcher.cjs"].source += "unverified";
-    if (failure === "wrong-installation")
-      manifest.installation = "22222222-2222-4222-8222-222222222222";
-    const fetch = vi.fn().mockImplementation(async () => {
-      if (failure === "offline") throw Error("offline");
-      if (failure === "partial")
-        return new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.enqueue(new TextEncoder().encode('{"format":'));
-              controller.error(Error("broken download"));
-            },
-          }),
-        );
-      if (failure === "redirect") return new Response(null, { status: 302 });
-      return new Response(JSON.stringify(manifest));
-    });
-    await loader(fetch).refresh(files.root);
-    expect(await readFile(path.join(files.root, "current.json"), "utf8")).toBe(
-      original,
-    );
-  });
+  test.each(["offline", "partial", "hash", "wrong-installation", "redirect"])(
+    "%s download retains verified cached code",
+    async (failure) => {
+      const files = await fixture();
+      const original = await readFile(
+        path.join(files.root, "current.json"),
+        "utf8",
+      );
+      const manifest = JSON.parse(original);
+      if (failure === "hash")
+        manifest.artifacts["launcher.cjs"].source += "unverified";
+      if (failure === "wrong-installation")
+        manifest.installation = "22222222-2222-4222-8222-222222222222";
+      const fetch = vi.fn().mockImplementation(async () => {
+        if (failure === "offline") throw Error("offline");
+        if (failure === "partial")
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"format":'));
+                controller.error(Error("broken download"));
+              },
+            }),
+          );
+        if (failure === "redirect") return new Response(null, { status: 302 });
+        return new Response(JSON.stringify(manifest));
+      });
+      await loader(fetch).refresh(files.root);
+      expect(
+        await readFile(path.join(files.root, "current.json"), "utf8"),
+      ).toBe(original);
+    },
+  );
 
   test("rejects locally modified cached code and unsafe ownership instead of executing it offline", async () => {
     const files = await fixture();
@@ -466,19 +466,18 @@ console.log(JSON.stringify({ updated: cfg.updatedGeneration, headers: output.hea
     { operation: "installation", code: "ENOENT" },
     { operation: "startup", code: "EACCES" },
     { operation: "installation", code: "EACCES" },
-  ])("$operation handles $code while inspecting a contended lock", async ({
-    operation,
-    code,
-  }) => {
-    const files = await fixture();
-    const lock = path.join(files.root, "lock");
-    const marker = path.join(files.home, "lock-race-observed");
-    const preload = path.join(files.home, "lock-race.cjs");
-    // Reproduce the OS interleaving at the filesystem boundary in this child
-    // process: mkdir sees a competing owner, then inspection sees its release.
-    await writeFile(
-      preload,
-      `
+  ])(
+    "$operation handles $code while inspecting a contended lock",
+    async ({ operation, code }) => {
+      const files = await fixture();
+      const lock = path.join(files.root, "lock");
+      const marker = path.join(files.home, "lock-race-observed");
+      const preload = path.join(files.home, "lock-race.cjs");
+      // Reproduce the OS interleaving at the filesystem boundary in this child
+      // process: mkdir sees a competing owner, then inspection sees its release.
+      await writeFile(
+        preload,
+        `
 const fs = require("node:fs");
 const mkdir = fs.mkdirSync, lstat = fs.lstatSync;
 const lock = ${JSON.stringify(lock)};
@@ -501,34 +500,35 @@ fs.lstatSync = (...args) => {
   return lstat(...args);
 };
 `,
-    );
-    const script =
-      operation === "installation"
-        ? files.install.script
-        : `globalThis.fetch=async()=>{throw Error("offline")}; require(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))}).refresh(${JSON.stringify(files.root)}).catch(error=>{console.error(error.message);process.exitCode=1;});`;
-    const outcome = await exec(
-      process.execPath,
-      ["--require", preload, "-e", script],
-      { env: files.env },
-    ).then(
-      () => ({ status: 0, denied: false }),
-      (error) => ({
-        status: error.code,
-        denied: error.stderr.includes("Lock inspection denied"),
-      }),
-    );
-    expect(await readFile(marker, "utf8")).toBe(code);
-    expect(outcome).toEqual(
-      code === "ENOENT"
-        ? { status: 0, denied: false }
-        : { status: 1, denied: true },
-    );
-    const owner = JSON.parse(
-      await readFile(path.join(files.root, "owner.json"), "utf8"),
-    );
-    expect(owner.installation).toBe(installation);
-    expect(owner.bootstrapHash).toBe(digest(MANAGED_RUNTIME_BOOTSTRAP));
-  });
+      );
+      const script =
+        operation === "installation"
+          ? files.install.script
+          : `globalThis.fetch=async()=>{throw Error("offline")}; require(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))}).refresh(${JSON.stringify(files.root)}).catch(error=>{console.error(error.message);process.exitCode=1;});`;
+      const outcome = await exec(
+        process.execPath,
+        ["--require", preload, "-e", script],
+        { env: files.env },
+      ).then(
+        () => ({ status: 0, denied: false }),
+        (error) => ({
+          status: error.code,
+          denied: error.stderr.includes("Lock inspection denied"),
+        }),
+      );
+      expect(await readFile(marker, "utf8")).toBe(code);
+      expect(outcome).toEqual(
+        code === "ENOENT"
+          ? { status: 0, denied: false }
+          : { status: 1, denied: true },
+      );
+      const owner = JSON.parse(
+        await readFile(path.join(files.root, "owner.json"), "utf8"),
+      );
+      expect(owner.installation).toBe(installation);
+      expect(owner.bootstrapHash).toBe(digest(MANAGED_RUNTIME_BOOTSTRAP));
+    },
+  );
 
   test("serializes re-enrollment with concurrent startup, preserving the installation fingerprint", async () => {
     const files = await fixture();
@@ -549,92 +549,95 @@ fs.lstatSync = (...args) => {
 });
 
 describe("pre-bind local repair", () => {
-  test.each([
-    KILO_CLIENT,
-    OPENCODE_CLIENT,
-  ])("$label repairs BOM-prefixed JSON offline and preserves JSONC authentication/comments and snapshots", async (client) => {
-    const files = await fixture({ client });
-    const canonical = { type: "remote", url };
-    await writeFile(
-      files.configPath,
-      `\uFEFF${JSON.stringify({ mcp: { [name]: canonical } })}`,
-      { mode: 0o600 },
-    );
-    const sibling = `// preserved\n{"mcp":{"my_gateway":{"type":"remote","url":"${url}","headers":{"Authorization":"Bearer example-token"},"oauth":false}}}`;
-    await writeFile(files.siblingPath, sibling, { mode: 0o600 });
-    await files.run(
-      `globalThis.fetch=async()=>{throw Error("offline")}; const loader=(await import(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))})).default; const runtime=await loader.refresh(${JSON.stringify(files.root)}); await (await import(runtime.directory+"/launcher.cjs")).default.prepare(runtime);`,
-    );
-    const owned = JSON.parse(await readFile(files.configPath, "utf8"));
-    expect(owned.mcp[name].headers.Authorization).toBe("Bearer example-token");
-    expect(await readFile(files.siblingPath, "utf8")).toBe(
-      sibling.replace('"my_gateway":{', '"my_gateway":{"enabled":false,'),
-    );
-    expect(
-      await readFile(`${files.siblingPath}.archestra-backup`, "utf8"),
-    ).toBe(sibling);
-  });
-
-  test.each([
-    "disabled",
-    "missing",
-    "disconnected",
-  ])("does not resurrect a %s canonical binding", async (state) => {
-    const files = await fixture();
-    const cfg = {
-      mcp:
-        state === "missing"
-          ? {}
-          : { [name]: { type: "remote", url, enabled: state !== "disabled" } },
-    };
-    const raw = JSON.stringify(cfg);
-    const sibling = `{"mcp":{"my_gateway":{"type":"remote","url":"${url}"}}}`;
-    await writeFile(files.configPath, raw, { mode: 0o600 });
-    await writeFile(files.siblingPath, sibling, { mode: 0o600 });
-    if (state === "disconnected")
+  test.each([KILO_CLIENT, OPENCODE_CLIENT])(
+    "$label repairs BOM-prefixed JSON offline and preserves JSONC authentication/comments and snapshots",
+    async (client) => {
+      const files = await fixture({ client });
+      const canonical = { type: "remote", url };
       await writeFile(
-        path.join(files.home, ".archestra/kilo-startup-guard.skip"),
-        "mcp\n",
+        files.configPath,
+        `\uFEFF${JSON.stringify({ mcp: { [name]: canonical } })}`,
+        { mode: 0o600 },
       );
-    await files.run(
-      `globalThis.fetch=async()=>{throw Error("offline")}; const loader=(await import(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))})).default; const runtime=await loader.refresh(${JSON.stringify(files.root)}); await (await import(runtime.directory+"/launcher.cjs")).default.prepare(runtime);`,
-    );
-    expect(await readFile(files.configPath, "utf8")).toBe(raw);
-    expect(await readFile(files.siblingPath, "utf8")).toBe(sibling);
-  });
+      const sibling = `// preserved\n{"mcp":{"my_gateway":{"type":"remote","url":"${url}","headers":{"Authorization":"Bearer example-token"},"oauth":false}}}`;
+      await writeFile(files.siblingPath, sibling, { mode: 0o600 });
+      await files.run(
+        `globalThis.fetch=async()=>{throw Error("offline")}; const loader=(await import(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))})).default; const runtime=await loader.refresh(${JSON.stringify(files.root)}); await (await import(runtime.directory+"/launcher.cjs")).default.prepare(runtime);`,
+      );
+      const owned = JSON.parse(await readFile(files.configPath, "utf8"));
+      expect(owned.mcp[name].headers.Authorization).toBe(
+        "Bearer example-token",
+      );
+      expect(await readFile(files.siblingPath, "utf8")).toBe(
+        sibling.replace('"my_gateway":{', '"my_gateway":{"enabled":false,'),
+      );
+      expect(
+        await readFile(`${files.siblingPath}.archestra-backup`, "utf8"),
+      ).toBe(sibling);
+    },
+  );
 
-  test.each([
-    "disabled",
-    "missing",
-  ])("keeps an existing active legacy alias when canonical is %s and two aliases duplicate", async (state) => {
-    const files = await fixture();
-    const cfg = {
-      mcp: {
-        ...(state === "disabled"
-          ? { [name]: { type: "remote", url, enabled: false } }
-          : {}),
-        first_legacy: { type: "remote", url },
-      },
-    };
-    await writeFile(files.configPath, JSON.stringify(cfg), { mode: 0o600 });
-    await writeFile(
-      files.siblingPath,
-      `{"mcp":{"second_legacy":{"type":"remote","url":"${url}"}}}`,
-      { mode: 0o600 },
-    );
-    await files.run(
-      `globalThis.fetch=async()=>{throw Error("offline")}; const loader=(await import(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))})).default; const runtime=await loader.refresh(${JSON.stringify(files.root)}); await (await import(runtime.directory+"/launcher.cjs")).default.prepare(runtime);`,
-    );
-    const owned = JSON.parse(await readFile(files.configPath, "utf8"));
-    expect(owned.mcp.first_legacy).toEqual({ type: "remote", url });
-    expect(owned.mcp[name]?.enabled).toBe(
-      state === "disabled" ? false : undefined,
-    );
-    expect(
-      JSON.parse(await readFile(files.siblingPath, "utf8")).mcp.second_legacy
-        .enabled,
-    ).toBe(false);
-  });
+  test.each(["disabled", "missing", "disconnected"])(
+    "does not resurrect a %s canonical binding",
+    async (state) => {
+      const files = await fixture();
+      const cfg = {
+        mcp:
+          state === "missing"
+            ? {}
+            : {
+                [name]: { type: "remote", url, enabled: state !== "disabled" },
+              },
+      };
+      const raw = JSON.stringify(cfg);
+      const sibling = `{"mcp":{"my_gateway":{"type":"remote","url":"${url}"}}}`;
+      await writeFile(files.configPath, raw, { mode: 0o600 });
+      await writeFile(files.siblingPath, sibling, { mode: 0o600 });
+      if (state === "disconnected")
+        await writeFile(
+          path.join(files.home, ".archestra/kilo-startup-guard.skip"),
+          "mcp\n",
+        );
+      await files.run(
+        `globalThis.fetch=async()=>{throw Error("offline")}; const loader=(await import(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))})).default; const runtime=await loader.refresh(${JSON.stringify(files.root)}); await (await import(runtime.directory+"/launcher.cjs")).default.prepare(runtime);`,
+      );
+      expect(await readFile(files.configPath, "utf8")).toBe(raw);
+      expect(await readFile(files.siblingPath, "utf8")).toBe(sibling);
+    },
+  );
+
+  test.each(["disabled", "missing"])(
+    "keeps an existing active legacy alias when canonical is %s and two aliases duplicate",
+    async (state) => {
+      const files = await fixture();
+      const cfg = {
+        mcp: {
+          ...(state === "disabled"
+            ? { [name]: { type: "remote", url, enabled: false } }
+            : {}),
+          first_legacy: { type: "remote", url },
+        },
+      };
+      await writeFile(files.configPath, JSON.stringify(cfg), { mode: 0o600 });
+      await writeFile(
+        files.siblingPath,
+        `{"mcp":{"second_legacy":{"type":"remote","url":"${url}"}}}`,
+        { mode: 0o600 },
+      );
+      await files.run(
+        `globalThis.fetch=async()=>{throw Error("offline")}; const loader=(await import(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))})).default; const runtime=await loader.refresh(${JSON.stringify(files.root)}); await (await import(runtime.directory+"/launcher.cjs")).default.prepare(runtime);`,
+      );
+      const owned = JSON.parse(await readFile(files.configPath, "utf8"));
+      expect(owned.mcp.first_legacy).toEqual({ type: "remote", url });
+      expect(owned.mcp[name]?.enabled).toBe(
+        state === "disabled" ? false : undefined,
+      );
+      expect(
+        JSON.parse(await readFile(files.siblingPath, "utf8")).mcp.second_legacy
+          .enabled,
+      ).toBe(false);
+    },
+  );
 
   test("V1 repairs actual project-merged config before binding, without persisting project overrides", async () => {
     const files = await fixture();
@@ -685,16 +688,15 @@ describe("pre-bind local repair", () => {
     ).toEqual({ type: "remote", url });
   });
 
-  test.each([
-    "launch",
-    "install",
-  ])("%s retries when the previous owner releases the lock before inspection", async (operation) => {
-    const files = await fixture();
-    const action =
-      operation === "launch"
-        ? `await require(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))}).locked(root, async () => {});`
-        : `require(${JSON.stringify(files.installPath)});`;
-    const result = await files.run(`
+  test.each(["launch", "install"])(
+    "%s retries when the previous owner releases the lock before inspection",
+    async (operation) => {
+      const files = await fixture();
+      const action =
+        operation === "launch"
+          ? `await require(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))}).locked(root, async () => {});`
+          : `require(${JSON.stringify(files.installPath)});`;
+      const result = await files.run(`
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const fs = require("node:fs");
@@ -714,23 +716,25 @@ fs.mkdirSync = (file, ...args) => {
 ${action}
 console.log(JSON.stringify({ attempts, released: !fs.existsSync(lock) }));
 `);
-    expect(JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "")).toEqual({
-      attempts: 2,
-      released: true,
-    });
-  });
+      expect(JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "")).toEqual(
+        {
+          attempts: 2,
+          released: true,
+        },
+      );
+    },
+  );
 
-  test.each([
-    "launch",
-    "install",
-  ])("%s still rejects an unsafe existing lock", async (operation) => {
-    const files = await fixture();
-    const action =
-      operation === "launch"
-        ? `await require(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))}).locked(root, async () => {});`
-        : `require(${JSON.stringify(files.installPath)});`;
-    await expect(
-      files.run(`
+  test.each(["launch", "install"])(
+    "%s still rejects an unsafe existing lock",
+    async (operation) => {
+      const files = await fixture();
+      const action =
+        operation === "launch"
+          ? `await require(${JSON.stringify(path.join(files.root, "bootstrap.cjs"))}).locked(root, async () => {});`
+          : `require(${JSON.stringify(files.installPath)});`;
+      await expect(
+        files.run(`
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const fs = require("node:fs");
@@ -740,10 +744,11 @@ fs.mkdirSync(lock, { mode: 0o700 });
 fs.chmodSync(lock, 0o777);
 ${action}
 `),
-    ).rejects.toMatchObject({
-      stderr: expect.stringContaining("Unsafe managed runtime ownership"),
-    });
-  });
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining("Unsafe managed runtime ownership"),
+      });
+    },
+  );
 
   test("concurrent offline startup repairs preserve one active alias and the original snapshot", async () => {
     const files = await fixture();

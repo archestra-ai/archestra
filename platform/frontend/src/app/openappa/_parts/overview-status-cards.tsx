@@ -9,11 +9,9 @@ import {
   Github,
   LoaderCircle,
   MessageCircle,
-  RefreshCw,
-  ShieldAlert,
 } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useState } from "react";
+import Link from "@/components/link";
 import { OpenAppaAlertIcon } from "@/components/openappa-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,21 +26,14 @@ import {
 import { InlineNotice } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import {
-  useAppaGithubSync,
-  useUpdateAppaGithubSync,
-} from "@/lib/openappa-github-sync.query";
+import { useAppaGithubSync } from "@/lib/openappa-github-sync.query";
 import {
   useOpenAppaPolicyTestRuns,
   useOpenAppaPolicyTests,
 } from "@/lib/openappa-policy-tests.query";
 import { useOpenAppaYellsSummary } from "@/lib/openappa-yells.query";
 import { formatDate, formatRelativeTimeFromNow } from "@/lib/utils/date-time";
-import { cn } from "@/lib/utils/tailwind";
-import { ValidationStatusBadge } from "../validation/_parts/validation-parts";
-import { breakTheGlassSummary } from "./break-the-glass-summary";
 import { GithubSyncSetupDialog } from "./github-sync-setup-dialog";
 import { OpenAppaChatButton } from "./openappa-chat-button";
 import {
@@ -55,6 +46,7 @@ import {
   validationSuiteSummary,
   validationSummaryText,
 } from "./validation-run-history";
+import { ValidationStatusBadge } from "./validation-status-badge";
 
 /** Where the policy syncs from, the latest validation run, and the unresolved yells. */
 export function OverviewStatusCards() {
@@ -65,7 +57,7 @@ export function OverviewStatusCards() {
     guardrailsPolicy: ["read"],
   });
   const { data: canReadYells } = useHasPermissions({
-    log: ["read"],
+    guardrailsLog: ["read"],
   });
   if (!canReadSettings && !canReadPolicy && !canReadYells) return null;
   return (
@@ -94,7 +86,6 @@ export function OverviewStatusCards() {
 
 function GithubSyncCard() {
   const sync = useAppaGithubSync();
-  const update = useUpdateAppaGithubSync();
   const { data: canManage } = useHasPermissions({
     organizationSettings: ["update"],
   });
@@ -158,36 +149,8 @@ function GithubSyncCard() {
           )
         }
         action={
-          !sync.data?.enabled ? null : connected &&
-            source?.setupPullRequestNumber ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="outline" asChild>
-                <a
-                  href={`https://github.com/${source.repo}/pull/${source.setupPullRequestNumber}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <span>Review and merge PR</span>
-                  <ArrowRight />
-                </a>
-              </Button>
-              {canManage && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={update.isPending}
-                  onClick={() => update.mutate({ action: "sync" })}
-                >
-                  <RefreshCw
-                    className={cn(update.isPending && "animate-spin")}
-                  />
-                  <span>
-                    {update.isPending ? "Checking…" : "Check if merged"}
-                  </span>
-                </Button>
-              )}
-            </div>
-          ) : !canManage ? (
+          // A setup that waits is finished from the Finish setup notice above.
+          !sync.data?.enabled ? null : !canManage ? (
             connected ? null : (
               <p className="text-sm text-muted-foreground">
                 Ask an administrator to connect a repository.
@@ -267,12 +230,20 @@ function ValidationCard() {
       }
     >
       {history.isError ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => history.refetch()}
+            >
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <CircleX />
           <span className="font-medium">Could not load validation</span>
-          <Button size="xs" variant="outline" onClick={() => history.refetch()}>
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : pending ? (
         <Skeleton className="h-32 w-full" />
@@ -302,7 +273,6 @@ function ValidationCard() {
 
 function YellsCard() {
   const summary = useOpenAppaYellsSummary();
-  const deployment = useGuardrailsDeployment({ poll: true });
   return (
     <StatusCard
       icon={
@@ -315,13 +285,8 @@ function YellsCard() {
       action={
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" asChild>
-            <Link href="/openappa/yells">
+            <Link href="/consults/logs?type=yell&yellStatus=unresolved">
               Review yells <ArrowRight />
-            </Link>
-          </Button>
-          <Button size="sm" variant="ghost" asChild>
-            <Link href="/settings/guardrails#break-the-glass">
-              Break the glass settings
             </Link>
           </Button>
         </div>
@@ -339,43 +304,9 @@ function YellsCard() {
             </span>
             <span className="text-sm text-muted-foreground">unresolved</span>
           </p>
-          {deployment.data && (
-            <BreakTheGlassLines lines={breakTheGlassSummary(deployment.data)} />
-          )}
         </div>
       )}
     </StatusCard>
-  );
-}
-
-/** What Break the glass lets through, one line per setting that is on. */
-function BreakTheGlassLines({
-  lines,
-}: {
-  lines: ReturnType<typeof breakTheGlassSummary>;
-}) {
-  return (
-    <div className="space-y-1 pt-2 text-sm">
-      <p className="flex items-center gap-1.5">
-        <ShieldAlert
-          className={
-            lines.length
-              ? "size-3.5 text-amber-600 dark:text-amber-400"
-              : "size-3.5 text-muted-foreground"
-          }
-        />
-        <span className="font-medium">Break the glass</span>
-        {lines.length === 0 && (
-          <span className="text-muted-foreground">off</span>
-        )}
-      </p>
-      {lines.map((line) => (
-        <p key={line.label} className="pl-5">
-          {line.label}{" "}
-          <span className="text-muted-foreground">{line.value}</span>
-        </p>
-      ))}
-    </div>
   );
 }
 

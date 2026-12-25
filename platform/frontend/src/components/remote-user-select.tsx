@@ -2,8 +2,8 @@
 
 import { getRoleDisplayName } from "@archestra/shared";
 import { Check, ChevronDown } from "lucide-react";
-import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { type ReactNode, useState } from "react";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import {
   Command,
   CommandGroup,
@@ -46,7 +46,18 @@ export function RemoteUserSelect({
   searchMode = "name_or_email",
   source = "members",
   disabled,
+  excludeIds,
+  valuePrefix,
+  icon,
+  searchPlaceholder,
+  size,
 }: {
+  /** Put before the chosen user's name on the trigger, e.g. "Owned by". */
+  valuePrefix?: string;
+  /** A leading icon in the trigger, such as a person for an owner chip. */
+  icon?: ReactNode;
+  /** The picker's search placeholder; defaults to "Search users". */
+  searchPlaceholder?: string;
   value: string;
   onValueChange: (value: string) => void;
   placeholder?: string;
@@ -56,6 +67,10 @@ export function RemoteUserSelect({
   searchMode?: "name" | "name_or_email";
   source?: UserOptionSource;
   disabled?: boolean;
+  /** Users left out of the list, such as someone who cannot be chosen here. */
+  excludeIds?: string[];
+  /** For a trigger outside a form, such as a chip in a page header. */
+  size?: ButtonProps["size"];
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -80,11 +95,23 @@ export function RemoteUserSelect({
     pageIndex,
     Math.max(0, (pageQuery.pages?.length ?? 1) - 1),
   );
-  const rows =
-    search === debouncedSearch ? (pageQuery.pages?.[page] ?? []) : [];
+  // A pinned option that names a user stands in for that user's row, so the
+  // row is left out rather than listed (and checked) twice.
+  const rows = (
+    search === debouncedSearch ? (pageQuery.pages?.[page] ?? []) : []
+  ).filter(
+    (row) => row.id !== pinnedOption?.value && !excludeIds?.includes(row.id),
+  );
   const hasNext =
     search === debouncedSearch &&
     (page + 1 < (pageQuery.pages?.length ?? 0) || pageQuery.hasNextPage);
+  const triggerLabel =
+    value === pinnedOption?.value
+      ? pinnedOption.label
+      : selected?.name ||
+        (searchMode === "name_or_email" ? selected?.email : undefined) ||
+        value ||
+        placeholder;
   const select = (id: string, row?: UserOption) => {
     setPicked(row);
     onValueChange(id);
@@ -99,20 +126,17 @@ export function RemoteUserSelect({
           type="button"
           variant="outline"
           role="combobox"
+          size={size}
           aria-label={ariaLabel ?? placeholder}
           aria-expanded={open}
           className={cn("justify-between", className)}
           disabled={disabled}
         >
+          {icon}
           <span>
-            {value === pinnedOption?.value
-              ? pinnedOption.label
-              : selected?.name ||
-                (searchMode === "name_or_email"
-                  ? selected?.email
-                  : undefined) ||
-                value ||
-                placeholder}
+            {valuePrefix && value
+              ? `${valuePrefix} ${triggerLabel}`
+              : triggerLabel}
           </span>
           <ChevronDown />
         </Button>
@@ -123,7 +147,7 @@ export function RemoteUserSelect({
       >
         <Command shouldFilter={false}>
           <CommandInput
-            placeholder="Search users"
+            placeholder={searchPlaceholder ?? "Search users"}
             value={search}
             onValueChange={(next) => {
               setSearch(next);
@@ -171,7 +195,7 @@ export function RemoteUserSelect({
                     </CommandItem>
                   );
                 })}
-                {rows.length === 0 && (
+                {rows.length === 0 && (search || !pinnedOption) && (
                   <p className="p-3 text-sm">
                     <span>No matching users</span>
                   </p>

@@ -56,6 +56,7 @@ const userCredentialsTable = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    index("user_credentials_secret_id_idx").on(table.secretId),
     index("user_credentials_user_id_idx").on(table.userId),
     index("user_credentials_agent_id_idx").on(table.agentId),
     uniqueIndex("user_credentials_org_user_agent_key_uidx").on(

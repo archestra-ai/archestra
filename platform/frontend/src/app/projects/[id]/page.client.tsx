@@ -17,10 +17,9 @@ import {
   TerminalSquare,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
+import { buildCreateConversationInput } from "@/app/chat/chat-initial-state";
 import {
   collapseProjectChats,
   countRunsByTrigger,
@@ -43,6 +42,8 @@ import { SelectableFileList } from "@/components/chat/selectable-file-list";
 import { CreatedByCell } from "@/components/created-by-cell";
 import { FileDropZone } from "@/components/files/file-drop-zone";
 import { FormDialog } from "@/components/form-dialog";
+import { KebabItem } from "@/components/kebab-item";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { EditProjectDialog } from "@/components/projects/edit-project-dialog";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -55,17 +56,25 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useStartAgentRun } from "@/lib/agent-runtime.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useCreateConversation } from "@/lib/chat/chat.query";
 import { conversationStorageKeys } from "@/lib/chat/chat-utils";
+import { useCreateConversation } from "@/lib/chat/chat.query";
 import { getFilePreviewKind } from "@/lib/chat/file-preview-kind";
 import { setPendingChatHandoffFiles } from "@/lib/chat/pending-chat-handoff-files";
 import { setPendingProjectChatHandoff } from "@/lib/chat/pending-project-chat-handoff";
 import { useFileDeletion } from "@/lib/chat/use-file-deletion";
+import { creatorLabel } from "@/lib/creator-label";
 import { useDialogFlagUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useIsMobile } from "@/lib/hooks/use-mobile";
+import { useParams, useRouter } from "@/lib/navigation";
 import {
   canDeleteProject,
   canManageProject,
@@ -115,6 +124,8 @@ function ProjectDetail() {
     { project: ["update"] },
     "*",
   );
+  // A project managed as code: chatting in it stays open, changing it does not.
+  const lockedReason = useIacManagedLockReason(project?.labels);
 
   // Same as /chat: the Files sidebar owns the bottom edge, so the app shell's
   // version footer would float in the left column — hide it.
@@ -154,6 +165,7 @@ function ProjectDetail() {
   // with them, or another member's they oversee (edit / delete / sharing /
   // instructions), matching the backend's requireManageable.
   const canManage = canManageProject(project.viewerRole, !!isProjectAdmin);
+  const canChange = canManage && !lockedReason;
   const canDelete = canDeleteProject({
     viewerRole: project.viewerRole,
     isProjectAdmin: !!isProjectAdmin,
@@ -163,12 +175,16 @@ function ProjectDetail() {
   // schedules. A project merely shared with the admin keeps its chats.
   const isAdminView = project.viewerRole === "admin";
   const canChat = !isAdminView;
+  const adminViewLabel = `Viewing as administrator${project.ownerName ? ` · ${project.ownerName}` : ""}`;
+  const creatorMenuLabel = project.createdBy
+    ? `Created by ${creatorLabel(project.createdBy)}${project.createdBy.email ? ` · ${project.createdBy.email}` : ""}${project.createdBy.type === "service_account" ? " · Service account" : ""}`
+    : null;
 
   return (
     // The same two-column shell as /chat: the page content scrolls in the left
     // column while the Files panel takes the full height of the right side.
     <div className="flex h-full w-full min-h-0">
-      <div className="min-w-0 flex-1 overflow-y-auto">
+      <div className="@container min-w-0 flex-1 overflow-y-auto">
         <PageLayout
           icon={
             <AgentIcon icon={project.icon} fallbackType="project" size={24} />
@@ -178,18 +194,28 @@ function ProjectDetail() {
           actionButton={
             <div className="flex items-center gap-2">
               {isAdminView && (
-                <Badge variant="secondary">
-                  Viewing as administrator
-                  {project.ownerName ? ` · ${project.ownerName}` : ""}
-                </Badge>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Badge
+                      variant="secondary"
+                      className="@max-2xl:hidden min-w-0 max-w-64"
+                    >
+                      <span className="min-w-0 truncate">{adminViewLabel}</span>
+                    </Badge>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-64 break-words">
+                    {adminViewLabel}
+                  </TooltipContent>
+                </Tooltip>
               )}
               {/* The project has no facts row of its own, so its creator sits
-                  in the header. Hidden in the admin view,
-                  where the badge above already names the owner. */}
+                  in the header. Hidden in the admin view, where the badge above
+                  already names the owner, and on narrow panes, where the title
+                  and description need the room. */}
               {!isAdminView && (
                 <CreatedByCell
                   createdBy={project.createdBy}
-                  className="text-xs text-muted-foreground"
+                  className="@max-2xl:hidden max-w-48 text-xs text-muted-foreground"
                 />
               )}
               <DropdownMenu>
@@ -203,6 +229,30 @@ function ProjectDetail() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  {isAdminView && (
+                    <DropdownMenuItem
+                      aria-label={adminViewLabel}
+                      onSelect={(event) => event.preventDefault()}
+                      className="max-w-64 cursor-default whitespace-normal break-words text-xs font-normal text-muted-foreground"
+                    >
+                      <span className="min-w-0 break-words">
+                        {adminViewLabel}
+                      </span>
+                    </DropdownMenuItem>
+                  )}
+                  {!isAdminView && project.createdBy && (
+                    <DropdownMenuItem
+                      aria-label={creatorMenuLabel ?? undefined}
+                      onSelect={(event) => event.preventDefault()}
+                      className="max-w-64 cursor-default whitespace-normal break-words text-xs font-normal text-muted-foreground"
+                    >
+                      <CreatedByCell
+                        createdBy={project.createdBy}
+                        secondaryText={project.createdBy.email}
+                        className="max-w-full whitespace-normal [&_.truncate]:whitespace-normal [&_.truncate]:break-words"
+                      />
+                    </DropdownMenuItem>
+                  )}
                   {!isAdminView && (
                     <DropdownMenuItem
                       onSelect={() =>
@@ -221,19 +271,21 @@ function ProjectDetail() {
                     </DropdownMenuItem>
                   )}
                   {canManage && (
-                    <DropdownMenuItem onSelect={() => setEditOpen(true)}>
-                      <Pencil className="h-4 w-4" />
-                      Edit details
-                    </DropdownMenuItem>
+                    <KebabItem
+                      icon={<Pencil className="h-4 w-4" />}
+                      label="Edit details"
+                      reason={lockedReason}
+                      onSelect={() => setEditOpen(true)}
+                    />
                   )}
                   {canManage && canDelete && (
-                    <DropdownMenuItem
+                    <KebabItem
                       variant="destructive"
+                      icon={<Trash2 className="h-4 w-4" />}
+                      label="Delete"
+                      reason={lockedReason}
                       onSelect={() => setConfirmDelete(true)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      Delete
-                    </DropdownMenuItem>
+                    />
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -287,7 +339,7 @@ function ProjectDetail() {
             projectId={project.id}
             canCreateSchedules={canChat}
             defaultAgentId={project.defaultAgent?.id ?? null}
-            canManageProject={canManage}
+            canManageProject={canChange}
             // Anyone with real project access (owner or shared) may edit its text
             // files; the admin-oversight view is read-only.
             canEditFiles={!isAdminView}
@@ -326,7 +378,16 @@ function ProjectChatInput({
     <NewChatComposer
       projectDefaultAgentId={defaultAgentId}
       isSubmitting={createConversation.isPending || startRun.isPending}
-      onSubmit={({ text, agentId, modelId, apiKeyId, files, runtimeMode }) => {
+      onSubmit={({
+        text,
+        agentId,
+        modelId,
+        apiKeyId,
+        files,
+        runtimeMode,
+        followDefaults,
+        modelPoolId,
+      }) => {
         // Ignore a second submit while the first create is still in flight.
         if (createConversation.isPending || startRun.isPending) return;
         if (runtimeMode) {
@@ -342,35 +403,36 @@ function ProjectChatInput({
           );
           return;
         }
+        const input = buildCreateConversationInput({
+          agentId,
+          modelId,
+          chatApiKeyId: apiKeyId,
+          projectId,
+          followDefaults,
+          modelPoolId,
+        });
+        if (!input) return;
         setPendingChatHandoffFiles(files);
-        createConversation.mutate(
-          {
-            agentId,
-            modelId: modelId || undefined,
-            chatApiKeyId: apiKeyId ?? undefined,
-            projectId,
+        createConversation.mutate(input, {
+          onSuccess: (conversation) => {
+            if (!conversation) return;
+            // The opening prompt travels to /chat/<id>, which sends it (with
+            // any attachments the composer stashed) as the first message.
+            setPendingProjectChatHandoff({
+              conversationId: conversation.id,
+              prompt: text,
+            });
+            // Continuity with the project page: when the project already has
+            // files, open the new chat with its Files panel showing. Persisted
+            // per conversation, since /chat reads this on mount.
+            if (projectHasFiles) {
+              const keys = conversationStorageKeys(conversation.id);
+              localStorage.setItem(keys.rightPanelOpen, "true");
+              localStorage.setItem(keys.rightPanelTab, "files");
+            }
+            router.push(`/chat/${conversation.id}`);
           },
-          {
-            onSuccess: (conversation) => {
-              if (!conversation) return;
-              // The opening prompt travels to /chat/<id>, which sends it (with
-              // any attachments the composer stashed) as the first message.
-              setPendingProjectChatHandoff({
-                conversationId: conversation.id,
-                prompt: text,
-              });
-              // Continuity with the project page: when the project already has
-              // files, open the new chat with its Files panel showing. Persisted
-              // per conversation, since /chat reads this on mount.
-              if (projectHasFiles) {
-                const keys = conversationStorageKeys(conversation.id);
-                localStorage.setItem(keys.rightPanelOpen, "true");
-                localStorage.setItem(keys.rightPanelTab, "files");
-              }
-              router.push(`/chat/${conversation.id}`);
-            },
-          },
-        );
+        });
       }}
     />
   );

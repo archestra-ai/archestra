@@ -17,7 +17,6 @@ import openaiRoutes from "./openai";
 
 // Complements the all-provider tool matrix: real native routes and SDKs,
 // HTTP boundary only, with both serialized usage and persisted billing checked.
-// biome-ignore lint/correctness/useHookAtTopLevel: lifecycle helper
 const server = useMswServer();
 const providers = [
   "anthropic",

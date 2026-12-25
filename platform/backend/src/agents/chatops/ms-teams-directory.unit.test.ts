@@ -45,17 +45,18 @@ describe("Teams directory over the authenticated connector", () => {
     ),
   );
 
-  test.each([
-    "personal",
-    "groupChat",
-    "channel",
-  ])("looks up the sender in the correct %s membership", async (conversationType) => {
-    const context = makeContext(conversationType);
-    expect(await msTeamsDirectory.getMember(context, "sender")).toMatchObject({
-      id: "sender",
-      email: `${conversationType === "channel" ? "team" : "chat"}@example.com`,
-    });
-  });
+  test.each(["personal", "groupChat", "channel"])(
+    "looks up the sender in the correct %s membership",
+    async (conversationType) => {
+      const context = makeContext(conversationType);
+      expect(await msTeamsDirectory.getMember(context, "sender")).toMatchObject(
+        {
+          id: "sender",
+          email: `${conversationType === "channel" ? "team" : "chat"}@example.com`,
+        },
+      );
+    },
+  );
 
   test("discovers a channel's team identity and channels", async () => {
     const context = makeContext("channel");

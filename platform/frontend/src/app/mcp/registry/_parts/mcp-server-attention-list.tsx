@@ -6,12 +6,12 @@ import { useMemo, useState } from "react";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { Button } from "@/components/ui/button";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { useRestoreMcpServerAlerts } from "@/lib/mcp/mcp-server.query";
 import type {
   McpServerAttentionFacet,
   McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
 import { canFixInstall, facetIssues } from "@/lib/mcp/mcp-server-issues";
+import { useRestoreMcpServerAlerts } from "@/lib/mcp/mcp-server.query";
 import {
   DismissAlertDialog,
   type DismissAlertTarget,

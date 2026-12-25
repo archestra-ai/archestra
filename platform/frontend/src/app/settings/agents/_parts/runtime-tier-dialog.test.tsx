@@ -55,46 +55,46 @@ describe("RuntimeTierDialog", () => {
     );
   });
 
-  it.each([
-    "create",
-    "edit",
-  ] as const)("uses the displayed CPU default when blank on %s", async (mode) => {
-    const onSave = vi.fn().mockResolvedValue(undefined);
-    const user = userEvent.setup();
-    render(
-      <RuntimeTierDialog
-        open
-        onOpenChange={() => {}}
-        tier={mode === "edit" ? agentRuntimeTiersSeed.tiers[0] : null}
-        tiers={{ ...agentRuntimeTiersSeed, defaultTier: "S" }}
-        onSave={onSave}
-      />,
-    );
-    const dialog = within(screen.getByRole("dialog"));
-    const cpu = dialog.getByLabelText("CPU request");
-    await user.clear(cpu);
-    expect(cpu).toHaveAttribute("placeholder", "2");
-    expect(dialog.getByLabelText("Memory request (GiB)")).toHaveAttribute(
-      "placeholder",
-      "4",
-    );
-    expect(dialog.getByLabelText("Memory limit (GiB)")).toHaveAttribute(
-      "placeholder",
-      "8",
-    );
-    await user.click(
-      dialog.getByRole("button", {
-        name: mode === "edit" ? "Save changes" : "Create tier",
-      }),
-    );
-    expect(onSave).toHaveBeenCalledOnce();
-    const savedTiers = onSave.mock.calls[0][0].tiers;
-    const savedTier =
-      mode === "create"
-        ? savedTiers.at(-1)
-        : savedTiers.find((entry: { name: string }) => entry.name === "S");
-    expect(savedTier).toMatchObject({ cpuRequest: 2 });
-  });
+  it.each(["create", "edit"] as const)(
+    "uses the displayed CPU default when blank on %s",
+    async (mode) => {
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      const user = userEvent.setup();
+      render(
+        <RuntimeTierDialog
+          open
+          onOpenChange={() => {}}
+          tier={mode === "edit" ? agentRuntimeTiersSeed.tiers[0] : null}
+          tiers={{ ...agentRuntimeTiersSeed, defaultTier: "S" }}
+          onSave={onSave}
+        />,
+      );
+      const dialog = within(screen.getByRole("dialog"));
+      const cpu = dialog.getByLabelText("CPU request");
+      await user.clear(cpu);
+      expect(cpu).toHaveAttribute("placeholder", "2");
+      expect(dialog.getByLabelText("Memory request (GiB)")).toHaveAttribute(
+        "placeholder",
+        "4",
+      );
+      expect(dialog.getByLabelText("Memory limit (GiB)")).toHaveAttribute(
+        "placeholder",
+        "8",
+      );
+      await user.click(
+        dialog.getByRole("button", {
+          name: mode === "edit" ? "Save changes" : "Create tier",
+        }),
+      );
+      expect(onSave).toHaveBeenCalledOnce();
+      const savedTiers = onSave.mock.calls[0][0].tiers;
+      const savedTier =
+        mode === "create"
+          ? savedTiers.at(-1)
+          : savedTiers.find((entry: { name: string }) => entry.name === "S");
+      expect(savedTier).toMatchObject({ cpuRequest: 2 });
+    },
+  );
 
   it("requires a name when editing an existing tier", async () => {
     const onSave = vi.fn();

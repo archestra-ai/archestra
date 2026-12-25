@@ -108,6 +108,24 @@ describe("PATCH /api/llm-models/bulk", () => {
     ]);
   });
 
+  test("reports an id that is not a uuid as not found without failing the batch", async () => {
+    const known = await makeModel("bulk-known-malformed");
+
+    const response = await bulkPatch({
+      ids: ["not-a-uuid", known.id],
+      ignored: true,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().succeeded).toEqual([
+      { id: known.id, name: "bulk-known-malformed" },
+    ]);
+    expect(response.json().failed).toEqual([
+      { id: "not-a-uuid", name: null, error: "Model not found" },
+    ]);
+    expect((await ModelModel.findById(known.id))?.ignored).toBe(true);
+  });
+
   test("rejects an empty batch", async () => {
     expect((await bulkPatch({ ids: [], ignored: true })).statusCode).toBe(400);
   });

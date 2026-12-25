@@ -4,6 +4,7 @@ import {
   ArchestraInternalErrorCode,
   PROVIDER_BILLING_BLOCK_BODY,
   PROVIDER_BILLING_BLOCK_TITLE,
+  type SupportedProvider,
 } from "@archestra/shared";
 import { get } from "lodash-es";
 import { anthropicVertexClient } from "@/clients/anthropic-vertex";
@@ -31,6 +32,7 @@ import type {
   UsageView,
 } from "@/types";
 import {
+  ApiError,
   extractCommonMessageText,
   extractCommonToolCallArguments,
 } from "@/types";
@@ -88,15 +90,18 @@ type AnthropicToolResultContentBlock =
 // REQUEST ADAPTER
 // =============================================================================
 
-class AnthropicRequestAdapter
-  implements LLMRequestAdapter<AnthropicRequest, AnthropicMessages>
-{
-  readonly provider = "anthropic" as const;
+class AnthropicRequestAdapter implements LLMRequestAdapter<
+  AnthropicRequest,
+  AnthropicMessages
+> {
   private request: AnthropicRequest;
   private modifiedModel: string | null = null;
   private toolResultUpdates: Record<string, string> = {};
 
-  constructor(request: AnthropicRequest) {
+  constructor(
+    request: AnthropicRequest,
+    readonly provider: SupportedProvider = "anthropic",
+  ) {
     this.request = request;
   }
 
@@ -533,13 +538,14 @@ function convertMcpImageBlocksToAnthropic(
 // RESPONSE ADAPTER
 // =============================================================================
 
-class AnthropicResponseAdapter
-  implements LLMResponseAdapter<AnthropicResponse>
-{
-  readonly provider = "anthropic" as const;
+class AnthropicResponseAdapter implements LLMResponseAdapter<AnthropicResponse> {
   private response: AnthropicResponse;
 
-  constructor(response: AnthropicResponse) {
+  constructor(
+    response: AnthropicResponse,
+    readonly provider: SupportedProvider = "anthropic",
+  ) {
+    assertResponseHasContent(response, provider);
     this.response = response;
   }
 
@@ -668,10 +674,10 @@ class AnthropicResponseAdapter
 // STREAM ADAPTER
 // =============================================================================
 
-class AnthropicStreamAdapter
-  implements LLMStreamAdapter<AnthropicStreamChunk, AnthropicResponse>
-{
-  readonly provider = "anthropic" as const;
+class AnthropicStreamAdapter implements LLMStreamAdapter<
+  AnthropicStreamChunk,
+  AnthropicResponse
+> {
   readonly state: StreamAccumulatorState;
   /** Upstream content-block index → position in `state.toolCalls`. */
   private toolCallByBlockIndex = new Map<number, number>();
@@ -795,7 +801,7 @@ class AnthropicStreamAdapter
     return this.replacedText !== null;
   }
 
-  constructor() {
+  constructor(readonly provider: SupportedProvider = "anthropic") {
     this.state = {
       responseId: "",
       model: "",
@@ -1454,20 +1460,20 @@ export const anthropicAdapterFactory: LLMProvider<
   createRequestAdapter(
     request: AnthropicRequest,
   ): LLMRequestAdapter<AnthropicRequest, AnthropicMessages> {
-    return new AnthropicRequestAdapter(request);
+    return new AnthropicRequestAdapter(request, this.provider);
   },
 
   createResponseAdapter(
     response: AnthropicResponse,
   ): LLMResponseAdapter<AnthropicResponse> {
-    return new AnthropicResponseAdapter(response);
+    return new AnthropicResponseAdapter(response, this.provider);
   },
 
   createStreamAdapter(): LLMStreamAdapter<
     AnthropicStreamChunk,
     AnthropicResponse
   > {
-    return new AnthropicStreamAdapter();
+    return new AnthropicStreamAdapter(this.provider);
   },
 
   extractApiKey(headers: AnthropicHeaders): string | undefined {
@@ -1606,7 +1612,7 @@ export const anthropicAdapterFactory: LLMProvider<
     return withSamplingParamFallback({
       input: request,
       strip: stripAnthropicSamplingParams,
-      logContext: { provider: "anthropic", model: request.model },
+      logContext: { provider: this.provider, model: request.model },
       run: async (req) => {
         const params = {
           ...req,
@@ -1690,7 +1696,7 @@ export const anthropicAdapterFactory: LLMProvider<
     return withSamplingParamFallback({
       input: request,
       strip: stripAnthropicSamplingParams,
-      logContext: { provider: "anthropic", model: request.model },
+      logContext: { provider: this.provider, model: request.model },
       // use the raw create() stream rather than the messages.stream() helper:
       // the helper eagerly partial-parses accumulated input_json_delta fragments
       // and throws (unguarded) when a non-conformant upstream emits deltas that
@@ -1877,41 +1883,34 @@ export function withAnthropicToolCallIds(
   });
 }
 
-/**
- * Removes empty text blocks so Anthropic API does not reject the request
- * with "messages: text content blocks must be non-empty" (HTTP 400).
- */
+/** Removing proxy markers can leave a whole turn empty. Anthropic rejects
+ * whitespace-only text too, so omit the turn when no other blocks remain. */
 function stripEmptyTextBlocks(messages: AnthropicMessages): AnthropicMessages {
   if (!Array.isArray(messages)) return messages;
-  return messages.flatMap((message) => {
+  const cleaned = messages.flatMap((message) => {
     if (!Array.isArray(message.content)) {
-      return message.role === "system" &&
-        typeof message.content === "string" &&
-        !message.content.trim()
+      return typeof message.content === "string" && !message.content.trim()
         ? []
         : [message];
     }
     const filtered = message.content.filter((part) => {
       const record = part as Record<string, unknown>;
-      if (
+      return !(
         record.type === "text" &&
         typeof record.text === "string" &&
         record.text.trim().length === 0
-      ) {
-        return false;
-      }
-      return true;
+      );
     });
-    // Compaction can leave an empty system placeholder. A whitespace filler is
-    // valid for some conversational turns, but never for a system text block.
-    if (message.role === "system" && filtered.length === 0) return [];
-    return [
-      {
-        ...message,
-        content: filtered.length > 0 ? filtered : [{ type: "text", text: " " }],
-      },
-    ];
+    return filtered.length > 0 ? [{ ...message, content: filtered }] : [];
   });
+  const first = cleaned.findIndex((message) => message.role !== "system");
+  if (
+    cleaned[first]?.role === "assistant" &&
+    messages.find((message) => message.role !== "system")?.role === "user"
+  ) {
+    cleaned.splice(first, 0, { role: "user", content: "[Empty user message]" });
+  }
+  return cleaned;
 }
 
 /**
@@ -1990,4 +1989,25 @@ function replaceToolUseIds<T>(
     ) as T;
   }
   return value;
+}
+
+/**
+ * An Anthropic-compatible server can answer 200 with an error body and no
+ * `content`. Reading such an answer as a message would throw, so it becomes
+ * a provider error that carries the upstream message when there is one.
+ */
+function assertResponseHasContent(
+  response: AnthropicResponse,
+  provider: SupportedProvider,
+): void {
+  if (Array.isArray(response?.content)) return;
+  const embeddedError = (
+    response as unknown as { error?: { message?: unknown } }
+  )?.error;
+  throw new ApiError(
+    502,
+    typeof embeddedError?.message === "string" && embeddedError.message
+      ? embeddedError.message
+      : `Upstream ${provider} provider returned a response without content`,
+  );
 }

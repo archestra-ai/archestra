@@ -8,7 +8,7 @@ use appa_eventlog::{
     ReceiptError, SessionScope,
 };
 use appa_runtime::api::{
-    EmbeddedPeerArrival, EmbeddedPeerError, EmbeddedPeerId, EmbeddedPeerNotice,
+    EmbeddedPeerArrival, EmbeddedPeerError, EmbeddedPeerId, EmbeddedPeerNotice, PeerReceive,
 };
 use appa_runtime_api::{Actor, HookDecision, PeerDigest, ProposedCall, RefusalClass, TrajectoryId};
 use futures_util::FutureExt;
@@ -28,7 +28,7 @@ use crate::{
     lease,
     operations::{canonical_tool, read_completed_operation},
     remedy::recorded_call,
-    session::{SessionKey, session_actor},
+    session::{SessionKey, recorded_root, session_actor},
 };
 
 const BODY_LIMIT: usize = 64 * 1024;
@@ -65,7 +65,7 @@ enum PeerKind {
 async fn peer_call(input: String, policy: DispatchPolicy, kind: PeerKind) -> napi::Result<String> {
     let parsed: PeerInput = serde_json::from_str(&input).map_err(invalid_input)?;
     validate_actor(&parsed)?;
-    let result = std::panic::AssertUnwindSafe(execute(parsed, policy.into(), kind))
+    let result = std::panic::AssertUnwindSafe(execute(parsed, policy.try_into()?, kind))
         .catch_unwind()
         .await;
     match result {
@@ -83,7 +83,18 @@ async fn execute(
     kind: PeerKind,
 ) -> napi::Result<Value> {
     let state = initialized().await?;
-    super::on_deployment(&state, &input.organization_id, &policy, |pinned| {
+    let root = acting_root(&Sql(&state.store), &input)?;
+    let line = super::lines::Line {
+        organization_id: input.organization_id.clone(),
+        variant: state
+            .variant_of(
+                &input.organization_id,
+                Some(&root),
+                input.presenter.beyond_review()?,
+            )
+            .await?,
+    };
+    super::on_deployment(&state, &line, &policy, |pinned| {
         execute_pinned(pinned, &input, kind)
     })
     .await
@@ -278,44 +289,45 @@ async fn admit(
     input: &PeerInput,
     actor: &Actor,
 ) -> napi::Result<Value> {
-    let notices = list_notices(state, pg, input, actor).await?;
-    let structured = input.structured.unwrap_or(false);
-    let message_id = blank_as_none(input.message_id.as_deref());
-    let digest = match admit_digest(input.value.as_deref(), input.digest.as_deref()) {
-        DigestCheck::Absent => None,
-        DigestCheck::Value(digest) => Some(digest),
-        DigestCheck::Unverified => return Ok(unverified()),
+    // A message id is the whole key: the runtime returns the stored body of the
+    // message addressed to this recipient in this family, gated by the
+    // recipient's live label, so the sender and the bytes the client shows prove
+    // nothing. Only an arrival without an id is correlated, by its sender and a
+    // digest of its body, against the unread inbox.
+    let notices;
+    let message_id = match blank_as_none(input.message_id.as_deref()) {
+        Some(message_id) => message_id,
+        None => {
+            let (Some(sender), Some(digest)) = (
+                blank_as_none(input.sender_session_id.as_deref()),
+                admit_digest(input.value.as_deref(), input.digest.as_deref()),
+            ) else {
+                return Ok(unverified());
+            };
+            if input.structured.unwrap_or(false) {
+                return Ok(unverified());
+            }
+            notices = list_notices(state, pg, input, actor).await?;
+            let Some(message_id) = pick_unread(&notices, sender, &digest) else {
+                return Ok(unverified());
+            };
+            message_id
+        }
     };
-    let Some(picked) = pick_admit(
-        &notices,
-        message_id,
-        blank_as_none(input.sender_session_id.as_deref()),
-        digest.as_deref(),
-        structured,
-    ) else {
+    let Ok(id) = EmbeddedPeerId::parse(message_id) else {
         return Ok(unverified());
-    };
-    let id = match EmbeddedPeerId::parse(picked.message_id) {
-        Ok(id) => id,
-        Err(_) => return Ok(unverified()),
-    };
-    let sender = session_by_id(pg, &input.organization_id, picked.sender_session_id)?;
-    let Some(sender) = sender else {
-        return Ok(unverified());
-    };
-    if sender.root != actor.root.0 {
-        return Ok(unverified());
-    }
-    let digest = match PeerDigest::parse(picked.digest) {
-        Ok(digest) => digest,
-        Err(_) => return Ok(unverified()),
     };
     match state.runtime.receive_embedded_peer(
         &actor.root,
         current_trajectory(actor),
         &id,
-        &TrajectoryId(runtime_trajectory(&sender)),
-        &digest,
+        // An arrival the host cannot tell apart from text a tool wrote only
+        // replays a delivery already made; it never takes an unread message.
+        if input.replay {
+            PeerReceive::Replay
+        } else {
+            PeerReceive::Take
+        },
     ) {
         Ok(EmbeddedPeerArrival::Direct { id, body }) => {
             if body.is_empty() {
@@ -508,7 +520,8 @@ async fn read(
         Err(reason) => return Err(peer_failure(reason)),
     };
     match &outcome.decision {
-        HookDecision::DeliverValue { value } | HookDecision::ReplaceOutput { output: value } => {
+        HookDecision::DeliverValue { value }
+        | HookDecision::ReplaceOutput { output: value, .. } => {
             if value.is_empty() {
                 return Err(invariant(
                     "OpenAPPA returned an empty body for an admitted peer read",
@@ -560,7 +573,7 @@ async fn read(
         HookDecision::Ack => Err(invariant(
             "OpenAPPA acknowledged a peer read without binding its stored label",
         )),
-        HookDecision::Refuse { class, detail } => Err(failure(
+        HookDecision::Refuse { class, detail, .. } => Err(failure(
             Failure::Refused(*class),
             format!("OpenAPPA refused the peer read: {detail}"),
         )),
@@ -914,15 +927,7 @@ fn current_trajectory(actor: &Actor) -> &TrajectoryId {
 
 fn acting_root(pg: &Sql<'_>, input: &PeerInput) -> napi::Result<String> {
     let key = SessionKey::new(&input.organization_id, &input.session_id);
-    let root = pg.with_client(move |client| {
-        Ok(client
-            .query_opt(
-                "SELECT root FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
-                &[&key.organization_id, &key.actor],
-            )?
-            .map(|row| row.get::<_, String>(0)))
-    })?;
-    root.ok_or_else(|| invalid_input("OpenAPPA session has not started"))
+    recorded_root(pg, &key)?.ok_or_else(|| invalid_input("OpenAPPA session has not started"))
 }
 
 fn acting_actor(pg: &crate::Sql<'_>, input: &PeerInput, root: &str) -> napi::Result<Actor> {
@@ -1211,87 +1216,30 @@ fn blank_as_none(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.is_empty())
 }
 
-enum DigestCheck {
-    Absent,
-    Value(String),
-    Unverified,
-}
-
-fn admit_digest(value: Option<&str>, digest: Option<&str>) -> DigestCheck {
-    let digest = blank_as_none(digest);
-    let value = value.filter(|text| !text.is_empty());
-    match (value, digest) {
-        (None, None) => DigestCheck::Absent,
-        (Some(value), None) => DigestCheck::Value(PeerDigest::of_body(value).to_string()),
-        (None, Some(digest)) => match PeerDigest::parse(digest) {
-            Ok(parsed) => DigestCheck::Value(parsed.to_string()),
-            Err(_) => DigestCheck::Unverified,
-        },
-        (Some(value), Some(digest)) => {
-            let computed = PeerDigest::of_body(value).to_string();
-            if computed == digest {
-                DigestCheck::Value(computed)
-            } else {
-                DigestCheck::Unverified
-            }
-        }
+/// The digest an id-less arrival is correlated by: of its body, or as given. A
+/// given digest that disagrees with the body correlates nothing.
+fn admit_digest(value: Option<&str>, digest: Option<&str>) -> Option<String> {
+    let computed = blank_as_none(value).map(|value| PeerDigest::of_body(value).to_string());
+    match (computed, blank_as_none(digest)) {
+        (None, None) => None,
+        (Some(computed), None) => Some(computed),
+        (None, Some(digest)) => PeerDigest::parse(digest)
+            .ok()
+            .map(|parsed| parsed.to_string()),
+        (Some(computed), Some(digest)) => (computed == digest).then_some(computed),
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct AdmitCandidate<'a> {
-    message_id: &'a str,
-    sender_session_id: &'a str,
-    digest: &'a str,
-}
-
-fn pick_admit<'a>(
-    notices: &'a [Value],
-    message_id: Option<&'a str>,
-    sender: Option<&'a str>,
-    digest: Option<&'a str>,
-    structured: bool,
-) -> Option<AdmitCandidate<'a>> {
-    if structured && message_id.is_none() {
-        return None;
-    }
-    let notices: Vec<AdmitCandidate<'_>> = notices
-        .iter()
-        .filter_map(|notice| {
-            Some(AdmitCandidate {
-                message_id: notice.get("message_id")?.as_str()?,
-                sender_session_id: notice.get("sender_session_id")?.as_str()?,
-                digest: notice.get("digest")?.as_str()?,
-            })
-        })
-        .collect();
-    if let Some(message_id) = message_id {
-        let mut matches = notices
-            .into_iter()
-            .filter(|notice| notice.message_id == message_id);
-        let notice = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
-        if sender.is_some_and(|sender| sender != notice.sender_session_id) {
-            return None;
-        }
-        if digest.is_some_and(|digest| digest != notice.digest) {
-            return None;
-        }
-        return Some(notice);
-    }
-    let (Some(sender), Some(digest)) = (sender, digest) else {
-        return None;
-    };
-    let mut matches = notices
-        .into_iter()
-        .filter(|notice| notice.sender_session_id == sender && notice.digest == digest);
-    let notice = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
-    Some(notice)
+/// The one unread message from `sender` whose body has `digest`; none when two match.
+fn pick_unread<'a>(notices: &'a [Value], sender: &str, digest: &str) -> Option<&'a str> {
+    let mut matches = notices.iter().filter_map(|notice| {
+        let field = |name: &str| notice.get(name).and_then(Value::as_str);
+        (field("sender_session_id")? == sender && field("digest")? == digest)
+            .then(|| field("message_id"))
+            .flatten()
+    });
+    let message_id = matches.next()?;
+    matches.next().is_none().then_some(message_id)
 }
 
 fn iso8601(time: SystemTime) -> String {
@@ -1307,6 +1255,8 @@ fn iso8601(time: SystemTime) -> String {
 #[serde(deny_unknown_fields)]
 struct PeerInput {
     organization_id: String,
+    /// Who presents the operation, as the host authenticated the request.
+    presenter: crate::lines::Presenter,
     #[serde(default)]
     caller_id: Option<String>,
     session_id: String,
@@ -1333,6 +1283,8 @@ struct PeerInput {
     #[serde(default)]
     structured: Option<bool>,
     #[serde(default)]
+    replay: bool,
+    #[serde(default)]
     tool_call_id: Option<String>,
     #[serde(default)]
     tool: Option<String>,
@@ -1340,7 +1292,7 @@ struct PeerInput {
 
 #[cfg(test)]
 mod tests {
-    use super::{AdmitCandidate, PeerInput, bounded_tool, iso8601, pick_admit, validate_actor};
+    use super::{PeerInput, admit_digest, bounded_tool, iso8601, pick_unread, validate_actor};
     use serde_json::json;
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -1375,40 +1327,34 @@ mod tests {
                 "digest": "aa",
             }),
         ];
-        assert!(pick_admit(&notices, None, Some("sender"), Some("aa"), false).is_none());
+        assert!(pick_unread(&notices, "sender", "aa").is_none());
     }
 
     #[test]
-    fn a_structured_arrival_without_an_id_does_not_pick() {
-        let notices = vec![json!({
-            "message_id": "only",
-            "sender_session_id": "sender",
-            "digest": "aa",
-        })];
-        assert!(pick_admit(&notices, None, Some("sender"), Some("aa"), true).is_none());
+    fn an_unread_message_is_picked_by_its_sender_and_digest() {
+        let notices = vec![
+            json!({ "message_id": "chosen", "sender_session_id": "sender", "digest": "aa" }),
+            json!({ "message_id": "other", "sender_session_id": "stranger", "digest": "aa" }),
+        ];
+        assert_eq!(pick_unread(&notices, "sender", "aa"), Some("chosen"));
+        assert_eq!(pick_unread(&notices, "sender", "bb"), None);
     }
 
     #[test]
-    fn one_id_match_uses_that_row_not_a_hash() {
-        let notices = vec![json!({
-            "message_id": "chosen",
-            "sender_session_id": "sender",
-            "digest": "aa",
-        })];
-        let picked = pick_admit(&notices, Some("chosen"), None, None, false).expect("unique id");
+    fn a_digest_that_disagrees_with_the_body_correlates_nothing() {
+        let body_digest = admit_digest(Some("body"), None).expect("a body has a digest");
         assert_eq!(
-            picked,
-            AdmitCandidate {
-                message_id: "chosen",
-                sender_session_id: "sender",
-                digest: "aa",
-            }
+            admit_digest(Some("body"), Some(&body_digest)),
+            Some(body_digest.clone())
         );
+        assert_eq!(admit_digest(Some("other body"), Some(&body_digest)), None);
+        assert_eq!(admit_digest(None, None), None);
     }
 
     fn actor(caller_id: Option<&str>) -> PeerInput {
         PeerInput {
             organization_id: "org".to_owned(),
+            presenter: crate::lines::Presenter::Attended,
             caller_id: caller_id.map(str::to_owned),
             session_id: "session".to_owned(),
             parent_id: None,
@@ -1422,6 +1368,7 @@ mod tests {
             sender_session_id: None,
             digest: None,
             structured: None,
+            replay: false,
             tool_call_id: None,
             tool: None,
         }

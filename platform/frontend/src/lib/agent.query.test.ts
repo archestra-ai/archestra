@@ -6,13 +6,16 @@ import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useChatAgentBootstrap,
+  useCloneAgent,
   useCreateProfile,
+  useImportAgent,
   usePinAgent,
   usePinnedAgentIds,
   useProfile,
   useProfilesPaginated,
   useUpdateProfile,
 } from "@/lib/agent.query";
+import { authQueryKeys } from "@/lib/auth/auth.query";
 import { useChatProfileMcpTools } from "@/lib/chat/chat.query";
 import {
   clearPersistedQueryCache,
@@ -26,6 +29,7 @@ import { isReportedApiError } from "@/lib/utils/api";
 // module at import time, so only the two SDK calls under test are replaced.
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
+  cloneAgent: vi.fn(),
   createAgent: vi.fn(),
   getAgents: vi.fn(),
   getChatAgentRoster: vi.fn(),
@@ -33,6 +37,7 @@ vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   getChatAgentMcpTools: vi.fn(),
   getMemberDefaultAgent: vi.fn(),
   getOrganization: vi.fn(),
+  importAgent: vi.fn(),
   pinAgent: vi.fn(),
   unpinAgent: vi.fn(),
   updateAgent: vi.fn(),
@@ -51,6 +56,12 @@ function setup<T>(
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: queryClient }, children);
   return { ...renderHook(hook, { wrapper }), queryClient };
+}
+
+function seedCapabilities(queryClient: QueryClient) {
+  queryClient.setQueryData(authQueryKeys.scopedCapabilities(), [
+    { resource: "agent", scope: "*", action: "read" },
+  ]);
 }
 
 const refused = {
@@ -121,6 +132,64 @@ describe("agent write mutations", () => {
       result.current.mutateAsync({ name: "New", agentType: "agent" } as never),
     ).resolves.toMatchObject({ id: "agent-1" });
   });
+
+  // The author's grants on a new agent are written with it, so the cached
+  // capability list no longer covers it. Left alone, a creator whose update
+  // comes from that grant saw no Edit button and no pencil until the list
+  // happened to refetch.
+  it.each([
+    {
+      name: "create",
+      run: async () => {
+        sdk.createAgent.mockResolvedValue({
+          data: { id: "agent-1", name: "New" },
+          error: undefined,
+        } as never);
+        const { result, queryClient } = setup(() => useCreateProfile());
+        seedCapabilities(queryClient);
+        await result.current.mutateAsync({
+          name: "New",
+          agentType: "agent",
+        } as never);
+        return queryClient;
+      },
+    },
+    {
+      name: "clone",
+      run: async () => {
+        sdk.cloneAgent.mockResolvedValue({
+          data: { id: "agent-2", name: "Copy" },
+          error: undefined,
+        } as never);
+        const { result, queryClient } = setup(() => useCloneAgent());
+        seedCapabilities(queryClient);
+        await result.current.mutateAsync({ id: "agent-1" } as never);
+        return queryClient;
+      },
+    },
+    {
+      name: "import",
+      run: async () => {
+        sdk.importAgent.mockResolvedValue({
+          data: { agent: { id: "agent-3", name: "Imported" }, warnings: [] },
+          error: undefined,
+        } as never);
+        const { result, queryClient } = setup(() => useImportAgent());
+        seedCapabilities(queryClient);
+        await result.current.mutateAsync({} as never);
+        return queryClient;
+      },
+    },
+  ])(
+    "refetches the caller's capabilities after an agent $name",
+    async ({ run }) => {
+      const queryClient = await run();
+      expect(
+        queryClient.getQueryState(authQueryKeys.scopedCapabilities())
+          ?.isInvalidated,
+      ).toBe(true);
+    },
+  );
 
   it("shows a caller-specific message after an update succeeds", async () => {
     sdk.updateAgent.mockResolvedValue({
@@ -317,6 +386,23 @@ describe("agent detail", () => {
       data: { data: partialRows },
     },
     {
+      // A snapshot an older release persisted can be restored after a deploy.
+      kind: "restored paginated list whose rows carry no tools",
+      queryKey: ["agents", { limit: 20 }],
+      data: { data: partialRows },
+    },
+    {
+      kind: "pinned agents' ids and icons",
+      queryKey: ["agents", "pinned-identities"],
+      data: [{ id: "agent-1", icon: "🌻" }],
+    },
+    {
+      // Fetched without tools, so every row carries an empty tools array.
+      kind: "catalog's all-matching rows",
+      queryKey: ["agents", "catalog", "all-matching", { name: "Agent" }],
+      data: [{ id: "agent-1", name: "Only a name", tools: [] }],
+    },
+    {
       // Tool rows, not agents: one carries the agent's id, so the scan must
       // skip this cache rather than just miss it.
       kind: "gateway's tool rows",
@@ -373,6 +459,31 @@ describe("agent detail", () => {
     expect(result.current.data).toEqual(agent);
     expect(sdk.getAgent).not.toHaveBeenCalled();
   });
+
+  it("opens a pinned agent without its pin's id and icon standing in for it", async () => {
+    sdk.getAgents.mockResolvedValue({
+      data: { data: [{ id: "agent-1", icon: "🌻" }] },
+      error: undefined,
+    } as never);
+    sdk.getMemberDefaultAgent.mockResolvedValue({
+      data: { defaultAgentId: null, personalChatAgentId: null },
+      error: undefined,
+    } as never);
+    sdk.getOrganization.mockResolvedValue({
+      data: { defaultAgentId: null },
+      error: undefined,
+    } as never);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const pins = setup(() => usePinnedAgentIds(), queryClient);
+    await waitFor(() => expect(pins.result.current.data).toEqual(["agent-1"]));
+
+    sdk.getAgent.mockImplementation(() => new Promise<never>(() => {}));
+    const { result } = setup(() => useProfile("agent-1"), queryClient);
+    expect(result.current.data).toBeUndefined();
+    expect(sdk.getAgent).toHaveBeenCalled();
+  });
 });
 
 describe("pinned agent ids", () => {
@@ -380,9 +491,10 @@ describe("pinned agent ids", () => {
     vi.clearAllMocks();
   });
 
-  it("reads the pinned agents without their tools, since it keeps only their ids", async () => {
+  it("keeps pinned agents' icons without loading their tools", async () => {
+    const icon = `data:image/png;base64,${"a".repeat(2048)}`;
     sdk.getAgents.mockResolvedValue({
-      data: { data: [{ id: "pinned-1" }] },
+      data: { data: [{ id: "pinned-1", icon }] },
       error: undefined,
     } as never);
     sdk.getMemberDefaultAgent.mockResolvedValue({
@@ -397,8 +509,41 @@ describe("pinned agent ids", () => {
     const { result } = setup(() => usePinnedAgentIds());
 
     await waitFor(() => expect(result.current.data).toEqual(["pinned-1"]));
+    expect(result.current.icons.get("pinned-1")).toBe(icon);
     expect(sdk.getAgents).toHaveBeenCalledWith({
       query: expect.objectContaining({ pinned: true, includeTools: false }),
+    });
+  });
+
+  it("keeps icons for automatically pinned defaults as well as manual pins", async () => {
+    const icon = `data:image/png;base64,${"b".repeat(2048)}`;
+    sdk.getAgents.mockImplementation(
+      async (options) =>
+        ({
+          data: {
+            data: options?.query?.pinned
+              ? [{ id: "manual", icon: "🌻" }]
+              : [{ id: "default", icon }],
+          },
+          error: undefined,
+        }) as never,
+    );
+    sdk.getMemberDefaultAgent.mockResolvedValue({
+      data: { defaultAgentId: "default", personalChatAgentId: null },
+      error: undefined,
+    } as never);
+    sdk.getOrganization.mockResolvedValue({
+      data: { defaultAgentId: null },
+      error: undefined,
+    } as never);
+
+    const { result } = setup(() => usePinnedAgentIds());
+
+    await waitFor(() => expect(result.current.icons.get("default")).toBe(icon));
+    expect(result.current.data).toEqual(["default", "manual"]);
+    expect(result.current.icons.get("manual")).toBe("🌻");
+    expect(sdk.getAgents).toHaveBeenCalledWith({
+      query: expect.objectContaining({ ids: ["default"], includeTools: false }),
     });
   });
 });

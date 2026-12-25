@@ -1,10 +1,42 @@
 import { z } from "zod";
 
+/** Requirements for remote authorization-code OAuth apps supplied by their catalog. */
+export function getRequiredOAuthAppCredentialState({
+  serverType,
+  oauthConfig,
+  hasSavedSecret = false,
+}: {
+  serverType: string | undefined;
+  oauthConfig?: {
+    requires_client_credentials?: boolean;
+    grant_type?: string;
+    client_id?: string;
+    client_secret?: string;
+  } | null;
+  hasSavedSecret?: boolean;
+}) {
+  const required =
+    serverType === "remote" &&
+    oauthConfig?.grant_type !== "client_credentials" &&
+    oauthConfig?.requires_client_credentials === true;
+  return {
+    required,
+    missingClientId: required && !oauthConfig?.client_id?.trim(),
+    missingClientSecret:
+      required && !hasSavedSecret && !oauthConfig?.client_secret?.trim(),
+  };
+}
+
 /**
  * Scopes supported by the OAuth 2.1 authorization server.
  * Used by better-auth oauthProvider config, well-known endpoints, and consent UI.
+ * The connect scope is issued only to the first-party archestra-cli client.
  */
 export const LLM_PROXY_OAUTH_SCOPE = "llm:proxy";
+
+/** Scope for the first-party CLI's own connection endpoints. */
+export const CONNECT_OAUTH_SCOPE = "connect";
+export const ARCHESTRA_CLI_OAUTH_CLIENT_ID = "archestra-cli";
 
 /** Scope for MCP endpoints; A2A endpoints require their own scope. */
 export const MCP_GATEWAY_OAUTH_SCOPE = "mcp";
@@ -25,6 +57,7 @@ export const OAUTH_SCOPES = [
   MCP_GATEWAY_OAUTH_SCOPE,
   A2A_OAUTH_SCOPE,
   LLM_PROXY_OAUTH_SCOPE,
+  CONNECT_OAUTH_SCOPE,
   "openid",
   "profile",
   "email",
@@ -37,9 +70,10 @@ export type OAuthScope = (typeof OAUTH_SCOPES)[number];
  * Used by the consent page to explain what each scope grants.
  */
 export const OAUTH_SCOPE_DESCRIPTIONS: Record<OAuthScope, string> = {
-  mcp: "Access MCP gateways",
+  mcp: "Access MCP gateways and read skills you can access from the marketplace",
   a2a: "Access A2A agents",
   "llm:proxy": "Access LLM proxy endpoints",
+  connect: "Manage this CLI's own agent connections",
   openid: "Verify your identity",
   profile: "Access your profile information",
   email: "Access your email address",
@@ -53,6 +87,7 @@ export const OAUTH_SCOPE_DESCRIPTIONS: Record<OAuthScope, string> = {
 export const OAUTH_ENDPOINTS = {
   authorize: "/api/auth/oauth2/authorize",
   token: "/api/auth/oauth2/token",
+  revoke: "/api/auth/oauth2/revoke",
   register: "/api/auth/oauth2/register",
   jwks: "/api/auth/jwks",
   consent: "/api/auth/oauth2/consent",

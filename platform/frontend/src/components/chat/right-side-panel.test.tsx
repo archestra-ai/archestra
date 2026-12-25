@@ -1,6 +1,5 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useRouter } from "next/navigation";
 import { describe, expect, it, vi } from "vitest";
 import { useResolveRunChat } from "@/components/scheduled-tasks/use-resolve-run-chat";
 import {
@@ -8,16 +7,18 @@ import {
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import {
   useInfiniteScheduleTriggerRuns,
   useRunScheduleTriggerNow,
   useScheduleTrigger,
+  useScheduleTriggerRun,
   useScheduleTriggerRuns,
 } from "@/lib/schedule-trigger.query";
 import { RightSidePanel } from "./right-side-panel";
 
 vi.mock("@/lib/auth/auth.query");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/components/scheduled-tasks/use-resolve-run-chat", () => ({
   useResolveRunChat: vi.fn(() => ({ resolve: vi.fn(), isResolving: false })),
 }));
@@ -91,6 +92,9 @@ describe("RightSidePanel — content only", () => {
     vi.mocked(useScheduleTriggerRuns).mockReturnValue({
       data: { data: [] },
     } as unknown as ReturnType<typeof useScheduleTriggerRuns>);
+    vi.mocked(useScheduleTriggerRun).mockReturnValue({
+      data: undefined,
+    } as ReturnType<typeof useScheduleTriggerRun>);
     vi.mocked(useScopedCapabilities).mockReturnValue({
       data: [],
     } as unknown as ReturnType<typeof useScopedCapabilities>);
@@ -114,9 +118,7 @@ describe("RightSidePanel — content only", () => {
       scheduledRun: { triggerId: "schedule-1", runId: "run-1" },
     };
     const { rerender } = render(<RightSidePanel {...props} />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Start new run" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Run now" }));
     expect(mutate).toHaveBeenCalledWith("schedule-1", expect.any(Object));
     expect(push).not.toHaveBeenCalled();
     expect(resolve).toHaveBeenCalledWith("schedule-1", "new-run");
@@ -125,15 +127,13 @@ describe("RightSidePanel — content only", () => {
       isPending: true,
     } as unknown as ReturnType<typeof useRunScheduleTriggerNow>);
     rerender(<RightSidePanel {...props} />);
-    expect(
-      screen.getByRole("button", { name: "Start new run" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run now" })).toBeDisabled();
     vi.mocked(useHasPermissions).mockReturnValue({ data: false } as ReturnType<
       typeof useHasPermissions
     >);
     rerender(<RightSidePanel {...props} />);
     expect(
-      screen.queryByRole("button", { name: "Start new run" }),
+      screen.queryByRole("button", { name: "Run now" }),
     ).not.toBeInTheDocument();
   });
 

@@ -36,7 +36,7 @@ import type {
 // One shared source for the proxy env keys connect writes into
 // ~/.claude/settings.json — the Disconnect panel and the startup guard strip
 // exactly the same lists.
-const [ANTHROPIC_BASE_URL_KEY, ANTHROPIC_AUTH_TOKEN_KEY] =
+const [ANTHROPIC_BASE_URL_KEY, ANTHROPIC_AUTH_TOKEN_KEY, GATEWAY_HINT_KEY] =
   CLAUDE_CODE_PROXY_ENV_KEYS.anthropic;
 
 const [
@@ -50,7 +50,7 @@ const [
 export const CLAUDE_APPA_PERMISSIONS_SKIPPED_WARNING =
   "Skipped the Claude Code allow rules for gateway tools. The gateway name or tool prefix cannot be used in an exact permission rule. MCP setup continues without pre-approving those calls.";
 
-const CLAUDE_APPA_PERMISSIONS_NOTICE =
+export const CLAUDE_APPA_PERMISSIONS_NOTICE =
   "Claude Code can call gateway tools and the guardrail helpers without asking each time. Gateway sign-in, access rules, and required human reviews still apply.";
 
 /**
@@ -396,10 +396,12 @@ function claudeAnthropicProxyBash(proxy: SetupScriptProxySection): string {
     : [ANTHROPIC_AUTH_TOKEN_KEY, "ANTHROPIC_API_KEY"];
   const env: Record<string, string> = {
     [`ARCHESTRA_SET_ENV_${ANTHROPIC_BASE_URL_KEY}`]: proxy.url,
+    [`ARCHESTRA_SET_ENV_${GATEWAY_HINT_KEY}`]: "1",
     ARCHESTRA_REMOVE_VIRTUAL_KEY_ENV: removeVirtualKeyEnv.join(","),
   };
   const manualEnv: Record<string, string> = {
     [ANTHROPIC_BASE_URL_KEY]: proxy.url,
+    [GATEWAY_HINT_KEY]: "1",
   };
   if (proxy.virtualKey) {
     env[`ARCHESTRA_SET_ENV_${ANTHROPIC_AUTH_TOKEN_KEY}`] = proxy.virtualKey;
@@ -430,12 +432,14 @@ function claudeBedrockProxyBash(proxy: SetupScriptProxySection): string {
     [`ARCHESTRA_SET_ENV_${CLAUDE_USE_BEDROCK_KEY}`]: "1",
     [`ARCHESTRA_SET_ENV_${AWS_REGION_KEY}`]: "us-east-1",
     [`ARCHESTRA_SET_ENV_${BEDROCK_BASE_URL_KEY}`]: proxy.url,
+    [`ARCHESTRA_SET_ENV_${GATEWAY_HINT_KEY}`]: "1",
     ARCHESTRA_REMOVE_VIRTUAL_KEY_ENV: removeVirtualKeyEnv.join(","),
   };
   const manualEnv: Record<string, string> = {
     [CLAUDE_USE_BEDROCK_KEY]: "1",
     [AWS_REGION_KEY]: "us-east-1",
     [BEDROCK_BASE_URL_KEY]: proxy.url,
+    [GATEWAY_HINT_KEY]: "1",
   };
   if (proxy.virtualKey) {
     // The virtual key authenticates against the proxy as a Bedrock bearer
@@ -479,7 +483,9 @@ const CLAUDE_SETTINGS_PATH =
  * per line: X-Archestra-Agent-Id (Claude Code attribution, always) and the
  * X-Archestra-Virtual-Key passthrough header (user attribution, when present).
  */
-function claudeCustomHeaderLines(proxy: SetupScriptProxySection): string[] {
+export function claudeCustomHeaderLines(
+  proxy: SetupScriptProxySection,
+): string[] {
   const headerLines = [`${EXTERNAL_AGENT_ID_HEADER}: ${CLAUDE_CODE_CLIENT_ID}`];
   if (proxy.passthroughVirtualKey) {
     headerLines.push(`${VIRTUAL_KEY_HEADER}: ${proxy.passthroughVirtualKey}`);
@@ -492,6 +498,7 @@ function claudeAnthropicProxyPowerShell(
 ): string {
   const values: Record<string, string> = {
     [ANTHROPIC_BASE_URL_KEY]: proxy.url,
+    [GATEWAY_HINT_KEY]: "1",
   };
   if (proxy.virtualKey) {
     values[ANTHROPIC_AUTH_TOKEN_KEY] = proxy.virtualKey;
@@ -555,6 +562,7 @@ function claudeBedrockProxyPowerShell(proxy: SetupScriptProxySection): string {
     [CLAUDE_USE_BEDROCK_KEY]: "1",
     [AWS_REGION_KEY]: "us-east-1",
     [BEDROCK_BASE_URL_KEY]: proxy.url,
+    [GATEWAY_HINT_KEY]: "1",
   };
   if (proxy.virtualKey) {
     // The virtual key authenticates against the proxy as a Bedrock bearer

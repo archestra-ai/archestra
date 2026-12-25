@@ -1,18 +1,18 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePublicIdentityProviders } from "@/lib/auth/identity-provider.query.ee";
 import { hasSsoSignInAttempt } from "@/lib/auth/sso-sign-in-attempt";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import { usePublicEnterpriseCoreActive } from "@/lib/config/config.query";
+import { useSearchParams } from "@/lib/navigation";
 import { IdentityProviderSelector } from "./identity-provider-selector.ee";
 
 vi.mock("sonner");
 
-// Mock next/navigation
-vi.mock("next/navigation");
+// Mock the navigation hooks
+vi.mock("@/lib/navigation");
 
 // Mock auth client
 vi.mock("@/lib/clients/auth/auth-client");
@@ -26,7 +26,7 @@ vi.mock("@/lib/auth/identity-provider.query.ee", () => ({
 vi.mock("@/lib/config/config.query");
 
 // Mock identity provider icons to avoid Next.js Image issues
-vi.mock("./identity-provider-icons.ee", () => ({
+vi.mock("./identity-provider-icons", () => ({
   IdentityProviderIcon: () => <span data-testid="idp-icon" />,
 }));
 

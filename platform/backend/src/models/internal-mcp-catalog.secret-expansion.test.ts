@@ -21,6 +21,11 @@ test("catalog secret expansion degrades gracefully when a single secret fails to
     localConfigSecretId: secret.id,
   });
 
+  // The batched read fails, so expansion falls back to reading each secret
+  // on its own, and that read fails too.
+  const getSecretsSpy = vi
+    .spyOn(secretManager(), "getSecrets")
+    .mockRejectedValue(new Error("secrets backend unavailable"));
   const getSecretSpy = vi
     .spyOn(secretManager(), "getSecret")
     .mockRejectedValue(new Error("secrets backend unavailable"));
@@ -32,11 +37,13 @@ test("catalog secret expansion degrades gracefully when a single secret fails to
     expandSecrets: true,
   });
 
-  // The failing secret was actually reached (the resolve path ran) ...
+  // The failing secret was actually reached on both paths ...
+  expect(getSecretsSpy).toHaveBeenCalledWith([secret.id]);
   expect(getSecretSpy).toHaveBeenCalledWith(secret.id);
   // ... yet the read succeeded instead of throwing.
   expect(result?.id).toBe(catalog.id);
 
+  getSecretsSpy.mockRestore();
   getSecretSpy.mockRestore();
 });
 

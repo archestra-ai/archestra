@@ -11,10 +11,12 @@ describe("resolveAgentRuntime", () => {
   });
 
   test("resolves a configured runtime without consulting the cluster", () => {
-    // A cluster without the Agent Sandbox controller fails at launch with a
+    // A deployment without Agent Runtime fails at launch with a
     // 503, not by silently running the Agent in the foreground.
     expect(resolveAgentRuntime(agentWithRuntime)).toEqual({
       ...runtime,
+      // A stored runtime that names no lock runs only its own way.
+      accountLock: "own",
       agentId: "agent-1",
       organizationId: "organization-1",
       environmentId: "environment-1",

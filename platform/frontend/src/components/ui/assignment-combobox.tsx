@@ -291,7 +291,6 @@ function ItemDescription({ description }: { description: string }) {
   const ref = React.useRef<HTMLParagraphElement>(null);
   const [isTruncated, setIsTruncated] = React.useState(false);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-check truncation when description changes
   React.useEffect(() => {
     const el = ref.current;
     if (el) {

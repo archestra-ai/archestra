@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
@@ -6,6 +6,7 @@ import {
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import { MemberModel, TeamLabelModel, TeamModel } from "@/models";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { beforeEach, describe, expect, test } from "@/test";
 import type { Agent } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
@@ -65,7 +66,7 @@ describe("team tool execution", () => {
     expect(team.name).toBe("Engineering");
     expect(team.description).toBe("The eng team");
     expect(team.organizationId).toBe(organizationId);
-    // The creator is added as a team admin, so a new team is never memberless.
+    // The creator is added as a member, so a new team is never memberless.
     expect(team.memberCount).toBe(1);
 
     const persisted = await TeamModel.findById(team.id);
@@ -320,7 +321,7 @@ describe("team tool execution", () => {
     const child = await makeTeam(organizationId, adminUserId, {
       parentId: parent.id,
     });
-    await makeTeamMember(child.id, adminUserId, { role: "admin" });
+    await makeTeamMember(child.id, adminUserId, { manages: true });
     await MemberModel.updateRole(adminUserId, organizationId, "member");
     const result = await executeArchestraTool(
       toolName("edit_team"),
@@ -505,7 +506,7 @@ describe("team tool execution", () => {
 
   // === list_team_members / add_team_member ===
 
-  test("list_team_members lists members with roles", async ({
+  test("list_team_members lists members", async ({
     makeTeam,
     makeUser,
     makeMember,
@@ -514,7 +515,7 @@ describe("team tool execution", () => {
     const team = await makeTeam(organizationId, adminUserId);
     const member = await makeUser({ email: "member@test.com" });
     await makeMember(member.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, member.id, { role: "admin" });
+    await makeTeamMember(team.id, member.id, { manages: true });
 
     const result = await executeArchestraTool(
       toolName("list_team_members"),
@@ -525,7 +526,6 @@ describe("team tool execution", () => {
     const members = (result.structuredContent as any).members;
     expect(members).toHaveLength(1);
     expect(members[0].userId).toBe(member.id);
-    expect(members[0].role).toBe("admin");
     expect(members[0].email).toBe("member@test.com");
   });
 
@@ -540,32 +540,13 @@ describe("team tool execution", () => {
 
     const result = await executeArchestraTool(
       toolName("add_team_member"),
-      { team_id: team.id, user: "newmember@test.com", role: "admin" },
+      { team_id: team.id, user: "newmember@test.com" },
       mockContext,
     );
     expect(result.isError).toBe(false);
     const member = (result.structuredContent as any).member;
     expect(member.userId).toBe(user.id);
-    expect(member.role).toBe("admin");
     expect(await TeamModel.isUserInTeam(team.id, user.id)).toBe(true);
-  });
-
-  test("add_team_member defaults to the member role", async ({
-    makeTeam,
-    makeUser,
-    makeMember,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const user = await makeUser({ email: "defaultrole@test.com" });
-    await makeMember(user.id, organizationId, { role: "member" });
-
-    const result = await executeArchestraTool(
-      toolName("add_team_member"),
-      { team_id: team.id, user: user.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.structuredContent as any).member.role).toBe("member");
   });
 
   test("add_team_member rejects a user not in the organization", async ({
@@ -595,7 +576,7 @@ describe("team tool execution", () => {
     const team = await makeTeam(organizationId, adminUserId);
     const user = await makeUser({ email: "dupe@test.com" });
     await makeMember(user.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, user.id, { role: "member" });
+    await makeTeamMember(team.id, user.id);
 
     const result = await executeArchestraTool(
       toolName("add_team_member"),
@@ -608,52 +589,6 @@ describe("team tool execution", () => {
     );
   });
 
-  // === update_team_member_role ===
-
-  test("update_team_member_role changes a member's role", async ({
-    makeTeam,
-    makeUser,
-    makeMember,
-    makeTeamMember,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const user = await makeUser({ email: "promote@test.com" });
-    await makeMember(user.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, user.id, { role: "member" });
-
-    const result = await executeArchestraTool(
-      toolName("update_team_member_role"),
-      { team_id: team.id, user_id: user.id, role: "admin" },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.structuredContent as any).member.role).toBe("admin");
-  });
-
-  test("update_team_member_role refuses to demote the last admin", async ({
-    makeTeam,
-    makeUser,
-    makeMember,
-    makeTeamMember,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const soleAdmin = await makeUser({ email: "soleadmin@test.com" });
-    await makeMember(soleAdmin.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, soleAdmin.id, { role: "admin" });
-
-    const result = await executeArchestraTool(
-      toolName("update_team_member_role"),
-      { team_id: team.id, user_id: soleAdmin.id, role: "member" },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Cannot remove the last admin",
-    );
-  });
-
-  // === remove_team_member ===
-
   test("remove_team_member removes a member", async ({
     makeTeam,
     makeUser,
@@ -663,7 +598,7 @@ describe("team tool execution", () => {
     const team = await makeTeam(organizationId, adminUserId);
     const user = await makeUser({ email: "removeme@test.com" });
     await makeMember(user.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, user.id, { role: "member" });
+    await makeTeamMember(team.id, user.id);
 
     const result = await executeArchestraTool(
       toolName("remove_team_member"),
@@ -675,61 +610,6 @@ describe("team tool execution", () => {
       "Successfully removed member",
     );
     expect(await TeamModel.isUserInTeam(team.id, user.id)).toBe(false);
-  });
-
-  test("remove_team_member refuses to remove the last admin", async ({
-    makeTeam,
-    makeUser,
-    makeMember,
-    makeTeamMember,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const soleAdmin = await makeUser({ email: "lastadmin@test.com" });
-    await makeMember(soleAdmin.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, soleAdmin.id, { role: "admin" });
-
-    const result = await executeArchestraTool(
-      toolName("remove_team_member"),
-      { team_id: team.id, user_id: soleAdmin.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Cannot remove the last admin",
-    );
-  });
-
-  // === RBAC ===
-
-  test("team creation permission cannot promote a member of an existing team", async ({
-    makeTeam,
-    makeUser,
-    makeCustomRole,
-    makeMember,
-    makeTeamMember,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const user = await makeUser({ email: "team-creator@test.com" });
-    const role = await makeCustomRole(organizationId, {
-      permission: { team: ["read", "create"] },
-    });
-    await makeMember(user.id, organizationId, { role: role.role });
-    await makeTeamMember(team.id, user.id, { role: "member" });
-    const context: ArchestraContext = {
-      agent: { id: testAgent.id, name: testAgent.name },
-      userId: user.id,
-      organizationId,
-    };
-
-    const result = await executeArchestraTool(
-      toolName("update_team_member_role"),
-      { team_id: team.id, user_id: user.id, role: "admin" },
-      context,
-    );
-
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("must be a team admin");
-    expect(await TeamModel.getMemberRole(team.id, user.id)).toBe("member");
   });
 
   test("create_team is denied without team:create permission", async ({
@@ -920,7 +800,7 @@ describe("team tool execution", () => {
     });
     const plainUser = await makeUser({ email: "plain-sync@test.com" });
     await makeMember(plainUser.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, plainUser.id, { role: "member" });
+    await makeTeamMember(team.id, plainUser.id);
     const memberContext: ArchestraContext = {
       agent: { id: testAgent.id, name: testAgent.name },
       userId: plainUser.id,
@@ -934,7 +814,7 @@ describe("team tool execution", () => {
     );
     expect(result.isError).toBe(true);
     expect((result.content[0] as any).text).toContain(
-      "manage this team's Team Sync",
+      "manage Team Sync for this team",
     );
   });
 
@@ -942,7 +822,7 @@ describe("team tool execution", () => {
 
   /**
    * Builds a context for an org "member" (holds team:read, not team:update /
-   * team:create) who is a team admin of `teamId`. This is the scenario the REST
+   * team:create) with edit access to `teamId`. This is the scenario the REST
    * `assertCanManageTeam` allows and which org-level RBAC alone would block.
    */
   async function makeTeamAdminContext(params: {
@@ -954,7 +834,7 @@ describe("team tool execution", () => {
   }): Promise<{ context: ArchestraContext; userId: string }> {
     const user = await params.makeUser({ email: params.email });
     await params.makeMember(user.id, organizationId, { role: "member" });
-    await params.makeTeamMember(params.teamId, user.id, { role: "admin" });
+    await params.makeTeamMember(params.teamId, user.id, { manages: true });
     return {
       userId: user.id,
       context: {
@@ -965,7 +845,44 @@ describe("team tool execution", () => {
     };
   }
 
-  test("a team admin (org member) can add a member to their own team", async ({
+  test("someone with edit access to a team can rename their own team but not move it, as on the route", async ({
+    makeTeam,
+    makeUser,
+    makeMember,
+    makeTeamMember,
+  }) => {
+    const team = await makeTeam(organizationId, adminUserId);
+    const parent = await makeTeam(organizationId, adminUserId);
+    const { context } = await makeTeamAdminContext({
+      teamId: team.id,
+      email: "teamadmin-edit@test.com",
+      makeUser,
+      makeMember,
+      makeTeamMember,
+    });
+
+    const renamed = await executeArchestraTool(
+      toolName("edit_team"),
+      { id: team.id, name: "Renamed by its admin" },
+      context,
+    );
+    const moved = await executeArchestraTool(
+      toolName("edit_team"),
+      { id: team.id, parent_id: parent.id },
+      context,
+    );
+
+    expect(renamed.isError, JSON.stringify(renamed.content)).toBe(false);
+    expect((await TeamModel.findById(team.id))?.name).toBe(
+      "Renamed by its admin",
+    );
+    expect(moved.isError).toBe(true);
+    expect((moved.content[0] as any).text).toContain(
+      "organization team management permission",
+    );
+  });
+
+  test("someone with edit access to a team can add a member to their own team", async ({
     makeTeam,
     makeUser,
     makeMember,
@@ -992,35 +909,7 @@ describe("team tool execution", () => {
     expect(await TeamModel.isUserInTeam(team.id, target.id)).toBe(true);
   });
 
-  test("a team admin (org member) can update a member's role in their team", async ({
-    makeTeam,
-    makeUser,
-    makeMember,
-    makeTeamMember,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const { context } = await makeTeamAdminContext({
-      teamId: team.id,
-      email: "teamadmin-update@test.com",
-      makeUser,
-      makeMember,
-      makeTeamMember,
-    });
-
-    const target = await makeUser({ email: "role-target@test.com" });
-    await makeMember(target.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, target.id, { role: "member" });
-
-    const result = await executeArchestraTool(
-      toolName("update_team_member_role"),
-      { team_id: team.id, user_id: target.id, role: "admin" },
-      context,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.structuredContent as any).member.role).toBe("admin");
-  });
-
-  test("a team admin (org member) can remove a member from their team", async ({
+  test("someone with edit access to a team can remove a member from their team", async ({
     makeTeam,
     makeUser,
     makeMember,
@@ -1037,7 +926,7 @@ describe("team tool execution", () => {
 
     const target = await makeUser({ email: "remove-target@test.com" });
     await makeMember(target.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, target.id, { role: "member" });
+    await makeTeamMember(team.id, target.id);
 
     const result = await executeArchestraTool(
       toolName("remove_team_member"),
@@ -1048,7 +937,7 @@ describe("team tool execution", () => {
     expect(await TeamModel.isUserInTeam(team.id, target.id)).toBe(false);
   });
 
-  test("a plain team member (not admin) cannot manage team members", async ({
+  test("a plain team member cannot manage team members", async ({
     makeTeam,
     makeUser,
     makeMember,
@@ -1057,7 +946,7 @@ describe("team tool execution", () => {
     const team = await makeTeam(organizationId, adminUserId);
     const member = await makeUser({ email: "plainmember@test.com" });
     await makeMember(member.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, member.id, { role: "member" });
+    await makeTeamMember(team.id, member.id);
     const memberContext: ArchestraContext = {
       agent: { id: testAgent.id, name: testAgent.name },
       userId: member.id,
@@ -1073,11 +962,11 @@ describe("team tool execution", () => {
       memberContext,
     );
     expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("must be a team admin");
+    expect((result.content[0] as any).text).toContain("edit access");
     expect(await TeamModel.isUserInTeam(team.id, target.id)).toBe(false);
   });
 
-  test("a team admin cannot manage a team they are not an admin of", async ({
+  test("edit access to one team does not reach another", async ({
     makeTeam,
     makeUser,
     makeMember,
@@ -1103,7 +992,7 @@ describe("team tool execution", () => {
       context,
     );
     expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("must be a team admin");
+    expect((result.content[0] as any).text).toContain("edit access");
   });
 
   // === Read scoping for non-managers ===
@@ -1117,7 +1006,7 @@ describe("team tool execution", () => {
     const team = await makeTeam(organizationId, adminUserId, { name: "Mine" });
     const member = await makeUser({ email: "reader-member@test.com" });
     await makeMember(member.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, member.id, { role: "member" });
+    await makeTeamMember(team.id, member.id);
     const memberContext: ArchestraContext = {
       agent: { id: testAgent.id, name: testAgent.name },
       userId: member.id,
@@ -1183,7 +1072,7 @@ describe("team tool execution", () => {
     await makeTeam(organizationId, adminUserId, { name: "NotMine" });
     const member = await makeUser({ email: "scoped-list@test.com" });
     await makeMember(member.id, organizationId, { role: "member" });
-    await makeTeamMember(myTeam.id, member.id, { role: "member" });
+    await makeTeamMember(myTeam.id, member.id);
     const memberContext: ArchestraContext = {
       agent: { id: testAgent.id, name: testAgent.name },
       userId: member.id,
@@ -1199,6 +1088,43 @@ describe("team tool execution", () => {
     const teams = (result.structuredContent as any).teams;
     expect(teams).toHaveLength(1);
     expect(teams[0].name).toBe("Belongs");
+  });
+
+  test("list_teams includes a team the caller can edit without belonging to it", async ({
+    makeTeam,
+    makeUser,
+    makeMember,
+  }) => {
+    const granted = await makeTeam(organizationId, adminUserId, {
+      name: "Granted",
+    });
+    await makeTeam(organizationId, adminUserId, { name: "NoAccess" });
+    const editor = await makeUser({ email: "grant-only-list@test.com" });
+    await makeMember(editor.id, organizationId, { role: "member" });
+    await ResourcePermissionPolicyModel.addSubjectGrant({
+      organizationId,
+      resource: "team",
+      scope: granted.id,
+      subject: { type: "user", id: editor.id },
+      actions: ["read", "update"],
+    });
+
+    const result = await executeArchestraTool(
+      toolName("list_teams"),
+      {},
+      {
+        agent: { id: testAgent.id, name: testAgent.name },
+        userId: editor.id,
+        organizationId,
+      },
+    );
+
+    expect(result.isError).toBe(false);
+    expect(
+      (result.structuredContent as any).teams.map(
+        (team: { name: string }) => team.name,
+      ),
+    ).toEqual(["Granted"]);
   });
 
   // === full lifecycle ===
@@ -1221,29 +1147,19 @@ describe("team tool execution", () => {
     await makeMember(user.id, organizationId, { role: "member" });
     const addResult = await executeArchestraTool(
       toolName("add_team_member"),
-      { team_id: teamId, user: user.id, role: "member" },
+      { team_id: teamId, user: user.id },
       mockContext,
     );
     expect(addResult.isError).toBe(false);
 
-    // Promote to admin
-    const promoteResult = await executeArchestraTool(
-      toolName("update_team_member_role"),
-      { team_id: teamId, user_id: user.id, role: "admin" },
-      mockContext,
-    );
-    expect(promoteResult.isError).toBe(false);
-
-    // List members reflects the change
+    // List members shows the new member
     const listResult = await executeArchestraTool(
       toolName("list_team_members"),
       { team_id: teamId },
       mockContext,
     );
     const members = (listResult.structuredContent as any).members;
-    expect(
-      members.find((m: { userId: string }) => m.userId === user.id).role,
-    ).toBe("admin");
+    expect(members.map((m: { userId: string }) => m.userId)).toContain(user.id);
 
     // get_team reports the member count: the creator plus the added member.
     const getResult = await executeArchestraTool(

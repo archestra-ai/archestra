@@ -62,10 +62,23 @@ export async function getSkillDelegationTools(context: {
     return [];
   }
 
-  const [skills, targetsBySlug] = await Promise.all([
-    findAgentDesignatedSkills({ agentId, organizationId, userId, lookups }),
-    findDelegationTargetsBySlug({ agentId, organizationId, userId, lookups }),
-  ]);
+  // Skills first: the targets are every agent the caller can access, which
+  // is not worth reading when no skill names an agent to run in.
+  const skills = await findAgentDesignatedSkills({
+    agentId,
+    organizationId,
+    userId,
+    lookups,
+  });
+  if (skills.length === 0) {
+    return [];
+  }
+  const targetsBySlug = await findDelegationTargetsBySlug({
+    agentId,
+    organizationId,
+    userId,
+    lookups,
+  });
 
   const seenNames = new Set<string>();
   const tools: Tool[] = [];
@@ -114,6 +127,10 @@ export async function handleSkillDelegation(
   args: Record<string, unknown> | undefined,
   context: ArchestraContext,
 ): Promise<CallToolResult> {
+  if (context.suppressContentLogging) {
+    return errorResult("Agent delegation is not available in encrypted chats.");
+  }
+
   const { agentId, organizationId, tokenAuth } = context;
 
   const message = args?.message as string;
@@ -260,8 +277,10 @@ export async function handleSkillDelegation(
       chatOpsPinnedAgentId: context.chatOpsPinnedAgentId,
       scheduleTriggerRunId: context.scheduleTriggerRunId,
       runId: context.runId,
+      usageRunId: context.usageRunId,
       abortSignal: context.abortSignal,
       subagentToolStream: context.subagentToolStream,
+      generatedImages: context.generatedImages,
       delegationToolCallId: context.currentToolCallId,
     });
 

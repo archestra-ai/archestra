@@ -49,6 +49,7 @@ cd backend && npx vitest run src/routes/proxy/adapters/<provider>*.test.ts   # a
 pnpm type-check
 ```
 
+- Azure AI Foundry without an API key (Microsoft Entra ID, a connection's own tenant or managed identity): in the dev VM, `scripts/dev-vm-azure.sh` gives the stack a token that managed identities can trust. Its header has the steps.
 - Manual end-to-end check: `PROVIDER_SMOKE_TEST.md` (repo root of `platform/`) is a browser-automation smoke runbook covering chat, policies, and proxy flows — run it after provider/proxy changes that unit tests can't cover.
 
 ## Related skills

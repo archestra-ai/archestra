@@ -110,42 +110,42 @@ describe("POST /api/chat/elicitation/:id", () => {
     expect(response.statusCode).toBe(409);
   });
 
-  test.each([
-    "get",
-    "getAndDelete",
-  ] as const)("keeps the question retryable when the cache %s fails", async (operation) => {
-    const question = await askQuestion(conversationId);
-    const pendingKey = `${CacheKey.ChatMcpElicitationPending}-${question.id}`;
-    const original = cacheManager[operation].bind(cacheManager);
-    const cacheOperation = vi
-      .spyOn(cacheManager, operation)
-      .mockImplementation(async (key, options) => {
-        if (key === pendingKey) {
-          if (options?.throwOnError) throw new Error("Cache unavailable");
-          return undefined;
-        }
-        return original(key, options);
+  test.each(["get", "getAndDelete"] as const)(
+    "keeps the question retryable when the cache %s fails",
+    async (operation) => {
+      const question = await askQuestion(conversationId);
+      const pendingKey = `${CacheKey.ChatMcpElicitationPending}-${question.id}`;
+      const original = cacheManager[operation].bind(cacheManager);
+      const cacheOperation = vi
+        .spyOn(cacheManager, operation)
+        .mockImplementation(async (key, options) => {
+          if (key === pendingKey) {
+            if (options?.throwOnError) throw new Error("Cache unavailable");
+            return undefined;
+          }
+          return original(key, options);
+        });
+
+      const response = await answer(question.id, {
+        conversationId,
+        action: "accept",
+        content: { choice: "Team" },
       });
+      expect(response.statusCode).toBe(500);
+      cacheOperation.mockRestore();
 
-    const response = await answer(question.id, {
-      conversationId,
-      action: "accept",
-      content: { choice: "Team" },
-    });
-    expect(response.statusCode).toBe(500);
-    cacheOperation.mockRestore();
-
-    const retry = await answer(question.id, {
-      conversationId,
-      action: "accept",
-      content: { choice: "Team" },
-    });
-    expect(retry.statusCode).toBe(200);
-    await expect(question.outcome).resolves.toEqual({
-      status: "answered",
-      result: { action: "accept", content: { choice: "Team" } },
-    });
-  });
+      const retry = await answer(question.id, {
+        conversationId,
+        action: "accept",
+        content: { choice: "Team" },
+      });
+      expect(retry.statusCode).toBe(200);
+      await expect(question.outcome).resolves.toEqual({
+        status: "answered",
+        result: { action: "accept", content: { choice: "Team" } },
+      });
+    },
+  );
 
   test("refuses an answer sent through another of the user's conversations", async ({
     makeConversation,

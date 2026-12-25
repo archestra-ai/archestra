@@ -18,6 +18,10 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
   // Cost statistics read raw rows for hours not rolled yet, so a late tick
   // costs speed, never correctness.
   { taskType: "llm_usage_rollup", intervalSeconds: 60, payload: {} },
+  // Writes completed hourly/daily cost periods of each enabled cost export to
+  // its blob provider. A missed tick only delays a file: each export keeps a
+  // watermark and catches up on the next run.
+  { taskType: "cost_export", intervalSeconds: 300, payload: {} },
   // Runs every 30s (not 60): besides enqueuing due syncs, this task drives
   // connector-run recovery — reaping expired leases, reconciling statuses, and
   // sweeping stalled embeddings — so its cadence is the quantization on how fast
@@ -68,8 +72,24 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
   // read, so this tick is what keeps the catalog current.
   { taskType: "llm_model_sync", intervalSeconds: 60, payload: {} },
   { taskType: "audit_log_cleanup", intervalSeconds: 86400, payload: {} },
+  // Deletes Nocturne curator trajectories past their retention; hourly, so
+  // none outlives it by more than an hour.
+  {
+    taskType: "nocturne_trajectory_cleanup",
+    intervalSeconds: 3600,
+    payload: {},
+  },
+  // Sends audit rows queued for OTLP export and clears each batch once the
+  // destination accepts it. A missed or failed tick only delays delivery: the
+  // rows stay queued. A no-op while audit export is off.
+  { taskType: "audit_log_export", intervalSeconds: 15, payload: {} },
   // Hourly so a busy deployment's backlog drains within the per-tick batch cap.
   { taskType: "headless_sandbox_cleanup", intervalSeconds: 3600, payload: {} },
+  // Deletes finished task rows past retention. Every periodic run inserts the
+  // row for its next run, so without this the table grows by tens of thousands
+  // of rows a day on an idle deployment. Hourly so a backlog drains within the
+  // per-tick batch cap.
+  { taskType: "task_history_cleanup", intervalSeconds: 3600, payload: {} },
   // Enqueues an auto-routing plan fit per organization whose settings changed
   // since its last fit, or whose last fit is a day old, and purges routing
   // history past retention once a day. The minute tick bounds how long a
@@ -93,6 +113,11 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
     intervalSeconds: 86400,
     payload: {},
   },
+  // Enterprise log archive: moves old LLM and MCP log content to each
+  // organization's blob provider, a bounded batch per run. A fast no-op until
+  // ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS is set and an organization picks a
+  // provider; a missed tick only delays the archive.
+  { taskType: "log_archive", intervalSeconds: 300, payload: {} },
   // Recomposes every organization's effective guardrails policy from its root
   // and installed batteries. Every edit already recomposes inline; this is the
   // backstop for a recompose lost to a crash after the edit committed. A no-op
@@ -159,6 +184,13 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
   {
     taskType: "tool_search_text_reconcile",
     intervalSeconds: 600,
+    payload: {},
+  },
+  // Deletes webhook trigger deliveries older than 30 days. Daily: the table
+  // only grows by deliveries, and a late sweep only keeps history longer.
+  {
+    taskType: "webhook_trigger_delivery_cleanup",
+    intervalSeconds: 86400,
     payload: {},
   },
 ];

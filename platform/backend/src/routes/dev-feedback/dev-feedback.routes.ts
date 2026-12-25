@@ -1,6 +1,10 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import {
+  getDevFeedbackAgentName,
+  startDevFeedbackSession,
+} from "@/agents/chatops/dev-feedback-session";
 import { devFeedbackService } from "@/services/dev-feedback";
 import { ApiError, constructResponseSchema } from "@/types";
 import {
@@ -34,7 +38,10 @@ const devFeedbackRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (_request, reply) =>
-      reply.send(await devFeedbackService.getSetupStatus()),
+      reply.send({
+        ...(await devFeedbackService.getSetupStatus()),
+        agentName: await getDevFeedbackAgentName(),
+      }),
   );
 
   fastify.get(
@@ -78,7 +85,10 @@ const devFeedbackRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ body }, reply) =>
-      reply.send(await devFeedbackService.saveSetup(body)),
+      reply.send({
+        ...(await devFeedbackService.saveSetup(body)),
+        agentName: await getDevFeedbackAgentName(),
+      }),
   );
 
   fastify.get(
@@ -104,19 +114,27 @@ const devFeedbackRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.CreateDevFeedbackComment,
         description:
-          "Post a UI feedback comment, with a screenshot and optional clip, to the feedback Slack channel",
+          "Post a UI feedback comment, with a screenshot and optional clip, to the feedback Slack channel, optionally handing it to the channel's agent",
         tags: ["Dev Feedback"],
         body: CreateDevFeedbackCommentBodySchema,
         response: constructResponseSchema(DevFeedbackCommentSchema),
       },
     },
-    async ({ body, user }, reply) =>
-      reply.send(
-        await devFeedbackService.createComment({
+    async ({ body, user }, reply) => {
+      const comment = await devFeedbackService.createComment({
+        body,
+        authorName: user.name || user.email,
+      });
+      if (body.startAgentSession) {
+        startDevFeedbackSession({
+          commentId: comment.id,
+          permalink: comment.permalink,
           body,
-          authorName: user.name || user.email,
-        }),
-      ),
+          user: { email: user.email, name: user.name || user.email },
+        });
+      }
+      return reply.send(comment);
+    },
   );
 
   fastify.get(

@@ -50,7 +50,7 @@ export function prepareTerminalRecording(content: string): {
       if (token[0].startsWith("─")) cols = Math.max(cols, token[0].length);
       // Full-width rules and bottom-row cursor addresses together identify a
       // legacy TUI grid. Plain log text alone cannot tell us its terminal size.
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: CSI cursor addresses are terminal protocol bytes
+      // oxlint-disable-next-line no-control-regex -- CSI cursor addresses are terminal protocol bytes
       const address = /^\x1b\[(\d+);\d+H$/.exec(token[0]);
       if (address) rows = Math.max(rows, Number(address[1]));
     }
@@ -92,7 +92,7 @@ export function prepareTerminalRecording(content: string): {
 // The tempered match is linear in the answer's length for each fence, and
 // a fenced answer is a few kilobytes.
 const FENCED_ANSWER_BEFORE_CAPTURE =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: the clear that starts the capture is a terminal control
+  // oxlint-disable-next-line no-control-regex -- the clear that starts the capture is a terminal control
   /\r?\n?===ARCHESTRA-FINAL-ANSWER===(?:(?!===ARCHESTRA-FINAL-ANSWER===)[\s\S])*?===ARCHESTRA-FINAL-ANSWER-END===\r?\n?(?=(?:\x1b\[[0-?]*[ -/]*[@-~])*?\x1b\[2J)/g;
 
 // The captured screen: its size, then `tmux capture-pane -e` output, which is
@@ -105,12 +105,12 @@ const FENCED_ANSWER_BEFORE_CAPTURE =
 // erase changes nothing. Only the screen's own rows are erased: plain output
 // can follow it in the same match.
 const CAPTURED_SCREEN =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: the clear, size event and attributes are terminal controls
+  // oxlint-disable-next-line no-control-regex -- the clear, size event and attributes are terminal controls
   /\x1b\[2J\x1b\[H\x1b\]777;archestra-terminal-size=\d+x(\d+)\x07[^\x1b]*(?:(?:\x1b\[[0-9;:]*m|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\))[^\x1b]*)*/g;
 
 // Consume OSC payloads as whole tokens, so titles/links cannot look like grids.
 const TERMINAL_TOKENS =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal protocol tokens are intentional
+  // oxlint-disable-next-line no-control-regex -- terminal protocol tokens are intentional
   /\x1b\](?:[^\x07\x1b]|\x1b(?!\\))*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|─{20,}/g;
 
 function sizeFromToken(token: string): TerminalDimensions | null {

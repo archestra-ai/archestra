@@ -1,5 +1,5 @@
-import type { DismissibleMcpAlert } from "@/lib/mcp/mcp-server.query";
 import type { McpServerIssue } from "@/lib/mcp/mcp-server-issues";
+import type { DismissibleMcpAlert } from "@/lib/mcp/mcp-server.query";
 import type { CatalogItem, InstalledServer } from "./mcp-server-card";
 
 export function mcpServerAlertTarget({

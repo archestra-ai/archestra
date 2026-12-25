@@ -22,17 +22,24 @@ import logger from "@/logging";
 import { OpenAppaSessionModel } from "@/models";
 import { parseClaudeMetadataSessionId } from "@/routes/proxy/utils/headers/session-id";
 import { clientSessionId } from "./actor";
+import { policyCallId, recordedCallId } from "./call-id";
 import {
   type AppaChildTrajectoryReceipt,
   appendChildTrajectoryReceipt,
   stripChildTrajectoryReceipts,
 } from "./child-trajectory-receipt";
+import { stripChildTrajectoryReferences } from "./child-trajectory-reference-format";
+import { readableGrokDurableHistory } from "./grok-durable-history";
 import {
   type NoticeOriginalCall,
   readNotice,
   readRemedyExecution,
 } from "./notice";
-import { appendSessionReceipt, stripSessionReceipts } from "./session-token";
+import {
+  appendSessionReceipt,
+  type SessionReceiptLayout,
+  stripSessionReceipts,
+} from "./session-token";
 import {
   parseTrajectoryStamp,
   restoreTrajectoryStampText,
@@ -64,6 +71,8 @@ export type AppaSessionIdentity = {
     | "kilo-hosted-header"
     | "pi-session-header"
     | "kimi-code-cache-key"
+    | "grok-session-header"
+    | "cursor-opening"
     | "prompt-cache-key"
     | "metadata-session-id"
     | "conversation"
@@ -126,6 +135,52 @@ export function restoreAppaNotices(params: {
   isNoticeTool: (name: string, namespace?: string) => boolean;
   /** Merely spelled like it: a malformed notice is someone else's call. */
   mayBeNoticeTool: (name: string) => boolean;
+}): { callIds: ReadonlySet<string>; memoryTexts: number } {
+  let memoryTexts = 0;
+  // Memory jobs serialize earlier tool traffic inside a user text. Restore
+  // those notices too, but never let historical IDs exempt live tool results
+  // from admission (a transcript can reuse a current call ID).
+  for (const site of params.family === "bedrock:converse"
+    ? []
+    : historyTextSites(params.family, params.body)) {
+    const memory = readableGrokDurableHistory(site.get());
+    if (!memory) continue;
+    const flatCalls = new Map<object, Record<string, unknown>>();
+    for (const message of memory.messages) {
+      if (message.role !== "assistant" || !Array.isArray(message.tool_calls))
+        continue;
+      message.tool_calls = message.tool_calls.map((entry) => {
+        const call = asRecord(entry);
+        if (!call || asRecord(call.function)) return entry;
+        const normalized = { id: call.id, function: call };
+        flatCalls.set(normalized, call);
+        return normalized;
+      });
+    }
+    const restored = restoreNoticeCalls({
+      ...params,
+      family: "openai:chatCompletions",
+      body: memory,
+    });
+    if (restored.size === 0) continue;
+    for (const message of memory.messages) {
+      if (!Array.isArray(message.tool_calls)) continue;
+      message.tool_calls = message.tool_calls.map(
+        (entry) => flatCalls.get(entry) ?? entry,
+      );
+    }
+    site.set(memory.serialize());
+    memoryTexts++;
+  }
+  return { callIds: restoreNoticeCalls(params), memoryTexts };
+}
+
+/** Only direct wire calls establish restoration provenance for this request. */
+function restoreNoticeCalls(params: {
+  family: HistoryWire;
+  body: unknown;
+  isNoticeTool: (name: string, namespace?: string) => boolean;
+  mayBeNoticeTool: (name: string) => boolean;
 }): ReadonlySet<string> {
   const restoredCallIds = new Set<string>();
   const calls = toolCallSites({
@@ -148,7 +203,9 @@ export function restoreAppaNotices(params: {
     // session; the notice already records the call and its ruling.
     if (!PROVIDER_TOOL_NAME.test(notice.tool)) continue;
     if (!call.restore(notice.tool, notice.original, notice.namespace)) continue;
-    restoredCallIds.add(parseTrajectoryStamp(call.id)?.callId ?? call.id);
+    restoredCallIds.add(
+      policyCallId(parseTrajectoryStamp(call.id)?.callId ?? call.id),
+    );
     restoreResult({
       ...params,
       callId: call.id,
@@ -158,6 +215,186 @@ export function restoreAppaNotices(params: {
   }
   return restoredCallIds;
 }
+
+/**
+ * A catalog lookup may run in place of a held native call. Its result is the
+ * held call's ruling, so provider history must also name that original call.
+ * The caller supplies only receipts read from this exact runtime session.
+ */
+export function restoreDeferredNativeCalls(params: {
+  family: HistoryWire;
+  body: unknown;
+  carrierName: string;
+  originals: ReadonlyMap<
+    string,
+    { name: string; arguments: Record<string, unknown> }
+  >;
+}): ReadonlySet<string> {
+  const restored = new Set<string>();
+  for (const call of toolCallSites({
+    ...params,
+    match: (name, namespace) =>
+      name === params.carrierName && namespace === undefined,
+  })) {
+    const id = policyCallId(parseTrajectoryStamp(call.id)?.callId ?? call.id);
+    const original = params.originals.get(id);
+    if (
+      call.kind !== "function" ||
+      !original ||
+      !PROVIDER_TOOL_NAME.test(original.name) ||
+      !call.restore(original.name, {
+        kind: "function",
+        arguments: original.arguments,
+      })
+    )
+      continue;
+    restored.add(id);
+  }
+  return restored;
+}
+
+export type IssuedNativeQuestionOrigin = {
+  nativeName: string;
+  originalName: string;
+  originalNamespace?: string;
+  originalArguments: Record<string, unknown>;
+};
+
+/**
+ * Returns the stripped call IDs of `_aq2_`-minted native review questions
+ * present in provider-bound history so only requests carrying one hit the cache.
+ */
+export function collectIssuedNativeQuestionCallIds(params: {
+  wire: ProviderWire;
+  body: unknown;
+}): string[] {
+  const ids = new Set<string>();
+  for (const call of providerToolCalls(params)) {
+    if (call.kind !== "function" || !call.id) continue;
+    const rawId = parseTrajectoryStamp(call.id)?.callId ?? call.id;
+    if (ISSUED_NATIVE_QUESTION_CALL_ID.test(rawId)) {
+      ids.add(rawId);
+    }
+  }
+  return [...ids];
+}
+
+/**
+ * Restores `_aq2_`-minted native review question calls in provider-bound
+ * history back to the exact `ask_user` calls the model generated, preserving
+ * call IDs so paired tool results remain linked on every wire.
+ */
+export function restoreIssuedNativeQuestionsOnWire(params: {
+  wire: ProviderWire;
+  body: unknown;
+  originals: ReadonlyMap<string, IssuedNativeQuestionOrigin>;
+}): number {
+  if (params.originals.size === 0) return 0;
+  if (params.wire === "gemini:generateContent") {
+    let restored = 0;
+    const restoredById = new Map<string, IssuedNativeQuestionOrigin>();
+    for (const content of asArray(asRecord(params.body)?.contents) ?? []) {
+      for (const part of asArray(asRecord(content)?.parts) ?? []) {
+        const partRecord = asRecord(part);
+        const functionCall = asRecord(partRecord?.functionCall);
+        if (
+          functionCall &&
+          typeof functionCall.id === "string" &&
+          typeof functionCall.name === "string"
+        ) {
+          const rawId =
+            parseTrajectoryStamp(functionCall.id)?.callId ?? functionCall.id;
+          const entry = params.originals.get(rawId);
+          if (
+            entry &&
+            functionCall.name === entry.nativeName &&
+            PROVIDER_TOOL_NAME.test(entry.originalName)
+          ) {
+            functionCall.name = entry.originalName;
+            functionCall.args = entry.originalArguments;
+            restoredById.set(rawId, entry);
+            restored++;
+          }
+        }
+        const functionResponse = asRecord(partRecord?.functionResponse);
+        if (
+          functionResponse &&
+          typeof functionResponse.id === "string" &&
+          typeof functionResponse.name === "string"
+        ) {
+          const rawId =
+            parseTrajectoryStamp(functionResponse.id)?.callId ??
+            functionResponse.id;
+          const entry = restoredById.get(rawId) ?? params.originals.get(rawId);
+          if (
+            entry &&
+            functionResponse.name === entry.nativeName &&
+            PROVIDER_TOOL_NAME.test(entry.originalName)
+          ) {
+            functionResponse.name = entry.originalName;
+          }
+        }
+      }
+    }
+    return restored;
+  }
+
+  let restored = 0;
+  const restoredById = new Map<string, IssuedNativeQuestionOrigin>();
+  for (const call of toolCallSites({
+    family: params.wire,
+    body: params.body,
+    match: (_name, namespace) => namespace === undefined,
+  })) {
+    if (call.kind !== "function") continue;
+    const rawId = parseTrajectoryStamp(call.id)?.callId ?? call.id;
+    const entry = params.originals.get(rawId);
+    if (
+      !entry ||
+      call.name !== entry.nativeName ||
+      !PROVIDER_TOOL_NAME.test(entry.originalName)
+    ) {
+      continue;
+    }
+    if (
+      call.restore(
+        entry.originalName,
+        { kind: "function", arguments: entry.originalArguments },
+        entry.originalNamespace,
+      )
+    ) {
+      restoredById.set(rawId, entry);
+      restored++;
+    }
+  }
+  if (params.wire === "openai:chatCompletions" && restoredById.size > 0) {
+    for (const message of chatMessages(params.body)) {
+      if (
+        message.role !== "tool" ||
+        typeof message.tool_call_id !== "string" ||
+        typeof message.name !== "string"
+      ) {
+        continue;
+      }
+      const rawId =
+        parseTrajectoryStamp(message.tool_call_id)?.callId ??
+        message.tool_call_id;
+      const entry = restoredById.get(rawId);
+      if (entry && message.name === entry.nativeName) {
+        message.name = entry.originalName;
+      }
+    }
+  }
+  return restored;
+}
+
+/** The remedy calls a history carried receipts for. */
+export type RestoredRemedyCalls = {
+  /** Presentation name of the newest one. */
+  toolName: string;
+  /** The receipt binds each to its call id; a name alone binds nothing. */
+  callIds: ReadonlySet<string>;
+};
 
 /**
  * Removes the gateway-only execution receipt from a direct control call in
@@ -170,8 +407,9 @@ export function restoreAppaRemedyExecutions(params: {
   isControlTool: (name: string, namespace?: string) => boolean;
   /** Restores typed historical records only; never declares a tool available. */
   allowHistoricalControl?: boolean;
-}): string | undefined {
-  let historicalControlToolName: string | undefined;
+}): RestoredRemedyCalls | undefined {
+  let toolName: string | undefined;
+  const callIds = new Set<string>();
   const calls = toolCallSites({
     family: params.family,
     body: params.body,
@@ -188,14 +426,15 @@ export function restoreAppaRemedyExecutions(params: {
       arguments: call.arguments,
     });
     if (!execution) continue;
-    historicalControlToolName = execution.tool_name;
+    toolName = execution.tool_name;
+    callIds.add(recordedCallId(call.id));
     call.restoreFunctionArguments({
       kind: "function",
       arguments: execution.parsedOriginalArguments,
       rawArguments: execution.original_arguments,
     });
   }
-  return historicalControlToolName;
+  return toolName === undefined ? undefined : { toolName, callIds };
 }
 
 /**
@@ -417,11 +656,20 @@ export function stripSessionReceiptsFromRequest(params: {
 }): string[] {
   const codes: string[] = [];
   for (const site of historyTextSites(params.family, params.body)) {
+    const memory = rewriteGrokMemoryText(
+      site.get(),
+      (text) => stripSessionReceipts(text).text,
+    );
+    if (memory !== undefined) {
+      site.set(memory);
+      continue;
+    }
     const restored = stripSessionReceipts(site.get());
     site.set(restored.text);
     codes.push(...restored.codes);
   }
-  return [...new Set(codes)];
+  // Each code at its last occurrence, so lineage can tell the newest receipt.
+  return [...new Set(codes.reverse())].reverse();
 }
 
 /** Resolves stripped receipt codes to caller-owned lineage evidence. */
@@ -454,10 +702,11 @@ export function appendSessionReceiptToResponse(params: {
   family: AppaWireFamily;
   response: unknown;
   code: string;
+  layout?: SessionReceiptLayout;
 }): boolean {
   for (const site of responseTextSites(params.family, params.response)) {
     if (!site.get()) continue;
-    site.set(appendSessionReceipt(site.get(), params.code));
+    site.set(appendSessionReceipt(site.get(), params.code, params.layout));
     return true;
   }
   return false;
@@ -470,28 +719,92 @@ export function appendSessionReceiptToResponse(params: {
  * not lineage evidence for the parent.
  */
 export function stripChildTrajectoryReceiptsFromRequest(params: {
+  references?: string[];
   family: AppaWireFamily;
   body: unknown;
 }): AppaChildTrajectoryReceipt[] {
   const receipts: AppaChildTrajectoryReceipt[] = [];
   // A receipt returned by a tool belongs to its callee, never to the caller.
   for (const site of toolResultTextSites(params.family, params.body)) {
-    site.set(stripChildTrajectoryReceipts(site.get()).text);
+    site.set(
+      stripChildTrajectoryReceipts(
+        stripChildTrajectoryReferences(site.get(), {
+          preserveLineBoundaries: true,
+          collectReferences: false,
+        }).text,
+        { preserveLineBoundaries: true },
+      ).text,
+    );
   }
   for (const site of historyTextSites(params.family, params.body)) {
+    const memory = rewriteGrokMemoryText(
+      site.get(),
+      (text) =>
+        stripChildTrajectoryReceipts(
+          stripChildTrajectoryReferences(text, {
+            preserveLineBoundaries: true,
+            collectReferences: false,
+          }).text,
+          { preserveLineBoundaries: true },
+        ).text,
+    );
+    if (memory !== undefined) {
+      site.set(memory);
+      continue;
+    }
     // SDK reminders and summaries can wrap notifications in prose. Strip the
     // nested return's receipts first so only the caller's own context remains.
-    const text = site
-      .get()
-      .replace(
-        /<(task-notification|subagent_notification|teammate-message)\b[^>]*>[\s\S]*?<\/\1>/giu,
-        (envelope) => stripChildTrajectoryReceipts(envelope).text,
-      );
-    const stripped = stripChildTrajectoryReceipts(text);
+    const text = site.get().replace(
+      /<(task-notification|subagent_notification|teammate-message)\b[^>]*>[\s\S]*?<\/\1>/giu,
+      (envelope) =>
+        stripChildTrajectoryReceipts(
+          stripChildTrajectoryReferences(envelope, {
+            preserveLineBoundaries: true,
+            collectReferences: false,
+          }).text,
+          {
+            preserveLineBoundaries: true,
+          },
+        ).text,
+    );
+    const ownText = text.replace(
+      /<system-reminder>\r?\n?(?:Background subagent |While you were idle, \d+ background subagents? completed:)[\s\S]*?<\/system-reminder>/g,
+      (envelope) =>
+        stripChildTrajectoryReceipts(
+          stripChildTrajectoryReferences(envelope, {
+            preserveLineBoundaries: true,
+            collectReferences: false,
+          }).text,
+          { preserveLineBoundaries: true },
+        ).text,
+    );
+    const compact = stripChildTrajectoryReferences(ownText, {
+      preserveLineBoundaries: true,
+    });
+    params.references?.push(...compact.references);
+    const stripped = stripChildTrajectoryReceipts(compact.text, {
+      preserveLineBoundaries: true,
+    });
     site.set(stripped.text);
     receipts.push(...stripped.receipts);
   }
   return receipts;
+}
+
+/** Memory contents describe earlier actors; none establish this request's lineage. */
+function rewriteGrokMemoryText(
+  text: string,
+  rewrite: (value: string) => string,
+): string | undefined {
+  const history = readableGrokDurableHistory(text);
+  if (!history) return undefined;
+  const body = { messages: history.messages };
+  for (const site of [
+    ...historyTextSites("openai:chatCompletions", body),
+    ...toolResultTextSites("openai:chatCompletions", body),
+  ])
+    site.set(rewrite(site.get()));
+  return history.serialize();
 }
 
 /**
@@ -935,23 +1248,48 @@ export function appaTurnBoundaries(params: {
  * them.
  */
 export function latestResponsesToolRound(body: unknown): Set<string> {
-  const input = (body as { input?: unknown } | null)?.input;
+  const record = body as { input?: unknown; messages?: unknown } | null;
+  const input = record?.input;
   const ids = new Set<string>();
-  if (!Array.isArray(input)) return ids;
-  for (let index = input.length - 1; index >= 0; index--) {
-    const item = input[index] as {
-      type?: unknown;
-      role?: unknown;
-      call_id?: unknown;
-    } | null;
-    if (
-      item?.type === "function_call_output" &&
-      typeof item.call_id === "string"
-    ) {
-      ids.add(item.call_id);
-      continue;
+  if (Array.isArray(input)) {
+    for (let index = input.length - 1; index >= 0; index--) {
+      const item = input[index] as {
+        type?: unknown;
+        role?: unknown;
+        call_id?: unknown;
+      } | null;
+      if (
+        item?.type === "function_call_output" &&
+        typeof item.call_id === "string"
+      ) {
+        ids.add(item.call_id);
+        continue;
+      }
+      if (item?.type === "message" || typeof item?.role === "string") break;
     }
-    if (item?.type === "message" || typeof item?.role === "string") break;
+    return ids;
+  }
+  const messages = record?.messages;
+  if (!Array.isArray(messages)) return ids;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index] as {
+      role?: unknown;
+      content?: unknown;
+    } | null;
+    if (!message || message.role === "system") continue;
+    if (message.role !== "user" || !Array.isArray(message.content)) break;
+    let found = false;
+    for (const block of message.content) {
+      const part = block as { type?: unknown; tool_use_id?: unknown } | null;
+      if (
+        part?.type === "tool_result" &&
+        typeof part.tool_use_id === "string"
+      ) {
+        ids.add(part.tool_use_id);
+        found = true;
+      }
+    }
+    if (!found) break;
   }
   return ids;
 }
@@ -1088,6 +1426,7 @@ const APPA_WIRE_FAMILY_BY_INTERACTION_TYPE: Partial<
   Record<SupportedProviderDiscriminator, AppaWireFamily>
 > = {
   "anthropic:messages": "anthropic:messages",
+  "github-copilot:messages": "anthropic:messages",
   "bedrock:invoke": "anthropic:messages",
   "openai:responses": "openai:responses",
   "github-copilot:responses": "openai:responses",
@@ -1109,6 +1448,7 @@ const APPA_WIRE_FAMILY_BY_INTERACTION_TYPE: Partial<
   "perplexity:chatCompletions": "openai:chatCompletions",
   "vllm:chatCompletions": "openai:chatCompletions",
   "xai:chatCompletions": "openai:chatCompletions",
+  "xai:responses": "openai:responses",
   "zhipuai:chatCompletions": "openai:chatCompletions",
 };
 
@@ -1171,7 +1511,7 @@ const ITEM_ID_PREFIXES = {
   custom_tool_call_output: "ctco_",
 } as const;
 
-function declaredInputSchema(
+export function declaredInputSchema(
   tool: unknown,
 ): Record<string, unknown> | undefined {
   const record = asRecord(tool);
@@ -1304,6 +1644,8 @@ function isUserAuthored(family: AppaWireFamily, entry: unknown): boolean {
 
 /** The tool names every APPA wire's provider accepts in a request. */
 const PROVIDER_TOOL_NAME = /^[A-Za-z0-9_-]+$/;
+/** Call IDs minted by `issueNativeQuestionId` for HITL review cards. */
+const ISSUED_NATIVE_QUESTION_CALL_ID = /^(?:toolu|call|aq)_aq2_[A-Za-z0-9_-]+$/;
 
 type ToolCallSite = {
   id: string;

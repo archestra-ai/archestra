@@ -20,6 +20,7 @@ import {
   wrapCompactionItem,
   wrapCompactionResponse,
 } from "@/openappa/compaction-carrier";
+import { appaWireFamily } from "@/openappa/wire";
 import {
   decodeOpenAiCodexCredential,
   isOpenAiCodexCredential,
@@ -238,11 +239,10 @@ export const openAiResponsesAdapterFactory: LLMProvider<
     // promise guarantees that successful HTTP headers have arrived.
     if (typeof pending.asResponse === "function") onAccepted?.();
     // Spread-factory aliases keep their own transport contracts. Native compact
-    // requests have a separate executeStream implementation below.
-    if (
-      this.provider !== "openai" ||
-      this.interactionType !== "openai:responses"
-    ) {
+    // requests have a separate executeStream implementation below. The guard is
+    // the Responses wire family, not a provider allowlist: Copilot and native
+    // Grok both spread this factory and must fail a clean EOF the same way.
+    if (appaWireFamily(this.interactionType) !== "openai:responses") {
       return stream;
     }
     return {
@@ -322,9 +322,10 @@ export const openAiResponsesCompactAdapterFactory: LLMProvider<
   },
 };
 
-class OpenAiResponsesRequestAdapter
-  implements LLMRequestAdapter<OpenAiResponsesRequest, OpenAiResponseInput>
-{
+class OpenAiResponsesRequestAdapter implements LLMRequestAdapter<
+  OpenAiResponsesRequest,
+  OpenAiResponseInput
+> {
   readonly provider = "openai" as const;
   private request: OpenAiResponsesRequest;
   private modifiedModel: string | null = null;
@@ -483,9 +484,10 @@ class OpenAiResponsesRequestAdapter
   }
 }
 
-class OpenAiResponsesCompactRequestAdapter
-  implements LLMRequestAdapter<OpenAiCompactRequest, OpenAiResponseInput>
-{
+class OpenAiResponsesCompactRequestAdapter implements LLMRequestAdapter<
+  OpenAiCompactRequest,
+  OpenAiResponseInput
+> {
   readonly provider = "openai" as const;
   private readonly delegate: OpenAiResponsesRequestAdapter;
 
@@ -550,9 +552,7 @@ class OpenAiResponsesCompactRequestAdapter
   }
 }
 
-class OpenAiResponsesResponseAdapter
-  implements LLMResponseAdapter<OpenAiResponsesResponse>
-{
+class OpenAiResponsesResponseAdapter implements LLMResponseAdapter<OpenAiResponsesResponse> {
   readonly provider = "openai" as const;
   private response: OpenAiResponsesResponse;
 
@@ -742,9 +742,7 @@ class OpenAiResponsesResponseAdapter
   }
 }
 
-class OpenAiResponsesCompactResponseAdapter
-  implements LLMResponseAdapter<CompactedResponse>
-{
+class OpenAiResponsesCompactResponseAdapter implements LLMResponseAdapter<CompactedResponse> {
   readonly provider = "openai" as const;
 
   constructor(private readonly response: CompactedResponse) {}
@@ -850,10 +848,10 @@ export function withoutResponsesModelOutputSSE(
   );
 }
 
-class OpenAiResponsesStreamAdapter
-  implements
-    LLMStreamAdapter<OpenAiResponsesStreamChunk, OpenAiResponsesResponse>
-{
+class OpenAiResponsesStreamAdapter implements LLMStreamAdapter<
+  OpenAiResponsesStreamChunk,
+  OpenAiResponsesResponse
+> {
   readonly provider = "openai" as const;
   readonly state = createStreamAccumulatorState();
   private terminalResponse: OpenAiResponsesResponse | null = null;
@@ -888,6 +886,12 @@ class OpenAiResponsesStreamAdapter
     string,
     { id: string; name: string; arguments: string; namespace?: string }
   >();
+  /**
+   * A streaming custom call's input as the escaped body of its JSON string, by
+   * item id. Each delta is escaped once and appended, so a long input (Codex
+   * `apply_patch`) costs linear time instead of a re-encode per delta.
+   */
+  private customInputJsonBodies = new Map<string, string>();
   private withholdsHosted = false;
   // Date.now() ids and sequence numbers collide when several frames are built
   // in the same millisecond. Ids are random instead; sequence numbers come
@@ -1261,6 +1265,7 @@ class OpenAiResponsesStreamAdapter
     this.state.toolCalls = [...notices];
     this.state.stopReason = "tool_calls";
     this.toolCallsByItemId.clear();
+    this.customInputJsonBodies.clear();
     this.customCallIds.clear();
     this.hosted = null;
     this.terminalResponse = null;
@@ -1776,11 +1781,16 @@ class OpenAiResponsesStreamAdapter
     ) {
       const toolCall = this.toolCallsByItemId.get(chunk.item_id);
       if (!toolCall) return;
-      const input =
+      // `.done` carries the full input and wins over what was accumulated.
+      const body =
         chunk.type === "response.custom_tool_call_input.done"
-          ? chunk.input
-          : (customToolInput(toolCall.arguments) ?? "") + chunk.delta;
-      toolCall.arguments = JSON.stringify({ input });
+          ? jsonStringBody(chunk.input)
+          : (this.customInputJsonBodies.get(chunk.item_id) ??
+              jsonStringBody(customToolInput(toolCall.arguments) ?? "")) +
+            jsonStringBody(chunk.delta);
+      this.customInputJsonBodies.set(chunk.item_id, body);
+      // Parses as JSON.stringify({ input }) does; current for mid-stream readers.
+      toolCall.arguments = `{"input":"${body}"}`;
       this.toolCallsByItemId.set(chunk.item_id, toolCall);
       this.state.toolCalls = Array.from(this.toolCallsByItemId.values());
       return;
@@ -1900,6 +1910,7 @@ class OpenAiResponsesStreamAdapter
       ...(namespace ? { namespace } : {}),
     };
     this.toolCallsByItemId.set(key, next);
+    this.customInputJsonBodies.delete(key);
     this.backfillHeldItem(key, next.name, namespace);
     this.state.toolCalls = Array.from(this.toolCallsByItemId.values());
   }
@@ -2313,6 +2324,11 @@ function getToolCallsByCallId(
       ];
     }),
   );
+}
+
+/** `value` JSON-encoded, without the surrounding quotes. */
+function jsonStringBody(value: string): string {
+  return JSON.stringify(value).slice(1, -1);
 }
 
 function tryParseJsonObject(value: string): Record<string, unknown> {

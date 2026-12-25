@@ -1,6 +1,7 @@
 /** Run the generated terminal screen with disposable config and a loopback renderer. */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -24,13 +25,22 @@ main().catch((error) => {
 async function main() {
   const scenario = process.argv[2] ?? "update";
   if (
-    !["update", "current", "white-label", "down", "failure", "custom"].includes(
-      scenario,
-    )
+    ![
+      "update",
+      "current",
+      "white-label",
+      "down",
+      "unreachable",
+      "failure",
+      "custom",
+    ].includes(scenario)
   )
     throw new Error(
-      "Usage: pnpm preview:startup-guard [update|current|white-label|down|failure|custom]",
+      "Usage: pnpm preview:startup-guard [update|current|white-label|down|unreachable|failure|custom]",
     );
+  // Nothing answers the health request, and the client routes its model
+  // calls through the instance: the launch that cannot work until it is back.
+  const unreachable = scenario === "unreachable";
   if (!process.stdin.isTTY || !process.stdout.isTTY)
     throw new Error("Run this preview in an interactive terminal.");
   const root = await mkdtemp(path.join(tmpdir(), "startup-guard-preview-"));
@@ -39,6 +49,10 @@ async function main() {
   const server = createServer(async (request, response) => {
     if (request.url?.startsWith("/v1/health")) {
       healthChecks++;
+      if (unreachable) {
+        request.socket.destroy();
+        return;
+      }
       response.end(
         JSON.stringify({
           mcp: scenario === "down" ? "down" : "ok",
@@ -81,8 +95,16 @@ async function main() {
     await mkdir(path.dirname(guard), { recursive: true, mode: 0o700 });
     await mkdir(path.join(home, ".claude"), { recursive: true });
     await mkdir(bin);
-    const settings =
-      '{"env":{"CUSTOM":"preserved"},"permissions":{"deny":["Bash(*)"]}}\n';
+    const settings = unreachable
+      ? `${JSON.stringify({
+          env: {
+            CUSTOM: "preserved",
+            ANTHROPIC_BASE_URL: `${origin}/v1/anthropic/demo`,
+            ANTHROPIC_AUTH_TOKEN: "preview-key",
+          },
+          permissions: { deny: ["Bash(*)"] },
+        })}\n`
+      : '{"env":{"CUSTOM":"preserved"},"permissions":{"deny":["Bash(*)"]}}\n';
     await writeFile(path.join(home, ".claude/settings.json"), settings);
     await writeFile(path.join(bin, "claude"), "#!/bin/sh\nexit 0\n", {
       mode: 0o755,
@@ -91,7 +113,15 @@ async function main() {
       appName: scenario === "white-label" ? "Acme AI" : "Archestra",
       healthUrl: `${origin}/v1/health?mcp=demo`,
       mcp: { serverName: "demo", ref: "demo", url: `${origin}/v1/mcp/demo` },
-      proxy: null,
+      proxy: unreachable
+        ? {
+            provider: "anthropic",
+            providerLabel: "Anthropic",
+            url: `${origin}/v1/anthropic/demo`,
+            ref: "demo",
+            proxyName: "demo",
+          }
+        : null,
       skills: {
         marketplaceName: "demo-skills",
         cloneUrl: `${origin}/skills/marketplace.git`,
@@ -115,7 +145,7 @@ async function main() {
       env,
       false,
     );
-    if (scenario !== "current") {
+    if (scenario !== "current" && !unreachable) {
       const previous = (await readFile(guard, "utf8")).replace(
         `GUARD_FORMAT_VERSION=${STARTUP_GUARD_FORMAT_VERSION}`,
         `GUARD_FORMAT_VERSION=${STARTUP_GUARD_FORMAT_VERSION - 1}`,
@@ -133,6 +163,18 @@ async function main() {
       `Startup-check preview: ${scenario}. Disposable HOME: ${home}. Loopback fixture: ${origin}.`,
     );
     await run("bash", [guard], env, true);
+    if (unreachable) {
+      const after = JSON.parse(
+        await readFile(path.join(home, ".claude/settings.json"), "utf8"),
+      );
+      console.log(
+        `Launch check: ${existsSync(guard) ? "still installed" : "removed"}. Model routing in settings.json: ${after.env?.ANTHROPIC_BASE_URL ? "still set" : "removed"}. Health checks this launch: ${healthChecks}.`,
+      );
+      console.log(
+        `Custom settings and deny rules: ${after.env?.CUSTOM === "preserved" && after.permissions?.deny?.[0] === "Bash(*)" ? "preserved" : "CHANGED"}.`,
+      );
+      return;
+    }
     const source = await readFile(guard, "utf8");
     console.log(
       `Installed guard version: ${source.match(/^GUARD_FORMAT_VERSION=(\d+)$/m)?.[1]}. Artifact downloads: ${downloads}. Health checks this launch: ${healthChecks}.`,

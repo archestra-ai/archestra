@@ -3,6 +3,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { AgentModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { recordProductEvents } from "@/test/product-analytics";
 
 const { mockExecuteA2AMessage, mockValidateMCPGatewayToken } = vi.hoisted(
   () => ({
@@ -37,6 +38,8 @@ vi.mock("@/observability/tracing", async () => {
     }): Promise<T> => params.callback(),
   };
 });
+
+const posthog = recordProductEvents();
 
 describe("a2a routes", () => {
   let app: FastifyInstanceWithZod;
@@ -105,6 +108,15 @@ describe("a2a routes", () => {
         parts: [{ kind: "text", text: "agent-response" }],
       },
     });
+    expect(await posthog.events()).toEqual([
+      expect.objectContaining({
+        event: "a2a_message_received",
+        properties: expect.objectContaining({
+          api_version: "v1",
+          streaming: false,
+        }),
+      }),
+    ]);
   });
 
   test("a service-account token runs the turn as that account", async () => {

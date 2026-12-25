@@ -45,9 +45,8 @@ export interface ImageToneHandle {
 
 /**
  * Samples the tone from the image the component renders. An earlier version
- * loaded the source a second time through `new Image()`, and because the
- * rendered element carries a different URL (next/image adds the deployment
- * id, or routes through the optimizer), every icon was fetched twice.
+ * loaded the source a second time through `new Image()`, which fetched
+ * every icon twice whenever the rendered element's URL differed from `src`.
  *
  * `src` is the component's own key for the cache; the pixels come from the
  * rendered element, whatever URL it ended up loading.

@@ -4,9 +4,7 @@ on:
   push:
     branches:
       - main
-    paths:
-      - ".github/**"
-      - "platform/**"
+    # Compare the complete push in Git. GitHub path filters only see 300 files.
   # Allow manual triggering of the workflow
   workflow_dispatch:
 
@@ -14,79 +12,205 @@ on:
 # Each job will explicitly declare the permissions it needs
 permissions: {}
 
-# Concurrency is handled per-job (below) rather than per-workflow so that a new
-# commit doesn't have to wait for the previous run to finish end-to-end:
-#   - builds for superseded commits are cancelled (safe: images are pushed
-#     per-sha and the newer commit contains the older one's changes)
-#   - deploys are NEVER cancelled mid-flight (killing `helm upgrade` leaves the
-#     release stuck in a pending-upgrade state); instead they queue, and GitHub
-#     keeps at most one pending job per group, cancelling older pending ones, so
-#     queued deploys collapse to the newest commit
+# Hold the same lock from receipt lookup through promotion or rebuild. Never
+# let a docs-only push cancel another revision's pending staging publication.
+concurrency:
+  group: staging-publish-${{ github.sha }}
+  cancel-in-progress: false
 
+# A push without a queue receipt uses the manual recovery workflow.
+# Verification errors stop publication and cannot request a rebuild.
 jobs:
+  promote-staging-images:
+    name: Promote merge queue images
+    if: github.event_name == 'push' && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Compare the actual pushed range, including batched merges.
+      actions: read # Read the exact merge-group run's image digests.
+      attestations: read # Verify provenance before publishing any staging tags.
+      packages: write # Tag the verified manifests in GHCR, without a build.
+    outputs:
+      publication: ${{ steps.publish.outputs.publication }}
+      warm: ${{ steps.diff.outputs.warm }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Check staging inputs
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper= \
+              -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+              fetch --depth=1 origin "$BASE_SHA"
+          python3 .github/scripts/staging-images.py changed >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet "$BASE_SHA" "$GITHUB_SHA" -- .github/ platform/; then
+            echo "warm=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Log in to GHCR
+        if: steps.diff.outputs.staging == 'true'
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish the queued digests under the merged SHA
+        id: publish
+        if: steps.diff.outputs.staging == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/staging-images.py promote
+
   deploy-dev-platform-images:
-    name: Build Platform Staging and MCP Server Base Images
-    # A newer commit's build supersedes an in-flight one, so cancel it and let
-    # the build for the newest commit start immediately (it can also run while
-    # the previous commit's deploy is still in progress)
-    concurrency:
-      group: on-commits-to-main-build-${{ github.ref }}
-      cancel-in-progress: true
+    name: Rebuild staging images
+    needs: [promote-staging-images]
+    if: >-
+      !cancelled() && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && needs.promote-staging-images.result == 'success' &&
+         needs.promote-staging-images.outputs.publication == 'missing'))
     uses: $/.github/workflows/deploy-dev-platform-images.yml
     permissions:
       contents: read # Required to invoke the reusable image publishing workflow.
+      actions: read # Required by the reusable previous-image lookup.
       packages: write # Publish development images and build caches to GHCR.
       id-token: write # Required for Workload Identity Federation.
+      attestations: write # Passed to the image build, which attests CI images.
     with:
       version: ${{ github.sha }}
     secrets:
       DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME: ${{ vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
       DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
       # Passed by name so the staging-build environment can supply the value.
-      PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN: ${{ secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN }}
+      PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN || '' }}
 
-  deploy-to-staging:
-    name: Deploy to staging
-    needs: [deploy-dev-platform-images]
-    # Do not cancel an in-flight Helm upgrade; pending runs collapse to the latest commit.
+  # Check after either publication path. A slow rebuild must never roll back
+  # a newer deployment. Keep checkout out of the privileged dispatch job.
+  staging-revision:
+    name: Check staging revision
+    needs: [promote-staging-images, deploy-dev-platform-images]
+    if: >-
+      !cancelled() && github.event_name == 'push' && needs.promote-staging-images.result == 'success' && (
+        (needs.promote-staging-images.outputs.publication == 'promoted' && needs.deploy-dev-platform-images.result == 'skipped') ||
+        (needs.promote-staging-images.outputs.publication == 'missing' && needs.deploy-dev-platform-images.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Compare the published commit with the current main tree.
+    outputs:
+      deploy: ${{ steps.current.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: .github/scripts
+      - name: Skip a superseded deployment
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper= \
+              -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+              fetch --depth=1 origin refs/heads/main
+          MAIN_SHA=$(git rev-parse FETCH_HEAD) python3 .github/scripts/staging-images.py current >> "$GITHUB_OUTPUT"
+
+  # Staging and demo are deployed by archestra-ai/infra
+  # (.github/workflows/deploy-platform.yml), which holds their Helm values and
+  # the deploy identity. This job hands it the commit whose images were just
+  # published and waits, so a failed deploy still fails this commit's run.
+  # Infra's deploy queues per environment and never cancels a running
+  # `helm upgrade`; a queued deploy superseded by a newer commit ends as
+  # cancelled, which is not a failure here.
+  #
+  # The archestra-platform-deploy App holds no private key: its workload
+  # federation policy trusts only this workflow file on main, for push and
+  # workflow_dispatch, so the job trades its OIDC token for the App token.
+  # The App's client ID is a variable of the platform-deploy environment.
+  deploy-to-staging-and-demo:
+    name: Deploy to staging and demo
+    needs: [staging-revision, deploy-dev-platform-images]
+    if: >-
+      !cancelled() && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && (
+        (github.event_name == 'push' && needs.staging-revision.result == 'success' && needs.staging-revision.outputs.deploy == 'true') ||
+        (github.event_name == 'workflow_dispatch' && needs.deploy-dev-platform-images.result == 'success'))
+    # Never cancel a dispatched deploy's wait; queued ones collapse to the
+    # newest commit, which contains the older ones' changes.
     concurrency:
       group: on-commits-to-main-deploy-${{ github.ref }}
       cancel-in-progress: false
-    uses: $/.github/workflows/deploy-platform-environment.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 55 # The App token lasts an hour.
+    environment:
+      name: platform-deploy
+      deployment: false # A branch gate; infra records the deploy.
     permissions:
-      contents: read # Required by the reusable workflow to check out the chart.
-      id-token: write # Required for Google Workload Identity Federation.
-    with:
-      environment: staging
-      version: ${{ github.sha }}
-    secrets:
-      GCP_DEPLOY_SERVICE_ACCOUNT_NAME: ${{ vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
-      GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+      id-token: write # mints the App token through workload federation
+    steps:
+      - name: Generate infra dispatch token
+        id: generate-token
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
+        with:
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_DEPLOY_GITHUB_APP_CLIENT_ID }}
+          owner: archestra-ai
+          repositories: infra
+          permission-actions: write
 
-  deploy-to-demo:
-    name: Deploy demo instance
-    needs: [deploy-dev-platform-images]
-    concurrency:
-      group: on-commits-to-main-demo-${{ github.ref }}
-      cancel-in-progress: false
-    uses: $/.github/workflows/deploy-platform-environment.yml
-    permissions:
-      contents: read # Required by the reusable workflow to check out the chart.
-      id-token: write # Required for Google Workload Identity Federation.
-    with:
-      environment: demo
-      version: ${{ github.sha }}
-    secrets:
-      GCP_DEPLOY_SERVICE_ACCOUNT_NAME: ${{ vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
-      GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+      - name: Dispatch the infra deploy and wait for it
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          PLATFORM_SHA: ${{ github.sha }}
+        run: |
+          run_id=$(
+            gh api --method POST \
+              repos/archestra-ai/infra/actions/workflows/deploy-platform.yml/dispatches \
+              -f ref=main \
+              -f "inputs[environment]=all" \
+              -f "inputs[sha]=$PLATFORM_SHA" \
+              -F return_run_details=true \
+              --jq .workflow_run_id
+          )
+          echo "Infra deploy run: https://github.com/archestra-ai/infra/actions/runs/$run_id"
+          # Poll the run itself: a just-dispatched run waiting for its
+          # concurrency slot can 404 on the jobs endpoint `gh run watch`
+          # reads. A failed read is retried; the job timeout bounds the wait.
+          while :; do
+            sleep 30
+            if ! state=$(gh api "repos/archestra-ai/infra/actions/runs/$run_id" \
+              --jq '"\(.status) \(.conclusion // "")"' 2>&1); then
+              echo "::warning::Could not read run $run_id, retrying: $state"
+              continue
+            fi
+            read -r status conclusion <<<"$state"
+            [[ "$status" == completed ]] && break
+          done
+          case "$conclusion" in
+            success) ;;
+            cancelled)
+              echo "::notice::A newer commit's deploy superseded this one before it started."
+              ;;
+            *)
+              echo "::error::Infra deploy run $run_id ended as '$conclusion': https://github.com/archestra-ai/infra/actions/runs/$run_id"
+              exit 1
+              ;;
+          esac
 
   # Publishes an exact-source cache of backend NAPI binaries on main so fresh
   # PR and merge-group runs can skip the much larger Cargo target restore.
   # On a miss, the existing Cargo cache and build remain the fallback.
-  # See backend-test-dependencies in on-pull-requests.yml for the consumer.
+  # Both codegen and backend-test-dependencies in on-pull-requests.yml use it.
   warm-backend-build-cache:
     name: Warm Backend Build Cache
-    runs-on: ubuntu-24.04-8core
+    needs: [promote-staging-images]
+    if: "!cancelled() && (github.event_name == 'workflow_dispatch' || needs.promote-staging-images.outputs.warm == 'true')"
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
     timeout-minutes: 20
     concurrency:
       group: on-commits-to-main-warm-backend-cache
@@ -100,7 +224,7 @@ jobs:
         working-directory: ./platform
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -131,6 +255,8 @@ jobs:
             rustup show
             pnpm exec turbo build --filter="@backend^..."
           }
+          # The Nocturne's curator agent: a plain binary the backend spawns, not a package.
+          (cd archestra-rs && cargo build --release --locked -p nocturne-curator-agent)
 
       # Walk the solution even when Turbo has cached a successful dependency
       # check: the portable artifact also needs shared/linter declarations.
@@ -143,7 +269,7 @@ jobs:
       # Forks and the private mirror cannot write the public org's packages.
       - name: Log in to GHCR
         if: github.repository == 'archestra-ai/archestra'
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -165,13 +291,13 @@ jobs:
 
   # The only writer of the Turbo cache that Platform Lint and Unit Tests
   # (on-pull-requests.yml) restores. Pull-request and merge-group runs never
-  # save it, so a cache hit there replays a result main produced. It runs the
-  # same Turbo check tasks on the same runner image, so task hashes match for
-  # every package a merge group leaves unchanged. Production builds are left
-  # out: their .next and dist outputs would make each entry hundreds of MB.
+  # save it. Only warm static checks here. Release suites must run on the
+  # candidate, even for packages unchanged since the last push to main.
   warm-turbo-cache:
     name: Warm Turbo Cache
-    runs-on: ubuntu-24.04-16core
+    needs: [promote-staging-images]
+    if: "!cancelled() && (github.event_name == 'workflow_dispatch' || needs.promote-staging-images.outputs.warm == 'true')"
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
     timeout-minutes: 20
     concurrency:
       group: on-commits-to-main-warm-turbo-cache
@@ -187,7 +313,7 @@ jobs:
       TURBO_CACHE_DIR: ${{ github.workspace }}/platform/.turbo/cache
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -218,12 +344,8 @@ jobs:
           save-if: "false"
 
       # --continue lets the other tasks finish and be cached when one fails.
-      - name: Run Platform Lint and Unit Tests Turbo checks
-        run: |
-          status=0
-          pnpm exec turbo check:commit --filter=@backend --continue || status=$?
-          pnpm exec turbo check:ci --filter=!@backend --continue || status=$?
-          exit "$status"
+      - name: Warm static checks
+        run: pnpm exec turbo check:commit --continue
 
       # Turbo stores only successful tasks, so a partial run is safe to save.
       - name: Save Turbo cache

@@ -1,9 +1,9 @@
 "use client";
 
-import { ADMIN_ROLE_NAME, DocsPage, getDocsUrl } from "@archestra/shared";
+import { DocsPage, getDocsUrl } from "@archestra/shared";
 import { Info } from "lucide-react";
 import { useMemo, useState } from "react";
-import { EstimatedSpendBadge } from "@/components/estimated-spend-badge";
+import { EstimatedAmount } from "@/components/estimated-amount";
 import {
   CLEANUP_INTERVAL_LABELS,
   type LimitCleanupInterval,
@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/select";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useLimits } from "@/lib/limits.query";
-import { useMyTeams, useTeams } from "@/lib/teams/team.query";
+import { useManagedTeams, useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { formatCurrency } from "@/lib/utils/format-currency";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -112,6 +112,11 @@ export function BudgetFields({
   const [chosenInterval, setChosenInterval] =
     useState<LimitCleanupInterval>("calendar_month");
   const interval = spendCap?.cleanupInterval ?? chosenInterval;
+  // The text as typed, while the field has focus. Limits are whole dollars:
+  // the cap rounds up, and the field shows the saved amount once it blurs.
+  const [capDraft, setCapDraft] = useState<string | null>(null);
+  // Typing commits each prefix; text that ends unusable restores this.
+  const [capOnFocus, setCapOnFocus] = useState<SpendCapValue>(null);
 
   const payerLabel =
     layout === "inline" ? "Who pays" : `Who pays for this ${subject}?`;
@@ -169,19 +174,32 @@ export function BudgetFields({
       <InputGroupInput
         id={`${idPrefix}-spend-cap`}
         aria-label="Spend cap in dollars"
-        inputMode="numeric"
+        inputMode="decimal"
         placeholder="No cap"
         disabled={capLocked}
-        value={spendCap ? String(spendCap.limitValue) : ""}
+        value={capDraft ?? (spendCap ? String(spendCap.limitValue) : "")}
         onChange={(event) => {
-          const digits = event.target.value.replace(/[^0-9]/g, "");
-          const amount = Number.parseInt(digits, 10);
-          onSpendCapChange(
-            digits && amount > 0
-              ? { limitValue: amount, cleanupInterval: interval }
-              : null,
-          );
+          setCapDraft(event.target.value);
+          const cap = parseCap(event.target.value);
+          switch (cap.kind) {
+            case "cleared":
+              // Retyping the amount keeps the period it had.
+              setChosenInterval(interval);
+              onSpendCapChange(null);
+              break;
+            case "dollars":
+              onSpendCapChange({
+                limitValue: cap.dollars,
+                cleanupInterval: interval,
+              });
+              break;
+            case "unusable":
+              onSpendCapChange(capOnFocus);
+              break;
+          }
         }}
+        onFocus={() => setCapOnFocus(spendCap)}
+        onBlur={() => setCapDraft(null)}
       />
     </InputGroup>
   );
@@ -214,12 +232,12 @@ export function BudgetFields({
   const capNotes = (
     <>
       {currentUsage !== null && spendCap && (
-        <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span>
-            {formatWholeDollars(currentUsage)} spent{" "}
-            {describeWindow(spendCap.cleanupInterval)}.
-          </span>
-          {estimatedUsage && <EstimatedSpendBadge />}
+        <p className="text-xs text-muted-foreground">
+          <EstimatedAmount
+            amount={formatWholeDollars(currentUsage)}
+            estimated={estimatedUsage}
+          />
+          <span>{` spent ${describeWindow(spendCap.cleanupInterval)}.`}</span>
         </p>
       )}
       {capLocked && (
@@ -297,6 +315,34 @@ export function BudgetFields({
       </fieldset>
     </div>
   );
+}
+
+const MAX_SPEND_CAP_DOLLARS = 2_147_483_647;
+
+/**
+ * A typed cap, rounded up to whole dollars. Text that is not a usable amount
+ * keeps the cap the field had when it was focused, shown again on blur.
+ */
+function parseCap(
+  text: string,
+):
+  | { kind: "cleared" }
+  | { kind: "dollars"; dollars: number }
+  | { kind: "unusable" } {
+  if (text.trim() === "") return { kind: "cleared" };
+  if (text.includes("-")) return { kind: "unusable" };
+  // "$", spaces and apostrophes only format the amount.
+  const digits = text.replace(/[^\d.,]/g, "");
+  const amount = /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(digits)
+    ? digits.replace(/,/g, "")
+    : /^\d*,\d{0,2}$/.test(digits)
+      ? digits.replace(",", ".")
+      : digits;
+  if (!/^\d*\.?\d*$/.test(amount)) return { kind: "unusable" };
+  const dollars = Math.ceil(Number(amount));
+  return dollars > 0 && dollars <= MAX_SPEND_CAP_DOLLARS
+    ? { kind: "dollars", dollars }
+    : { kind: "unusable" };
 }
 
 /** Info shown in place of the billing team for clients whose users pay. */
@@ -494,30 +540,30 @@ function useBillableTeams(currentTeamId: string | null) {
     includeRelations: false,
     enabled: !!isCostManager,
   });
-  const { data: myTeams = [] } = useMyTeams({
+  // The teams the user can edit, member or not, and the teams below them.
+  const { data: managedTeams = [] } = useManagedTeams({
     enabled: !isCostManager,
     includeDescendants: true,
   });
+  // The team that pays now stays listed for a member who cannot edit it.
+  const { data: myTeams = [] } = useMyTeams({ enabled: !isCostManager });
   return useMemo(() => {
     const candidates = isCostManager
       ? allTeams
-      : myTeams.flatMap((team) =>
-          team.myRole === ADMIN_ROLE_NAME
-            ? [
-                team,
-                ...(team.descendantTeams ?? []).map((child) => ({
-                  ...child,
-                  description: null,
-                })),
-              ]
-            : team.id === currentTeamId
-              ? [team]
-              : [],
-        );
+      : [
+          ...managedTeams.flatMap((team) => [
+            team,
+            ...(team.descendantTeams ?? []).map((child) => ({
+              ...child,
+              description: null,
+            })),
+          ]),
+          ...myTeams.filter((team) => team.id === currentTeamId),
+        ];
     return [
       ...new Map(candidates.map((team) => [team.id, team])).values(),
     ].sort((a, b) => a.name.localeCompare(b.name));
-  }, [allTeams, currentTeamId, isCostManager, myTeams]);
+  }, [allTeams, currentTeamId, isCostManager, managedTeams, myTeams]);
 }
 
 const CAP_PERIODS: LimitCleanupInterval[] = [
@@ -564,7 +610,7 @@ const WINDOW_DESCRIPTIONS: Record<LimitCleanupInterval, string> = {
   "1h": "in the last hour",
 };
 
-function formatWholeDollars(value: number): string {
+export function formatWholeDollars(value: number): string {
   return Number.isInteger(value)
     ? `$${value.toLocaleString("en-US")}`
     : formatCurrency(value);

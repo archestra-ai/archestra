@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test harness drives the AI SDK surface
+// oxlint-disable typescript/no-explicit-any -- test harness drives the AI SDK surface
 import { AGENT_TOOL_PREFIX, slugify } from "@archestra/shared";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { describe, vi } from "vitest";

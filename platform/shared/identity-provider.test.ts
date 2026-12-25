@@ -212,17 +212,18 @@ describe("IDENTITY_PROVIDER_SECRET_PATHS", () => {
     return current;
   }
 
-  it.each(
-    IDENTITY_PROVIDER_SECRET_PATHS,
-  )("%s resolves to a real config field", (path) => {
-    const [root, ...rest] = path.split(".");
-    const schema =
-      root === "oidcConfig"
-        ? IdentityProviderOidcConfigSchema
-        : IdentityProviderSamlConfigSchema;
+  it.each(IDENTITY_PROVIDER_SECRET_PATHS)(
+    "%s resolves to a real config field",
+    (path) => {
+      const [root, ...rest] = path.split(".");
+      const schema =
+        root === "oidcConfig"
+          ? IdentityProviderOidcConfigSchema
+          : IdentityProviderSamlConfigSchema;
 
-    expect(pathExists(schema, rest)).toBe(true);
-  });
+      expect(pathExists(schema, rest)).toBe(true);
+    },
+  );
 
   it("leaves a fully redacted config parseable by the redacted schemas", () => {
     // Guards the write path: reads strip these fields, so if one of them ever
@@ -260,21 +261,17 @@ describe("role mapping assignments", () => {
     expect(IdpRoleMappingConfigSchema.parse(mapping)).toEqual(mapping);
   });
 
-  it.each([
-    "",
-    " ",
-    ",",
-    "member,",
-    ",admin",
-    "member,,admin",
-  ])("rejects an empty role in %j", (role) => {
-    expect(
-      IdpRoleMappingConfigSchema.safeParse({
-        rules: [{ expression: "true", role }],
-      }).success,
-    ).toBe(false);
-    expect(
-      IdpRoleMappingConfigSchema.safeParse({ defaultRole: role }).success,
-    ).toBe(false);
-  });
+  it.each(["", " ", ",", "member,", ",admin", "member,,admin"])(
+    "rejects an empty role in %j",
+    (role) => {
+      expect(
+        IdpRoleMappingConfigSchema.safeParse({
+          rules: [{ expression: "true", role }],
+        }).success,
+      ).toBe(false);
+      expect(
+        IdpRoleMappingConfigSchema.safeParse({ defaultRole: role }).success,
+      ).toBe(false);
+    },
+  );
 });

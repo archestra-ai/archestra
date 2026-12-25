@@ -117,6 +117,41 @@ export async function syncModelsForVisibleApiKeys(params: {
   }));
 }
 
+/**
+ * Re-sync one key's models now, because someone picked a model the key is not
+ * linked to yet. A provider's new model otherwise reaches the key only with
+ * the next scheduled sync, up to a day later, and until then every agent that
+ * selects it is refused. Runs at most once per key per cooldown across all
+ * pods, so a wrong pick does not fetch the provider on every request. System
+ * keys sync through their own manager and are left alone. Answers whether the
+ * key was synced.
+ */
+export async function syncApiKeyModelsOnMiss(
+  apiKey: Pick<
+    LlmProviderApiKeyForModelSync,
+    "id" | "provider" | "secretId" | "baseUrl" | "extraHeaders" | "isSystem"
+  >,
+): Promise<boolean> {
+  if (apiKey.isSystem) return false;
+  const marker = `${CacheKey.LlmModelSyncOnMiss}-${apiKey.id}` as const;
+  try {
+    if (await cacheManager.get<boolean>(marker, { throwOnError: true })) {
+      return false;
+    }
+    await cacheManager.set(marker, true, ON_MISS_SYNC_COOLDOWN_MS);
+  } catch {
+    // Without the marker there is no bound on the provider calls: skip.
+    return false;
+  }
+  try {
+    await syncApiKeyModels(apiKey);
+    return true;
+  } catch {
+    // syncApiKeyModels logs the reason.
+    return false;
+  }
+}
+
 // ===== Internal helpers =====
 
 type SyncOutcome = { apiKeyId: string; ok: boolean };
@@ -131,6 +166,9 @@ const MODEL_SYNC_TTL_BY_PROVIDER: Partial<Record<SupportedProvider, number>> = {
   "ollama-native": 5 * TimeInMs.Minute,
   vllm: 5 * TimeInMs.Minute,
 };
+
+/** How soon a key may be synced again on a missing model. */
+const ON_MISS_SYNC_COOLDOWN_MS = 5 * TimeInMs.Minute;
 
 /** Provider fetches in flight at once in one tick. */
 const MODEL_SYNC_CONCURRENCY = 4;
@@ -272,9 +310,9 @@ async function syncApiKeyModels(
 ): Promise<void> {
   let secretValue: string | null = null;
   if (apiKey.secretId) {
-    secretValue = (await getSecretValueForLlmProviderApiKey(apiKey.secretId)) as
-      | string
-      | null;
+    secretValue = (await getSecretValueForLlmProviderApiKey(
+      apiKey.secretId,
+    )) as string | null;
   }
 
   if (
@@ -283,6 +321,7 @@ async function syncApiKeyModels(
       provider: apiKey.provider,
       azureEntraIdEnabled: isAzureOpenAiEntraIdEnabled(),
       anthropicKeylessAuthEnabled: isAnthropicKeylessAuthEnabled(),
+      geminiVertexAiEnabled: isVertexAiEnabled(),
     })
   ) {
     if (apiKey.secretId) {

@@ -2,10 +2,10 @@
 title: Azure AI Foundry
 description: Connect Azure model deployments with an API key or Microsoft Entra ID
 order: 2
-lastUpdated: 2026-10-30
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Use the models you deployed in Azure, with an API key or with no key at all through Microsoft Entra ID. Each deployment name becomes a model ID, so `gpt-5-prod` in Azure is `gpt-5-prod` in your requests.
 
@@ -73,11 +73,16 @@ Select an image or audio deployment in Chat to receive a generated file, or call
 | Model type | Proxy path after `/v1/azure` | Chat behavior |
 | --- | --- | --- |
 | Text and code | `/responses` or `/chat/completions`, as supported by the deployment | Streaming conversation and agent tools |
-| Images (`gpt-image-*`) | `/images/generations` | Describe an image; the completed image appears in the conversation |
+| Images (`gpt-image-*`, `MAI-Image-*`, `FLUX*`) | `/images/generations` | Describe an image; the completed image appears in the conversation |
 | Audio (`gpt-audio*`) | `/chat/completions` with `modalities: ["text", "audio"]` and `audio` settings | Type speech or attach WAV/MP3; receive a transcript and playable WAV |
 | Realtime (`gpt-realtime-*`) | `/realtime/turns` | Type speech or attach WAV; receive a completed audio turn |
 | Realtime translation (`gpt-realtime-translate*`) | `/realtime/turns` with `target_language` | Attach WAV and enter a language code such as `es` |
+| Speech (`tts*`, `gpt-*-tts`) | `/audio/speech` | Proxy only |
+| Transcription (`whisper`, `gpt-*-transcribe`) | `/audio/transcriptions` | Proxy only |
 | Embeddings (`text-embedding-*`) | `/embeddings` | Vector output only; excluded from conversational model selection |
+| Rerank (`Cohere-rerank-*`) | `/providers/cohere/v2/rerank`, the path and body of Cohere's v2 rerank API | Proxy only |
+| Document parse (`Cohere-parse-*`) | `/providers/cohere/v2/parse`, the path and body of Cohere's v2 parse API (a page image) | Proxy only |
+| Microsoft Decision (`Microsoft-Decision-*`) | `/providers/microsoft/v1/systemone`, the path of Microsoft's Decision API | Proxy only |
 
 Use your deployment alias in `model`, such as `production-images`. Archestra identifies media support from Azure's deployment metadata for the selected provider key. Refresh provider models after changing a deployment or its connection settings; Chat requires current metadata to select a media API.
 
@@ -120,7 +125,7 @@ with open("reference.png", "rb") as image, open("mask.png", "rb") as mask:
 
 Send between 1 and 16 PNG, JPEG, or WebP references, each smaller than 50 MiB and at most 16,777,216 pixels. An optional PNG mask must be smaller than 4 MiB, match the first image's dimensions, and contain an alpha channel with fully transparent pixels. The configured [proxy body limit](/docs/admin/deployment/configuration#ARCHESTRA_API_BODY_LIMIT) also bounds the complete multipart request. Invalid MIME declarations, duplicate scalar parameters, malformed uploads, URL references, and unsupported fields are rejected before inference.
 
-The selected deployment and API version must support image editing, input formats, and the parameters you request. Known DALL-E 2 deployments accept one square PNG reference smaller than 4 MiB. Returned token usage is recorded when available. Image edits have no price, so they record no cost. A hard [spend limit](/docs/llm-proxy/costs-and-limits/limits) that covers the model refuses the request before Azure is called.
+The selected deployment and API version must support image editing, input formats, and the parameters you request. Known DALL-E 2 deployments accept one square PNG reference smaller than 4 MiB. Returned token usage is recorded when available. Image edits have no price, so they record no cost. A hard [spend limit](/docs/llm-proxy/cost-controls/limits) that covers the model refuses the request before Azure is called.
 
 ### Use Provider Files
 
@@ -220,6 +225,18 @@ archestra:
 
 The subject must match your Helm release's namespace and service account. See Microsoft's [AKS Workload ID guide](https://learn.microsoft.com/en-us/azure/aks/workload-identity-deploy-cluster).
 
+### A Different Identity per Connection
+
+One Archestra can reach Foundry resources in several tenants, each with its own managed identity. Create the federated credential above on every identity, for the same service account. Then open the connection's **Advanced** section and set any of:
+
+| Field | What it does |
+| --- | --- |
+| **Tenant ID** | Signs in to this tenant instead of the pod's. |
+| **Managed identity client ID** | Signs in as this identity instead of the pod's. |
+| **Subscription ID** | Looks for deployments in this subscription only. |
+
+A field left empty uses the pod's own value. The connection uses its identity for model discovery, inference, and [Decision scoring](/docs/llm-proxy/auto-routing). The fields appear when the API key is empty.
+
 ## When It Does Not Work
 
 | You see | Do this |
@@ -228,7 +245,7 @@ The subject must match your Helm release's namespace and service account. See Mi
 | A model you see in Azure is missing | Check that it has a deployment on the configured resource. Archestra lists deployments, not the model catalog. |
 | Deployments appear, but inference returns 401 or 403 | Discovery access does not grant inference access. Check the identity's inference role on the configured resource, or use its existing API key. |
 | An image or realtime model rejects a text endpoint | Use the matching endpoint above, or select the model in Chat. |
-| A Claude model fails | Claude on Foundry uses Anthropic's API. Add it as the [Anthropic provider](/docs/llm-proxy/providers/anthropic#anthropic-on-microsoft-foundry). |
+| A Claude model fails with "does not serve the OpenAI Chat Completions API" | Foundry serves Claude here only over the Responses API. Send the request to `/responses`, or add the resource as the [Anthropic provider](/docs/llm-proxy/providers/anthropic#anthropic-on-microsoft-foundry). |
 | `'max_tokens' is not supported with this model` | Use a Foundry v1 URL, or set [`ARCHESTRA_AZURE_OPENAI_API_VERSION`](/docs/admin/deployment/configuration#ARCHESTRA_AZURE_OPENAI_API_VERSION) to `2024-09-01` or later. Archestra then sends `max_completion_tokens` to OpenAI model deployments. |
 | An Azure API version error | Set the SDK's API version, or configure [`ARCHESTRA_AZURE_OPENAI_API_VERSION`](/docs/admin/deployment/configuration#ARCHESTRA_AZURE_OPENAI_API_VERSION) as the classic default and [`ARCHESTRA_AZURE_OPENAI_RESPONSES_API_VERSION`](/docs/admin/deployment/configuration#ARCHESTRA_AZURE_OPENAI_RESPONSES_API_VERSION) as the `/responses` default. Foundry v1 URLs need no version. |
 

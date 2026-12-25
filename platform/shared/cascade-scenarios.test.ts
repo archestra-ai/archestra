@@ -48,26 +48,27 @@ describe("cascade scenarios — shared predicate sweep", () => {
     expect(dupes).toEqual([]);
   });
 
-  test.each(
-    CASCADE_SCENARIOS,
-  )("$id ($expected): $userAction", (scenario: CascadeScenario) => {
-    const baseline = CATALOG_SHAPES[scenario.shape];
-    const edited = scenario.edit(baseline);
-    const isMetadataOnly = isMetadataOnlyEdit(
-      baseline as Record<string, unknown>,
-      edited as Record<string, unknown>,
-    );
+  test.each(CASCADE_SCENARIOS)(
+    "$id ($expected): $userAction",
+    (scenario: CascadeScenario) => {
+      const baseline = CATALOG_SHAPES[scenario.shape];
+      const edited = scenario.edit(baseline);
+      const isMetadataOnly = isMetadataOnlyEdit(
+        baseline as Record<string, unknown>,
+        edited as Record<string, unknown>,
+      );
 
-    const expected: Record<SharedPredicateExpectation, boolean> = {
-      // The predicate's contract: `true` when every diff is in
-      // METADATA_ONLY_CATALOG_FIELDS AND at least one such diff exists.
-      "metadata-only-diff": true,
-      // Some non-metadata field differs → false.
-      "non-metadata-diff": false,
-      // Nothing differs → false (by contract, not by accident).
-      "no-diff": false,
-    };
+      const expected: Record<SharedPredicateExpectation, boolean> = {
+        // The predicate's contract: `true` when every diff is in
+        // METADATA_ONLY_CATALOG_FIELDS AND at least one such diff exists.
+        "metadata-only-diff": true,
+        // Some non-metadata field differs → false.
+        "non-metadata-diff": false,
+        // Nothing differs → false (by contract, not by accident).
+        "no-diff": false,
+      };
 
-    expect(isMetadataOnly).toBe(expected[scenario.sharedPredicate]);
-  });
+      expect(isMetadataOnly).toBe(expected[scenario.sharedPredicate]);
+    },
+  );
 });

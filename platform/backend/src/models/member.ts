@@ -1,4 +1,9 @@
-import type { AnyRoleName, CursorQuery } from "@archestra/shared";
+import {
+  ADMIN_ROLE_NAME,
+  type AnyRoleName,
+  type CursorQuery,
+  OWNER_ROLE_NAME,
+} from "@archestra/shared";
 import {
   and,
   count,
@@ -6,6 +11,7 @@ import {
   exists,
   gte,
   inArray,
+  isNull,
   ne,
   notExists,
   notInArray,
@@ -121,6 +127,20 @@ class MemberModel {
     return member && { ...member };
   }
 
+  static async hasMembership(userId: string, organizationId: string) {
+    const [row] = await db
+      .select({ id: schema.membersTable.id })
+      .from(schema.membersTable)
+      .where(
+        and(
+          eq(schema.membersTable.userId, userId),
+          eq(schema.membersTable.organizationId, organizationId),
+        ),
+      )
+      .limit(1);
+    return Boolean(row);
+  }
+
   /**
    * Hand {@link getByUserId} a member row this read request already read, the
    * one it would return for the row's user and organization.
@@ -152,6 +172,54 @@ class MemberModel {
       "MemberModel.getFirstMembershipForUser: completed",
     );
     return member;
+  }
+
+  /**
+   * The organization's longest-standing active admin other than `excludeUserId`.
+   * Receives a departing member's shared resources when nobody else is named.
+   * `role` can hold several comma-separated roles; better-auth's `owner` role
+   * counts as admin while no custom role has taken the name.
+   */
+  static async findLongestStandingAdmin(params: {
+    organizationId: string;
+    excludeUserId: string;
+  }): Promise<string | null> {
+    const members = schema.membersTable;
+    const users = schema.usersTable;
+    const [row] = await db
+      .select({ userId: members.userId })
+      .from(members)
+      .innerJoin(users, eq(users.id, members.userId))
+      .where(
+        and(
+          eq(members.organizationId, params.organizationId),
+          ne(members.userId, params.excludeUserId),
+          isNull(users.softDeleted),
+          or(
+            sql`${ADMIN_ROLE_NAME} = ANY(string_to_array(${members.role}, ','))`,
+            and(
+              sql`${OWNER_ROLE_NAME} = ANY(string_to_array(${members.role}, ','))`,
+              notExists(
+                db
+                  .select({ id: schema.organizationRolesTable.id })
+                  .from(schema.organizationRolesTable)
+                  .where(
+                    and(
+                      eq(
+                        schema.organizationRolesTable.organizationId,
+                        params.organizationId,
+                      ),
+                      eq(schema.organizationRolesTable.role, OWNER_ROLE_NAME),
+                    ),
+                  ),
+              ),
+            ),
+          ),
+        ),
+      )
+      .orderBy(members.createdAt, members.id)
+      .limit(1);
+    return row?.userId ?? null;
   }
 
   /**
@@ -262,17 +330,24 @@ class MemberModel {
     );
     const table = schema.usersTable;
     const cursor = decodeCursor(params.pagination.cursor);
+    // Whoever manages a team sees the members of it and of the teams below.
+    const managedTeamIds = params.canSeeAllMembers
+      ? []
+      : await TeamModel.getManagedTeamIds(
+          params.viewerId,
+          params.organizationId,
+        );
     const visible = params.canSeeAllMembers
       ? undefined
       : and(
           sql`${table.id} <> ${params.viewerId}`,
           or(
-            sql`EXISTS (SELECT 1 FROM team_member lead_membership
-            INNER JOIN team lead_team ON lead_team.id = lead_membership.team_id
-            WHERE lead_membership.user_id = ${params.viewerId}
-              AND lead_membership.role = 'admin'
+            managedTeamIds.length
+              ? sql`EXISTS (SELECT 1 FROM team lead_team
+            WHERE ${inArray(sql`lead_team.id`, managedTeamIds)}
               AND lead_team.organization_id = ${params.organizationId}
-              AND ${TeamModel.effectiveMembershipCondition({ userId: table.id, teamIdColumn: sql`lead_membership.team_id` })})`,
+              AND ${TeamModel.effectiveMembershipCondition({ userId: table.id, teamIdColumn: sql`lead_team.id` })})`
+              : undefined,
             exists(
               db
                 .select({ one: sql`1` })
@@ -399,6 +474,9 @@ class MemberModel {
         eq(schema.membersTable.userId, schema.usersTable.id),
       )
       .where(eq(schema.membersTable.organizationId, params.organizationId))
+      // The audience roster is digested as a list, so its order must not
+      // depend on how the rows happen to be stored.
+      .orderBy(schema.usersTable.email)
       .limit(params.limit);
     return rows.map((row) => row.email);
   }
@@ -579,6 +657,7 @@ class MemberModel {
           image: schema.usersTable.image,
           // Nullable in the schema despite the default; coalesced below.
           twoFactorEnabled: schema.usersTable.twoFactorEnabled,
+          softDeleted: schema.usersTable.softDeleted,
         })
         .from(schema.membersTable)
         .innerJoin(
@@ -810,8 +889,16 @@ class MemberModel {
     organizationId: string,
   ): Promise<Record<string, unknown> | null> {
     const [row] = await db
-      .select()
+      .select({
+        member: schema.membersTable,
+        email: schema.usersTable.email,
+        softDeleted: schema.usersTable.softDeleted,
+      })
       .from(schema.membersTable)
+      .innerJoin(
+        schema.usersTable,
+        eq(schema.membersTable.userId, schema.usersTable.id),
+      )
       .where(
         and(
           eq(schema.membersTable.userId, userId),
@@ -823,12 +910,15 @@ class MemberModel {
     if (!row) return null;
 
     return {
-      id: row.id,
-      organizationId: row.organizationId,
-      userId: row.userId,
-      role: row.role,
-      defaultAgentId: row.defaultAgentId ?? null,
-      createdAt: row.createdAt.toISOString(),
+      id: row.member.id,
+      organizationId: row.member.organizationId,
+      userId: row.member.userId,
+      role: row.member.role,
+      defaultAgentId: row.member.defaultAgentId ?? null,
+      createdAt: row.member.createdAt.toISOString(),
+      email: row.email,
+      // When the identity provider deactivated the user through SCIM.
+      softDeleted: row.softDeleted?.toISOString() ?? null,
     };
   }
 

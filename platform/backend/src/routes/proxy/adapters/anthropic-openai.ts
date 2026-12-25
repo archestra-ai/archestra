@@ -27,9 +27,7 @@ type AnthropicStreamChunk = Parameters<
   ReturnType<typeof anthropicAdapterFactory.createStreamAdapter>["processChunk"]
 >[0];
 
-class AnthropicOpenaiResponseAdapter
-  implements LLMResponseAdapter<AnthropicResponse>
-{
+class AnthropicOpenaiResponseAdapter implements LLMResponseAdapter<AnthropicResponse> {
   readonly provider = "anthropic" as const;
   private inner: LLMResponseAdapter<AnthropicResponse>;
   // The inner provider-native response after a policy change. Client output
@@ -129,9 +127,10 @@ class AnthropicOpenaiResponseAdapter
   }
 }
 
-class AnthropicOpenaiStreamAdapter
-  implements LLMStreamAdapter<AnthropicStreamChunk, AnthropicResponse>
-{
+class AnthropicOpenaiStreamAdapter implements LLMStreamAdapter<
+  AnthropicStreamChunk,
+  AnthropicResponse
+> {
   readonly provider = "anthropic" as const;
   private inner: LLMStreamAdapter<AnthropicStreamChunk, AnthropicResponse>;
   private ctx: AnthropicOpenaiContext;

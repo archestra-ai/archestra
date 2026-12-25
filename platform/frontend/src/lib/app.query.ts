@@ -3,6 +3,7 @@ import {
   type archestraApiTypes,
   type Permissions,
 } from "@archestra/shared";
+import { SIDEBAR_PINNED_APPS_QUERY as SEEDED_PINNED_APPS_QUERY } from "@archestra/shared/document-seed";
 import {
   type QueryClient,
   queryOptions,
@@ -25,6 +26,7 @@ import {
 } from "@/lib/chat/encrypted-chat";
 import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
 import { handleApiError, throwOnApiError } from "@/lib/utils/api";
+import { fetchAllPages } from "@/lib/utils/fetch-all-pages";
 
 const {
   bulkDeleteApps,
@@ -72,9 +74,10 @@ type AppDetailQueryOptions = { toastOnError?: boolean };
 
 // ===== Query hooks =====
 
-export const APPS_FIRST_PAGE = { limit: 100, offset: 0 } as const;
+/** The Apps page's filters: it reads every app that matches them. */
+type AllAppsParams = Omit<AppsParams, "limit" | "offset">;
 
-/** Warm only the bounded initial list, after authenticated navigation intent. */
+/** Warm the Apps page's list, after authenticated navigation intent. */
 export function prefetchApps(queryClient: QueryClient) {
   const session = queryClient.getQueryData<
     ReturnType<typeof useSession>["data"]
@@ -83,18 +86,15 @@ export function prefetchApps(queryClient: QueryClient) {
     authQueryKeys.userPermissions(),
   );
   if (!session?.user || !hasPermissions(permissions, { app: ["read"] })) return;
-  return queryClient.prefetchQuery(appsQueryOptions(APPS_FIRST_PAGE, false));
+  return queryClient.prefetchQuery(allAppsQueryOptions({}, false));
 }
 
 /**
  * The sidebar's read of the pinned apps. The server seeds a full page load of
  * a shell-seeded route with it, under the same key.
  */
-export const SIDEBAR_PINNED_APPS_QUERY = {
-  limit: 100,
-  offset: 0,
-  pinned: true,
-} as const satisfies AppsParams;
+export const SIDEBAR_PINNED_APPS_QUERY =
+  SEEDED_PINNED_APPS_QUERY satisfies AppsParams;
 
 /** The cache key of one page of the apps list. */
 export function appsQueryKey(params: AppsParams) {
@@ -113,6 +113,22 @@ export function useApps(
     enabled: (options?.enabled ?? true) && !!canReadApps,
     // The sidebar's pinned list comes back on refresh with the rest of it.
     meta: params.pinned === true ? PERSISTED_QUERY_META : undefined,
+    placeholderData: (previousData) => previousData,
+  });
+}
+
+/**
+ * Every app matching `params`, read page by page. The Apps page pages and
+ * filters by kind in the browser, so it needs the whole list, not a page.
+ */
+export function useAllApps(
+  params: AllAppsParams,
+  options?: { toastOnError?: boolean },
+) {
+  const { data: canReadApps } = useHasPermissions({ app: ["read"] });
+  return useQuery({
+    ...allAppsQueryOptions(params, options?.toastOnError),
+    enabled: !!canReadApps,
     placeholderData: (previousData) => previousData,
   });
 }
@@ -617,6 +633,25 @@ export function useAssignToolToApp() {
       queryClient.invalidateQueries({
         queryKey: ["apps", variables.appId, "tools"],
       });
+    },
+  });
+}
+
+function allAppsQueryOptions(params: AllAppsParams, toastOnError?: boolean) {
+  return queryOptions({
+    queryKey: ["apps", "all", params] as const,
+    queryFn: async ({ signal }) => {
+      const data = await fetchAllPages(async (page) => {
+        const { data, error } = await getApps({
+          query: { ...params, ...page },
+          signal,
+        });
+        // See appsQueryOptions: a cancelled request goes back to TanStack.
+        if (signal.aborted) throw signal.reason;
+        throwOnApiError(error, { toastOnError });
+        return { data: data?.data ?? [], total: data?.pagination?.total };
+      });
+      return { data };
     },
   });
 }

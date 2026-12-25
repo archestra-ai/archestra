@@ -2,10 +2,10 @@
 title: Model Providers
 description: Connect provider API keys and personal subscriptions for Chat and the LLM Proxy
 order: 2
-lastUpdated: 2026-11-03
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Add each AI provider once. Chat, agents, and every app behind the [LLM Proxy](/docs/llm-proxy) can use it, and none of them sees the key. Paste an OpenAI key, sign in with your ChatGPT subscription, or point at your own vLLM server.
 
@@ -28,9 +28,11 @@ The new key appears in the **Provider API keys** table as **Configured**, and it
 
 You can also set a key through an environment variable, `ARCHESTRA_CHAT_<PROVIDER>_API_KEY` (for example [`ARCHESTRA_CHAT_OPENAI_API_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_CHAT_OPENAI_API_KEY)). It is the fallback when no stored key applies.
 
+Keys that come from deployment settings, such as [Vertex AI](/docs/llm-proxy/providers/gemini#using-vertex-ai), show **Env Vars** under **Storage**. Their credentials change only in the environment, and they cannot be deleted. Edit one to choose who can use it.
+
 <span id="turning-providers-off"></span>
 
-To hide a provider your company does not use, go to **Settings → LLM → Model providers** and switch **Available** off. It leaves every picker, and nobody can add a key for it. Its existing keys keep working. On the same page, you can give a provider a display name.
+To hide a provider your company does not use, go to **Settings → LLM → Model providers** and switch **Available** off. It leaves every picker, and nobody can add a key for it. Its existing keys keep working. On the same page, you can give a provider a display name. For GitHub Copilot, you can also turn off only [personal subscriptions or enterprise plans](/docs/llm-proxy/providers/github-copilot#offer-only-one-way-to-connect).
 
 <span id="personal-subscriptions"></span>
 
@@ -43,7 +45,7 @@ These credentials belong to one person and cannot be shared. An agent that uses 
 - **ChatGPT**: first turn on **Enable device code authorization for Codex** in ChatGPT under **Settings → Security**. It is off by default, and ChatGPT blocks the sign-in until you turn it on. If the backend's outbound traffic is restricted, also allow [its hosts](#chatgpt-subscription-egress).
 - **GitHub Copilot** and **Microsoft 365 Copilot** have their own pages: [GitHub Copilot](/docs/llm-proxy/providers/github-copilot), [Microsoft 365 Copilot](/docs/llm-proxy/providers/microsoft-365-copilot).
 
-ChatGPT and SuperGrok use bills $0 in Costs. GitHub Copilot and Microsoft 365 Copilot use counts as metered. See [Subscription vs Metered Cost](/docs/llm-proxy/costs-and-limits#subscription-vs-metered-cost).
+ChatGPT and SuperGrok use bills $0 in Costs. GitHub Copilot and Microsoft 365 Copilot use counts as metered. See [Subscription vs Metered Cost](/docs/llm-proxy/cost-controls#subscription-vs-metered-cost).
 
 <span id="which-key-a-request-uses"></span>
 
@@ -106,7 +108,7 @@ OpenRouter's `:free` model variants cost nothing, though they still need an Open
 
 ### Jev
 
-[Jev](https://typesafe.ai) is TypeSafe's decision model. It scores content, such as a tool call, and does not chat. Send requests to `https://<archestra-host>/v1/jev/decisions` with `Authorization: Bearer <your-api-key>`.
+[Jev](https://typesafe.ai) is TypeSafe's decision model. It scores content—such as tool calls, [Guardrails](/docs/agents/guardrails) checks, or sessions for [Auto Routing](/docs/llm-proxy/auto-routing)—and does not chat. Send requests to `https://<archestra-host>/v1/jev/decisions` with `Authorization: Bearer <your-api-key>`.
 
 To use Jev through OpenRouter, set the key's base URL to `https://openrouter.ai/api/alpha/decisions`. To change the default endpoint, set [`ARCHESTRA_JEV_BASE_URL`](/docs/admin/deployment/configuration#ARCHESTRA_JEV_BASE_URL).
 
@@ -131,13 +133,14 @@ Archestra fills in each model's prices, context window, and input types for you.
 
 | Detail | What it changes |
 | --- | --- |
-| **Pricing** | The cost Archestra records for each request. Wrong prices give wrong [cost reports and budgets](/docs/llm-proxy/costs-and-limits). |
+| **Pricing** | The cost Archestra records for each request. Wrong prices give wrong [cost reports and budgets](/docs/llm-proxy/cost-controls). |
 | **Context window** | When chat compacts a long conversation. |
 | **Max output tokens** | How long one answer can be. Without it, a turn asks for 8,192 tokens, which can cut a long answer short. |
 | **Modalities** | Which files chat sends to the model, and which models you can pick for [embedding](/docs/knowledge/settings#embedding-model) and [OCR](/docs/knowledge/settings#document-ocr). A file the model cannot read goes to the conversation's **Files** panel instead. |
+| **Default reasoning effort** | The reasoning level sent when a request sets none. A request's own value wins, and only levels the model accepts are offered. Model pools and auto routing don't apply it. |
 
 For an OpenAI connection to a gateway, model refreshes import its published output-token limits. Limits stay with each connection, so gateways can use the same model name with different limits. These connection limits are applied to requests but are not shown on the **Models** page, which shows the shared model values and manual overrides.
 
 A manual **Max output tokens** value can lower a connection's budget but cannot exceed its published limit. If no limit is available, set **Max output tokens** yourself.
 
-To change one, go to **Models**, edit the model, and open its **Pricing**, **Limits**, or **Modalities** tab. Your values stay through model refreshes. Clear a field to use the synced value again.
+To change one, go to **Models**, edit the model, and open its **Pricing**, **Limits**, **Modalities**, or **Parameters** tab. Your values stay through model refreshes. Clear a field to use the synced value again.

@@ -14,10 +14,11 @@ import {
   APP_ID_HEADER,
   APPA_PARENT_HEADER,
   APPA_SESSION_HEADER,
-  AUTO_ROUTABLE_HEADER,
+  AUTO_ROUTER_ID_HEADER,
   anthropicThinksByDefault,
   CHAT_API_KEY_ID_HEADER,
   EXTERNAL_AGENT_ID_HEADER,
+  getBedrockReasoningFamily,
   isProviderApiKeyOptional,
   LOOPBACK_HOST,
   MODEL_POOL_ID_HEADER,
@@ -29,13 +30,13 @@ import {
   requiresOpenAiResponsesApi,
   requiresPerplexityAgentApi,
   requiresResponsesApi,
+  RUN_ID_HEADER,
   SESSION_ID_HEADER,
   SOURCE_HEADER,
   SUBSCRIPTION_CREDENTIALS,
   type SupportedProvider,
   type SupportedProviderEndpoint,
   subscriptionKindFromCredential,
-  UNATTENDED_HEADER,
   USER_ID_HEADER,
 } from "@archestra/shared";
 import type { AzureModelEvidence } from "@archestra/shared/azure-models";
@@ -46,17 +47,20 @@ import {
   wrapLanguageModel,
 } from "ai";
 import { createOllama } from "ollama-ai-provider-v2";
-import { isServiceAccountUserId } from "@/auth/service-account-user-id";
+import {
+  isServiceAccountUserId,
+  serviceAccountIdFromUserId,
+} from "@/auth/service-account-user-id";
 import { isAnthropicNativeEndpoint } from "@/clients/anthropic-endpoint";
 import { isAnthropicKeylessAuthEnabled } from "@/clients/anthropic-keyless-auth";
 import { anthropicVertexClient } from "@/clients/anthropic-vertex";
 import { createAzureMediaLanguageModel } from "@/clients/azure-media-language-model";
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
 import {
+  azureChatUsesResponsesApi,
   buildAzureDeploymentBaseUrl,
   buildAzureResponsesBaseUrl,
   createAzureFetchWithApiVersion,
-  isAzureOpenAiFirstPartyModelName,
   normalizeAzureApiKey,
   shouldUseAzureOpenAiApiVersion,
 } from "@/clients/azure-url";
@@ -65,7 +69,11 @@ import {
   getBedrockRegion,
   isBedrockIamAuthEnabled,
 } from "@/clients/bedrock-credentials";
-import { resolveVertexLocation } from "@/clients/gemini-client";
+import {
+  getVertexGoogleAuthOptions,
+  getVertexProject,
+  resolveVertexLocation,
+} from "@/clients/gemini-client";
 import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
 import {
   guardrailCallHeader,
@@ -80,6 +88,7 @@ import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
 import UserTokenModel from "@/models/user-token";
+import { callerTraceLoopbackHeader } from "@/observability/tracing/caller-trace";
 import { APPA_SUBAGENT_BINDING_HEADER } from "@/openappa/subagent-binding";
 import {
   type AzureModelCapabilities,
@@ -90,13 +99,14 @@ import {
   isFireworksEndpoint,
   resolveFireworksModel,
 } from "@/services/fireworks-model";
-import { ApiError } from "@/types";
+import { ApiError, type VertexAiSettings } from "@/types";
 import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
 import { LlmProviderAuthRequiredError } from "@/utils/llm-provider-auth-error";
 import {
   defaultMaxOutputTokens,
   resolveModelOutputBudget,
 } from "@/utils/llm-resolution";
+import type { ProviderKeySelection } from "@/utils/provider-key-mappings";
 
 /**
  * Placeholder API key for providers that don't require authentication (vLLM, Ollama).
@@ -115,20 +125,6 @@ const KEYLESS_PROVIDER_API_KEY_PLACEHOLDER = "EMPTY";
  * Type representing a model that can be passed to streamText/generateText
  */
 export type LLMModel = Parameters<typeof streamText>[0]["model"];
-
-/**
- * Marks native Ollama `think` as explicitly chosen by an admin rather than
- * defaulted by ollama-ai-provider-v2. Set by `buildOllamaNativeProviderOptions`
- * as a request header; consumed and removed by `createOllamaNativeFetch` before
- * the request is sent, so neither the Archestra proxy nor Ollama ever sees it.
- *
- * It is a header rather than a field in the `options` bag because
- * ollama-ai-provider-v2 parses `providerOptions.ollama` through a closed Zod
- * object whose `options` shape lists ten fixed keys — Zod strips everything
- * else, so a marker riding in that bag never reaches the wrapper. Headers pass
- * through `combineHeaders` untouched by any schema.
- */
-export const OLLAMA_THINK_EXPLICIT_HEADER = "x-archestra-ollama-think";
 
 /**
  * Check if API key is required for the given provider
@@ -153,12 +149,15 @@ export function createDirectLLMModel({
   modelName,
   baseUrl,
   chatApiKeyId,
+  vertexAiSettings,
 }: {
   provider: SupportedProvider;
   apiKey: string | undefined;
   modelName: string;
   baseUrl: string | null;
   chatApiKeyId?: string;
+  /** Gemini on Vertex AI only: the connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
 }): LLMModel {
   const cfg = providerModelConfigs[provider];
   if (!cfg) {
@@ -213,6 +212,7 @@ export function createDirectLLMModel({
       // body here; the wrapper no-ops for non-healable requests.
       fetch: availableFetch,
       direct: true,
+      vertexAiSettings,
     }),
     { provider, modelName, chatApiKeyId },
   );
@@ -230,18 +230,18 @@ export function createLLMModel(params: {
   userId?: string;
   externalAgentId?: string;
   sessionId?: string;
+  /** Run the call is recorded under (`interactions.run_id`); see RUN_ID_HEADER. */
+  runId?: string;
   appaParentId?: string;
   /** Signed binding of an in-process subagent run to its child trajectory. */
   appaSubagentToken?: string;
-  /** No person is there to answer: sends UNATTENDED_HEADER. */
-  unattended?: boolean;
   source?: InteractionSource;
   baseUrl: string | null;
   chatApiKeyId?: string;
   /** The model pool the chat was set to; see MODEL_POOL_ID_HEADER. */
   modelPoolId?: string | null;
-  /** The call may be auto routed; see AUTO_ROUTABLE_HEADER. */
-  autoRoutable?: boolean;
+  /** The auto router the call runs on; see AUTO_ROUTER_ID_HEADER. */
+  autoRouterId?: string | null;
   /**
    * Encrypted chat key. Forwarded so the proxy can store this
    * interaction's content encrypted under it instead of redacting it. The
@@ -282,7 +282,9 @@ export function createLLMModel(params: {
   // tells OpenAPPA to skip enforcement, so only its own calls send it.
   const clientHeaders: Record<string, string> = params.internalCall
     ? guardrailCallHeader()
-    : internalCallHeader();
+    : internalCallHeader(
+        userId ? (serviceAccountIdFromUserId(userId) ?? undefined) : undefined,
+      );
   if (externalAgentId) {
     clientHeaders[EXTERNAL_AGENT_ID_HEADER] = externalAgentId;
   }
@@ -296,11 +298,13 @@ export function createLLMModel(params: {
     if (enterpriseTier.isOpenappaActive() && !params.internalCall)
       clientHeaders[APPA_SESSION_HEADER] = sessionId;
   }
+  if (params.runId) {
+    clientHeaders[RUN_ID_HEADER] = params.runId;
+  }
   if (enterpriseTier.isOpenappaActive() && params.appaParentId)
     clientHeaders[APPA_PARENT_HEADER] = params.appaParentId;
   if (enterpriseTier.isOpenappaActive() && params.appaSubagentToken)
     clientHeaders[APPA_SUBAGENT_BINDING_HEADER] = params.appaSubagentToken;
-  if (params.unattended) clientHeaders[UNATTENDED_HEADER] = "1";
   if (source) {
     clientHeaders[SOURCE_HEADER] = source;
   }
@@ -321,8 +325,8 @@ export function createLLMModel(params: {
   if (params.modelPoolId) {
     clientHeaders[MODEL_POOL_ID_HEADER] = params.modelPoolId;
   }
-  if (params.autoRoutable) {
-    clientHeaders[AUTO_ROUTABLE_HEADER] = "true";
+  if (params.autoRouterId) {
+    clientHeaders[AUTO_ROUTER_ID_HEADER] = params.autoRouterId;
   }
   // App runtime completions attribute their spend to the calling app; the proxy
   // re-validates this against the executing agent's organization.
@@ -374,12 +378,16 @@ export async function createLLMModelForAgent(params: {
   conversationId?: string | null;
   externalAgentId?: string;
   sessionId?: string;
+  /** Run the calls are recorded under; see `createLLMModel`. */
+  runId?: string;
   source?: InteractionSource;
   agentLlmApiKeyId?: string | null;
+  /** Explicit current selection, checked against the acting user's usable keys. */
+  providerKeySelection?: ProviderKeySelection;
   /** The conversation's model pool; its turns go to the pool's members. */
   modelPoolId?: string | null;
   /** No pool or explicit tier: the call may be auto routed. */
-  autoRoutable?: boolean;
+  autoRouterId?: string | null;
   /**
    * Encrypted chat key, forwarded to the proxy so this turn's
    * interaction content is stored encrypted rather than redacted.
@@ -387,8 +395,6 @@ export async function createLLMModelForAgent(params: {
   encryptedChatKey?: Buffer | null;
   /** Signed binding of an in-process subagent run to its child trajectory. */
   appaSubagentToken?: string;
-  /** No person is there to answer: sends UNATTENDED_HEADER. */
-  unattended?: boolean;
 }): Promise<{
   model: LLMModel;
   provider: SupportedProvider;
@@ -435,6 +441,7 @@ export async function createLLMModelForAgent(params: {
     conversationId,
     agentLlmApiKeyId,
     modelName,
+    selection: params.providerKeySelection,
   });
 
   // Check if Gemini with Vertex AI (doesn't require API key)
@@ -536,14 +543,14 @@ export async function createLLMModelForAgent(params: {
     userId,
     externalAgentId,
     sessionId,
+    runId: params.runId,
     source,
     baseUrl,
     chatApiKeyId,
     modelPoolId: params.modelPoolId,
-    autoRoutable: params.autoRoutable,
+    autoRouterId: params.autoRouterId,
     encryptedChatKey: params.encryptedChatKey,
     appaSubagentToken: params.appaSubagentToken,
-    unattended: params.unattended,
     supportedEndpoints,
     azureCapabilities:
       azureCapabilities?.status === "known" ? azureCapabilities : undefined,
@@ -598,6 +605,8 @@ type ProviderModelConfig = {
      */
     supportedEndpoints?: SupportedProviderEndpoint[] | null;
     azureCapabilities?: AzureModelEvidence;
+    /** Gemini on Vertex AI, direct calls only: the connection's own project, location and identity. */
+    vertexAiSettings?: VertexAiSettings | null;
   }) => LLMModel;
   /** Default base URL for direct calls (falls back to provider's built-in default when undefined) */
   defaultBaseUrl: string | undefined;
@@ -774,21 +783,8 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
       // request encrypted reasoning under store:false, so the next tool step
       // resends reasoning by id alone and OpenAI rejects it. It would also
       // drop reasoningSummary and keep sampling parameters.
-      return wrapLanguageModel({
-        model: client.responses(modelName),
-        middleware: {
-          specificationVersion: "v3",
-          transformParams: async ({ params }) => ({
-            ...params,
-            providerOptions: {
-              ...params.providerOptions,
-              openai: {
-                forceReasoning: true,
-                ...params.providerOptions?.openai,
-              },
-            },
-          }),
-        },
+      return withResponsesDefaults(client.responses(modelName), {
+        forceReasoning: true,
       });
     },
     defaultBaseUrl: config.llm.openai.baseUrl,
@@ -841,12 +837,15 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
     // `/responses` / `/chat/completions` suffix is the whole path.
     createModel: ({ apiKey, modelName, baseURL, headers, fetch, direct }) =>
       requiresPerplexityAgentApi(modelName)
-        ? createOpenAI({
-            apiKey,
-            baseURL: direct ? perplexityAgentApiBaseUrl(baseURL) : baseURL,
-            headers,
-            fetch,
-          }).responses(modelName)
+        ? withResponsesDefaults(
+            createOpenAI({
+              apiKey,
+              baseURL: direct ? perplexityAgentApiBaseUrl(baseURL) : baseURL,
+              headers,
+              fetch,
+            }).responses(modelName),
+            {},
+          )
         : // Perplexity reasoning models (sonar-reasoning-pro, sonar-deep-research)
           // stream their chain of thought as inline <think>…</think> text in
           // `content` — there is no reasoning_content field — so no provider
@@ -1045,9 +1044,10 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
       if (!baseURL) {
         throw new ApiError(400, "Azure AI Foundry base URL is required.");
       }
-      const useResponses = isAzureOpenAiFirstPartyModelName(
-        azureCapabilities?.underlyingModelName ?? modelName,
-      );
+      const useResponses = azureChatUsesResponsesApi({
+        deploymentName: modelName,
+        underlyingModelName: azureCapabilities?.underlyingModelName,
+      });
 
       // Only direct classic Azure calls need the AI SDK to inject api-version.
       // Proxied calls let the adapter choose from the actual upstream URL:
@@ -1237,7 +1237,7 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
         headers,
         // The package always emits `think`, defaulting it to false — see
         // createOllamaNativeFetch.
-        fetch: createOllamaNativeFetch(fetch),
+        fetch: createOllamaNativeFetch({ providedFetch: fetch, modelName }),
       }).chat(modelName),
     defaultBaseUrl: config.llm["ollama-native"].baseUrl,
     proxiedPathSuffix: "/api",
@@ -1247,7 +1247,15 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
   // --- Special providers ---
 
   gemini: {
-    createModel: ({ apiKey, modelName, baseURL, headers, fetch, direct }) => {
+    createModel: ({
+      apiKey,
+      modelName,
+      baseURL,
+      headers,
+      fetch,
+      direct,
+      vertexAiSettings,
+    }) => {
       // Proxy calls always use the Google wire, even when the server uses Vertex.
       if (!direct) {
         return createGoogleGenerativeAI({
@@ -1259,17 +1267,11 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
       }
       // Direct path: use Vertex AI if enabled
       if (isVertexAiEnabled()) {
-        const { vertexAi } = config.llm.gemini;
         return createVertex({
           fetch,
-          project: vertexAi.project,
-          location: resolveVertexLocation(modelName),
-          googleAuthOptions: {
-            projectId: vertexAi.project,
-            ...(vertexAi.credentialsFile && {
-              keyFilename: vertexAi.credentialsFile,
-            }),
-          },
+          project: getVertexProject(vertexAiSettings) ?? "",
+          location: resolveVertexLocation(modelName, vertexAiSettings),
+          googleAuthOptions: getVertexGoogleAuthOptions(vertexAiSettings),
         })(modelName);
       }
       // Direct path without Vertex AI — key is required
@@ -1348,6 +1350,8 @@ function createTracedFetch(): typeof globalThis.fetch {
     // then copies the injected headers into the actual Headers instance.
     const carrier: Record<string, string> = {};
     propagation.inject(context.active(), carrier);
+    // A run that continues its caller's trace tells the proxy so itself.
+    Object.assign(carrier, callerTraceLoopbackHeader());
     for (const [key, value] of Object.entries(carrier)) {
       headers.set(key, value);
     }
@@ -1377,51 +1381,71 @@ function createTracedFetch(): typeof globalThis.fetch {
  * — which renders as the assistant's answer. The OpenAI-compatible `/v1` provider
  * sends no `think` field at all, which is why it behaves correctly.
  *
- * The package offers no way to omit the field, so `buildOllamaNativeProviderOptions`
- * marks a deliberate choice with the OLLAMA_THINK_EXPLICIT_HEADER request header.
- * Here that header is consumed and removed: with it, `think` stands as
- * configured; without it, `think` is dropped so Ollama applies the model's own
- * default.
- *
- * The header is always stripped, including on the pass-through paths below — the
- * request goes to Archestra's own LLM proxy first, and an internal marker must
- * not travel any further than this wrapper.
+ * The package offers no way to omit the field, so it is dropped here. The model's
+ * default reasoning effort, when an admin set one, is added back as `think` by
+ * the LLM proxy this request goes through (see `withDefaultReasoningEffort`);
+ * otherwise Ollama applies the model's own default.
  *
  * This wraps Archestra's own client only. Callers that POST to
  * `/v1/ollama-native/…` themselves never pass through here and keep whatever
  * `think` they sent.
  */
-function createOllamaNativeFetch(
-  providedFetch?: typeof globalThis.fetch,
-): typeof globalThis.fetch {
-  const baseFetch = providedFetch ?? globalThis.fetch;
-
-  return (input, init) => {
-    const { hasMarker: hasExplicitThink, headers } = takeMarkerHeader(
-      init?.headers,
-      OLLAMA_THINK_EXPLICIT_HEADER,
+function createOllamaNativeFetch(params: {
+  providedFetch?: typeof globalThis.fetch;
+  modelName: string;
+}): typeof globalThis.fetch {
+  const baseFetch = params.providedFetch ?? globalThis.fetch;
+  // A request that sets no `num_ctx` (a summary, a title) would run on the
+  // server's default window, which silently cuts a prompt the caller sized to
+  // the admin's. One lookup per model instance.
+  let pinnedNumCtx: Promise<number | undefined> | undefined;
+  const resolvePinnedNumCtx = () => {
+    pinnedNumCtx ??= ModelModel.findByProviderAndModelId(
+      "ollama-native",
+      params.modelName,
+    ).then(
+      (row) =>
+        row?.configuredParameters?.num_ctx === undefined
+          ? undefined
+          : (ModelModel.resolveEffectiveContextLength(row) ??
+            row.configuredParameters.num_ctx),
+      (error) => {
+        logger.warn(
+          { error, model: params.modelName },
+          "[LLM client] could not read the model's configured num_ctx",
+        );
+        return undefined;
+      },
     );
-    const forwarded: RequestInit | undefined =
-      init === undefined ? undefined : { ...init, headers };
+    return pinnedNumCtx;
+  };
 
+  return async (input, init) => {
     if (typeof init?.body !== "string") {
-      return baseFetch(input, forwarded);
+      return baseFetch(input, init);
     }
 
     let body: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(init.body);
       if (typeof parsed !== "object" || parsed === null) {
-        return baseFetch(input, forwarded);
+        return baseFetch(input, init);
       }
       body = parsed as Record<string, unknown>;
     } catch {
       // Not JSON we understand — forward verbatim rather than guessing.
-      return baseFetch(input, forwarded);
+      return baseFetch(input, init);
     }
 
-    if (!hasExplicitThink && "think" in body) {
-      delete body.think;
+    delete body.think;
+
+    const current =
+      typeof body.options === "object" && body.options !== null
+        ? (body.options as Record<string, unknown>)
+        : {};
+    if (current.num_ctx === undefined) {
+      const numCtx = await resolvePinnedNumCtx();
+      if (numCtx !== undefined) body.options = { ...current, num_ctx: numCtx };
     }
 
     // The package emits an `options` bag even when every key resolved to
@@ -1435,7 +1459,7 @@ function createOllamaNativeFetch(
       delete body.options;
     }
 
-    return baseFetch(input, { ...forwarded, body: JSON.stringify(body) });
+    return baseFetch(input, { ...init, body: JSON.stringify(body) });
   };
 }
 
@@ -1447,6 +1471,37 @@ function createOllamaNativeFetch(
  * ids on older SDKs, 128k on newer ones, which older models reject), so it
  * gets the safe fallback. Explicit per-call values still win.
  */
+/**
+ * Defaults for a Responses-transport model; explicit per-call values win.
+ * `store: false` because every caller resends the whole history: with the
+ * SDK's default the request names earlier items by id, which the provider
+ * never stored (Perplexity's Agent API stores nothing, and turns run
+ * stateless), so it fails. That holds for one-off requests such as
+ * compaction summaries too, not only for turns that set it.
+ */
+function withResponsesDefaults(
+  model: Parameters<typeof wrapLanguageModel>[0]["model"],
+  defaults: { forceReasoning?: boolean },
+) {
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: "v3",
+      transformParams: async ({ params }) => ({
+        ...params,
+        providerOptions: {
+          ...params.providerOptions,
+          openai: {
+            store: false,
+            ...defaults,
+            ...params.providerOptions?.openai,
+          },
+        },
+      }),
+    },
+  });
+}
+
 function withCatalogOutputBudget(
   model: LLMModel,
   target: {
@@ -1479,6 +1534,21 @@ function withCatalogOutputBudget(
       transformParams: async ({ params }) => {
         if (!viaCompletionTokens) {
           if (params.maxOutputTokens !== undefined) return params;
+          // Chat deliberately omits the automatic cap for Nova High, whose
+          // provider contract forbids maxTokens. Do not reinsert it here.
+          // Explicit caller caps are preserved by the guard above.
+          const reasoning = params.providerOptions?.bedrock?.reasoningConfig;
+          if (
+            target.provider === "bedrock" &&
+            getBedrockReasoningFamily(target.modelName) === "nova" &&
+            reasoning !== null &&
+            typeof reasoning === "object" &&
+            !Array.isArray(reasoning) &&
+            reasoning.type === "enabled" &&
+            reasoning.maxReasoningEffort === "high"
+          ) {
+            return params;
+          }
           const maxOutputTokens = await resolveDefault();
           return maxOutputTokens === undefined
             ? params
@@ -1518,7 +1588,7 @@ function withCatalogOutputBudget(
  * The field is injected at the HTTP boundary because the installed
  * @ai-sdk/anthropic (3.x) has no `display` provider option — its closed Zod
  * schema strips unknown thinking keys, so no providerOptions value can carry
- * it (same constraint as OLLAMA_THINK_EXPLICIT_HEADER above).
+ * it.
  *
  * A request that already carries a `thinking` configuration is forwarded
  * untouched, as is any model where thinking is off by default (Opus 4.8 and
@@ -1557,42 +1627,6 @@ function createAnthropicThinkingDisplayFetch(
     body.thinking = { type: "adaptive", display: "summarized" };
     return baseFetch(input, { ...init, body: JSON.stringify(body) });
   };
-}
-
-/**
- * Splits an internal marker header out of a request's headers, returning the
- * headers to actually send. `HeadersInit` has three shapes and the AI SDK uses
- * more than one of them, so normalize to a plain object rather than assuming.
- */
-function takeMarkerHeader(
-  headers: HeadersInit | undefined,
-  markerName: string,
-): {
-  hasMarker: boolean;
-  headers: Record<string, string>;
-} {
-  const out: Record<string, string> = {};
-  let hasMarker = false;
-
-  const take = (key: string, value: string) => {
-    if (key.toLowerCase() === markerName) {
-      hasMarker = true;
-      return;
-    }
-    out[key] = value;
-  };
-
-  if (headers instanceof Headers) {
-    headers.forEach((value, key) => {
-      take(key, value);
-    });
-  } else if (Array.isArray(headers)) {
-    for (const [key, value] of headers) take(key, value);
-  } else if (headers) {
-    for (const [key, value] of Object.entries(headers)) take(key, value);
-  }
-
-  return { hasMarker, headers: out };
 }
 
 /**

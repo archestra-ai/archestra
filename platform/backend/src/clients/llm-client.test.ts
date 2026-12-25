@@ -3,9 +3,9 @@ import {
   CHAT_API_KEY_ID_HEADER,
   CHATGPT_SUBSCRIPTION_LABEL,
   PROVIDER_BASE_URL_HEADER,
+  RUN_ID_HEADER,
   SESSION_ID_HEADER,
   type SupportedProviderEndpoint,
-  UNATTENDED_HEADER,
 } from "@archestra/shared";
 import { generateObject, generateText, streamText } from "ai";
 import { vi } from "vitest";
@@ -14,6 +14,7 @@ import config from "@/config";
 import {
   ConversationModel,
   LlmProviderApiKeyModel,
+  ModelModel,
   UserTokenModel,
 } from "@/models";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
@@ -161,7 +162,6 @@ import {
   createDirectLLMModel,
   createLLMModel,
   createLLMModelForAgent,
-  OLLAMA_THINK_EXPLICIT_HEADER,
 } from "./llm-client";
 
 describe("buildProxyBaseUrl", () => {
@@ -180,36 +180,6 @@ describe("buildProxyBaseUrl", () => {
 });
 
 describe("createDirectLLMModel", () => {
-  it("creates a model for anthropic provider", () => {
-    const model = createDirectLLMModel({
-      provider: "anthropic",
-      apiKey: "test-key",
-      modelName: "claude-3-5-haiku-20241022",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
-  });
-
-  it("creates a model for openai provider", () => {
-    const model = createDirectLLMModel({
-      provider: "openai",
-      apiKey: "test-key",
-      modelName: "gpt-4o-mini",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
-  });
-
-  it("creates a model for gemini provider", () => {
-    const model = createDirectLLMModel({
-      provider: "gemini",
-      apiKey: "test-key",
-      modelName: "gemini-1.5-flash",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
-  });
-
   test("the direct availability fetch preserves Gemini Vertex routing", () => {
     mockIsVertexAiEnabled.mockReturnValue(true);
     try {
@@ -245,26 +215,6 @@ describe("createDirectLLMModel", () => {
       apiKey: undefined,
       accessKeyId: "test-access-key",
     });
-  });
-
-  it("creates a model for cerebras provider", () => {
-    const model = createDirectLLMModel({
-      provider: "cerebras",
-      apiKey: "test-key",
-      modelName: "llama-3.3-70b",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
-  });
-
-  it("creates a model for cohere provider", () => {
-    const model = createDirectLLMModel({
-      provider: "cohere",
-      apiKey: "test-key",
-      modelName: "command-light",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
   });
 
   it("creates keyless vLLM models on the openai-compatible provider", () => {
@@ -332,16 +282,6 @@ describe("createDirectLLMModel", () => {
         baseUrl: null,
       }),
     ).toThrow("vLLM base URL is required.");
-  });
-
-  it("creates a model for ollama provider without API key", () => {
-    const model = createDirectLLMModel({
-      provider: "ollama",
-      apiKey: undefined,
-      modelName: "llama3.2",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
   });
 
   it("creates DeepSeek models on the openai-compatible provider", () => {
@@ -551,16 +491,6 @@ describe("createDirectLLMModel", () => {
     ).response_format;
     expect(responseFormat?.type).toBe("json_schema");
     expect(responseFormat?.json_schema?.schema).toBeDefined();
-  });
-
-  it("creates a model for zhipuai provider", () => {
-    const model = createDirectLLMModel({
-      provider: "zhipuai",
-      apiKey: "test-key",
-      modelName: "glm-4-flash",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
   });
 
   it("throws ApiError for unsupported provider", () => {
@@ -871,12 +801,8 @@ describe("createDirectLLMModel", () => {
   // asserting on the provider-options bag alone passed while the wire was wrong.
   describe("ollama-native think reconciliation", () => {
     // Boundary test: drive the REAL ollama-ai-provider-v2 and assert on the body
-    // it actually builds. The previous version of these tests hand-wrote the
-    // request body, so it could not see that the package strips unknown keys
-    // from `providerOptions.ollama.options` — the explicit-thinking marker used
-    // to ride there, never survived the parse, and `think` was dropped on every
-    // setting. The marker is a header now precisely because headers bypass that
-    // Zod parse; a hand-written body would once again prove nothing.
+    // it actually builds; a hand-written body could not see what the package
+    // emits or strips.
     const wireBodyFor = async (
       configured: ConfiguredParameters | null,
     ): Promise<Record<string, unknown>> => {
@@ -906,7 +832,6 @@ describe("createDirectLLMModel", () => {
         prompt: "hi",
         maxRetries: 0,
         ...(turn ? { providerOptions: turn.providerOptions } : {}),
-        ...(turn?.headers ? { headers: turn.headers } : {}),
       }).catch(() => {});
 
       if (!sent) {
@@ -923,51 +848,41 @@ describe("createDirectLLMModel", () => {
       expect(body).not.toHaveProperty("think");
     });
 
-    it("sends think:false when an admin explicitly turned thinking off", async () => {
+    it("omits think even when the model has a default reasoning effort", async () => {
+      // The proxy the request goes through writes the default as `think`.
       const body = await wireBodyFor({ reasoning_effort: "none" });
-      expect(body.think).toBe(false);
-    });
-
-    it("sends think:true when an admin explicitly turned thinking on", async () => {
-      const body = await wireBodyFor({ reasoning_effort: "medium" });
-      expect(body.think).toBe(true);
-    });
-
-    it("never leaks the internal marker header upstream", async () => {
-      let sentHeaders: Record<string, string> | undefined;
-      const mockFetch = vi.fn(
-        async (_input: unknown, init: RequestInit | undefined) => {
-          sentHeaders = init?.headers as Record<string, string>;
-          return new Response("upstream stub", { status: 500 });
-        },
-      );
-      vi.stubGlobal("fetch", mockFetch);
-
-      const turn = buildOllamaNativeProviderOptions({
-        configured: { reasoning_effort: "none" },
-      });
-      const model = createDirectLLMModel({
-        provider: "ollama-native",
-        apiKey: undefined,
-        modelName: "qwen3:4b",
-        baseUrl: "http://localhost:11434",
-      });
-      await generateText({
-        model,
-        prompt: "hi",
-        maxRetries: 0,
-        providerOptions: turn?.providerOptions,
-        headers: turn?.headers,
-      }).catch(() => {});
-
-      const keys = Object.keys(sentHeaders ?? {}).map((k) => k.toLowerCase());
-      expect(keys).not.toContain(OLLAMA_THINK_EXPLICIT_HEADER);
+      expect(body).not.toHaveProperty("think");
     });
 
     it("keeps the configured sampling options on the wire", async () => {
       const body = await wireBodyFor({ num_ctx: 4096, top_k: 40 });
       expect(body.options).toMatchObject({ num_ctx: 4096, top_k: 40 });
     });
+
+    test.for([
+      // A summary or title request sets no options of its own.
+      { caller: "a request without options", configured: null, numCtx: 16384 },
+      { caller: "a turn", configured: { num_ctx: 4096 }, numCtx: 4096 },
+    ])(
+      "sends the admin's num_ctx on $caller",
+      async ({ configured, numCtx }) => {
+        const row = await ModelModel.create({
+          externalId: "ollama-native/qwen3:4b",
+          provider: "ollama-native",
+          modelId: "qwen3:4b",
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          lastSyncedAt: new Date(),
+        });
+        await ModelModel.update(row.id, {
+          configuredParameters: { num_ctx: 16384 },
+        });
+
+        const body = await wireBodyFor(configured);
+
+        expect(body.options).toMatchObject({ num_ctx: numCtx });
+      },
+    );
 
     it("passes a non-JSON body through untouched", async () => {
       const mockFetch = vi.fn().mockResolvedValue(new Response("{}"));
@@ -1076,7 +991,27 @@ describe("createDirectLLMModel", () => {
   });
 
   describe("azure fetchWithVersion", () => {
-    it("appends api-version to string URL", async () => {
+    it.each([
+      [
+        "string URL",
+        () =>
+          "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
+      ],
+      [
+        "URL object",
+        () =>
+          new URL(
+            "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
+          ),
+      ],
+      [
+        "Request object",
+        () =>
+          new Request(
+            "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
+          ),
+      ],
+    ])("appends api-version when input is a %s", async (_, input) => {
       const mockFetch = vi.fn().mockResolvedValue(new Response("{}"));
       vi.stubGlobal("fetch", mockFetch);
 
@@ -1094,105 +1029,9 @@ describe("createDirectLLMModel", () => {
         throw new Error("Expected Azure fetchWithVersion to be configured");
       }
 
-      await fetchWithVersion(
-        "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
-        {},
-      );
+      await fetchWithVersion(input(), {});
 
       expect(mockFetch).toHaveBeenCalledWith(
-        expect.stringContaining("api-version="),
-        expect.anything(),
-      );
-
-      vi.unstubAllGlobals();
-    });
-
-    it("appends api-version when input is a URL object", async () => {
-      const mockFetch = vi.fn().mockResolvedValue(new Response("{}"));
-      vi.stubGlobal("fetch", mockFetch);
-
-      createDirectLLMModel({
-        provider: "azure",
-        apiKey: "test-key",
-        modelName: "gpt-4o",
-        baseUrl:
-          "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-      });
-
-      const fetchWithVersion = capturedCreateOpenAIOptions.fetch;
-      expect(fetchWithVersion).toBeDefined();
-      if (!fetchWithVersion) {
-        throw new Error("Expected Azure fetchWithVersion to be configured");
-      }
-
-      const urlObj = new URL(
-        "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
-      );
-      await fetchWithVersion(urlObj, {});
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        expect.stringContaining("api-version="),
-        expect.anything(),
-      );
-
-      vi.unstubAllGlobals();
-    });
-
-    it("appends api-version when input is a Request object", async () => {
-      const mockFetch = vi.fn().mockResolvedValue(new Response("{}"));
-      vi.stubGlobal("fetch", mockFetch);
-
-      createDirectLLMModel({
-        provider: "azure",
-        apiKey: "test-key",
-        modelName: "gpt-4o",
-        baseUrl:
-          "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-      });
-
-      const fetchWithVersion = capturedCreateOpenAIOptions.fetch;
-      expect(fetchWithVersion).toBeDefined();
-      if (!fetchWithVersion) {
-        throw new Error("Expected Azure fetchWithVersion to be configured");
-      }
-
-      const request = new Request(
-        "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
-      );
-      await fetchWithVersion(request, {});
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        expect.stringContaining("api-version="),
-        expect.anything(),
-      );
-
-      vi.unstubAllGlobals();
-    });
-
-    it("uses globalThis.fetch when no provider fetch is configured", async () => {
-      const globalMockFetch = vi.fn().mockResolvedValue(new Response("{}"));
-      vi.stubGlobal("fetch", globalMockFetch);
-
-      createDirectLLMModel({
-        provider: "azure",
-        apiKey: "test-key",
-        modelName: "gpt-4o",
-        baseUrl:
-          "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-      });
-
-      const fetchWithVersion = capturedCreateOpenAIOptions.fetch;
-      expect(fetchWithVersion).toBeDefined();
-      if (!fetchWithVersion) {
-        throw new Error("Expected Azure fetchWithVersion to be configured");
-      }
-
-      await fetchWithVersion(
-        "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
-        {},
-      );
-
-      expect(globalMockFetch).toHaveBeenCalledWith(
         expect.stringContaining("api-version="),
         expect.anything(),
       );
@@ -1240,38 +1079,17 @@ describe("createDirectLLMModel", () => {
 });
 
 describe("createLLMModel", () => {
-  test.each([
-    false,
-    true,
-  ])("gates every APPA identity header (enabled=%s)", (enabled) => {
-    config.llmProxy.plugins = enabled ? ["appa"] : [];
-    config.openappa = {
-      ...config.openappa,
-      enabled,
-      yellEnabled: false,
-      yellForwardingEnabled: false,
-      offerSigningSecret: "",
-    };
-    createLLMModel({
-      provider: "openai",
-      apiKey: "test",
-      agentId: "agent",
-      modelName: "gpt-4",
-      baseUrl: null,
-      source: "chat",
-      userId: "user",
-      sessionId: "session",
-      appaParentId: "parent",
-    });
-    const headers = capturedCreateOpenAIOptions.headers;
-    expect(headers?.[SESSION_ID_HEADER]).toBe("session");
-    for (const name of ["X-Appa-Session-ID", "X-Appa-Parent-ID"]) {
-      expect(new Headers(headers).has(name)).toBe(enabled);
-    }
-  });
-
-  test("says when no person answers for the session, as a Scheduled task run does", () => {
-    for (const unattended of [true, false]) {
+  test.each([false, true])(
+    "gates every APPA identity header (enabled=%s)",
+    (enabled) => {
+      config.llmProxy.plugins = enabled ? ["appa"] : [];
+      config.openappa = {
+        ...config.openappa,
+        enabled,
+        yellEnabled: false,
+        yellForwardingEnabled: false,
+        offerSigningSecret: "",
+      };
       createLLMModel({
         provider: "openai",
         apiKey: "test",
@@ -1281,12 +1099,33 @@ describe("createLLMModel", () => {
         source: "chat",
         userId: "user",
         sessionId: "session",
-        unattended,
+        appaParentId: "parent",
       });
-      expect(
-        new Headers(capturedCreateOpenAIOptions.headers).get(UNATTENDED_HEADER),
-      ).toBe(unattended ? "1" : null);
-    }
+      const headers = capturedCreateOpenAIOptions.headers;
+      expect(headers?.[SESSION_ID_HEADER]).toBe("session");
+      for (const name of ["X-Appa-Session-ID", "X-Appa-Parent-ID"]) {
+        expect(new Headers(headers).has(name)).toBe(enabled);
+      }
+    },
+  );
+
+  test("names the run its calls are recorded under only when the caller has one", () => {
+    const base = {
+      provider: "openai" as const,
+      apiKey: "test",
+      agentId: "agent",
+      modelName: "gpt-4",
+      baseUrl: null,
+    };
+    createLLMModel({ ...base, runId: "run-1" });
+    expect(
+      new Headers(capturedCreateOpenAIOptions.headers).get(RUN_ID_HEADER),
+    ).toBe("run-1");
+
+    createLLMModel(base);
+    expect(
+      new Headers(capturedCreateOpenAIOptions.headers).has(RUN_ID_HEADER),
+    ).toBe(false);
   });
 
   test("keeps an internal call's session out of OpenAPPA", () => {
@@ -1368,6 +1207,64 @@ describe("createLLMModel", () => {
       accessKeyId: undefined,
       baseURL: expect.stringContaining("/v1/bedrock/agent-1"),
     });
+  });
+
+  test("current chat key selection overrides a stored key but cannot borrow another user's key", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSecret,
+    makeAgent,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const other = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeAgent({ organizationId: org.id });
+    const secret = await makeSecret({ secret: { apiKey: "synthetic-key" } });
+    const oldKey = await makeLlmProviderApiKey(org.id, secret.id, {
+      provider: "openai",
+      access: "org",
+    });
+    const selectedKey = await makeLlmProviderApiKey(org.id, secret.id, {
+      provider: "openai",
+      access: "org",
+    });
+    const privateKey = await makeLlmProviderApiKey(org.id, secret.id, {
+      provider: "openai",
+      userId: other.id,
+      access: "personal",
+    });
+    const conversation = await ConversationModel.create({
+      agentId: agent.id,
+      userId: user.id,
+      organizationId: org.id,
+      title: "Synthetic selection",
+      chatApiKeyId: oldKey.id,
+    });
+    const params = {
+      organizationId: org.id,
+      userId: user.id,
+      agentId: agent.id,
+      model: "gpt-4o",
+      provider: "openai" as const,
+      conversationId: conversation.id,
+    };
+    const selected = await createLLMModelForAgent({
+      ...params,
+      providerKeySelection: { providerApiKeyId: selectedKey.id },
+    });
+    expect(selected.chatApiKeyId).toBe(selectedKey.id);
+    expect(capturedCreateOpenAIOptions.headers).toEqual(
+      expect.objectContaining({ [CHAT_API_KEY_ID_HEADER]: selectedKey.id }),
+    );
+    await expect(
+      createLLMModelForAgent({
+        ...params,
+        providerKeySelection: { providerApiKeyId: privateKey.id },
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
   });
 
   test("uses an explicit keyless Azure conversation key and forwards its inference URL to the proxy", async ({

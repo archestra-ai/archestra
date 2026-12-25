@@ -1,6 +1,6 @@
 {
   "recommendations": [
-    "biomejs.biome",
+    "oxc.oxc-vscode",
     "Tchoupinax.tilt",
     "ms-kubernetes-tools.vscode-kubernetes-tools",
     "bierner.markdown-mermaid",

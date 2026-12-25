@@ -660,9 +660,8 @@ describe("NotionConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
-      expect(batches[0].hasMore).toBe(true); // more databases to go
-      expect(batches[1].hasMore).toBe(false); // last database done
+      // One batch per database, then the batch that closes the pass.
+      expect(batches.map((b) => b.hasMore)).toEqual([true, true, false]);
       expect(batches[0].documents[0].id).toBe("page-a");
       expect(batches[1].documents[0].id).toBe("page-b");
 
@@ -670,6 +669,58 @@ describe("NotionConnector", () => {
       const thirdUrl = (fetchMock.mock.calls[2] as unknown[])[0] as string;
       expect(firstUrl).toContain("/databases/db-1/query");
       expect(thirdUrl).toContain("/databases/db-2/query");
+    });
+
+    it("a continuation does not skip a database the interrupted run had not reached", async () => {
+      const connector = new NotionConnector();
+      const fetchMock = vi.spyOn(
+        connector as unknown as {
+          fetchWithRetry: (...args: unknown[]) => unknown;
+        },
+        "fetchWithRetry",
+      );
+      fetchMock.mockResolvedValueOnce(
+        makeDatabaseQueryResponse([
+          makePage("page-a", "DB A Page", {
+            lastEditedTime: "2026-06-01T00:00:00.000Z",
+          }),
+        ]),
+      );
+      fetchMock.mockResolvedValueOnce(makeBlocksResponse(["Content A"]));
+
+      // Run 1 stops after db-1's batch (time budget or crash).
+      const first = connector.sync({
+        config: { databaseIds: ["db-1", "db-2"] },
+        credentials,
+        checkpoint: {
+          type: "notion",
+          lastSyncedAt: "2026-01-01T00:00:00.000Z",
+        },
+      });
+      const db1Batch = (await first.next()).value as ConnectorSyncBatch;
+      await first.return(undefined);
+      expect(db1Batch.hasMore).toBe(true);
+
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValue(makeDatabaseQueryResponse([]));
+      for await (const _ of connector.sync({
+        config: { databaseIds: ["db-1", "db-2"] },
+        credentials,
+        checkpoint: db1Batch.checkpoint,
+      })) {
+        // drain
+      }
+
+      const db2Query = fetchMock.mock.calls.find(([url]) =>
+        String(url).includes("/databases/db-2/query"),
+      );
+      const body = JSON.parse(
+        String((db2Query?.[1] as { body?: string } | undefined)?.body),
+      );
+      // db-2 is still read from the committed cursor, not from db-1's newest page.
+      expect(
+        new Date(body.filter.last_edited_time.after).getTime(),
+      ).toBeLessThanOrEqual(new Date("2026-01-01T00:00:00.000Z").getTime());
     });
 
     it("paginates within a database using cursor", async () => {
@@ -703,7 +754,8 @@ describe("NotionConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
+      // Two pages, then the batch that closes the pass.
+      expect(batches).toHaveLength(3);
       expect(batches[0].documents[0].id).toBe("page-1");
       expect(batches[1].documents[0].id).toBe("page-2");
 
@@ -767,7 +819,8 @@ describe("NotionConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      // The pages, then the batch that closes the pass.
+      expect(batches).toHaveLength(2);
       expect(batches[0].documents).toHaveLength(2);
       expect(batches[0].documents[0].title).toBe("Page AAA");
       expect(batches[0].documents[0].content).toContain("Content AAA");
@@ -1290,6 +1343,360 @@ describe("NotionConnector", () => {
       expect(connector.scopeKeyForDocument({})).toBe("workspace");
       expect(connector.scopeKeyForDocument({ notionPageId: "page-1" })).toBe(
         "workspace",
+      );
+    });
+  });
+
+  describe("content rendering", () => {
+    // A routed stand-in for the Notion API: each block id maps to its
+    // children, so nested blocks are fetched the way the real API serves them.
+    function rt(text: string, href: string | null = null) {
+      return {
+        type: "text",
+        text: { content: text, link: href ? { url: href } : null },
+        annotations: {
+          bold: false,
+          italic: false,
+          strikethrough: false,
+          underline: false,
+          code: false,
+          color: "default",
+        },
+        plain_text: text,
+        href,
+      };
+    }
+
+    function block(
+      id: string,
+      type: string,
+      data: Record<string, unknown>,
+      hasChildren = false,
+    ) {
+      return {
+        object: "block",
+        id,
+        type,
+        has_children: hasChildren,
+        [type]: data,
+      };
+    }
+
+    function routedNotionApi(params: {
+      connector: NotionConnector;
+      pages: Record<string, unknown>[];
+      children: Record<string, unknown[]>;
+    }) {
+      return vi
+        .spyOn(
+          params.connector as unknown as {
+            fetchWithRetry: (url: string) => Promise<Response>;
+          },
+          "fetchWithRetry",
+        )
+        .mockImplementation(async (url: string) => {
+          const json = (body: unknown) =>
+            ({ ok: true, json: async () => body }) as unknown as Response;
+          if (url.includes("/databases/")) {
+            return json({
+              object: "list",
+              results: params.pages,
+              has_more: false,
+              next_cursor: null,
+            });
+          }
+          const blockId = url.match(/\/blocks\/([^/]+)\/children/)?.[1];
+          if (blockId) {
+            return json({
+              object: "list",
+              results: params.children[blockId] ?? [],
+              has_more: false,
+              next_cursor: null,
+            });
+          }
+          throw new Error(`Unexpected Notion request: ${url}`);
+        });
+    }
+
+    async function syncDocuments(connector: NotionConnector) {
+      const documents = [];
+      for await (const batch of connector.sync({
+        config: { databaseIds: ["db-orders"] },
+        credentials,
+        checkpoint: null,
+      })) {
+        documents.push(...batch.documents);
+      }
+      return documents;
+    }
+
+    // The page from issue #12907: a database row with properties, a table, a
+    // link, a bookmark, captioned images and toggles nested four levels deep
+    // inside columns.
+    const orderPage = {
+      ...makePage("page-order", "Example order"),
+      properties: {
+        Name: { id: "title", type: "title", title: [rt("Example order")] },
+        Status: {
+          id: "s",
+          type: "status",
+          status: { id: "s1", name: "Shipped", color: "green" },
+        },
+        Quantity: { id: "q", type: "number", number: 12 },
+        "Ship date": {
+          id: "d",
+          type: "date",
+          date: { start: "2026-12-01", end: "2026-12-05", time_zone: null },
+        },
+        Tags: {
+          id: "t",
+          type: "multi_select",
+          multi_select: [
+            { id: "t1", name: "Priority", color: "red" },
+            { id: "t2", name: "Wholesale", color: "blue" },
+          ],
+        },
+        Owner: {
+          id: "o",
+          type: "people",
+          people: [{ object: "user", id: "u1", name: "Ada Lovelace" }],
+        },
+        Answer: {
+          id: "a",
+          type: "rich_text",
+          rich_text: [
+            rt("Refunds go to the original card within 5 business days."),
+          ],
+        },
+        Paid: { id: "p", type: "checkbox", checkbox: true },
+        Tracking: {
+          id: "u",
+          type: "url",
+          url: "https://carrier.example/track/123",
+        },
+        Related: {
+          id: "r",
+          type: "relation",
+          relation: [{ id: "other-page" }],
+          has_more: false,
+        },
+        Notes: { id: "n", type: "rich_text", rich_text: [] },
+      },
+    };
+
+    const orderChildren: Record<string, unknown[]> = {
+      "page-order": [
+        block("h", "heading_2", { rich_text: [rt("Delivery")] }),
+        block("p", "paragraph", {
+          rich_text: [
+            rt("Ship with "),
+            rt("Carrier X", "https://carrier.example"),
+            rt(" — see "),
+            {
+              type: "mention",
+              mention: { type: "page", page: { id: "returns" } },
+              annotations: rt("").annotations,
+              plain_text: "Returns policy",
+              href: "https://www.notion.so/returns",
+            },
+            rt(" and the "),
+            rt("FAQ", "/1429989fe8ac4effbc8f57f56486db54"),
+            rt("."),
+          ],
+        }),
+        block(
+          "tbl",
+          "table",
+          { table_width: 3, has_column_header: true, has_row_header: false },
+          true,
+        ),
+        block("bm", "bookmark", {
+          url: "https://docs.example/shipping",
+          caption: [rt("Shipping guide")],
+        }),
+        block("img1", "image", {
+          type: "external",
+          external: { url: "https://cdn.example/box.png" },
+          caption: [rt("Packed box")],
+        }),
+        block("img2", "image", {
+          type: "file",
+          file: {
+            url: "https://prod-files-secure.s3.amazonaws.com/label.png?X-Amz-Expires=3600",
+            expiry_time: "2026-12-24T13:00:00.000Z",
+          },
+          caption: [rt("Label photo")],
+        }),
+        block("todo1", "to_do", {
+          rich_text: [rt("Invoice sent")],
+          checked: true,
+        }),
+        block("todo2", "to_do", {
+          rich_text: [rt("Customer called")],
+          checked: false,
+        }),
+        block("n1", "numbered_list_item", { rich_text: [rt("Pick")] }),
+        block("n2", "numbered_list_item", { rich_text: [rt("Pack")] }),
+        block("n3", "numbered_list_item", { rich_text: [rt("Ship")] }),
+        block("eq", "equation", { expression: "E = mc^2" }),
+        block("cols", "column_list", {}, true),
+        block("u", "unsupported", {}),
+      ],
+      tbl: [
+        block("r1", "table_row", {
+          cells: [[rt("SKU")], [rt("Qty")], [rt("Price")]],
+        }),
+        block("r2", "table_row", {
+          cells: [[rt("A-100")], [rt("10")], [rt("$5")]],
+        }),
+        block("r3", "table_row", {
+          cells: [[rt("B-200")], [rt("2")], [rt("$7 | promo")]],
+        }),
+      ],
+      cols: [block("col", "column", {}, true)],
+      col: [block("l1", "toggle", { rich_text: [rt("Level 1")] }, true)],
+      l1: [block("l2", "toggle", { rich_text: [rt("Level 2")] }, true)],
+      l2: [
+        block("l3", "bulleted_list_item", { rich_text: [rt("Level 3")] }, true),
+      ],
+      l3: [
+        block("l4", "bulleted_list_item", {
+          rich_text: [rt("Deep fact: gate code 4821")],
+        }),
+      ],
+    };
+
+    it("indexes properties, tables, links, media and deep nesting as Markdown", async () => {
+      const connector = new NotionConnector();
+      routedNotionApi({
+        connector,
+        pages: [orderPage],
+        children: orderChildren,
+      });
+
+      const [document] = await syncDocuments(connector);
+
+      expect(document.content).toBe(
+        [
+          "# Example order",
+          "",
+          "Status: Shipped",
+          "Quantity: 12",
+          "Ship date: 2026-12-01 → 2026-12-05",
+          "Tags: Priority, Wholesale",
+          "Owner: Ada Lovelace",
+          "Answer: Refunds go to the original card within 5 business days.",
+          "Paid: Yes",
+          "Tracking: https://carrier.example/track/123",
+          "",
+          "## Delivery",
+          "Ship with [Carrier X](https://carrier.example) — see [Returns policy](https://www.notion.so/returns) and the [FAQ](https://www.notion.so/1429989fe8ac4effbc8f57f56486db54).",
+          "",
+          "| SKU | Qty | Price |",
+          "| --- | --- | --- |",
+          "| A-100 | 10 | $5 |",
+          "| B-200 | 2 | $7 \\| promo |",
+          "",
+          "Bookmark: [Shipping guide](https://docs.example/shipping)",
+          "Image: [Packed box](https://cdn.example/box.png)",
+          "Image: Label photo",
+          "- [x] Invoice sent",
+          "- [ ] Customer called",
+          "1. Pick",
+          "2. Pack",
+          "3. Ship",
+          "$$E = mc^2$$",
+          "Level 1",
+          "  Level 2",
+          "    - Level 3",
+          "      - Deep fact: gate code 4821",
+        ].join("\n"),
+      );
+      // A Notion-hosted file's signed URL expires; indexing it would change
+      // the document on every sync.
+      expect(document.content).not.toContain("X-Amz-Expires");
+    });
+
+    it("names blocks it cannot convert on the sync run's log", async () => {
+      const connector = new NotionConnector();
+      const warn = vi.fn();
+      connector.setLogger({ warn, debug: vi.fn() } as never);
+      routedNotionApi({
+        connector,
+        pages: [orderPage],
+        children: orderChildren,
+      });
+
+      await syncDocuments(connector);
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        {
+          pageId: "page-order",
+          title: "Example order",
+          unconverted: { unsupported: 1 },
+        },
+        expect.stringContaining("could not convert"),
+      );
+    });
+
+    it("indexes ten nesting levels, not counting columns, and logs deeper blocks", async () => {
+      const connector = new NotionConnector();
+      const warn = vi.fn();
+      connector.setLogger({ warn, debug: vi.fn() } as never);
+
+      const children: Record<string, unknown[]> = {
+        "page-deep": [block("cols", "column_list", {}, true)],
+        cols: [block("col", "column", {}, true)],
+        col: [block("t1", "toggle", { rich_text: [rt("Level 1")] }, true)],
+      };
+      for (let level = 2; level <= 11; level++) {
+        children[`t${level - 1}`] = [
+          block(
+            `t${level}`,
+            "toggle",
+            { rich_text: [rt(`Level ${level}`)] },
+            level < 11,
+          ),
+        ];
+      }
+      routedNotionApi({
+        connector,
+        pages: [makePage("page-deep", "Deep page")],
+        children,
+      });
+
+      const [document] = await syncDocuments(connector);
+
+      expect(document.content).toContain(`${"  ".repeat(9)}Level 10`);
+      expect(document.content).not.toContain("Level 11");
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          unconverted: { "nested deeper than 10 levels": 1 },
+        }),
+        expect.any(String),
+      );
+    });
+
+    it("restarts numbering after a list is interrupted", async () => {
+      const connector = new NotionConnector();
+      routedNotionApi({
+        connector,
+        pages: [makePage("page-list", "Lists")],
+        children: {
+          "page-list": [
+            block("a", "numbered_list_item", { rich_text: [rt("One")] }),
+            block("b", "numbered_list_item", { rich_text: [rt("Two")] }),
+            block("c", "paragraph", { rich_text: [rt("Break")] }),
+            block("d", "numbered_list_item", { rich_text: [rt("Again")] }),
+          ],
+        },
+      });
+
+      const [document] = await syncDocuments(connector);
+
+      expect(document.content).toBe(
+        "# Lists\n\n1. One\n2. Two\nBreak\n1. Again",
       );
     });
   });

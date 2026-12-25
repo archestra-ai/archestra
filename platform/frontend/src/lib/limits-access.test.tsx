@@ -1,12 +1,23 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { useMyTeams } from "@/lib/teams/team.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+  useSession,
+} from "@/lib/auth/auth.query";
+import {
+  managedTeamsOf,
+  teamEditGrants,
+} from "@/lib/teams/team-access.test-data";
+import { useManagedTeams, useMyTeams } from "@/lib/teams/team.query";
 import { useTeamLimitAccess } from "./limits-access";
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/teams/team.query");
 beforeEach(() => {
+  vi.mocked(useManagedTeams).mockImplementation(
+    managedTeamsOf({ useMyTeams, useScopedCapabilities }) as never,
+  );
   vi.mocked(useSession).mockReturnValue({
     data: { user: { id: "lead" } },
   } as ReturnType<typeof useSession>);
@@ -14,15 +25,15 @@ beforeEach(() => {
     data: false,
     isPending: false,
   } as ReturnType<typeof useHasPermissions>);
+  vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants("a"));
   vi.mocked(useMyTeams).mockReturnValue({
     data: [
       {
         id: "a",
         name: "Parent",
-        myRole: "admin",
         descendantTeams: [{ id: "child", name: "Child" }],
       },
-      { id: "b", myRole: "member" },
+      { id: "b" },
     ],
     isPending: false,
   } as ReturnType<typeof useMyTeams>);
@@ -70,15 +81,17 @@ it("preserves each organization action independently", () => {
   ).toBe(false);
 });
 it("keeps a directly administered child writable through its parent while protecting each top-level ceiling", () => {
+  vi.mocked(useScopedCapabilities).mockReturnValue(
+    teamEditGrants("parent", "child", "other"),
+  );
   vi.mocked(useMyTeams).mockReturnValue({
     data: [
       {
         id: "parent",
-        myRole: "admin",
         descendantTeams: [{ id: "child", name: "Child" }],
       },
-      { id: "child", myRole: "admin", descendantTeams: [] },
-      { id: "other", myRole: "admin", descendantTeams: [] },
+      { id: "child", descendantTeams: [] },
+      { id: "other", descendantTeams: [] },
     ],
     isPending: false,
   } as ReturnType<typeof useMyTeams>);
@@ -101,9 +114,7 @@ it("keeps a directly administered child writable through its parent while protec
     result.current.isLocked({ entityType: "team", entityId: "child" }),
   ).toBe(false);
   vi.mocked(useMyTeams).mockReturnValue({
-    data: [
-      { id: "child", name: "Child", myRole: "admin", descendantTeams: [] },
-    ],
+    data: [{ id: "child", name: "Child", descendantTeams: [] }],
     isPending: false,
   } as unknown as ReturnType<typeof useMyTeams>);
   rerender();
@@ -113,8 +124,9 @@ it("keeps a directly administered child writable through its parent while protec
   ).toBe(true);
 });
 it("does not open Limits for ordinary members", () => {
+  vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants());
   vi.mocked(useMyTeams).mockReturnValue({
-    data: [{ id: "a", myRole: "member" }],
+    data: [{ id: "a" }],
     isPending: false,
   } as ReturnType<typeof useMyTeams>);
   expect(renderHook(useTeamLimitAccess).result.current.canRead).toBe(false);

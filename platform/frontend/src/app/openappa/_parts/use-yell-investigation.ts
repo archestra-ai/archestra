@@ -1,7 +1,7 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { setPendingChatHandoffFiles } from "@/lib/chat/pending-chat-handoff-files";
+import { useRouter } from "@/lib/navigation";
 import { useOpenAppaYellArchive } from "@/lib/openappa-yells.query";
 import { useOpenAppaChatLaunch } from "./openappa-chat-button";
 

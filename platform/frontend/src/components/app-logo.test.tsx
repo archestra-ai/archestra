@@ -7,7 +7,7 @@ const { mockUseOrgTheme, mockUseTheme } = vi.hoisted(() => ({
   mockUseTheme: vi.fn(),
 }));
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     src,

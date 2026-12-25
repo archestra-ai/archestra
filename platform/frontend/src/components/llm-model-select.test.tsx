@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useOrganization } from "@/lib/organization.query";
 import { LlmModelSearchableSelect } from "./llm-model-select";
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({ alt, src }: { alt: string; src: string }) => (
     <img alt={alt} src={src} />
   ),
@@ -183,6 +183,8 @@ describe("LlmModelSearchableSelect", () => {
               outputModalities: ["text"],
               supportsToolCalling: true,
               supportsReasoningEffort: null,
+              outputLength: null,
+              supportedReasoningEfforts: null,
               recommendedForAgents: true,
               pricePerMillionInput: null,
               pricePerMillionOutput: null,
@@ -234,6 +236,8 @@ describe("LlmModelSearchableSelect", () => {
               outputModalities: ["text"],
               supportsToolCalling: true,
               supportsReasoningEffort: true,
+              outputLength: null,
+              supportedReasoningEfforts: null,
               recommendedForAgents: true,
               pricePerMillionInput: null,
               pricePerMillionOutput: null,
@@ -336,5 +340,34 @@ describe("LlmModelSearchableSelect", () => {
 
     await user.click(screen.getByRole("combobox"));
     expect(screen.getByText("Free")).toBeInTheDocument();
+  });
+});
+
+describe("LlmModelSearchableSelect kit variant", () => {
+  it("draws the kit select with a short tag and accepts a typed model id", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    render(
+      <LlmModelSearchableSelect
+        variant="kit"
+        ariaLabel="Model"
+        value=""
+        onValueChange={onValueChange}
+        allowCustom
+        options={[
+          {
+            value: "free-model",
+            model: "free-model",
+            provider: "openrouter",
+            isFree: true,
+          },
+        ]}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Model" }));
+    expect(screen.getByText("Free")).toBeInTheDocument();
+    await user.keyboard("gpt-9");
+    await user.click(screen.getByRole("option", { name: 'Use "gpt-9"' }));
+    expect(onValueChange).toHaveBeenCalledWith("gpt-9");
   });
 });

@@ -2,6 +2,7 @@
 import db from "@/database";
 import { indexFilesIntoKnowledgeBase } from "@/knowledge-base/file-upload/index-file";
 import { knowledgeSourceAccessControlService } from "@/knowledge-base/source-access-control";
+import { createKnowledgeFile } from "@/services/knowledge-file-bytes";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { expect, test } from "@/test";
 import type { AclEntry } from "@/types";
@@ -42,7 +43,7 @@ for (const resource of ["knowledgeFile", "knowledgeConnector"] as const) {
     };
     const file =
       resource === "knowledgeFile"
-        ? await KbFileModel.create({
+        ? await createKnowledgeFile({
             organizationId: org.id,
             uploadedBy: owner.id,
             filename: "policy.txt",
@@ -285,7 +286,7 @@ test("uploaded file grants follow the knowledge base it sits in and include OAut
   });
 
   const kb = await makeKnowledgeBase(org.id, { access: "personal" });
-  const file = await KbFileModel.create({
+  const file = await createKnowledgeFile({
     organizationId: org.id,
     uploadedBy: admin.id,
     filename: "runbook.txt",
@@ -301,6 +302,7 @@ test("uploaded file grants follow the knowledge base it sits in and include OAut
     organizationId: org.id,
     knowledgeBaseId: kb.id,
     fileIds: [file.id],
+    newConnectorEnvironmentId: null,
   });
   expect(indexed.indexed).toBe(1);
 
@@ -449,6 +451,7 @@ test("uploaded file grants follow the knowledge base it sits in and include OAut
     organizationId: org.id,
     knowledgeBaseId: privateTargetKb.id,
     fileIds: [file.id],
+    newConnectorEnvironmentId: null,
   });
   await KbDocumentModel.delete(document.id);
   const [targetConnector] =

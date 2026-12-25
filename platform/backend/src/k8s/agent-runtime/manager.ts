@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { Readable as NodeReadable } from "node:stream";
-import { followAgentCatalogImage } from "@archestra/shared";
+import { workspaceFollowsImage } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
 import { PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import type WebSocket from "ws";
@@ -55,6 +55,7 @@ import {
 } from "@/services/agent-runtime/runtime-contract";
 import { resolveCredential } from "@/services/credentials";
 import { resolveEffectiveNetworkPolicy } from "@/services/environments/network-policy";
+import { GitHubReconnectRequiredError } from "@/services/github-user-connection";
 import type {
   AgentRunInput,
   AgentRunRecord,
@@ -101,6 +102,7 @@ import {
   turnEndingKill,
 } from "./memory-kill";
 import {
+  AGENT_RUNTIME_CREDENTIALS_TASK_ANNOTATION,
   AGENT_RUNTIME_LEASE_SCOPE,
   AGENT_RUNTIME_TASK_LABEL,
   AGENT_RUNTIME_WORKSPACE_LABEL,
@@ -113,18 +115,27 @@ import {
 } from "./network-policy";
 import { resolvePlatformServiceDestination } from "./platform-service";
 import {
+  AGENT_SANDBOX_POD_SUCCEEDED_REASON,
   agentRuntimePodTier,
   classifyAgentRuntimePodFailure,
   describeAgentRuntimePodFailure,
+  describeAgentRuntimePodStop,
 } from "./pod-failure";
+import { agentRuntimeClassDetector } from "./runtime-class";
 import { agentSandboxApi } from "./sandbox-api";
+import {
+  agentSandboxOwnerReference,
+  inheritedSandboxOwnerReferences,
+} from "./sandbox-owner";
 import {
   type AgentRuntimeStartupProgress,
   type AgentRuntimeStartupProgressReporter,
   attachingProgress,
   describeAgentRuntimeStartupProgress,
+  describeSandboxWithoutPod,
   hasAgentRuntimeImagePullFailure,
   isSameAgentRuntimeStartupProgress,
+  podHasNotStarted,
 } from "./startup-phase";
 import { buildTmuxSteerCommand } from "./steering";
 import { withTranscriptRecoveryPod } from "./transcript-recovery";
@@ -156,7 +167,7 @@ class AgentRuntimeManager {
   }
 
   /**
-   * Reject a run on a cluster without the upstream Agent Sandbox controller.
+   * Reject a run when Agent Runtime has no cluster to run on.
    * Every run is a `Sandbox` custom resource; without its CRD the create
    * returns a bare 404 and the run fails before writing any output.
    */
@@ -177,6 +188,9 @@ class AgentRuntimeManager {
    */
   async launch(spec: AgentRunLaunchSpec): Promise<void> {
     await this.assertSandboxApiInstalled();
+    await agentRuntimeClassDetector.assertUsable({
+      privileged: spec.privileged,
+    });
     const clients = this.requireClients();
     const names = agentRuntimeNames(spec.frozenName);
     const { runtimeScope, ...runtimeSpec } = spec;
@@ -228,6 +242,17 @@ class AgentRuntimeManager {
         return;
       }
       this.terminatingSandboxes.add(sandboxKey);
+      // The previous attempt's pod may still be pulling its image, which an
+      // ordinary delete waits out; this attempt reuses its name.
+      await this.forceDeleteUnstartedPods({
+        runtimeScope: withOwner.namespace,
+        workloadName: names.sandbox,
+      }).catch((error) => {
+        logger.warn(
+          { error, sandbox: names.sandbox },
+          "Could not remove a previous Agent run pod that had not started",
+        );
+      });
       if (Date.now() >= startupDeadline) {
         throw tagAgentRunFailure(
           new Error(
@@ -268,6 +293,7 @@ class AgentRuntimeManager {
     await this.applyNetworkPolicy(
       buildAgentRuntimePlatformEgressPolicy({
         spec: withOwner,
+        clusterDnsIps,
         platformNamespace: process.env.POD_NAMESPACE || getK8sNamespace(),
         platformPodLabels: config.agentRuntime.platformPodSelector,
         platformPorts: [config.api.port],
@@ -513,15 +539,17 @@ class AgentRuntimeManager {
     });
     let container = findAgentRuntimeContainer(sandbox);
     // A platform upgrade moves the maintained image tag under a retained
-    // workspace. Its old wrapper may no longer speak to this backend, so the
-    // next turn starts on the current image rather than refusing the workspace.
+    // workspace, and a release of an Agent's own image moves its tag or digest.
+    // The old wrapper may no longer speak to this backend, so the next turn
+    // starts on the current image rather than refusing the workspace.
     if (
       container &&
       container.image !== params.spec.image &&
-      followAgentCatalogImage({
-        image: container.image ?? "",
+      workspaceFollowsImage({
+        saved: container.image ?? "",
+        next: params.spec.image,
         catalogImages: config.agentRuntime.catalogImages,
-      }) === params.spec.image &&
+      }) &&
       Boolean(container.securityContext?.privileged) === params.spec.privileged
     ) {
       sandbox = await this.moveWorkspaceToImage({
@@ -591,16 +619,10 @@ class AgentRuntimeManager {
             labels: {
               [AGENT_RUNTIME_WORKSPACE_LABEL]: params.session.workloadName,
             },
-            ownerReferences: sandbox.metadata.uid
-              ? [
-                  {
-                    apiVersion: sandbox.apiVersion,
-                    kind: sandbox.kind,
-                    name: sandbox.metadata.name ?? params.session.workloadName,
-                    uid: sandbox.metadata.uid,
-                  },
-                ]
-              : undefined,
+            ownerReferences: ownedBySandbox(
+              sandbox,
+              params.session.workloadName,
+            ),
           },
           type: "Opaque",
           stringData: {
@@ -676,6 +698,7 @@ class AgentRuntimeManager {
     });
     if (!podName) throw new Error("The Agent is not running");
     await this.projectWarmCredentials(session, podName);
+    await this.promptCredentialProjection(session, podName);
     const script = pending?.data?.request;
     if (!script) {
       const published = await this.execInPod({
@@ -725,8 +748,14 @@ class AgentRuntimeManager {
     });
   }
 
-  /** CAS against release/continuation: a stale refresher cannot restore revoked values. */
-  async refreshCredentials(session: AgentRunRecord): Promise<void> {
+  /**
+   * CAS against release/continuation: a stale refresher cannot restore revoked values.
+   * Returns the personal credentials that stopped working on this pass and
+   * whose owner has not been told yet, so the caller can ask them to connect again.
+   */
+  async refreshCredentials(
+    session: AgentRunRecord,
+  ): Promise<Array<{ key: string; credentialId: string }>> {
     const clients = this.requireClients();
     const name = agentRuntimeNames(session.workloadName).secret;
     const secret = await clients.coreApi
@@ -736,35 +765,67 @@ class AgentRuntimeManager {
         throw error;
       });
     const encoded = secret?.data?.[AGENT_RUNTIME_CREDENTIALS_SECRET_KEY];
-    if (!encoded) return;
+    if (!encoded) return [];
     const parsed = RenewableCredentialBundleSchema.safeParse(
       JSON.parse(Buffer.from(encoded, "base64").toString("utf8")),
     );
-    if (!parsed.success || parsed.data.taskId !== session.taskId) return;
+    if (!parsed.success || parsed.data.taskId !== session.taskId) return [];
     const bundle = parsed.data;
     let changed = false;
+    // Personal connections that stopped working on this pass and whose owner
+    // has not been told yet.
+    const reconnect: Array<{ key: string; credentialId: string }> = [];
     for (const [key, current] of Object.entries(bundle.credentials)) {
-      if (current.expiresAt - Date.now() > 15 * 60_000) continue;
-      const next = await resolveCredential({
-        organizationId: session.organizationId,
-        credentialId: current.credentialId,
-        scope: current.scope ?? "organization",
-        userId: session.actorUserId,
-        minimumValidityMs: 55 * 60_000,
-      });
+      const personal = current.scope === "personal";
+      const expiring = current.expiresAt - Date.now() <= 15 * 60_000;
+      // GitHub revokes a user token as soon as anything refreshes the
+      // connection it came from: another run, an MCP install. The run's copy
+      // then fails long before its expiry, so every pass picks up the
+      // connection's current personal value, refreshing only when it expires.
+      if (!expiring && !personal) continue;
+      let next: Awaited<ReturnType<typeof resolveCredential>>;
+      try {
+        next = await resolveCredential({
+          organizationId: session.organizationId,
+          credentialId: current.credentialId,
+          scope: current.scope ?? "organization",
+          userId: session.actorUserId,
+          minimumValidityMs: expiring ? 55 * 60_000 : 0,
+        });
+      } catch (error) {
+        if (!(error instanceof GitHubReconnectRequiredError)) throw error;
+        // Keep the old value until it expires; only the person can fix this.
+        if (!current.reconnectNotified) {
+          bundle.credentials[key] = { ...current, reconnectNotified: true };
+          reconnect.push({ key, credentialId: current.credentialId });
+          changed = true;
+        }
+        continue;
+      }
+      if (
+        next?.value &&
+        next.value === current.value &&
+        next.expiresAt === current.expiresAt &&
+        !current.reconnectNotified
+      )
+        continue;
+      const lost = personal && !next?.value;
+      if (lost && !current.reconnectNotified)
+        reconnect.push({ key, credentialId: current.credentialId });
       bundle.credentials[key] = {
         ...current,
         credentialId: current.credentialId,
         value: next?.value ?? "",
         expiresAt: next?.expiresAt ?? 0,
+        reconnectNotified: lost ? true : undefined,
       };
       changed = true;
     }
     if (!changed) {
       await this.projectWarmCredentials(session);
-      return;
+      return [];
     }
-    await clients.coreApi
+    const patched = await clients.coreApi
       .patchNamespacedSecret(
         {
           namespace: session.runtimeScope,
@@ -778,11 +839,15 @@ class AgentRuntimeManager {
         },
         setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
       )
+      .then(() => true)
       .catch((error) => {
         if (!isK8sConflictError(error) && !isK8sNotFoundError(error))
           throw error;
+        return false;
       });
     await this.projectWarmCredentials(session);
+    // Only once the flag is stored, so a lost write cannot repeat the notice.
+    return patched ? reconnect : [];
   }
 
   async hasRetainedTerminal(
@@ -813,7 +878,7 @@ class AgentRuntimeManager {
   ): Promise<void> {
     const retainCredentials = Boolean(
       options?.retainInteractiveSession &&
-        (await this.hasRetainedTerminal(session)),
+      (await this.hasRetainedTerminal(session)),
     );
     if (!retainCredentials) {
       await this.revokeRunCredentials(session);
@@ -869,6 +934,7 @@ class AgentRuntimeManager {
     const pod = await this.findPod(session);
     if (pod?.status?.phase !== "Running" || !pod.metadata?.name) {
       await this.suspendWorkspace(session);
+      await this.forceDeleteUnstartedPods(session);
       return "suspended";
     }
     await this.execInPod({
@@ -907,6 +973,43 @@ class AgentRuntimeManager {
       },
       setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
     );
+  }
+
+  /**
+   * Remove at once this workspace's pods that have not started a container.
+   *
+   * A pod still pulling its image runs nothing, so it has nothing to stop
+   * gracefully, yet an ordinary delete leaves it Terminating until the pull
+   * ends: minutes for a multi-GB image on a cold node. A retry of the run
+   * reuses the pod's name and waits for it all that time. The UID
+   * precondition keeps a newer pod under the same name safe.
+   */
+  async forceDeleteUnstartedPods(
+    session: Pick<AgentRunRecord, "runtimeScope" | "workloadName">,
+  ): Promise<void> {
+    const { coreApi } = this.requireClients();
+    const pods = await coreApi.listNamespacedPod({
+      namespace: session.runtimeScope,
+      labelSelector: `${AGENT_RUNTIME_WORKSPACE_LABEL}=${session.workloadName}`,
+    });
+    for (const pod of pods.items) {
+      const name = pod.metadata?.name;
+      if (!name || !podHasNotStarted(pod)) continue;
+      await coreApi
+        .deleteNamespacedPod({
+          name,
+          namespace: session.runtimeScope,
+          // In the body: with a body, the query's grace period is not used.
+          body: {
+            gracePeriodSeconds: 0,
+            preconditions: { uid: pod.metadata?.uid },
+          },
+        })
+        .catch((error) => {
+          if (!isK8sNotFoundError(error) && !isK8sConflictError(error))
+            throw error;
+        });
+    }
   }
 
   async getLastWorkspaceActivity(
@@ -1098,16 +1201,29 @@ class AgentRuntimeManager {
     steerMode: AgentRuntimeSteerMode;
     message: string;
   }): Promise<void> {
-    const podName = await this.findPodName(params.session);
-    if (!podName) {
-      throw new Error("This session has no running pod to steer");
-    }
     // A steer is one message. Newlines are stripped rather than escaped because
     // both delivery paths treat them as submit: send-keys passes them to the
     // pty as Enter, and the FIFO reader takes a line at a time.
     const message = params.message.replace(/[\r\n]+/g, " ").trim();
     if (!message) {
       throw new Error("A steer message cannot be only whitespace");
+    }
+    // A resumed run's pod exists before it can take a message: scheduling, the
+    // image pull and its init container can take tens of seconds. Wait for it
+    // the way attach does, rather than refusing a steer sent in that window.
+    // Only a run with no pod at all has nothing to steer.
+    if (!(await this.findPod(params.session))) {
+      throw new Error("This session has no running pod to steer");
+    }
+    const podName = await this.waitForRunningPod({
+      session: params.session,
+      timeoutMessage: "Timed out waiting for the Agent pod to accept a message",
+    });
+    if (!podName) {
+      throw new Error("This session has no running pod to steer");
+    }
+    if (params.steerMode === "tmux_keys") {
+      await this.waitForTmuxSession({ session: params.session, podName });
     }
 
     const command =
@@ -1283,7 +1399,23 @@ class AgentRuntimeManager {
   async getStartupProgress(
     session: Pick<AgentRunRecord, "taskId" | "runtimeScope" | "workloadName">,
   ): Promise<AgentRuntimeStartupProgress & { resourceName: string | null }> {
-    const pod = await this.findPod(session);
+    const pods = await this.listWorkspacePods(session);
+    const pod =
+      pods.find((candidate) => !candidate.metadata?.deletionTimestamp) ?? null;
+    // Before this attempt's pod exists, a previous attempt's pod may still
+    // be stopping under the same name. "Waiting to be scheduled" would hide
+    // what the run is actually waiting for.
+    const stopping = pod
+      ? undefined
+      : pods.find((candidate) => candidate.metadata?.deletionTimestamp);
+    if (stopping) {
+      return {
+        phase: "queued",
+        message: "Waiting for the previous attempt's pod to stop",
+        detail: null,
+        resourceName: stopping.metadata?.name ?? null,
+      };
+    }
     return {
       ...describeAgentRuntimeStartupProgress(pod),
       resourceName: pod?.metadata?.name ?? null,
@@ -1300,17 +1432,22 @@ class AgentRuntimeManager {
   async findPod(
     session: Pick<AgentRunRecord, "taskId" | "runtimeScope" | "workloadName">,
   ): Promise<k8s.V1Pod | null> {
-    const clients = this.requireClients();
-    const pods = await clients.coreApi.listNamespacedPod({
+    return (
+      (await this.listWorkspacePods(session)).find(
+        (candidate) => !candidate.metadata?.deletionTimestamp,
+      ) ?? null
+    );
+  }
+
+  /** Every named pod of a workspace, those being deleted included. */
+  private async listWorkspacePods(
+    session: Pick<AgentRunRecord, "runtimeScope" | "workloadName">,
+  ): Promise<k8s.V1Pod[]> {
+    const pods = await this.requireClients().coreApi.listNamespacedPod({
       namespace: session.runtimeScope,
       labelSelector: `${AGENT_RUNTIME_WORKSPACE_LABEL}=${session.workloadName}`,
     });
-    return (
-      pods.items.find(
-        (candidate) =>
-          candidate.metadata?.name && !candidate.metadata.deletionTimestamp,
-      ) ?? null
-    );
+    return pods.items.filter((candidate) => candidate.metadata?.name);
   }
 
   /**
@@ -1454,9 +1591,18 @@ class AgentRuntimeManager {
           params.session.runtimeScope,
           condition,
         );
+        // A pod that exited 0 under a turn with no result was stopped from
+        // outside (node shutdown, Spot preemption), not finished.
+        const stopped =
+          !podFailure &&
+          !expired &&
+          finished?.reason === AGENT_SANDBOX_POD_SUCCEEDED_REASON
+            ? describeAgentRuntimePodStop(pod, params.session.runtimeScope)
+            : null;
         if (finished || expired || podFailure) {
           const reason =
             podFailure ??
+            stopped?.reason ??
             condition?.message ??
             condition?.reason ??
             "The Agent Runtime run exited without completing";
@@ -1475,7 +1621,7 @@ class AgentRuntimeManager {
               ? classifyAgentRuntimePodFailure(pod)
               : expired
                 ? "run.deadline_exceeded"
-                : "pod.failed",
+                : (stopped?.code ?? "pod.failed"),
           );
           if (killed && running) {
             return {
@@ -1648,6 +1794,15 @@ class AgentRuntimeManager {
         );
       }
     }
+    // The foreground delete above stops the pod gracefully, which for a pod
+    // still pulling its image lasts as long as the pull.
+    await this.forceDeleteUnstartedPods(session).catch((error) => {
+      errors.push(error);
+      logger.warn(
+        { error, sessionId: session.id },
+        "Failed to remove an Agent run pod that had not started",
+      );
+    });
     if (errors.length)
       throw new AggregateError(errors, "Saved file cleanup did not complete");
   }
@@ -1793,6 +1948,39 @@ class AgentRuntimeManager {
     });
   }
 
+  /**
+   * The kubelet reloads a mounted Secret on its next periodic sync, which can
+   * be more than a minute away. A change to the Pod makes it sync now, so the
+   * turn's wait for its own credentials lasts a moment. Best-effort: without
+   * it the turn still starts once the periodic sync delivers them.
+   */
+  private async promptCredentialProjection(
+    session: AgentRunRecord,
+    podName: string,
+  ): Promise<void> {
+    try {
+      await this.requireClients().coreApi.patchNamespacedPod(
+        {
+          namespace: session.runtimeScope,
+          name: podName,
+          body: {
+            metadata: {
+              annotations: {
+                [AGENT_RUNTIME_CREDENTIALS_TASK_ANNOTATION]: session.taskId,
+              },
+            },
+          },
+        },
+        setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+      );
+    } catch (error) {
+      logger.warn(
+        { error, sessionId: session.id, taskId: session.taskId },
+        "Could not prompt the Agent Runtime Pod to load this turn's credentials",
+      );
+    }
+  }
+
   private async refreshWorkspaceEgress(params: {
     sandbox: AgentSandbox;
     spec: Pick<
@@ -1818,7 +2006,7 @@ class AgentRuntimeManager {
       taskId,
       frozenName: params.spec.frozenName,
       namespace: params.spec.runtimeScope,
-      ownerReferences: params.sandbox.metadata.ownerReferences,
+      ownerReferences: inheritedSandboxOwnerReferences(params.sandbox),
     };
     const clusterDnsIps = await clusterDnsResolver.getClusterDnsIps(
       clients.coreApi,
@@ -1837,6 +2025,7 @@ class AgentRuntimeManager {
     await this.applyNetworkPolicy(
       buildAgentRuntimePlatformEgressPolicy({
         spec,
+        clusterDnsIps,
         platformNamespace: process.env.POD_NAMESPACE || getK8sNamespace(),
         platformPodLabels: config.agentRuntime.platformPodSelector,
         platformPorts: [config.api.port],
@@ -2205,9 +2394,21 @@ done`
       lastProgress = progress;
       await delay(AGENT_RUNTIME_INPUT_STAGING_POLL_MS);
     }
+    // Without a pod there is no pod status to explain the wait; the sandbox
+    // controller that should have created one says why on the sandbox.
+    const noPod = lastPod
+      ? null
+      : describeSandboxWithoutPod(
+          await readWorkspaceSandbox({
+            api: this.requireClients().customObjectsApi,
+            namespace: params.session.runtimeScope,
+            name: agentRuntimeNames(params.session.workloadName).sandbox,
+            bypassCache: true,
+          }).catch(() => null),
+        );
     throw tagAgentRunFailure(
       new Error(
-        `${params.timeoutMessage} within ${config.agentRuntime.podStartTimeoutSeconds} seconds.${lastProgress ? ` Last observed startup step: ${lastProgress.message}.` : ""}`,
+        `${params.timeoutMessage} within ${config.agentRuntime.podStartTimeoutSeconds} seconds.${lastProgress ? ` Last observed startup step: ${lastProgress.message}.` : ""}${noPod ? ` ${noPod}` : ""}`,
       ),
       hasAgentRuntimeImagePullFailure(lastPod)
         ? "pod.image_pull"
@@ -2295,6 +2496,14 @@ interface RunningContainer {
  * kubelet: no running container). Denied access, throttling and an
  * unreachable API server are not.
  */
+function ownedBySandbox(
+  sandbox: AgentSandbox,
+  fallbackName: string,
+): k8s.V1OwnerReference[] | undefined {
+  const owner = agentSandboxOwnerReference(sandbox, fallbackName);
+  return owner ? [owner] : undefined;
+}
+
 function mayMeanContainerExit(error: unknown): boolean {
   if (error instanceof AgentRuntimeCommandFailedError) return true;
   return (
@@ -2314,8 +2523,11 @@ function agentRuntimeContainerKey(pod: k8s.V1Pod): string {
   return `${pod.metadata?.name ?? ""}/${status?.containerID ?? ""}`;
 }
 
-/** Only used for read-only completion observations, never workload mutations. */
-function isTransientObservationError(error: unknown): boolean {
+/**
+ * Whether a call to the cluster failed without saying anything about the run.
+ * Only for reads and for steps that are safe to repeat, never other mutations.
+ */
+export function isTransientObservationError(error: unknown): boolean {
   if (isTransientK8sApiError(error)) return true;
   if (error instanceof AgentRuntimeCommandTransportError) return true;
   if (!error || typeof error !== "object") return false;
@@ -2382,7 +2594,7 @@ const AGENT_RUNTIME_INPUT_STAGING_POLL_MS = 500;
 const AGENT_RUNTIME_POD_REMOVAL_TIMEOUT_MS = 5 * 60_000;
 const AGENT_RUNTIME_ATTACH_TIMEOUT_MS = 60_000;
 const AGENT_SANDBOX_CONTROLLER_MISSING_MESSAGE =
-  "Agent Runtime needs the Agent Sandbox controller, and this cluster does not have it installed. Ask an administrator to install it.";
+  "Agent Runtime has no Kubernetes cluster to run on. Ask an administrator to set it up.";
 
 function agentRuntimeTerminalAttachCommand(): string[] {
   return [AGENT_RUNTIME_ATTACH_SCRIPT];

@@ -4,15 +4,18 @@ import {
   MESSAGING_CHANNEL_LABELS,
   type MessagingChannelId,
 } from "@archestra/shared";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { ChannelIcon } from "@/components/channel-icon";
-import { SectionSubnavLink } from "@/components/section-nav";
+import Link from "@/components/link";
 import { useMessagingChannelCatalog } from "@/lib/integration-overrides";
+import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { useTriggerStatuses } from "./use-trigger-statuses";
 
-/** The providers this deployment offers, each with its page and whether it works. */
+/**
+ * The providers this deployment offers, each with its page and whether it
+ * works. `active` is null until that is known, so a provider that works is
+ * not first drawn as "Not set up".
+ */
 export function useMessagingProviders() {
   const catalog = useMessagingChannelCatalog();
   const statuses = useTriggerStatuses();
@@ -24,8 +27,9 @@ export function useMessagingProviders() {
     id,
     label: MESSAGING_CHANNEL_LABELS[id],
     href: `/settings/messaging-channels/${id}`,
-    active:
-      id === "ms-teams"
+    active: statuses.isLoading
+      ? null
+      : id === "ms-teams"
         ? statuses.msTeams
         : id === "slack"
           ? statuses.slack
@@ -35,30 +39,6 @@ export function useMessagingProviders() {
               ? statuses.jira
               : statuses.email,
   }));
-}
-
-/** The providers listed under Messaging Channels in the settings sidebar. */
-export function MessagingProvidersSubnav() {
-  const pathname = usePathname();
-  const providers = useMessagingProviders();
-  return (
-    <div className="flex flex-col gap-0.5 pb-1">
-      {providers.map((provider) => (
-        <SectionSubnavLink
-          key={provider.id}
-          href={provider.href}
-          active={pathname === provider.href}
-          icon={<ChannelIcon channel={provider.id} className="size-4" />}
-          label={provider.label}
-          status={
-            provider.active
-              ? { label: "Active", ok: true }
-              : { label: "Not set up", ok: false }
-          }
-        />
-      ))}
-    </div>
-  );
 }
 
 /**

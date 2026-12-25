@@ -1,14 +1,22 @@
 // This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import {
+  ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+  CONNECT_OAUTH_SCOPE,
   DEFAULT_ADMIN_EMAIL,
   IDENTITY_PROVIDER_ID,
   OAUTH_GRANT_TYPE,
+  OAUTH_SCOPES,
   OFFLINE_ACCESS_OAUTH_SCOPE,
   RouteId,
 } from "@archestra/shared";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { RateLimiterRes } from "rate-limiter-flexible";
 import { z } from "zod";
+import {
+  countUnauthenticatedResponse,
+  refuseRepeatedAuthFailures,
+} from "@/auth/auth-failure-rate-limit";
 import { auth as betterAuth } from "@/auth/better-auth";
 import { ensureCimdClientRegistered, isCimdClientId } from "@/auth/cimd";
 import config from "@/config";
@@ -35,6 +43,10 @@ import {
   isConnectorTargetedResource,
   resolveAppConnectorResource,
 } from "@/services/apps/app-connector-resource";
+import {
+  ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS,
+  exchangeArchestraCliToken,
+} from "@/services/archestra-cli-grant";
 import { defaultAdminPasswordCheck } from "@/services/default-admin-password";
 import {
   buildOAuthIssuer,
@@ -42,19 +54,34 @@ import {
   MCP_RESOURCE_REFERENCE_PREFIX,
 } from "@/services/identity-providers/enterprise-managed/authorization";
 import { issueManagedOauthClientAccessToken } from "@/services/oauth-client-credentials";
+// SPDX-SnippetEnd
 import { revokeManagedOauthClientAccessToken } from "@/services/oauth-client-revocation";
 import {
+  dropRevokedRefreshToken,
+  keepRefreshedPairOfLiveGrant,
   shieldRefreshTokenGrant,
   shieldRevocationRequest,
 } from "@/services/oauth-refresh-replay";
 import { oauthRevocationRateLimiter } from "@/services/oauth-revocation-rate-limit";
 import { oauthTokenRateLimiter } from "@/services/oauth-token-rate-limit";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import type { FederationRequestContext } from "@/services/workload-identity/federated-token";
+import {
+  authenticateOauthClientAssertion,
+  type FederatedOauthClient,
+} from "@/services/workload-identity/oauth-client-assertion";
+import {
+  exchangeWorkloadAuthorizationGrant,
+  isWorkloadAuthorizationGrant,
+} from "@/services/workload-identity/workload-authorization-grant";
 import { ApiError, constructResponseSchema } from "@/types";
 import {
   isLoopbackRedirectUri,
   loopbackRedirectUriMatchesIgnoringPort,
 } from "@/utils/network";
-import { isPublicOAuthCorsPath } from "./oauth-cors";
+import { isPublicOAuthCorsPath, isSamlAssertionPost } from "./oauth-cors";
 import { getPublicRequestOrigin } from "./request-origin";
 
 /**
@@ -91,6 +118,12 @@ function hasTwoFactorChallengeCookie(cookieHeader: string | undefined) {
 }
 
 const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
+  // Sign-in, OAuth and the other better-auth routes check credentials in their
+  // handlers: an address that failed too often is refused first, and each
+  // 401 they answer counts as a failure.
+  fastify.addHook("onRequest", refuseRepeatedAuthFailures);
+  fastify.addHook("onResponse", countUnauthenticatedResponse);
+
   /**
    * Pre-authentication state for the auth pages. Unauthenticated by design:
    * it is read before any session exists.
@@ -186,7 +219,8 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       tags: ["Auth"],
     },
     async handler(request, reply) {
-      const body = request.body as Record<string, unknown>;
+      // A request without a body still goes to better-auth, which answers it.
+      const body = (request.body ?? {}) as Record<string, unknown>;
       const memberIdOrEmail =
         (body.memberIdOrEmail as string) ||
         (body.memberIdOrUserId as string) ||
@@ -362,11 +396,28 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // Forward to better-auth
       const url = new URL(request.url, `http://${request.headers.host}`);
 
+      // Strip `resource` (RFC 8707) here too, as the token route does. MCP
+      // clients send their per-gateway URL (`/v1/mcp/{profileId}`), and the
+      // OAuth provider rejects any resource that is not a registered
+      // `oauth_resource` row by redirecting back with `invalid_target`, which
+      // ends the sign-in. The token route binds audiences itself after mint.
+      url.searchParams.delete("resource");
+
       // Per OAuth 2.1, scopes must be declared at Dynamic Client Registration
       // (DCR) and re-validated at authorize. The OAuth provider checks the
       // authorize-time scopes against the client's *stored* scopes, so the two
       // must agree. Two native-client mismatches need reconciling here:
       const currentScopes = url.searchParams.get("scope") ?? "";
+      if (
+        clientId !== ARCHESTRA_CLI_OAUTH_CLIENT_ID &&
+        currentScopes.split(" ").includes(CONNECT_OAUTH_SCOPE)
+      ) {
+        return reply.status(400).send({
+          error: "invalid_scope",
+          error_description:
+            "The connect scope is reserved for the archestra program.",
+        });
+      }
       if (clientId) {
         const client = await OAuthClientModel.findByClientId(clientId);
         const clientHasOfflineAccess = !!client?.scopes?.includes(
@@ -423,10 +474,10 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
   // OAuth 2.1 Token — strip the `resource` parameter before forwarding to
   // better-auth. MCP clients (e.g. Cursor, Claude Code) include `resource`
-  // with dynamic per-profile URLs like `/v1/mcp/{profileId}`. better-auth's
-  // `validAudiences` only supports exact-match strings so there is no way to
-  // whitelist a dynamic path. Stripping `resource` causes better-auth to
-  // issue opaque tokens instead of JWTs, which our MCP Gateway token
+  // with dynamic per-profile URLs like `/v1/mcp/{profileId}`. better-auth
+  // accepts only resources registered as exact `oauth_resource` rows, so there
+  // is no way to allow a dynamic path. Stripping `resource` causes better-auth
+  // to issue opaque tokens instead of JWTs, which our MCP Gateway token
   // validator already handles.
   //
   // Also handles CIMD: if the client_id is a URL, auto-register the client
@@ -513,6 +564,40 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      // A Workload Authorization Grant is told from an ID-JAG by its `typ`
+      // header, before any client is looked for: it comes with none.
+      if (
+        body?.grant_type === OAUTH_GRANT_TYPE.JwtBearer &&
+        isWorkloadAuthorizationGrant(body.assertion)
+      ) {
+        const result = await exchangeWorkloadAuthorizationGrant({
+          assertion: body.assertion as string,
+          resource: optionalString(body.resource),
+          scope: optionalString(body.scope),
+          request: federationRequestContext(request),
+        });
+        return reply.status(result.statusCode).send(result.body);
+      }
+      // SPDX-SnippetEnd
+      if (body?.grant_type === OAUTH_GRANT_TYPE.TokenExchange) {
+        const result = await exchangeArchestraCliToken({
+          clientId: optionalString(body.client_id),
+          subjectToken: optionalString(body.subject_token),
+          subjectTokenType: optionalString(body.subject_token_type),
+          scope: optionalString(body.scope),
+          resource: optionalString(body.resource),
+          tokenEndpointOrigin: getPublicRequestOrigin(request),
+        });
+        return reply
+          .status(result.ok ? 200 : result.statusCode)
+          .header("cache-control", "no-store")
+          .header("pragma", "no-cache")
+          .send(result.body);
+      }
+
       if (body?.grant_type === OAUTH_GRANT_TYPE.JwtBearer) {
         const { clientId: authenticatedClientId, clientSecret } =
           extractOAuthClientCredentials({
@@ -537,6 +622,28 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
             authorizationHeader: request.headers.authorization,
             body,
           });
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        // A workload's own OIDC token in place of the secret (RFC 7523).
+        if (body.client_assertion !== undefined) {
+          const assertion = await authenticateOauthClientAssertionGrant({
+            clientId: authenticatedClientId,
+            clientSecret,
+            body,
+            request,
+          });
+          if (!assertion.ok)
+            return reply.status(assertion.statusCode).send(assertion.body);
+          const result = await issueManagedOauthClientAccessToken({
+            scope: body.scope as string | undefined,
+            federated: assertion.federated,
+          });
+          return reply
+            .status(result.ok ? 200 : result.statusCode)
+            .send(result.body);
+        }
+        // SPDX-SnippetEnd
         const result = await issueManagedOauthClientAccessToken({
           clientId: authenticatedClientId,
           clientSecret,
@@ -646,6 +753,30 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const response = await betterAuth.handler(req);
       const rawResponseBody = await readBetterAuthResponseBody(response);
+
+      // A refresh that better-auth rotated while the user's grant for the
+      // client ended (a revoke of the computer that had the agent) must not
+      // leave the new pair standing.
+      if (
+        response.ok &&
+        body?.grant_type === "refresh_token" &&
+        !(await keepRefreshedPairOfLiveGrant({
+          presentedRefreshToken:
+            typeof body.refresh_token === "string"
+              ? body.refresh_token
+              : undefined,
+          responseBody: rawResponseBody,
+        }))
+      ) {
+        return reply
+          .status(400)
+          .header("cache-control", "no-store")
+          .header("pragma", "no-cache")
+          .send({
+            error: "invalid_grant",
+            error_description: "the grant was revoked",
+          });
+      }
 
       // Bind a shareable-App connector token to its canonical resource URI
       // (RFC 8707) so it is accepted only at its own connector — before deriving
@@ -851,6 +982,11 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
           body: serializedBody,
         }),
       );
+      if (response.ok) {
+        await dropRevokedRefreshToken({
+          token: typeof body?.token === "string" ? body.token : undefined,
+        });
+      }
       relayBetterAuthResponse({
         reply,
         response,
@@ -989,8 +1125,38 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         "[auth:oauth2/register] Dynamic client registration request received",
       );
 
+      if (
+        typeof body.scope === "string" &&
+        body.scope.split(" ").includes(CONNECT_OAUTH_SCOPE)
+      ) {
+        return reply.status(400).send({
+          error: "invalid_scope",
+          error_description:
+            "The connect scope is reserved for the archestra program.",
+        });
+      }
+
+      if (body.scope === undefined) {
+        body.scope = OAUTH_SCOPES.filter(
+          (scope) => scope !== CONNECT_OAUTH_SCOPE,
+        ).join(" ");
+      }
+
       // Override any client-provided value — see route comment above
       body.token_endpoint_auth_method = "none";
+
+      // OIDC, and the OAuth provider with it, treats an omitted
+      // application_type as "web", which accepts only https redirect URIs on
+      // non-loopback hosts. Every client registered here is public, so one
+      // that omits it and lists a loopback or custom-scheme redirect URI (e.g.
+      // Claude Code, MCP Inspector, Cursor) is a native app (RFC 8252).
+      if (
+        body.application_type === undefined &&
+        Array.isArray(body.redirect_uris) &&
+        body.redirect_uris.some((uri) => !isWebRedirectUri(uri))
+      ) {
+        body.application_type = "native";
+      }
 
       // Native MCP clients (e.g. Claude Desktop) register the refresh_token
       // grant but list only "mcp" in their requested scope, then ask for
@@ -1032,9 +1198,18 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const response = await betterAuth.handler(req);
 
       if (response.ok && response.body) {
-        const responseText = await response.text();
+        let responseText = await response.text();
         try {
           const registrationResponse = JSON.parse(responseText);
+          if (typeof registrationResponse.client_id === "string") {
+            const scopes = await OAuthClientModel.removeConnectScope(
+              registrationResponse.client_id,
+            );
+            if (typeof registrationResponse.scope === "string") {
+              registrationResponse.scope = scopes.join(" ");
+              responseText = JSON.stringify(registrationResponse);
+            }
+          }
           logger.info(
             {
               clientId: registrationResponse.client_id,
@@ -1052,6 +1227,7 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response.headers.forEach((value: string, key: string) => {
           reply.header(key, value);
         });
+        reply.header("content-length", Buffer.byteLength(responseText));
         reply.send(responseText);
         return;
       }
@@ -1264,10 +1440,9 @@ async function getGoogleHostedDomainHint(): Promise<string | undefined> {
     return undefined;
   }
 
-  const { default: IdentityProviderModel } = await import(
-    // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-    "@/models/identity-provider.ee"
-  );
+  const { default: IdentityProviderModel } =
+    // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+    await import("@/models/identity-provider.ee");
   const provider = await IdentityProviderModel.findByProviderId(
     IDENTITY_PROVIDER_ID.GOOGLE,
   );
@@ -1279,6 +1454,68 @@ function appendHostedDomainHint(urlString: string, hostedDomainHint: string) {
   const url = new URL(urlString);
   url.searchParams.set("hd", hostedDomainHint);
   return url.toString();
+}
+// SPDX-SnippetEnd
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+async function authenticateOauthClientAssertionGrant(params: {
+  clientId: string | undefined;
+  clientSecret: string | undefined;
+  body: Record<string, unknown>;
+  request: FastifyRequest;
+}): Promise<
+  | { ok: true; federated: FederatedOauthClient }
+  | { ok: false; statusCode: number; body: Record<string, unknown> }
+> {
+  if (params.clientSecret)
+    return {
+      ok: false,
+      statusCode: 400,
+      body: {
+        error: "invalid_request",
+        error_description:
+          "Authenticate with either client_secret or client_assertion, not both",
+      },
+    };
+  const result = await authenticateOauthClientAssertion({
+    clientId: params.clientId,
+    clientAssertionType: optionalString(params.body.client_assertion_type),
+    clientAssertion: optionalString(params.body.client_assertion) ?? "",
+    request: federationRequestContext(params.request),
+  });
+  if (!result.ok)
+    return {
+      ok: false,
+      statusCode: result.error === "invalid_request" ? 400 : 401,
+      body: { error: result.error, error_description: result.description },
+    };
+  return {
+    ok: true,
+    federated: {
+      client: result.client,
+      federatedCredentialId: result.federatedCredentialId,
+    },
+  };
+}
+
+/** Where a token endpoint request came from, for the audit log. */
+function federationRequestContext(
+  request: FastifyRequest,
+): FederationRequestContext {
+  return {
+    method: request.method,
+    path: "/api/auth/oauth2/token",
+    route: request.routeOptions.url ?? null,
+    requestId: request.id,
+    sourceIp: request.ip || null,
+    userAgent: (request.headers["user-agent"] as string | undefined) ?? null,
+  };
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
 }
 // SPDX-SnippetEnd
 
@@ -1458,8 +1695,6 @@ function shouldSkipForwardedAuthHeader(headerName: string): boolean {
  *   server-to-server, with no Origin. Better Auth's CSRF check rejects any
  *   state-changing request that lacks an Origin with `MISSING_OR_NULL_ORIGIN`
  *   before it ever consults `trustedOrigins`, so without this those flows 403.
- *   This mirrors what the frontend proxy already does for the browser path
- *   (`frontend/src/app/api/auth/[...path]/route.ts`, `frontend/src/proxy.ts`).
  *   Scoped to the same public OAuth paths as the permissive CORS policy so the
  *   carve-out is visible and symmetric: the credentialed browser routes (sign-in,
  *   consent, authorize) keep Better Auth's full origin-based CSRF protection.
@@ -1471,6 +1706,7 @@ function buildBetterAuthForwardedHeaders(
     headers: Record<string, unknown>;
     ip?: string | null;
     url: string;
+    method?: string;
   },
   skipHeader?: (headerName: string) => boolean,
 ): Headers {
@@ -1490,7 +1726,10 @@ function buildBetterAuthForwardedHeaders(
   // on Better Auth's full origin-based CSRF protection — a missing Origin on
   // those must stay missing rather than be back-filled with the frontend origin.
   const origin = headers.get("origin");
-  if ((!origin || origin === "null") && isPublicOAuthCorsPath(request.url)) {
+  if (
+    (!origin || origin === "null") &&
+    (isPublicOAuthCorsPath(request.url) || isSamlAssertionPost(request))
+  ) {
     headers.set("origin", config.frontendBaseUrl);
   }
   return headers;
@@ -1527,18 +1766,29 @@ async function applyOrganizationOAuthTokenLifetimeToResponse(params: {
     return responseText;
   }
 
-  const lifetimeSeconds = await getOAuthAccessTokenLifetimeSeconds({
-    resource: params.resource,
-    referenceId: storedToken?.referenceId,
-    tokenEndpointOrigin: params.tokenEndpointOrigin,
-    userId: storedToken.userId,
-  });
+  const lifetimeSeconds =
+    storedToken.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID
+      ? ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS
+      : await getOAuthAccessTokenLifetimeSeconds({
+          resource: params.resource,
+          referenceId: storedToken?.referenceId,
+          tokenEndpointOrigin: params.tokenEndpointOrigin,
+          userId: storedToken.userId,
+        });
   if (!lifetimeSeconds) {
     return responseText;
   }
 
   const issuedAtSeconds = getIssuedAtSeconds(tokenBody);
-  const expiresAtSeconds = issuedAtSeconds + lifetimeSeconds;
+  // A token of the archestra program ends no later than its service set:
+  // the token of a fixed grant ends with the grant.
+  const expiresAtSeconds =
+    storedToken.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID
+      ? Math.min(
+          issuedAtSeconds + lifetimeSeconds,
+          Math.floor(storedToken.expiresAt.getTime() / 1000),
+        )
+      : issuedAtSeconds + lifetimeSeconds;
   const updatedToken = await OAuthAccessTokenModel.updateExpiresAtByTokenHash({
     tokenHash,
     expiresAt: new Date(expiresAtSeconds * 1000),
@@ -1549,7 +1799,7 @@ async function applyOrganizationOAuthTokenLifetimeToResponse(params: {
 
   return JSON.stringify({
     ...tokenBody,
-    expires_in: lifetimeSeconds,
+    expires_in: Math.max(0, expiresAtSeconds - issuedAtSeconds),
     expires_at: expiresAtSeconds,
   });
 }
@@ -1691,6 +1941,18 @@ function resolveConnectorAppId(params: {
     return appIdFromConnectorPath(new URL(canonicalUri).pathname);
   } catch {
     return null;
+  }
+}
+
+/** An https redirect URI on a non-loopback host, which a "web" client may use. */
+function isWebRedirectUri(uri: unknown): boolean {
+  if (typeof uri !== "string") {
+    return false;
+  }
+  try {
+    return new URL(uri).protocol === "https:" && !isLoopbackRedirectUri(uri);
+  } catch {
+    return false;
   }
 }
 

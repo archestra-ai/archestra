@@ -19,6 +19,7 @@
     "src/middleware/**/*.test.ts",
     "src/features/**/*.test.ts",
     "src/auto-routing/**/*.test.ts",
+    "src/decisions/**/*.test.ts",
     "src/data-retention/**/*.test.ts",
     "src/plugins/**/*.test.ts",
     "src/server/**/*.test.ts",

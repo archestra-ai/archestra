@@ -1,6 +1,5 @@
 "use client";
 import {
-  ADMIN_ROLE_NAME,
   archestraApiSdk,
   type archestraApiTypes,
   E2eTestId,
@@ -8,7 +7,6 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Eye, GitBranch, Pencil, Plus, Trash2, Users } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useSetSettingsAction } from "@/app/settings/layout";
@@ -19,6 +17,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import {
   LabelFilterBadges,
   LabelKeyRowBase,
@@ -43,6 +42,12 @@ import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
+import { usePathname, useRouter } from "@/lib/navigation";
+import { useTeamAccess } from "@/lib/teams/team-access";
+import {
   useTeam,
   useTeamLabelKeys,
   useTeamLabelValues,
@@ -56,10 +61,11 @@ type Team = archestraApiTypes.GetTeamsResponses["200"]["data"][number];
 type ManagedTeam = archestraApiTypes.GetTeamResponses["200"];
 
 export function TeamsList() {
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const { searchParams, setFilters } = useDataTableQueryParams();
   const router = useRouter();
   const pathname = usePathname();
   const setActionButton = useSetSettingsAction();
+  const iacManagedLabel = useIacManagedLabel();
   const queryClient = useQueryClient();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const teamId = searchParams.get("team");
@@ -95,18 +101,12 @@ export function TeamsList() {
     enabled: Boolean(search || labelsParam),
   });
   const { data: labelKeys } = useTeamLabelKeys();
-  const { data: canUpdateTeams = false } = useHasPermissions({
-    team: ["update"],
-  });
+  const teamAccess = useTeamAccess();
   // Identity-provider readers may view a team's Team Sync group links
   // without being able to manage the team.
   const { data: canReadIdentityProviders = false } = useHasPermissions({
     identityProvider: ["read"],
   });
-  // List rows and the team opened from the URL both carry the caller's
-  // `myRole` (non-managers always get their own teams).
-  const isTeamAdminOf = (team: Pick<ManagedTeam, "myRole">) =>
-    team.myRole === ADMIN_ROLE_NAME;
 
   const handleRemoveLabel = useCallback(
     (key: string, value: string) => {
@@ -188,14 +188,17 @@ export function TeamsList() {
 
   useEffect(() => {
     setActionButton(
-      <PermissionButton
-        permissions={{ team: ["create"] }}
-        size="sm"
-        onClick={() => setCreateDialogOpen(true)}
-      >
-        <Plus className="h-4 w-4" />
-        Create Team
-      </PermissionButton>,
+      <div className="flex items-center gap-2">
+        <PermissionButton
+          permissions={{ team: ["create"] }}
+          size="sm"
+          onClick={() => setCreateDialogOpen(true)}
+        >
+          <Plus className="h-4 w-4" />
+          Create Team
+        </PermissionButton>
+        <ResourceListActions resource="team" />
+      </div>,
     );
 
     return () => setActionButton(null);
@@ -287,28 +290,38 @@ export function TeamsList() {
       enableSorting: false,
       cell: ({ row }) => {
         const team = row.original;
-        const canEditTeam = canUpdateTeams || isTeamAdminOf(team);
+        // A team managed as code opens read-only for everyone.
+        const lockedReason = iacManagedLockReason(team.labels, iacManagedLabel);
+        const canManageTeam = teamAccess.canManage(team.id);
         // Identity-provider readers who can't manage the team still get a
         // view-only entry into the Team Sync section.
-        const viewOnlyGroupSync = !canEditTeam && canReadIdentityProviders;
+        const viewOnlyGroupSync = !canManageTeam && canReadIdentityProviders;
         const actions: TableRowAction[] = [
           {
-            icon: viewOnlyGroupSync ? (
-              <Eye className="h-4 w-4" />
-            ) : (
-              <Pencil className="h-4 w-4" />
-            ),
-            label: viewOnlyGroupSync ? "View group sync" : "Edit",
-            disabled: !canEditTeam && !viewOnlyGroupSync,
-            disabledTooltip: "You must be a team admin to manage this team",
+            icon:
+              viewOnlyGroupSync || lockedReason ? (
+                <Eye className="h-4 w-4" />
+              ) : (
+                <Pencil className="h-4 w-4" />
+              ),
+            label: viewOnlyGroupSync
+              ? "View group sync"
+              : lockedReason
+                ? "View"
+                : "Edit",
+            tooltip: lockedReason,
+            disabled: !canManageTeam && !viewOnlyGroupSync,
+            disabledTooltip: "You need edit access to this team to manage it",
             testId: `${E2eTestId.ManageMembersButton}-${team.name}`,
             onClick: () => openManagementDialog(team),
           },
           {
             icon: <Trash2 className="h-4 w-4" />,
             label: "Delete",
-            permissions: { team: ["delete"] } as const,
             variant: "destructive" as const,
+            disabled: !!lockedReason || !teamAccess.canDelete(team.id),
+            disabledTooltip:
+              lockedReason ?? "You need full access to this team to delete it",
             onClick: () => {
               setTeamToDelete(team);
               setDeleteDialogOpen(true);
@@ -366,6 +379,7 @@ export function TeamsList() {
         </BulkActions>
 
         <DataTable
+          urlPagination
           columns={columns}
           data={teams ?? []}
           getRowId={(row) => row.id}
@@ -374,9 +388,7 @@ export function TeamsList() {
           onPageRowIdsChange={onPageRowIdsChange}
           isLoading={isLoading}
           hasActiveFilters={Boolean(search) || hasLabelFilters}
-          onClearFilters={() =>
-            updateQueryParams({ search: null, labels: null, page: "1" })
-          }
+          onClearFilters={() => setFilters({ search: null, labels: null })}
           emptyIcon={Users}
           emptyMessage="No teams found"
           hideSelectedCount
@@ -441,7 +453,10 @@ export function TeamsList() {
           open={!!managedTeam}
           onOpenChange={(open) => !open && closeManagementDialog()}
           team={managedTeam}
-          readOnly={!canUpdateTeams && !isTeamAdminOf(managedTeam)}
+          readOnly={
+            !teamAccess.canManage(managedTeam.id) ||
+            !!iacManagedLockReason(managedTeam.labels, iacManagedLabel)
+          }
         />
       )}
     </>

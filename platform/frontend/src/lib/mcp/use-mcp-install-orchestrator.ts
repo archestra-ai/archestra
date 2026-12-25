@@ -8,7 +8,6 @@ import type { RemoteServerInstallResult } from "@/app/mcp/registry/_parts/remote
 import type { McpServerInstallScope } from "@/app/mcp/registry/_parts/select-mcp-server-credential-type-and-teams";
 import type { OAuthInstallResult } from "@/components/oauth-confirmation-dialog";
 import { useSession } from "@/lib/auth/auth.query";
-import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import {
   clearPendingAfterEnvVars,
   getOAuthPendingAfterEnvVars,
@@ -24,8 +23,10 @@ import {
   setOAuthTeamId,
   setOAuthUserConfigValues,
 } from "@/lib/auth/oauth-session";
+import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import { useDialogs } from "@/lib/hooks/use-dialog";
 import { getUsableConnectedCatalogIds } from "@/lib/mcp/connected-catalogs";
+import { addDesktopMcpServer } from "@/lib/mcp/desktop-mcp";
 import {
   fetchInternalMcpCatalogItem,
   useMcpRegistryIssueIndex,
@@ -42,13 +43,23 @@ type DialogKey =
   | "local-install"
   | "oauth"
   | "no-auth"
+  | "desktop-install"
   | "manage";
 
 /**
  * @param options.enabled Whether to load the issue index up front. Disabled
  *   callers still work: a trigger loads the catalog item it opens.
  */
-export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
+export function useMcpInstallOrchestrator(options?: {
+  enabled?: boolean;
+  /**
+   * Called once a dialog opened here has saved credentials: new ones for a
+   * connection, or the first ones for a new connection. OAuth leaves the page
+   * and comes back instead. A desktop server is not called for: it works only
+   * once the user's computer adds it, which its own dialog follows.
+   */
+  onCredentialsSaved?: () => void;
+}) {
   // Every visible install's scope and owner, from the registry's slim issue
   // index; the item a flow opens is loaded by id when it opens.
   const queryClient = useQueryClient();
@@ -87,6 +98,8 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
   const [localServerCatalogItem, setLocalServerCatalogItem] =
     useState<CatalogItem | null>(null);
   const [noAuthCatalogItem, setNoAuthCatalogItem] =
+    useState<CatalogItem | null>(null);
+  const [desktopCatalogItem, setDesktopCatalogItem] =
     useState<CatalogItem | null>(null);
 
   // Manage dialog state
@@ -219,13 +232,23 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
       const catalogItem = await findCatalogItem(catalogId);
       if (!catalogItem) return;
 
-      if (catalogItem.serverType === "local") {
+      // A desktop MCP server is added to the user's own computer: it has its
+      // own dialog, and no scope or credentials to ask for.
+      if (catalogItem.serverType === "desktop_mcp") {
+        setDesktopCatalogItem(catalogItem);
+        openDialog("desktop-install");
+      } else if (catalogItem.serverType === "local") {
         handleInstallLocalServer(catalogItem);
       } else {
         handleInstallRemoteServer(catalogItem);
       }
     },
-    [findCatalogItem, handleInstallLocalServer, handleInstallRemoteServer],
+    [
+      findCatalogItem,
+      handleInstallLocalServer,
+      handleInstallRemoteServer,
+      openDialog,
+    ],
   );
 
   /** Trigger re-authentication for a specific server, preserving tool assignments */
@@ -287,6 +310,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
       closeDialog("remote-install");
       setSelectedCatalogItem(null);
       setReauthServerId(null);
+      options?.onCredentialsSaved?.();
       return;
     }
 
@@ -298,6 +322,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
       teamId:
         result.scope === "team" ? (result.teamId ?? undefined) : undefined,
     });
+    options?.onCredentialsSaved?.();
   };
 
   const handleLocalServerInstallConfirm = async (
@@ -317,6 +342,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
       closeDialog("local-install");
       setLocalServerCatalogItem(null);
       setReauthServerId(null);
+      options?.onCredentialsSaved?.();
       return;
     }
 
@@ -372,6 +398,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
 
     closeDialog("local-install");
     setLocalServerCatalogItem(null);
+    options?.onCredentialsSaved?.();
   };
 
   const handleNoAuthConfirm = async (result: NoAuthInstallResult) => {
@@ -386,7 +413,23 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
     });
     closeDialog("no-auth");
     setNoAuthCatalogItem(null);
+    options?.onCredentialsSaved?.();
   };
+
+  /**
+   * Adds a desktop MCP server to the user's computer. Resolves with the
+   * installation the Add dialog then follows, or null when it was refused
+   * (a toast says why) and the dialog stays for another try.
+   */
+  const handleDesktopAdd = (
+    catalogItem: CatalogItem,
+    desktopArguments: string[] | undefined,
+  ) =>
+    addDesktopMcpServer({
+      install: installMutation.mutateAsync,
+      catalogItem,
+      desktopArguments,
+    });
 
   const handleOAuthConfirm = async (result: OAuthInstallResult) => {
     if (!selectedCatalogItem) return;
@@ -416,6 +459,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
     selectedCatalogItem,
     localServerCatalogItem,
     noAuthCatalogItem,
+    desktopCatalogItem,
     manageCatalogId,
     isInstalling: installMutation.isPending || reauthMutation.isPending,
     isReauth: !!reauthServerId,
@@ -424,6 +468,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
     handleRemoteServerInstallConfirm,
     handleLocalServerInstallConfirm,
     handleNoAuthConfirm,
+    handleDesktopAdd,
     handleOAuthConfirm,
 
     // Close handlers
@@ -442,6 +487,10 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
       closeDialog("no-auth");
       setNoAuthCatalogItem(null);
     },
+    closeDesktopInstall: () => {
+      closeDialog("desktop-install");
+      setDesktopCatalogItem(null);
+    },
     closeOAuth: () => {
       closeDialog("oauth");
       setSelectedCatalogItem(null);
@@ -456,9 +505,11 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
       closeDialog("remote-install");
       closeDialog("local-install");
       closeDialog("no-auth");
+      closeDialog("desktop-install");
       setSelectedCatalogItem(null);
       setLocalServerCatalogItem(null);
       setNoAuthCatalogItem(null);
+      setDesktopCatalogItem(null);
       setReauthServerId(null);
     },
   };

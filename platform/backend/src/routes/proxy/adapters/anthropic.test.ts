@@ -2,10 +2,16 @@ import { createHash } from "node:crypto";
 import AnthropicProvider from "@anthropic-ai/sdk";
 import { ArchestraInternalErrorCode } from "@archestra/shared";
 import { describe, expect, test, vi } from "vitest";
+import {
+  childReturnMarker,
+  collectAndStripChildReturns,
+} from "@/openappa/child-return";
 import { policyView } from "@/openappa/result-view";
 import { anthropicStreamPromise } from "@/test/llm-provider-stubs";
 import type { Anthropic } from "@/types";
 import { anthropicAdapterFactory } from "./anthropic";
+import { bedrockInvokeAdapterFactory } from "./bedrock-invoke";
+import { githubCopilotMessagesAdapterFactory } from "./github-copilot-messages";
 
 function createMockResponse(
   content: Anthropic.Types.MessagesResponse["content"],
@@ -229,24 +235,107 @@ describe("declared tools vs called tools", () => {
 
 describe("AnthropicRequestAdapter", () => {
   test.each([
+    anthropicAdapterFactory,
+    githubCopilotMessagesAdapterFactory,
+    bedrockInvokeAdapterFactory,
+  ])(
+    "$interactionType forwards a replay after an empty child return",
+    (factory) => {
+      const marker = {
+        type: "text" as const,
+        text: `\n\n${childReturnMarker()}`,
+      };
+      const tool = {
+        type: "tool_use" as const,
+        id: "call_1",
+        name: "read",
+        input: {},
+      };
+      const request = createMockRequest([
+        { role: "user", content: "Start" },
+        { role: "assistant", content: [tool, { ...marker }] },
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: tool.id, content: "" }],
+        },
+        { role: "assistant", content: [marker] },
+        { role: "user", content: "Continue" },
+      ]);
+      collectAndStripChildReturns(request);
+      expect(
+        factory.createRequestAdapter(request).toProviderRequest().messages,
+      ).toEqual([
+        request.messages[0],
+        { role: "assistant", content: [tool] },
+        request.messages[2],
+        request.messages[4],
+      ]);
+    },
+  );
+
+  test.each([
+    anthropicAdapterFactory,
+    githubCopilotMessagesAdapterFactory,
+    bedrockInvokeAdapterFactory,
+  ])(
+    "$interactionType keeps the opening user role before a tool exchange",
+    (factory) => {
+      const request = createMockRequest([
+        { role: "user", content: "\n" },
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "c", name: "read", input: {} }],
+        },
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "c", content: "result" },
+          ],
+        },
+      ]);
+      expect(
+        factory.createRequestAdapter(request).toProviderRequest().messages,
+      ).toEqual([
+        { role: "user", content: "[Empty user message]" },
+        request.messages[1],
+        request.messages[2],
+      ]);
+    },
+  );
+
+  test.each([
     { content: [] },
     { content: "" },
     { content: " \n" },
     { content: [{ type: "text" as const, text: " \n" }] },
-  ])("drops an empty system placeholder after compaction (%j)", ({
-    content,
-  }) => {
-    const messages: Anthropic.Types.MessagesRequest["messages"] = [
-      { role: "user", content: "Before compaction" },
-      { role: "system", content },
-      { role: "user", content: "Continue after compaction" },
-    ];
-    const request = createMockRequest(messages);
-    const forwarded = anthropicAdapterFactory
-      .createRequestAdapter(request)
-      .toProviderRequest();
-    expect(forwarded.messages).toEqual([messages[0], messages[2]]);
-    expect(request.messages).toEqual(messages);
+  ])(
+    "drops an empty system placeholder after compaction (%j)",
+    ({ content }) => {
+      const messages: Anthropic.Types.MessagesRequest["messages"] = [
+        { role: "user", content: "Before compaction" },
+        { role: "system", content },
+        { role: "user", content: "Continue after compaction" },
+      ];
+      const request = createMockRequest(messages);
+      const forwarded = anthropicAdapterFactory
+        .createRequestAdapter(request)
+        .toProviderRequest();
+      expect(forwarded.messages).toEqual([messages[0], messages[2]]);
+      expect(request.messages).toEqual(messages);
+    },
+  );
+
+  test("drops blank string turns and preserves whitespace around real text", () => {
+    const request = createMockRequest([
+      { role: "user", content: " Start\n" },
+      { role: "assistant", content: " \n" },
+      { role: "user", content: [] },
+      { role: "user", content: [{ type: "text", text: " Continue\n" }] },
+    ]);
+    expect(
+      anthropicAdapterFactory.createRequestAdapter(request).toProviderRequest()
+        .messages,
+    ).toEqual([request.messages[0], request.messages[3]]);
   });
 
   test("preserves real system instructions and conversational tool boundaries", () => {
@@ -352,40 +441,43 @@ describe("AnthropicRequestAdapter", () => {
       ["true", { is_error: true }, true],
       ["false", { is_error: false }, false],
       ["absent", {}, false],
-    ] as const)("propagates is_error %s onto the common tool call", (_label, extension, isError) => {
-      const messages = [
-        {
-          role: "assistant",
-          content: [
-            { type: "tool_use", id: "tool_1", name: "read", input: {} },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "tool_1",
-              content: "result body",
-              ...extension,
-            },
-          ],
-        },
-      ] as unknown as Anthropic.Types.MessagesRequest["messages"];
+    ] as const)(
+      "propagates is_error %s onto the common tool call",
+      (_label, extension, isError) => {
+        const messages = [
+          {
+            role: "assistant",
+            content: [
+              { type: "tool_use", id: "tool_1", name: "read", input: {} },
+            ],
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "tool_1",
+                content: "result body",
+                ...extension,
+              },
+            ],
+          },
+        ] as unknown as Anthropic.Types.MessagesRequest["messages"];
 
-      const adapter = anthropicAdapterFactory.createRequestAdapter(
-        createMockRequest(messages),
-      );
+        const adapter = anthropicAdapterFactory.createRequestAdapter(
+          createMockRequest(messages),
+        );
 
-      const toolMessage = adapter
-        .getMessages()
-        .find((message) => message.toolCalls);
-      expect(toolMessage?.toolCalls?.[0]).toMatchObject({
-        id: "tool_1",
-        name: "read",
-        isError,
-      });
-    });
+        const toolMessage = adapter
+          .getMessages()
+          .find((message) => message.toolCalls);
+        expect(toolMessage?.toolCalls?.[0]).toMatchObject({
+          id: "tool_1",
+          name: "read",
+          isError,
+        });
+      },
+    );
   });
 
   describe("toProviderRequest - tool results handling", () => {

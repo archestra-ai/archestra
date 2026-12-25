@@ -21,9 +21,9 @@ import {
   hitlInspectionDigest,
   hitlReviewCard,
   hitlReviewCardAnswer,
-  previousHitlCardAnswer,
   renderHitlReviewText,
 } from "./hitl-review-overview";
+import type { ReviewScopeItem } from "./review-scope";
 import type { OpenAppaSession } from "./service";
 
 vi.mock("@/logging");
@@ -128,75 +128,74 @@ describe("return-label reviews", () => {
     ).toEqual({ status: "recorded", ruling: "approve" });
   });
 
-  test.each([
-    "approve",
-    "deny",
-    "inspect",
-  ] as const)("a long runtime launch supports %s without treating its arguments as policy scope", async (answer) => {
-    const offerId = `return-label-${answer}`;
-    const reviewSession = session(`return-label-${answer}`);
-    const review = makeReturnLabelReview(offerId);
-    await stageHitlReview({ session: reviewSession, review });
-    const plain = await getHitlAskUserArguments({
-      session: reviewSession,
-      offerIds: [offerId],
-    });
-    expect(plain?.options.map((option) => option.label)).toEqual([
-      "Approve",
-      "Deny",
-    ]);
-    expect(plain?.question).toContain(JSON.parse(review.arguments).message);
-    const issued = await getHitlInspectableAskUserArguments({
-      session: reviewSession,
-      offerIds: [offerId],
-    });
-    if (!issued) throw new Error("expected a return-label review card");
-    expect(issued?.card.options.map((option) => option.label)).toEqual([
-      "Inspect",
-      "Allow",
-      "Deny",
-    ]);
-    expect(issued?.card.callPreview).toContain("4,080 characters");
-    const label =
-      answer === "approve" ? "Allow" : answer === "deny" ? "Deny" : "Inspect";
-    expect(hitlReviewCardAnswer(label)).toBe(answer);
-    const result = await resolveHitlInspectableAnswer({
-      session: reviewSession,
-      offerId,
-      answer,
-      carriedReviewText: false,
-      claimDigest: issued.digest,
-    });
-    if (answer !== "inspect") {
-      expect(result).toEqual({ status: "recorded", ruling: answer });
-      expect(await consumeHitlRuling({ session: reviewSession, offerId })).toBe(
-        answer,
-      );
-      return;
-    }
-    expect(result).toEqual({ status: "inspect-pending" });
-    expect(
-      await peekHitlRuling({ session: reviewSession, offerId }),
-    ).toBeUndefined();
-    const inspected = await getHitlInspectableAskUserArguments({
-      session: reviewSession,
-      offerIds: [offerId],
-    });
-    expect(inspected?.reviewText).toContain(
-      JSON.parse(review.arguments).message,
-    );
-    expect(inspected?.reviewText).toContain("attention: human-approval");
-    expect(inspected?.digest).toBe(issued.digest);
-    expect(
-      await resolveHitlInspectableAnswer({
+  test.each(["approve", "deny", "inspect"] as const)(
+    "a long runtime launch supports %s without treating its arguments as policy scope",
+    async (answer) => {
+      const offerId = `return-label-${answer}`;
+      const reviewSession = session(`return-label-${answer}`);
+      const review = makeReturnLabelReview(offerId);
+      await stageHitlReview({ session: reviewSession, review });
+      const plain = await getHitlAskUserArguments({
+        session: reviewSession,
+        offerIds: [offerId],
+      });
+      expect(plain?.options.map((option) => option.label)).toEqual([
+        "Approve",
+        "Deny",
+      ]);
+      expect(plain?.question).toContain(JSON.parse(review.arguments).message);
+      const issued = await getHitlInspectableAskUserArguments({
+        session: reviewSession,
+        offerIds: [offerId],
+      });
+      if (!issued) throw new Error("expected a return-label review card");
+      expect(issued?.card.options.map((option) => option.label)).toEqual([
+        "Inspect",
+        "Allow",
+        "Deny",
+      ]);
+      expect(issued?.card.callPreview).toContain("4,080 characters");
+      const label =
+        answer === "approve" ? "Allow" : answer === "deny" ? "Deny" : "Inspect";
+      expect(hitlReviewCardAnswer(label)).toBe(answer);
+      const result = await resolveHitlInspectableAnswer({
         session: reviewSession,
         offerId,
-        answer: "approve",
-        carriedReviewText: true,
+        answer,
+        carriedReviewText: false,
         claimDigest: issued.digest,
-      }),
-    ).toEqual({ status: "recorded", ruling: "approve" });
-  });
+      });
+      if (answer !== "inspect") {
+        expect(result).toEqual({ status: "recorded", ruling: answer });
+        expect(
+          await consumeHitlRuling({ session: reviewSession, offerId }),
+        ).toBe(answer);
+        return;
+      }
+      expect(result).toEqual({ status: "inspect-pending" });
+      expect(
+        await peekHitlRuling({ session: reviewSession, offerId }),
+      ).toBeUndefined();
+      const inspected = await getHitlInspectableAskUserArguments({
+        session: reviewSession,
+        offerIds: [offerId],
+      });
+      expect(inspected?.reviewText).toContain(
+        JSON.parse(review.arguments).message,
+      );
+      expect(inspected?.reviewText).toContain("attention: human-approval");
+      expect(inspected?.digest).toBe(issued.digest);
+      expect(
+        await resolveHitlInspectableAnswer({
+          session: reviewSession,
+          offerId,
+          answer: "approve",
+          carriedReviewText: true,
+          claimDigest: issued.digest,
+        }),
+      ).toEqual({ status: "recorded", ruling: "approve" });
+    },
+  );
 
   test("an unsupported trailing condition is approvable only once Inspect delivers it", async () => {
     const offerId = "return-label-unsupported";
@@ -268,6 +267,7 @@ describe("hitlReviewCard", () => {
     tool?: string;
     arguments?: string;
     text: string;
+    scope?: ReviewScopeItem[] | null;
     summary?: string;
     toolDescription?: string;
     inspected?: boolean;
@@ -299,16 +299,21 @@ describe("hitlReviewCard", () => {
     {
       request: { headers: [["Authorization", "Bearer tok_5c3f9a1e7b2d4c6a"]] },
     },
-  ])("never shows a credential header carried as a name/value pair: %j", (args) => {
-    const review = {
-      tool: "mcp/http/fetch",
-      arguments: JSON.stringify(args),
-      text: `Approve this call?\nArguments:\n${JSON.stringify(args, null, 2)}`,
-    };
-    const { card } = cardFor(review);
-    expect(JSON.stringify(card)).not.toContain("tok_5c3f9a1e7b2d4c6a");
-    expect(renderHitlReviewText(review)).not.toContain("tok_5c3f9a1e7b2d4c6a");
-  });
+  ])(
+    "never shows a credential header carried as a name/value pair: %j",
+    (args) => {
+      const review = {
+        tool: "mcp/http/fetch",
+        arguments: JSON.stringify(args),
+        text: `Approve this call?\nArguments:\n${JSON.stringify(args, null, 2)}`,
+      };
+      const { card } = cardFor(review);
+      expect(JSON.stringify(card)).not.toContain("tok_5c3f9a1e7b2d4c6a");
+      expect(renderHitlReviewText(review)).not.toContain(
+        "tok_5c3f9a1e7b2d4c6a",
+      );
+    },
+  );
   const fitsThePane = (preview: string) =>
     preview.length <= 2000 &&
     preview.split("\n").every((line) => [...line].length <= 34);
@@ -787,16 +792,36 @@ describe("hitlReviewCard", () => {
       renderHitlReviewText({ tool: "Bash", arguments: "{}", text }),
     ).toContain("### Policy review (authoritative)\n");
   });
-});
 
-describe("previousHitlCardAnswer", () => {
-  test("reads Deny and Inspect details, and asks again instead of granting Approve", () => {
-    expect(previousHitlCardAnswer("Deny")).toBe("deny");
-    expect(previousHitlCardAnswer("Inspect details")).toBe("inspect");
-    expect(previousHitlCardAnswer("Approve")).toBe("ask-again");
-    expect(previousHitlCardAnswer("Allow")).toBeUndefined();
+  test("shows a typed scope as the text it prints", () => {
+    const call = { tool: "Bash", arguments: "{}", text: COVERAGE };
+    expect(cardFor({ ...call, scope: [ATTENTION, PUBLIC] })).toEqual(
+      cardFor(call),
+    );
+  });
+
+  test("shows a review joining several authorities in full", () => {
+    const text = `${COVERAGE}\n\nWhat this ruling would cover:\n  - only d may send\n`;
+    const { card } = cardFor({
+      tool: "Bash",
+      arguments: "{}",
+      text,
+      scope: null,
+    });
+    expect(previewOf(card, "Allow")).toContain("- only d may send");
   });
 });
+
+const ATTENTION: ReviewScopeItem = {
+  kind: "attention",
+  mark: "human-approval",
+  text: "attention: human-approval",
+};
+const PUBLIC: ReviewScopeItem = {
+  kind: "requirement",
+  requirement: { type: "public_audience" },
+  text: "the readers must be the public audience",
+};
 
 describe("renderHitlReviewText", () => {
   test("shows the tool's full definition text under the tool, escaped", () => {
@@ -845,6 +870,43 @@ describe("renderHitlReviewText", () => {
     expect(text).toContain("### Reading this review");
   });
 
+  test("shows a written file's content as a code block, by the file's name", () => {
+    const content = "# Title\n\nconst price = `$5 and $6`;\n";
+    const text = renderHitlReviewText({
+      tool: "host/archestra/Write",
+      arguments: JSON.stringify({ content, file_path: "C:/work/notes.mjs" }),
+      text: COVERAGE,
+    });
+    // Its lines and characters stay as they are: no escapes, no reflow.
+    expect(text).toContain(`content:\n\n\`\`\`js\n${content}\n\`\`\``);
+    // Another tool's \`content\` is still prose.
+    expect(
+      renderHitlReviewText({
+        tool: "mcp/mail/send",
+        arguments: JSON.stringify({ content: "Dear reviewer" }),
+        text: COVERAGE,
+      }),
+    ).toContain("content:\n\nDear reviewer");
+  });
+
+  test("shows every argument as a code block when asked for literal arguments", () => {
+    const text = renderHitlReviewText(
+      {
+        tool: "mcp/mail/send",
+        arguments: JSON.stringify({
+          message: "Dear reviewer,\n\nthis is *prose* worth $5.",
+          to: ["a@example.com"],
+        }),
+        text: COVERAGE,
+      },
+      { literalArguments: true },
+    );
+    expect(text).toContain(
+      "message:\n\n```text\nDear reviewer,\n\nthis is *prose* worth $5.\n```",
+    );
+    expect(text).toContain('to:\n\n```json\n[\n  "a@example.com"\n]\n```');
+  });
+
   test("escapes invisible control characters without touching genuine backslashes", () => {
     const tricky = "path C:\\Temp\\note.txt has \u001b[31m color";
     const text = renderHitlReviewText({
@@ -858,6 +920,23 @@ describe("renderHitlReviewText", () => {
     expect(text).toContain("C:\\\\Temp\\\\note.txt");
     expect(text).toContain("\\u001b");
     expect(text).toContain("escaped");
+  });
+
+  test("shows a typed scope with the authority's hint and without the attention", () => {
+    const call = { tool: "Bash", arguments: "{}" };
+    expect(
+      renderHitlReviewText({
+        ...call,
+        text: COVERAGE,
+        scope: [ATTENTION, PUBLIC],
+        hint: "Check the recipient.",
+      }),
+    ).toBe(
+      renderHitlReviewText({
+        ...call,
+        text: "Check the recipient.\n\nWhat this ruling would cover:\n  - the readers must be the public audience\n",
+      }),
+    );
   });
 
   test("leaves out a derived transfer mode only for the Archestra tool that derives it", () => {
@@ -1464,15 +1543,18 @@ describe("inspection state", () => {
   });
 });
 
-type LockedCache = Parameters<Parameters<typeof cacheManager.withLock>[1]>[0];
-
 /** Fails the first read inside the next entered lock once, transiently. */
 function failNextLockedRead(): void {
   const lock = cacheManager.withLock.bind(cacheManager);
   let failed = false;
   vi.spyOn(cacheManager, "withLock").mockImplementation(
-    <T>(scope: AllowedCacheKey, callback: (cache: LockedCache) => Promise<T>) =>
-      lock(scope, async (cache) => {
+    <T>(
+      scope: AllowedCacheKey,
+      callback: (
+        ...args: Parameters<Parameters<typeof cacheManager.withLock>[1]>
+      ) => Promise<T>,
+    ) =>
+      lock(scope, async (cache, tx) => {
         const get = cache.get;
         cache.get = async <V>(key: AllowedCacheKey) => {
           if (!failed) {
@@ -1481,7 +1563,7 @@ function failNextLockedRead(): void {
           }
           return get<V>(key);
         };
-        return callback(cache);
+        return callback(cache, tx);
       }),
   );
 }

@@ -7,8 +7,8 @@ import { WELL_KNOWN_OAUTH_PREFIX } from "./route-paths";
 /**
  * Public OAuth 2.1 authorization-server endpoints that browser-based MCP clients
  * call cross-origin during the OAuth handshake: metadata discovery
- * (`/.well-known/oauth-*`), dynamic client registration, the token endpoint, and
- * the JWKS endpoint. These are unauthenticated, PKCE/public-client safe, and
+ * (`/.well-known/oauth-*`), dynamic client registration, the token endpoint, the
+ * token revocation endpoint, and the JWKS endpoint. These are unauthenticated, PKCE/public-client safe, and
  * never rely on the session cookie, so — per the OAuth-for-browser-apps guidance
  * and the MCP authorization spec — they must be reachable from any origin, not
  * just the configured frontend. The default (restricted, credentialed) CORS
@@ -20,6 +20,7 @@ import { WELL_KNOWN_OAUTH_PREFIX } from "./route-paths";
  */
 const PUBLIC_OAUTH_CORS_PATHS: string[] = [
   OAUTH_ENDPOINTS.token,
+  OAUTH_ENDPOINTS.revoke,
   OAUTH_ENDPOINTS.register,
   OAUTH_ENDPOINTS.jwks,
 ];
@@ -38,6 +39,20 @@ export function isPublicOAuthCorsPath(url: string): boolean {
   }
   return PUBLIC_OAUTH_CORS_PATHS.some(
     (endpoint) => path === endpoint || path.startsWith(`${endpoint}/`),
+  );
+}
+
+/**
+ * A SAML identity provider delivers its assertion by having the browser
+ * submit a form to the ACS endpoint from the provider's own page. Browsers
+ * send `Origin: null` on that POST, which Better Auth refuses before it looks
+ * at the assertion. The assertion's signature is what authenticates this
+ * request, so the Origin is filled in for exactly this endpoint and method.
+ */
+export function isSamlAssertionPost(request: { url: string; method?: string }) {
+  return (
+    request.method === "POST" &&
+    request.url.startsWith("/api/auth/sso/saml2/sp/acs/")
   );
 }
 

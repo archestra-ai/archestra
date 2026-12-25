@@ -29,6 +29,7 @@ import type {
   Mistral,
   StreamAccumulatorState,
 } from "@/types";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import {
   OpenAIRequestAdapter,
@@ -50,61 +51,6 @@ type MistralStreamChunk = Mistral.Types.ChatCompletionChunk;
 // =============================================================================
 // ADAPTER CLASSES (delegate to OpenAI adapters, override provider)
 // =============================================================================
-
-/**
- * Mistral request adapter - wraps OpenAI adapter with Mistral provider name.
- * Uses composition to delegate all logic to OpenAI since APIs are identical.
- */
-class MistralRequestAdapter
-  implements LLMRequestAdapter<MistralRequest, MistralMessages>
-{
-  readonly provider = "mistral" as const;
-  private delegate: OpenAIRequestAdapter;
-
-  constructor(request: MistralRequest) {
-    this.delegate = new OpenAIRequestAdapter(request);
-  }
-
-  getModel() {
-    return this.delegate.getModel();
-  }
-  isStreaming() {
-    return this.delegate.isStreaming();
-  }
-  getMessages() {
-    return this.delegate.getMessages();
-  }
-  getToolResults() {
-    return this.delegate.getToolResults();
-  }
-  getTools() {
-    return this.delegate.getTools();
-  }
-  hasTools() {
-    return this.delegate.hasTools();
-  }
-  getProviderMessages() {
-    return this.delegate.getProviderMessages();
-  }
-  getOriginalRequest() {
-    return this.delegate.getOriginalRequest();
-  }
-  setModel(model: string) {
-    return this.delegate.setModel(model);
-  }
-  updateToolResult(toolCallId: string, newContent: string) {
-    return this.delegate.updateToolResult(toolCallId, newContent);
-  }
-  applyToolResultUpdates(updates: Record<string, string>) {
-    return this.delegate.applyToolResultUpdates(updates);
-  }
-  convertToolResultContent(messages: MistralMessages) {
-    return this.delegate.convertToolResultContent(messages);
-  }
-  toProviderRequest(options?: { preserveToolCallIds?: boolean }) {
-    return this.delegate.toProviderRequest(options);
-  }
-}
 
 /**
  * Mistral response adapter - wraps OpenAI adapter with Mistral provider name.
@@ -154,9 +100,10 @@ class MistralResponseAdapter implements LLMResponseAdapter<MistralResponse> {
 /**
  * Mistral stream adapter - wraps OpenAI adapter with Mistral provider name.
  */
-class MistralStreamAdapter
-  implements LLMStreamAdapter<MistralStreamChunk, MistralResponse>
-{
+class MistralStreamAdapter implements LLMStreamAdapter<
+  MistralStreamChunk,
+  MistralResponse
+> {
   readonly provider = "mistral" as const;
   private delegate: OpenAIStreamAdapter;
 
@@ -214,7 +161,7 @@ export const mistralAdapterFactory: LLMProvider<
   createRequestAdapter(
     request: MistralRequest,
   ): LLMRequestAdapter<MistralRequest, MistralMessages> {
-    return new MistralRequestAdapter(request);
+    return new OpenAIRequestAdapter(request, "mistral");
   },
 
   createResponseAdapter(
@@ -243,6 +190,8 @@ export const mistralAdapterFactory: LLMProvider<
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
+    assertProviderApiKey(apiKey, "mistral");
+
     const customFetch = options.agent
       ? metrics.llm.getObservableFetch("mistral", options.agent, options.source)
       : undefined;

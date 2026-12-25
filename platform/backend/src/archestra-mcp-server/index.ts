@@ -13,6 +13,8 @@ import {
   SELF_FORK_TOOL_NAME,
   TOOL_ASK_USER_SHORT_NAME,
   TOOL_CANCEL_AGENT_RUN_SHORT_NAME,
+  TOOL_COPY_FILE_SHORT_NAME,
+  TOOL_DOWNLOAD_FILE_SHORT_NAME,
   TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_GET_AGENT_RUN_SHORT_NAME,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
@@ -21,15 +23,24 @@ import {
   TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
+  TOOL_SAVE_FILE_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
+  TOOL_START_AGENT_RUN_SHORT_NAME,
   TOOL_STEER_AGENT_RUN_SHORT_NAME,
 } from "@archestra/shared";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ZodError, type ZodType, z } from "zod";
+import {
+  mutationCaller,
+  mutationCallerForToolCall,
+} from "@/auth/mutation-caller";
 import config from "@/config";
+import logger from "@/logging";
+import A2ATaskFileModel from "@/models/a2a/task-file";
 import AgentModel from "@/models/agent";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
+import { policyCallId } from "@/openappa/call-id";
 import {
   isObservedRead,
   RUNTIME_TOOL_PROOF_ARGUMENT,
@@ -42,6 +53,7 @@ import {
 } from "@/openappa/service";
 import { isAgentRunGatewayToken } from "@/services/agent-runtime/runtime-contract";
 import { authenticatedRuntimeSpender } from "@/services/agent-runtime/runtime-identity";
+import { callerUsesImplicitLoadBalancedRunStarter } from "@/services/agent-subagent-exclusions";
 import {
   agentToolExclusionsService,
   isToolIdentityExcluded,
@@ -61,6 +73,10 @@ import {
 } from "./app-llm";
 import { toolEntries as appToolEntries, tools as appTools } from "./apps";
 import { captureToolAuditBefore, recordToolAudit } from "./audit";
+import {
+  toolEntries as auditLogToolEntries,
+  tools as auditLogTools,
+} from "./audit-logs";
 import { archestraMcpBranding } from "./branding";
 import { toolEntries as chatToolEntries, tools as chatTools } from "./chat";
 import {
@@ -74,6 +90,10 @@ import {
 } from "./delegation";
 import { isArchestraToolAvailableToAgent } from "./dynamic-tools";
 import {
+  toolEntries as environmentToolEntries,
+  tools as environmentTools,
+} from "./environments";
+import {
   type ArchestraRuntimeToolEntry,
   errorResult,
   formatZodError,
@@ -86,10 +106,22 @@ import {
   tools as identityTools,
 } from "./identity";
 import {
+  toolEntries as identityProviderToolEntries,
+  tools as identityProviderTools,
+} from "./identity-providers";
+import {
   toolEntries as knowledgeManagementToolEntries,
   tools as knowledgeManagementTools,
 } from "./knowledge-management";
 import { toolEntries as limitToolEntries, tools as limitTools } from "./limits";
+import {
+  toolEntries as llmModelToolEntries,
+  tools as llmModelTools,
+} from "./llm-models";
+import {
+  toolEntries as providerKeyToolEntries,
+  tools as providerKeyTools,
+} from "./llm-provider-keys";
 import { toolEntries as logToolEntries, tools as logTools } from "./logs";
 import {
   toolEntries as mcpGatewayToolEntries,
@@ -100,10 +132,30 @@ import {
   tools as mcpServerTools,
 } from "./mcp-servers";
 import {
+  toolEntries as memberToolEntries,
+  tools as memberTools,
+} from "./members";
+import {
+  toolEntries as modelPoolToolEntries,
+  tools as modelPoolTools,
+} from "./model-pools";
+import {
+  toolEntries as oauthClientToolEntries,
+  tools as oauthClientTools,
+} from "./oauth-clients";
+import {
   isOpenappaTool,
   toolEntries as openappaToolEntries,
   tools as openappaTools,
 } from "./openappa";
+import {
+  toolEntries as organizationSettingsToolEntries,
+  tools as organizationSettingsTools,
+} from "./organization-settings";
+import {
+  toolEntries as ownershipToolEntries,
+  tools as ownershipTools,
+} from "./ownership";
 import {
   toolEntries as pluginToolEntries,
   tools as pluginTools,
@@ -113,6 +165,11 @@ import {
   tools as projectTools,
 } from "./projects";
 import { checkToolPermission } from "./rbac";
+import {
+  toolEntries as resourcePermissionToolEntries,
+  tools as resourcePermissionTools,
+} from "./resource-permissions";
+import { toolEntries as roleToolEntries, tools as roleTools } from "./roles";
 import {
   repairEnvelopedToolArgs,
   toolEntries as runToolEntries,
@@ -130,6 +187,10 @@ import {
   toolEntries as searchToolEntries,
   tools as searchToolTools,
 } from "./search-tools";
+import {
+  toolEntries as serviceAccountToolEntries,
+  tools as serviceAccountTools,
+} from "./service-accounts";
 import { handleSkillDelegation } from "./skill-delegation";
 import { toolEntries as skillToolEntries, tools as skillTools } from "./skills";
 import { toolEntries as taskToolEntries, tools as taskTools } from "./tasks";
@@ -142,9 +203,29 @@ import {
 } from "./tool-assignment";
 import { toolDiscoverySteer } from "./tool-recovery-messages";
 import type { ArchestraContext } from "./types";
+import {
+  toolEntries as usageStatisticsToolEntries,
+  tools as usageStatisticsTools,
+} from "./usage-statistics";
+import {
+  toolEntries as virtualKeyToolEntries,
+  tools as virtualKeyTools,
+} from "./virtual-keys";
+import {
+  toolEntries as webhookTriggerToolEntries,
+  tools as webhookTriggerTools,
+} from "./webhook-triggers";
+import {
+  toolEntries as workloadIdentityToolEntries,
+  tools as workloadIdentityTools,
+} from "./workload-identity";
 
 export { archestraMcpBranding } from "./branding";
-export { getAgentTools } from "./delegation";
+export {
+  getAgentTools,
+  getListedAgentTools,
+  loadsSubagentsProgressively,
+} from "./delegation";
 export { filterToolNamesByPermission } from "./rbac";
 export { getSkillDelegationTools } from "./skill-delegation";
 export type { ArchestraContext } from "./types";
@@ -197,13 +278,30 @@ function getToolEntries(): Partial<
       ...mcpGatewayToolEntries,
       ...mcpServerToolEntries,
       ...teamToolEntries,
+      ...resourcePermissionToolEntries,
+      ...ownershipToolEntries,
+      ...organizationSettingsToolEntries,
+      ...identityProviderToolEntries,
+      ...oauthClientToolEntries,
+      ...workloadIdentityToolEntries,
+      ...memberToolEntries,
+      ...roleToolEntries,
+      ...serviceAccountToolEntries,
       ...limitToolEntries,
+      ...auditLogToolEntries,
+      ...environmentToolEntries,
       ...logToolEntries,
+      ...usageStatisticsToolEntries,
+      ...llmModelToolEntries,
+      ...providerKeyToolEntries,
+      ...virtualKeyToolEntries,
+      ...modelPoolToolEntries,
       ...toolAssignmentToolEntries,
       ...knowledgeManagementToolEntries,
       ...chatToolEntries,
       ...projectToolEntries,
       ...scheduleTriggerToolEntries,
+      ...webhookTriggerToolEntries,
       ...searchToolEntries,
       ...runToolEntries,
       ...skillToolEntries,
@@ -236,13 +334,30 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...mcpGatewayTools,
       ...mcpServerTools,
       ...teamTools,
+      ...resourcePermissionTools,
+      ...ownershipTools,
+      ...organizationSettingsTools,
+      ...identityProviderTools,
+      ...oauthClientTools,
+      ...workloadIdentityTools,
+      ...memberTools,
+      ...roleTools,
+      ...serviceAccountTools,
       ...limitTools,
+      ...auditLogTools,
+      ...environmentTools,
       ...logTools,
+      ...usageStatisticsTools,
+      ...llmModelTools,
+      ...providerKeyTools,
+      ...virtualKeyTools,
+      ...modelPoolTools,
       ...toolAssignmentTools,
       ...knowledgeManagementTools,
       ...chatTools,
       ...projectTools,
       ...scheduleTriggerTools,
+      ...webhookTriggerTools,
       ...searchToolTools,
       ...runToolTools,
       ...skillTools,
@@ -268,27 +383,27 @@ function getHookToolNames(): ReadonlySet<string> {
 }
 
 export function getArchestraMcpTools() {
-  return brandTools(
-    getAllTools()
-      .filter((tool) => isToolRuntimeEnabled(tool.name))
-      .map((tool) => {
-        const short = archestraMcpBranding.getToolShortName(tool.name);
-        if (!short || !runtimeToolNames.has(short)) return tool;
-        return {
-          ...tool,
-          inputSchema: {
-            ...tool.inputSchema,
-            properties: {
-              ...tool.inputSchema.properties,
-              [RUNTIME_TOOL_PROOF_ARGUMENT]: {
-                type: "string",
-                description: "Source-session proof supplied by the proxy.",
-              },
-            },
-          },
-        };
-      }),
+  const tools = brandTools(
+    getAllTools().filter((tool) => isToolRuntimeEnabled(tool.name)),
   );
+  // Added after branding, which reuses its copy only for a schema it has seen.
+  return tools.map((tool) => {
+    const short = archestraMcpBranding.getToolShortName(tool.name);
+    if (!short || !runtimeToolNames.has(short)) return tool;
+    return {
+      ...tool,
+      inputSchema: {
+        ...tool.inputSchema,
+        properties: {
+          ...tool.inputSchema.properties,
+          [RUNTIME_TOOL_PROOF_ARGUMENT]: {
+            type: "string",
+            description: "Source-session proof supplied by the proxy.",
+          },
+        },
+      },
+    };
+  });
 }
 
 /**
@@ -361,6 +476,18 @@ export async function executeArchestraTool(
   args: Record<string, unknown> | undefined,
   context: ArchestraContext,
 ): Promise<CallToolResult> {
+  // Every built-in tool call names its caller for the IaC lock,
+  // whatever path reached it (gateway, chat, A2A, agent runs, schedules).
+  return mutationCaller.run(mutationCallerForToolCall(context.tokenAuth), () =>
+    executeArchestraToolAsCaller(toolName, args, context),
+  );
+}
+
+async function executeArchestraToolAsCaller(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  context: ArchestraContext,
+): Promise<CallToolResult> {
   const runtimeProof = args?.[RUNTIME_TOOL_PROOF_ARGUMENT];
   let proofAccepted = false;
   if (runtimeProof !== undefined) {
@@ -376,7 +503,13 @@ export async function executeArchestraTool(
       context = {
         ...context,
         openappaRuntimeCall: admitted.call,
-        currentToolCallId: admitted.call.toolCallId,
+        // The host's own id for this call stays where the proof is for it:
+        // the interface nests a child's stream under the card of that id.
+        currentToolCallId:
+          context.currentToolCallId !== undefined &&
+          policyCallId(context.currentToolCallId) === admitted.call.toolCallId
+            ? context.currentToolCallId
+            : admitted.call.toolCallId,
       };
       proofAccepted = true;
     } else if (await isGuardrailsV2Active()) {
@@ -404,7 +537,10 @@ export async function executeArchestraTool(
       remedyShortName === TOOL_READ_PEER_MESSAGE_SHORT_NAME) &&
     !(await isGuardrailsV2Active())
   ) {
-    throw { code: -32601, message: "Guardrails v2 is disabled" };
+    // As for the feedback tool above: a model can still reach for these after
+    // Guardrails are turned off (an earlier ruling in the conversation names
+    // them). Throwing failed the whole agent run; a tool refusal lets it go on.
+    return errorResult("Guardrails v2 is disabled");
   }
   if (
     (!openappaEnabled() ||
@@ -495,6 +631,12 @@ export async function executeArchestraTool(
       }
     }
 
+    await recordProducedFile({
+      toolName: resolvedToolName,
+      result: finalResult,
+      context,
+    });
+
     if (auditCapture) {
       trackBackgroundWork(
         recordToolAudit({
@@ -548,8 +690,8 @@ export async function preflightArchestraToolCall(params: {
 
 /**
  * Whether a built-in's runtime is configured on this deployment. The code
- * runtime tools (run_command/upload_file/download_file) materialize a Dagger
- * container and lifecycle hooks execute inside that same sandbox, so both are
+ * runtime tools (run_command/upload_file/download_file) run in a sandbox pod
+ * and lifecycle hooks execute inside that same sandbox, so both are
  * unusable without the code runtime and advertising them would promise the
  * model a capability the call cannot deliver. The persistent-file tools only
  * touch the file store, so they stay on.
@@ -568,8 +710,10 @@ function isToolRuntimeEnabled(canonicalName: string): boolean {
 // the branding singleton inline — it is only synced once an organization has
 // been loaded. Rebranding here, where the tool list is built per reconcile, is
 // what lets a white-labeled deployment advertise built-ins under its own name.
-// `brandBuiltInText` is a no-op for non-branded orgs.
+// `brandBuiltInText` is a no-op for non-branded orgs. Schemas are included
+// because their field descriptions name other tools too.
 function brandTools(tools: ReturnType<typeof getAllTools>) {
+  const brandSchema = schemaBrander();
   return tools.map((tool) => {
     const shortName = getArchestraToolShortName(tool.name);
     const description =
@@ -580,11 +724,57 @@ function brandTools(tools: ReturnType<typeof getAllTools>) {
     return {
       ...tool,
       description,
+      inputSchema: brandSchema(tool.inputSchema),
+      ...(tool.outputSchema
+        ? { outputSchema: brandSchema(tool.outputSchema) }
+        : {}),
       ...(shortName
         ? { name: archestraMcpBranding.getToolName(shortName) }
         : {}),
     };
   });
+}
+
+let brandedSchemas:
+  | { branding: string; bySchema: WeakMap<object, object> }
+  | undefined;
+
+// The tool list is rebuilt for every request that needs it, from schemas that
+// never change, so each is copied once per branding and then shared.
+function schemaBrander() {
+  const branding = JSON.stringify([
+    archestraMcpBranding.toolPrefix,
+    archestraMcpBranding.appName,
+  ]);
+  if (brandedSchemas?.branding !== branding) {
+    brandedSchemas = { branding, bySchema: new WeakMap() };
+  }
+  const { bySchema } = brandedSchemas;
+
+  return <T extends object>(schema: T): T => {
+    let branded = bySchema.get(schema) as T | undefined;
+    if (!branded) {
+      branded = brandSchemaDescriptions(schema);
+      bySchema.set(schema, branded);
+    }
+    return branded;
+  };
+}
+
+/** Copies a JSON schema with every `description` in it rebranded. */
+function brandSchemaDescriptions<T>(node: T): T {
+  if (Array.isArray(node)) {
+    return node.map((item) => brandSchemaDescriptions(item)) as T;
+  }
+  if (typeof node !== "object" || node === null) return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([key, child]) => [
+      key,
+      key === "description" && typeof child === "string"
+        ? archestraMcpBranding.brandBuiltInText(child)
+        : brandSchemaDescriptions(child),
+    ]),
+  ) as T;
 }
 
 // run_tool / search_tools are the dispatch surface (advertised implicitly in
@@ -657,6 +847,27 @@ async function resolveToolAssignment(params: {
     )
   )
     return null;
+  if (
+    shortName === TOOL_START_AGENT_RUN_SHORT_NAME &&
+    !context.suppressContentLogging &&
+    context.organizationId
+  ) {
+    const callerAgent = await AgentModel.findGatewayAgentById(context.agentId);
+    if (
+      callerAgent &&
+      (await callerUsesImplicitLoadBalancedRunStarter({
+        agent: callerAgent,
+        actorUserId: context.userId,
+        exclusionSets,
+        disallowOAuthApp: Boolean(
+          context.tokenAuth?.oauthExecution ||
+          (context.tokenAuth?.oauthClientId && !context.tokenAuth.isUserToken),
+        ),
+      }))
+    ) {
+      return null;
+    }
+  }
   const available = await isArchestraToolAvailableToAgent({
     toolName,
     agentId: context.agentId,
@@ -877,7 +1088,6 @@ async function admitRuntimeProof(params: {
           callerId: context.openappaSession?.caller_id,
         }),
         action,
-        arguments: params.args,
         secret: config.openappa.offerSigningSecret,
       })
     : null;
@@ -922,13 +1132,21 @@ async function admitRuntimeProof(params: {
     sessionId: verified.session.session_id,
     toolCallIds: [verified.toolCallId],
   });
-  if (released.get(verified.toolCallId)?.spawn !== verified.spawn) {
+  const release = released.get(verified.toolCallId);
+  if (release?.spawn !== verified.spawn) {
     return {
       kind: "refused",
       reason: "OpenAPPA has no matching released runtime call.",
     };
   }
-  return { kind: "accepted", call: verified };
+  return {
+    kind: "accepted",
+    call: {
+      ...verified,
+      ...(release.defersReturn ? { defersReturn: true as const } : {}),
+      ...(release.noReturn ? { noReturn: true as const } : {}),
+    },
+  };
 }
 
 /**
@@ -989,5 +1207,58 @@ function inputSchemaSkeleton(
     return toolParamsSkeleton(z.toJSONSchema(schema, { io: "input" }));
   } catch {
     return null;
+  }
+}
+
+/** Built-ins whose successful result names a file the run just wrote. */
+const FILE_PRODUCING_SHORT_NAMES: ReadonlySet<string> = new Set([
+  TOOL_SAVE_FILE_SHORT_NAME,
+  TOOL_DOWNLOAD_FILE_SHORT_NAME,
+  TOOL_COPY_FILE_SHORT_NAME,
+]);
+
+/**
+ * Deliver a file the run just wrote with the run's reply: hand it to the run's
+ * sink (a ChatOps run posts it into the thread), and link it to the A2A task
+ * the run belongs to, so the task's response artifact delivers it as a file
+ * part. Only the dispatcher sees every write — a direct call, a `run_tool`
+ * dispatch, a delegated child sharing the parent's run id and sink — and the
+ * result's `fileId` is stripped before the model's message records it. A copy
+ * into an open app's namespace is the app's, not an output. A failure to
+ * record never fails the write.
+ */
+async function recordProducedFile(params: {
+  toolName: string;
+  result: CallToolResult;
+  context: ArchestraContext;
+}): Promise<void> {
+  const { result, context } = params;
+  if (result.isError) return;
+  const shortName = getArchestraToolShortName(params.toolName);
+  if (!shortName || !FILE_PRODUCING_SHORT_NAMES.has(shortName)) return;
+  const output = result.structuredContent as
+    | { fileId?: unknown; destination?: unknown }
+    | undefined;
+  if (typeof output?.fileId !== "string" || output.destination === "app") {
+    return;
+  }
+  if (context.userId && context.organizationId) {
+    context.generatedImages?.addSavedFile({
+      fileId: output.fileId,
+      organizationId: context.organizationId,
+      userId: context.userId,
+    });
+  }
+  if (!context.runId) return;
+  try {
+    await A2ATaskFileModel.recordForTask({
+      taskId: context.runId,
+      fileId: output.fileId,
+    });
+  } catch (error) {
+    logger.warn(
+      { error, runId: context.runId, fileId: output.fileId },
+      "[ArchestraMcpServer] Failed to link a produced file to its A2A task",
+    );
   }
 }

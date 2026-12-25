@@ -136,6 +136,7 @@ const knowledgeBaseConnectorsTable = softDeletablePgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    index("knowledge_base_connectors_secret_id_idx").on(table.secretId),
     // Partial: every read of this table but the trash listing filters
     // `deleted_at IS NULL`, so both indexes only ever need the active rows.
     // The trash's `status=deleted` slice scans instead — deliberately

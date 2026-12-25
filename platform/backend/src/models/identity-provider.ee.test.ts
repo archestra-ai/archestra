@@ -38,6 +38,93 @@ function createParams(
 
 describe("IdentityProviderModel", () => {
   describe("create", () => {
+    describe("by a service account", () => {
+      const serviceAccountUserId = "service-account:crossplane";
+      const unusedRegistrar = (registerSSOProvider: ReturnType<typeof vi.fn>) =>
+        ({ api: { registerSSOProvider } }) as unknown as Parameters<
+          typeof IdentityProviderModel.create
+        >[3];
+      const oktaProvider = (providerId: string) => ({
+        providerId,
+        issuer: "https://example.okta.com",
+        domain: "example.com",
+        userId: serviceAccountUserId,
+        oidcConfig: {
+          issuer: "https://example.okta.com",
+          pkce: true,
+          clientId: "archestra",
+          clientSecret: "secret",
+          skipDiscovery: true,
+          authorizationEndpoint: "https://example.okta.com/oauth2/v1/authorize",
+          tokenEndpoint: "https://example.okta.com/oauth2/v1/token",
+          jwksEndpoint: "https://example.okta.com/oauth2/v1/keys",
+          discoveryEndpoint: "",
+        },
+      });
+
+      test("creates the provider without a Better Auth session", async ({
+        makeOrganization,
+      }) => {
+        const org = await makeOrganization();
+        const registerSSOProvider = vi.fn();
+
+        const created = await IdentityProviderModel.create(
+          oktaProvider("okta-sa"),
+          org.id,
+          new Headers({ authorization: "Bearer federated-token" }),
+          unusedRegistrar(registerSSOProvider),
+        );
+
+        expect(registerSSOProvider).not.toHaveBeenCalled();
+        expect(created).toMatchObject({
+          providerId: "okta-sa",
+          issuer: "https://example.okta.com",
+          domain: "example.com",
+          organizationId: org.id,
+          userId: null,
+          domainVerified: true,
+        });
+        expect(created.oidcConfig?.clientId).toBe("archestra");
+      });
+
+      test("rejects a providerId that is already registered", async ({
+        makeOrganization,
+      }) => {
+        const org = await makeOrganization();
+        const registerSSOProvider = vi.fn();
+        await IdentityProviderModel.create(
+          oktaProvider("okta-dup"),
+          org.id,
+          new Headers(),
+          unusedRegistrar(registerSSOProvider),
+        );
+
+        await expect(
+          IdentityProviderModel.create(
+            oktaProvider("okta-dup"),
+            org.id,
+            new Headers(),
+            unusedRegistrar(registerSSOProvider),
+          ),
+        ).rejects.toMatchObject({ statusCode: 422 });
+      });
+
+      test("rejects a providerId Better Auth reserves", async ({
+        makeOrganization,
+      }) => {
+        const org = await makeOrganization();
+
+        await expect(
+          IdentityProviderModel.create(
+            oktaProvider("credential"),
+            org.id,
+            new Headers(),
+            unusedRegistrar(vi.fn()),
+          ),
+        ).rejects.toMatchObject({ statusCode: 422 });
+      });
+    });
+
     test("hydrates OIDC discovery before registering with Better Auth", async ({
       makeOrganization,
       makeUser,
@@ -124,6 +211,80 @@ describe("IdentityProviderModel", () => {
         expect(created.oidcConfig?.authorizationEndpoint).toBe(
           "https://idp.example.com/oauth2/example/v1/authorize",
         );
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    test("keeps the discovered userinfo endpoint off an Entra On-Behalf-Of provider", async ({
+      makeOrganization,
+      makeUser,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const registerSSOProvider = vi.fn(async ({ body }) => {
+        await db.insert(schema.identityProvidersTable).values({
+          id: crypto.randomUUID(),
+          providerId: body.providerId,
+          issuer: body.issuer,
+          domain: body.domain,
+          organizationId: org.id,
+          userId: user.id,
+          oidcConfig: JSON.stringify(
+            body.oidcConfig,
+          ) as unknown as typeof schema.identityProvidersTable.$inferInsert.oidcConfig,
+        });
+      });
+      const issuer = "https://login.microsoftonline.com/tenant-id/v2.0";
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          issuer,
+          authorization_endpoint:
+            "https://login.microsoftonline.com/tenant-id/oauth2/v2.0/authorize",
+          token_endpoint:
+            "https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token",
+          jwks_uri:
+            "https://login.microsoftonline.com/tenant-id/discovery/v2.0/keys",
+          userinfo_endpoint: "https://graph.microsoft.com/oidc/userinfo",
+        }),
+      });
+
+      try {
+        const created = await IdentityProviderModel.create(
+          {
+            providerId: "EntraID",
+            issuer,
+            domain: "example.com",
+            userId: user.id,
+            oidcConfig: {
+              issuer,
+              pkce: true,
+              clientId: "entra-client",
+              clientSecret: "secret",
+              discoveryEndpoint: `${issuer}/.well-known/openid-configuration`,
+              scopes: [
+                "openid",
+                "profile",
+                "api://entra-client/access_as_user",
+              ],
+              enterpriseManagedCredentials: {
+                exchangeStrategy: "entra_obo",
+              },
+            },
+          },
+          org.id,
+          new Headers(),
+          {
+            api: { registerSSOProvider },
+          } as unknown as Parameters<typeof IdentityProviderModel.create>[3],
+        );
+
+        expect(created.oidcConfig?.tokenEndpoint).toBe(
+          "https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token",
+        );
+        expect(created.oidcConfig?.userInfoEndpoint).toBeUndefined();
       } finally {
         globalThis.fetch = originalFetch;
       }
@@ -1234,7 +1395,7 @@ describe("IdentityProviderModel", () => {
 
       const updated = await IdentityProviderModel.update(
         inserted.id,
-        // biome-ignore lint/suspicious/noExplicitAny: test uses raw string for DB update
+        // oxlint-disable-next-line typescript/no-explicit-any -- test uses raw string for DB update
         { oidcConfig: newOidcConfig as any },
         org.id,
       );

@@ -1,7 +1,6 @@
 "use client";
 
 import { PackageX, Power, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import {
   A2aRemoteAgentForm,
@@ -11,9 +10,9 @@ import { AgentIcon } from "@/components/agent-icon";
 import { AgentPageShell } from "@/components/agent-pages/agent-page-shell";
 import { CreatedByCell } from "@/components/created-by-cell";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { PermissionRequirementHint } from "@/components/permission-requirement-hint";
 import { QueryLoadError } from "@/components/query-load-error";
-import { ResourcePermissions } from "@/components/resource-permissions";
 import {
   SettingsSection,
   SettingsSectionGroup,
@@ -45,6 +44,7 @@ import {
   useUpdateA2aRemoteAgent,
 } from "@/lib/a2a-remote-agents.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 
 const CREATE_BACK_HREF = "/agents/new";
 const LIST_HREF = "/agents";
@@ -267,7 +267,6 @@ export function A2aRemoteAgentDetailPage({ id }: { id: string }) {
           permissions={{
             section: (
               <ResourcePermissions
-                layout="settings"
                 resource="externalAgent"
                 scope={agent.id}
                 onDirtyChange={setPermissionsDirty}
@@ -283,7 +282,6 @@ export function A2aRemoteAgentDetailPage({ id }: { id: string }) {
         {!canUpdate && (
           <div className="border-t pt-8">
             <ResourcePermissions
-              layout="settings"
               resource="externalAgent"
               scope={agent.id}
               onDirtyChange={setPermissionsDirty}

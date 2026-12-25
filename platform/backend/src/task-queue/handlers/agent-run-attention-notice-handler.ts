@@ -33,8 +33,9 @@ export async function handleAgentRunAttentionNotice(
       !binding ||
       binding.organizationId !== run.organizationId ||
       binding.channelId !== notice.channelId ||
-      !binding.workspaceId ||
-      binding.workspaceId !== notice.workspaceId
+      // A MS Teams 1:1 chat has no team (workspace); the others always do.
+      (binding.provider !== "ms-teams" && !binding.workspaceId) ||
+      (binding.workspaceId ?? null) !== (notice.workspaceId ?? null)
     )
       return;
     const runUrl = new URL(
@@ -75,7 +76,19 @@ export async function handleAgentRunAttentionNotice(
       });
       return;
     }
-    if (binding.provider !== "slack" || !/^\d+\.\d+$/.test(target.threadId))
+    if (binding.provider === "ms-teams") {
+      await deliverMsTeamsAttentionNotice({
+        notice,
+        conversationReference: target.conversationReference,
+        runUrl,
+      });
+      return;
+    }
+    if (
+      binding.provider !== "slack" ||
+      !binding.workspaceId ||
+      !/^\d+\.\d+$/.test(target.threadId)
+    )
       return;
     const slack = await chatOpsManager.getSlackRuntimeNoticeProvider(
       target.pinnedAgentId,
@@ -180,6 +193,54 @@ async function deliverJiraAttentionNotice(params: {
   }
   if (!notice.resolvedNotified && (await isResolved(notice.id))) {
     await jira.resolveRuntimeAttentionNotice({ ...route, commentId });
+    await AgentRunAttentionNoticeModel.save({
+      ...claim,
+      changes: { resolvedNotified: true },
+    });
+  }
+}
+
+/**
+ * Posts the notice into the run's Teams conversation as a card, and updates
+ * it once the run no longer waits. Teams cannot look a message up by its
+ * content, so a post whose result was lost is not retried: a missing notice
+ * is better than a duplicate.
+ */
+async function deliverMsTeamsAttentionNotice(params: {
+  notice: AgentRunAttentionNotice;
+  conversationReference: Record<string, unknown> | undefined;
+  runUrl: string;
+}): Promise<void> {
+  const { notice, conversationReference, runUrl } = params;
+  if (!notice.claimId) throw new Error("Missing MS Teams notice lease");
+  if (!conversationReference) return;
+  const claim = { id: notice.id, claimId: notice.claimId };
+  const teams = chatOpsManager.getMSTeamsProvider();
+  if (!teams?.isConfigured())
+    throw new Error("MS Teams runtime notice provider unavailable");
+  let activityId = notice.messageTs;
+  if (!activityId) {
+    if (notice.postAttempted || (await isResolved(notice.id))) return;
+    await AgentRunAttentionNoticeModel.save({
+      ...claim,
+      changes: { postAttempted: true },
+    });
+    if (await isResolved(notice.id)) return;
+    activityId = await teams.postRuntimeAttentionNotice({
+      conversationReference,
+      runUrl,
+    });
+    await AgentRunAttentionNoticeModel.save({
+      ...claim,
+      changes: { messageTs: activityId },
+    });
+  }
+  if (!notice.resolvedNotified && (await isResolved(notice.id))) {
+    await teams.resolveRuntimeAttentionNotice({
+      conversationReference,
+      activityId,
+      runUrl,
+    });
     await AgentRunAttentionNoticeModel.save({
       ...claim,
       changes: { resolvedNotified: true },

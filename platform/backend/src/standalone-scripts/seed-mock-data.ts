@@ -24,7 +24,6 @@ import {
   seedDefaultUserAndOrg,
   syncBuiltInAgents,
 } from "@/services/seed";
-import type { TeamMemberRole } from "@/types/team-role";
 import { isUniqueConstraintError } from "@/utils/db";
 import {
   generateMockAgents,
@@ -127,34 +126,30 @@ async function seedMockData() {
   /**
    * Add members to teams.
    *
-   * Creating a team now adds its creator as an admin automatically, so every
+   * Creating a team adds its creator as a member automatically, so every
    * explicit add for `defaultAdmin` below is a duplicate and trips the
    * (team, user) unique index. Seeding must stay re-runnable, so an existing
    * membership is not an error.
    */
-  const addMember = async (
-    teamId: string,
-    userId: string,
-    role: TeamMemberRole,
-  ) => {
+  const addMember = async (teamId: string, userId: string) => {
     try {
-      await TeamModel.addMember(teamId, userId, role);
+      await TeamModel.addMember(teamId, userId);
     } catch (error) {
       if (!isUniqueConstraintError(error)) throw error;
     }
   };
 
-  await addMember(teamA.id, defaultAdmin.id, ADMIN_ROLE_NAME);
-  await addMember(teamA.id, editorUser.id, MEMBER_ROLE_NAME);
-  await addMember(teamB.id, defaultAdmin.id, ADMIN_ROLE_NAME);
-  await addMember(teamB.id, member1User.id, MEMBER_ROLE_NAME);
-  await addMember(managementTeam.id, defaultAdmin.id, ADMIN_ROLE_NAME);
-  await addMember(managementTeam.id, admin2User.id, ADMIN_ROLE_NAME);
-  await addMember(marketingTeam.id, defaultAdmin.id, ADMIN_ROLE_NAME);
-  await addMember(marketingTeam.id, member1User.id, MEMBER_ROLE_NAME);
-  await addMember(marketingTeam.id, member2User.id, MEMBER_ROLE_NAME);
-  await addMember(engineeringTeam.id, defaultAdmin.id, ADMIN_ROLE_NAME);
-  await addMember(engineeringTeam.id, editorUser.id, MEMBER_ROLE_NAME);
+  await addMember(teamA.id, defaultAdmin.id);
+  await addMember(teamA.id, editorUser.id);
+  await addMember(teamB.id, defaultAdmin.id);
+  await addMember(teamB.id, member1User.id);
+  await addMember(managementTeam.id, defaultAdmin.id);
+  await addMember(managementTeam.id, admin2User.id);
+  await addMember(marketingTeam.id, defaultAdmin.id);
+  await addMember(marketingTeam.id, member1User.id);
+  await addMember(marketingTeam.id, member2User.id);
+  await addMember(engineeringTeam.id, defaultAdmin.id);
+  await addMember(engineeringTeam.id, editorUser.id);
 
   logger.info("✅ Created 5 teams with members");
 
@@ -359,7 +354,7 @@ async function seedMockData() {
 
   const insertedInteractions = await db
     .insert(schema.interactionsTable)
-    // biome-ignore lint/suspicious/noExplicitAny: Mock data generation requires flexible interaction structure
+    // oxlint-disable-next-line typescript/no-explicit-any -- Mock data generation requires flexible interaction structure
     .values(interactionData as any)
     .returning({
       profileId: schema.interactionsTable.profileId,

@@ -1,9 +1,14 @@
 # Benchmark CI
 
 `.github/workflows/benchmark.yml` runs `archestra-bench` daily against the currently-deployed
-staging platform image, an ephemeral Postgres sidecar, and a short-lived benchmark-owned Dagger engine.
+staging platform image and an ephemeral Postgres sidecar; its code sandboxes are pods in the
+`archestra-bench` namespace, apart from staging's own.
 It never mutates the live staging Deployment, its DB, or its data. Trigger manually from the Actions
 tab (`workflow_dispatch`) or wait for the daily cron.
+
+The workflow resolves the deployed `platform-slim` commit tag on GHCR, verifies its signed
+provenance and pins the runner base by digest. The runner adds BusyBox and `kubectl` for
+its entrypoint and permissions check. Staging needs no separate quickstart image.
 
 The k8s Job owns the run end to end: the pod runs the benchmark, exports TensorBoard scalars, uploads
 artifacts to GCS, and posts the Slack summary. CI only builds the image, applies the Job, and watches a
@@ -18,7 +23,6 @@ Files:
 - `runner-entrypoint.sh` (`run-benchmark`) — writes `/app/.env`, runs the bench, then exports
   TensorBoard, uploads to GCS, and posts Slack. The reporting scripts live in `ai-labs/scripts/` and
   are copied into the image as `/bench/scripts/`.
-- `dagger-job.yaml` — an isolated, tokenless Dagger engine pod and its public-only egress policy.
 - `job.yaml` — the k8s Job (bench container + `pgvector` sidecar). `${...}` filled by `envsubst` in CI.
 
 ## One-time prerequisites (not automated)
@@ -64,7 +68,10 @@ reads them:
 - `ci-benchmark-openrouter-api-key` → `OPENROUTER_API_KEY`, the key for every
   `provider = "openrouter"` lane in `ai-labs/lanes.toml` (their default `api_key_env`).
 - `ci-benchmark-slack-webhook-url` → `SLACK_BENCH_WEBHOOK_URL`, the Slack incoming webhook for the
-  summary message. The secret must exist; if its value is empty, the pod skips the Slack post.
+  summary message, which posts to #alerts. The secret must exist; if its value is empty, the pod
+  skips the Slack post.
+
+A run that fails before its pod starts posts to #alerts from the workflow's `notify` job instead.
 
 These cover every lane in the default `BENCH_LANES` roster, defined once in `benchmark.yml` as the
 fallback both the scheduled run and an empty `workflow_dispatch` selection inherit. The `kimi` lane
@@ -74,6 +81,13 @@ roster, and mind that a dispatch selecting a lane whose key is not synced fails 
 After reading the secrets, the job authenticates again with the existing
 `DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME` /
 `DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER` variables for GAR and GKE access.
+
+### 3. Sandbox namespace
+
+The bench platform creates its code sandboxes, their snapshot store and their egress policies in
+`archestra-bench` as the staging platform's service account. archestra-ai/infra creates the
+namespace and that account's Role there (`gcp/gke/bench.tf`). The pod checks these rights before it
+starts and fails fast without them. Each run first deletes what an earlier run left in the namespace.
 
 ## GCS layout
 

@@ -15,12 +15,12 @@ import {
   vi,
 } from "vitest";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
-import { useProfilesPaginated } from "@/lib/agent.query";
 import {
   agentCatalogQueryKeys,
   useAgentCatalog,
 } from "@/lib/agent-catalog.query";
-import { prefetchApps, useApps } from "@/lib/app.query";
+import { useProfilesPaginated } from "@/lib/agent.query";
+import { prefetchApps, useAllApps, useApps } from "@/lib/app.query";
 import { authQueryKeys } from "@/lib/auth/auth.query";
 import {
   makeAgent,
@@ -132,9 +132,7 @@ describe("navigation data reuse", () => {
     await Promise.all([prefetchApps(client), prefetchApps(client)]);
     const { result } = renderHook(
       () =>
-        useApps({
-          limit: 100,
-          offset: 0,
+        useAllApps({
           search: undefined,
           scope: undefined,
           authorIds: undefined,
@@ -147,10 +145,9 @@ describe("navigation data reuse", () => {
     expect(result.current.data?.data[0].name).toBe("Prefetched app");
     expect(requests).toEqual(["?limit=100&offset=0"]);
 
-    const filtered = renderHook(
-      () => useApps({ limit: 100, offset: 0, search: "other" }),
-      { wrapper },
-    );
+    const filtered = renderHook(() => useAllApps({ search: "other" }), {
+      wrapper,
+    });
     expect(filtered.result.current.data).toBeUndefined();
     await waitFor(() => expect(requests).toHaveLength(2));
   });
@@ -206,43 +203,43 @@ describe("navigation data reuse", () => {
 });
 
 describe("agent catalog freshness", () => {
-  it.each([
-    false,
-    true,
-  ])("paints a restored catalog, then refreshes it when mounted (pinned=%s)", async (pinned) => {
-    const { client, wrapper } = setup();
-    const query = {
-      offset: 0,
-      limit: DEFAULT_TABLE_LIMIT,
-      excludeOtherPersonalAgents: true,
-      pinned,
-    };
-    const oldAgent = makeAgent({ id: "old-agent", name: "Old agent" });
-    const newAgent = makeAgent({ id: "new-agent", name: "New agent" });
-    const previous = makeAgentCatalog({ agents: [oldAgent] });
-    const current = makeAgentCatalog({ agents: [newAgent] });
-    // A recently restored cache is still fresh under the app's one-minute
-    // stale time, but must not hide a creation or retain a deleted agent.
-    // Restored data keeps the time it was fetched, before this page mounted.
-    client.setQueryData(
-      agentCatalogQueryKeys.list({ includeTools: false, ...query }),
-      previous,
-      { updatedAt: Date.now() - 30_000 },
-    );
-    let requests = 0;
-    server.use(
-      http.get(`${origin}/api/agent-catalog`, () => {
-        requests += 1;
-        return HttpResponse.json(current);
-      }),
-    );
+  it.each([false, true])(
+    "paints a restored catalog, then refreshes it when mounted (pinned=%s)",
+    async (pinned) => {
+      const { client, wrapper } = setup();
+      const query = {
+        offset: 0,
+        limit: DEFAULT_TABLE_LIMIT,
+        excludeOtherPersonalAgents: true,
+        pinned,
+      };
+      const oldAgent = makeAgent({ id: "old-agent", name: "Old agent" });
+      const newAgent = makeAgent({ id: "new-agent", name: "New agent" });
+      const previous = makeAgentCatalog({ agents: [oldAgent] });
+      const current = makeAgentCatalog({ agents: [newAgent] });
+      // A recently restored cache is still fresh under the app's one-minute
+      // stale time, but must not hide a creation or retain a deleted agent.
+      // Restored data keeps the time it was fetched, before this page mounted.
+      client.setQueryData(
+        agentCatalogQueryKeys.list({ includeTools: false, ...query }),
+        previous,
+        { updatedAt: Date.now() - 30_000 },
+      );
+      let requests = 0;
+      server.use(
+        http.get(`${origin}/api/agent-catalog`, () => {
+          requests += 1;
+          return HttpResponse.json(current);
+        }),
+      );
 
-    const { result } = renderHook(() => useAgentCatalog(query), { wrapper });
+      const { result } = renderHook(() => useAgentCatalog(query), { wrapper });
 
-    expect(result.current.data).toEqual(previous);
-    await waitFor(() => expect(result.current.data).toEqual(current));
-    expect(requests).toBe(1);
-  });
+      expect(result.current.data).toEqual(previous);
+      await waitFor(() => expect(result.current.data).toEqual(current));
+      expect(requests).toBe(1);
+    },
+  );
 
   it("refreshes a catalog stamped in the same millisecond as the mount", async () => {
     const { client, wrapper } = setup();

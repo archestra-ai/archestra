@@ -30,10 +30,12 @@ import OpenAiChatCompletionInteraction from "./llmProviders/openai";
 import OpenAiEmbeddingInteraction from "./llmProviders/openai-embedding";
 import OpenAiResponsesInteraction from "./llmProviders/openai-responses";
 import OpenrouterChatCompletionInteraction from "./llmProviders/openrouter";
+import ParseInteraction from "./llmProviders/parse";
 import PassthroughInteraction from "./llmProviders/passthrough";
 import PerplexityChatCompletionInteraction from "./llmProviders/perplexity";
 import PerplexityResponsesInteraction from "./llmProviders/perplexity-responses";
 import RealtimeInteraction from "./llmProviders/realtime";
+import RerankInteraction from "./llmProviders/rerank";
 import VllmChatCompletionInteraction from "./llmProviders/vllm";
 import XaiChatCompletionInteraction from "./llmProviders/xai";
 import ZhipuaiChatCompletionInteraction from "./llmProviders/zhipuai";
@@ -55,6 +57,7 @@ const interactionFactories: Record<Interaction["type"], InteractionFactory> = {
   "openrouter:chatCompletions": (i) =>
     new OpenrouterChatCompletionInteraction(i),
   "anthropic:messages": (i) => new AnthropicMessagesInteraction(i),
+  "github-copilot:messages": (i) => new AnthropicMessagesInteraction(i),
   "bedrock:converse": (i) => new BedrockConverseInteraction(i),
   // Bedrock InvokeModel carries the Anthropic Messages wire format.
   "bedrock:invoke": (i) => new AnthropicMessagesInteraction(i),
@@ -85,11 +88,15 @@ const interactionFactories: Record<Interaction["type"], InteractionFactory> = {
   "openai:images": (i) => new AzureImagesInteraction(i),
   "openai:passthrough": (i) => new PassthroughInteraction(i),
   "anthropic:passthrough": (i) => new PassthroughInteraction(i),
+  "gemini:passthrough": (i) => new PassthroughInteraction(i),
   "openai:realtime": (i) => new RealtimeInteraction(i),
   "azure:audio": (i) => new AudioInteraction(i),
   "openai:audio": (i) => new AudioInteraction(i),
   "azure:responses": (i) => new AzureResponsesInteraction(i),
   "jev:decisions": (i) => new JevDecisionsInteraction(i),
+  "azure:decisions": (i) => new JevDecisionsInteraction(i),
+  "azure:rerank": (i) => new RerankInteraction(i),
+  "azure:parse": (i) => new ParseInteraction(i),
 };
 
 export interface CostSavingsInput {

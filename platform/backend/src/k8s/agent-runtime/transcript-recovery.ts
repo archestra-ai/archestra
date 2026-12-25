@@ -7,6 +7,7 @@ import type {
 import { isK8sNotFoundError } from "@/k8s/shared";
 import type { AgentRunRecord } from "@/types";
 import { AGENT_RUNTIME_CONTAINER_NAME } from "./manifests";
+import { agentSandboxOwnerReference } from "./sandbox-owner";
 import { readWorkspaceSandbox } from "./warm-pool";
 
 /** Read retained output without resuming the workspace or extending its deadline. */
@@ -48,14 +49,8 @@ export async function withTranscriptRecoveryPod(params: {
   }
   const name = `agent-transcript-${randomUUID()}`;
   const labels = { "archestra.io/transcript-recovery": name };
-  const ownerReferences = [
-    {
-      apiVersion: sandbox.apiVersion,
-      kind: sandbox.kind,
-      name: sandbox.metadata.name ?? session.workloadName,
-      uid: sandbox.metadata.uid,
-    },
-  ];
+  const owner = agentSandboxOwnerReference(sandbox, session.workloadName);
+  const ownerReferences = owner ? [owner] : undefined;
   const metadata = { name, namespace, labels, ownerReferences };
   // Install isolation before scheduling. Deliberately omit workspace/agent labels
   // so the agent's platform and environment allow policies do not select this Pod.

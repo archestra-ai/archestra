@@ -34,114 +34,113 @@ const mockGetAzureOpenAiBearerTokenProvider = vi.mocked(
 );
 
 describe("fetchAzureModels", () => {
-  test.each([
-    "/openai",
-    "/openai/v1",
-  ])("does not use ambient management identity for an API-key endpoint at %s", async (path) => {
-    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
-    const mockFetch = vi.fn<typeof fetch>(async (input) => {
-      const url = new URL(String(input));
-      if (url.hostname === "management.azure.com") {
-        if (url.pathname === "/subscriptions") {
-          return Response.json({ value: [{ subscriptionId: "sub-1" }] });
-        }
-        if (url.pathname.endsWith("/resources")) {
+  test.each(["/openai", "/openai/v1"])(
+    "does not use ambient management identity for an API-key endpoint at %s",
+    async (path) => {
+      mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
+      const mockFetch = vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(String(input));
+        if (url.hostname === "management.azure.com") {
+          if (url.pathname === "/subscriptions") {
+            return Response.json({ value: [{ subscriptionId: "sub-1" }] });
+          }
+          if (url.pathname.endsWith("/resources")) {
+            return Response.json({
+              value: url.searchParams.get("$filter")?.includes("projects")
+                ? [
+                    {
+                      id: "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/unrelated-foundry/projects/resource-alias",
+                    },
+                  ]
+                : [],
+            });
+          }
           return Response.json({
-            value: url.searchParams.get("$filter")?.includes("projects")
-              ? [
-                  {
-                    id: "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/unrelated-foundry/projects/resource-alias",
-                  },
-                ]
-              : [],
+            value: [
+              {
+                name: "unrelated-embedding",
+                properties: { model: { name: "text-embedding-3-small" } },
+              },
+            ],
           });
         }
+        if (path === "/openai") {
+          // A failed key-authenticated listing must not borrow another identity.
+          return new Response("Unauthorized", { status: 401 });
+        }
         return Response.json({
-          value: [
-            {
-              name: "unrelated-embedding",
-              properties: { model: { name: "text-embedding-3-small" } },
-            },
-          ],
+          data: [{ id: "endpoint-chat", model: "gpt-4o-mini" }],
         });
-      }
-      if (path === "/openai") {
-        // A failed key-authenticated listing must not borrow another identity.
-        return new Response("Unauthorized", { status: 401 });
-      }
-      return Response.json({
-        data: [{ id: "endpoint-chat", model: "gpt-4o-mini" }],
       });
-    });
-    vi.stubGlobal("fetch", mockFetch);
-    try {
-      const models = await fetchAzureModels(
-        "endpoint-key",
-        `https://resource-alias.openai.azure.com${path}`,
-      );
-      expect(models.map((model) => model.id)).toEqual(
-        path === "/openai" ? [] : ["endpoint-chat"],
-      );
-      expect(
-        mockFetch.mock.calls.every(
-          ([input]) =>
-            new URL(String(input)).hostname !== "management.azure.com",
+      vi.stubGlobal("fetch", mockFetch);
+      try {
+        const models = await fetchAzureModels(
+          "endpoint-key",
+          `https://resource-alias.openai.azure.com${path}`,
+        );
+        expect(models.map((model) => model.id)).toEqual(
+          path === "/openai" ? [] : ["endpoint-chat"],
+        );
+        expect(
+          mockFetch.mock.calls.every(
+            ([input]) =>
+              new URL(String(input)).hostname !== "management.azure.com",
+          ),
+        ).toBe(true);
+      } finally {
+        mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
+      }
+    },
+  );
+
+  test.each(["/openai", "/openai/deployments/shared-embedding", "/openai/v1"])(
+    "discovers deployments independently for two API-key endpoints at %s",
+    async (path) => {
+      const deployments = {
+        "first-resource.openai.azure.com": [
+          { id: "primary-chat", model: "gpt-4o" },
+          { id: "shared-embedding", model: "text-embedding-3-small" },
+        ],
+        "second-resource.openai.azure.com": [
+          { id: "secondary-chat", model: "gpt-4o-mini" },
+          { id: "shared-embedding", model: "text-embedding-3-small" },
+          { id: "large-embedding", model: "text-embedding-3-large" },
+        ],
+      };
+      const mockFetch = vi.fn<typeof fetch>(async (input, init) => {
+        const url = new URL(String(input));
+        const isFirst = url.hostname === "first-resource.openai.azure.com";
+        const expectedKey = isFirst ? "first-key" : "second-key";
+        expect(new Headers(init?.headers).get("api-key")).toBe(expectedKey);
+        // Newer inference API versions no longer expose deployment listing.
+        if (url.searchParams.get("api-version") !== "2023-03-15-preview") {
+          return new Response("Resource not found", { status: 404 });
+        }
+        return Response.json({
+          data: deployments[url.hostname as keyof typeof deployments],
+        });
+      });
+      vi.stubGlobal("fetch", mockFetch);
+
+      const results = await Promise.all([
+        fetchAzureModels(
+          "first-key",
+          `https://first-resource.openai.azure.com${path}`,
         ),
-      ).toBe(true);
-    } finally {
-      mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
-    }
-  });
+        fetchAzureModels(
+          "second-key",
+          `https://second-resource.openai.azure.com${path}`,
+        ),
+      ]);
 
-  test.each([
-    "/openai",
-    "/openai/deployments/shared-embedding",
-    "/openai/v1",
-  ])("discovers deployments independently for two API-key endpoints at %s", async (path) => {
-    const deployments = {
-      "first-resource.openai.azure.com": [
-        { id: "primary-chat", model: "gpt-4o" },
-        { id: "shared-embedding", model: "text-embedding-3-small" },
-      ],
-      "second-resource.openai.azure.com": [
-        { id: "secondary-chat", model: "gpt-4o-mini" },
-        { id: "shared-embedding", model: "text-embedding-3-small" },
-        { id: "large-embedding", model: "text-embedding-3-large" },
-      ],
-    };
-    const mockFetch = vi.fn<typeof fetch>(async (input, init) => {
-      const url = new URL(String(input));
-      const isFirst = url.hostname === "first-resource.openai.azure.com";
-      const expectedKey = isFirst ? "first-key" : "second-key";
-      expect(new Headers(init?.headers).get("api-key")).toBe(expectedKey);
-      // Newer inference API versions no longer expose deployment listing.
-      if (url.searchParams.get("api-version") !== "2023-03-15-preview") {
-        return new Response("Resource not found", { status: 404 });
-      }
-      return Response.json({
-        data: deployments[url.hostname as keyof typeof deployments],
-      });
-    });
-    vi.stubGlobal("fetch", mockFetch);
-
-    const results = await Promise.all([
-      fetchAzureModels(
-        "first-key",
-        `https://first-resource.openai.azure.com${path}`,
-      ),
-      fetchAzureModels(
-        "second-key",
-        `https://second-resource.openai.azure.com${path}`,
-      ),
-    ]);
-
-    expect(results.map((models) => models.map((model) => model.id))).toEqual([
-      ["primary-chat", "shared-embedding"],
-      ["secondary-chat", "shared-embedding", "large-embedding"],
-    ]);
-    expect(results[1][0].underlyingModelName).toBe("gpt-4o-mini");
-    expect(mockFetch).toHaveBeenCalledTimes(2);
-  });
+      expect(results.map((models) => models.map((model) => model.id))).toEqual([
+        ["primary-chat", "shared-embedding"],
+        ["secondary-chat", "shared-embedding", "large-embedding"],
+      ]);
+      expect(results[1][0].underlyingModelName).toBe("gpt-4o-mini");
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    },
+  );
 
   test("returns empty array when baseUrl is empty and no override", async () => {
     const result = await fetchAzureModels("test-key", null);
@@ -572,6 +571,7 @@ describe("fetchAzureModels", () => {
     );
     expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenCalledWith(
       "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
+      undefined,
     );
 
     mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
@@ -901,6 +901,64 @@ describe("fetchAzureModels", () => {
       "http://localhost:9092/azure/openai/deployments?api-version=2023-03-15-preview",
       expect.any(Object),
     );
+
+    vi.unstubAllGlobals();
+  });
+
+  test("signs in as the connection's identity and searches only its subscription", async () => {
+    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
+    const azureIdentity = {
+      tenantId: "11111111-1111-1111-1111-111111111111",
+      clientId: "22222222-2222-2222-2222-222222222222",
+      subscriptionId: "33333333-3333-3333-3333-333333333333",
+    };
+    const accountId = `/subscriptions/${azureIdentity.subscriptionId}/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/my-resource`;
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: async () => "not found",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ value: [{ id: accountId }] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          value: [
+            {
+              name: "gpt-5.2-chat",
+              properties: { provisioningState: "Succeeded" },
+            },
+          ],
+        }),
+      });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const result = await fetchAzureModels(
+      "",
+      "https://my-resource.openai.azure.com/openai",
+      null,
+      { azureIdentity },
+    );
+
+    expect(result.map((model) => model.id)).toEqual(["gpt-5.2-chat"]);
+    expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenLastCalledWith(
+      "https://my-resource.openai.azure.com/openai",
+      azureIdentity,
+    );
+    expect(mockGetAzureManagementBearerTokenProvider).toHaveBeenLastCalledWith(
+      azureIdentity,
+    );
+    // No subscription listing: the search starts in the named subscription.
+    const urls = mockFetch.mock.calls.map(([url]) => String(url));
+    expect(urls).toHaveLength(3);
+    expect(urls[1]).toContain(
+      `https://management.azure.com/subscriptions/${azureIdentity.subscriptionId}/resources?`,
+    );
+    expect(urls[2]).toContain(`${accountId}/deployments?`);
 
     vi.unstubAllGlobals();
   });

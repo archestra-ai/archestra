@@ -6,12 +6,17 @@ import { randomUUID } from "node:crypto";
 import {
   extractMcpExecutedAs,
   extractMcpHumanRuling,
+  isAgentTool,
   isAppRenderingArchestraToolShortName,
   isBrowserMcpTool,
+  LOAD_BALANCED_RUNTIME_ROUTER_META_KEY,
   MCP_EXECUTED_AS_META_KEY,
   MCP_HUMAN_RULING_META_KEY,
   type ModelSelection,
+  markLoadBalancedRuntimeRouterTool,
   OPENAPPA_POLICY_CHANGE_TOOL_SHORT_NAMES,
+  OPENAPPA_SERVER_RULES_CHANGE_TOOL_SHORT_NAMES,
+  OPENAPPA_SERVER_RULES_PROPOSE_TOOL_SHORT_NAME,
   parseFullToolName,
   platformExecutedAs,
   stripReservedPlatformMeta,
@@ -33,13 +38,18 @@ import type {
   Tool as McpToolDefinition,
 } from "@modelcontextprotocol/sdk/types.js";
 import { type JSONSchema7, jsonSchema, type Tool } from "ai";
+import type { GeneratedImageSink } from "@/agents/generated-images";
 import {
   type ArchestraContext,
   archestraMcpBranding,
   executeArchestraTool,
 } from "@/archestra-mcp-server";
 import { resolveDynamicTool } from "@/archestra-mcp-server/dynamic-tools";
-import { resolveRunToolDispatch } from "@/archestra-mcp-server/run-tool-target";
+import {
+  readRunToolArgs,
+  resolveRunToolDispatch,
+} from "@/archestra-mcp-server/run-tool-target";
+import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import type { ChatTaskBridge } from "@/clients/chat-task-bridge";
 import mcpClient, { type TokenAuthContext } from "@/clients/mcp-client";
@@ -48,7 +58,11 @@ import type {
   RepeatSeverity,
   ToolCallRepeatTracker,
 } from "@/clients/tool-call-repeat-tracker";
-import { capChatToolResult } from "@/clients/tool-result-spill";
+import {
+  capChatToolResult,
+  type SpillContext,
+  saveEmbeddedFiles,
+} from "@/clients/tool-result-spill";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
 import { hookDispatcherService } from "@/hooks/hook-dispatcher-service";
 import { type CollectedHookRun, toCollectedRuns } from "@/hooks/hook-run-parts";
@@ -68,9 +82,11 @@ import { remedyCallNeedsHumanReview } from "@/openappa/a2a-hitl-review";
 import type { SubagentBinding } from "@/openappa/subagent-binding";
 import { TASK_TTL_MS } from "@/routes/mcp-gateway/tasks";
 import { isGuardrailsV2Active } from "@/services/guardrails-deployment";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
 import type { Tool as CatalogTool } from "@/types";
 import { agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
+import { MAX_SELF_SIZED_RESULT_BYTES } from "@/utils/tool-result-cap";
 
 /** Gateway token selected for the current call (see selectMCPGatewayToken). */
 export interface McpGatewayToken {
@@ -114,10 +130,16 @@ export interface ChatToolContext {
   scheduleTriggerRunId?: string;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container or chat. */
   runId?: string;
+  /** The A2A run the tool executions are recorded under; see A2AExecuteParams. */
+  usageRunId?: string;
+  /** Child runtime run IDs already persisted as handoffs in this context, distinct from the caller's incoming `runId`. */
+  launchedRunIds?: Set<string>;
   /** Explicit runtime tier of the calling instance, when available. */
   agentRuntimeTier?: string;
   abortSignal?: AbortSignal;
   elicitation?: ChatMcpElicitationBridge;
+  /** Shows ordinary ask_user questions in a messaging thread (Slack). */
+  questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
   /** User identity for OTEL span attributes */
   user?: { id: string; email?: string; name?: string };
   /** The agent's teams (with labels) for OTEL span attributes */
@@ -141,6 +163,8 @@ export interface ChatToolContext {
    * delegation call that spawned them.
    */
   subagentToolStream?: SubagentToolStreamBridge;
+  /** Collects images drawn in this run and its subagents (see the executor). */
+  generatedImages?: GeneratedImageSink;
   /** The child trajectory an OpenAPPA spawn bound this delegated run to. */
   appaSubagent?: SubagentBinding;
   /**
@@ -212,7 +236,17 @@ export function buildMcpGatewayTool(params: {
               input,
             }),
         }
-      : {}),
+      : opensPolicyPullRequest(mcpTool.name)
+        ? // Asked directly: the person approves the pull request itself.
+          { needsApproval: true }
+        : archestraMcpBranding.getToolShortName(mcpTool.name) ===
+            TOOL_RUN_TOOL_SHORT_NAME
+          ? // Dispatched through run_tool: the same call, the same consent.
+            {
+              needsApproval: (input: unknown) =>
+                runToolOpensPolicyPullRequest(mcpTool.name, input),
+            }
+          : {}),
     execute: async (args: unknown, options) => {
       const toolArguments = isRecord(args) ? args : undefined;
       return executeWithToolSpan({
@@ -286,9 +320,12 @@ export function buildMcpGatewayTool(params: {
                 sessionId: ctx.sessionId,
                 scheduleTriggerRunId: ctx.scheduleTriggerRunId,
                 runId: ctx.runId,
+                usageRunId: ctx.usageRunId,
                 agentRuntimeTier: ctx.agentRuntimeTier,
                 abortSignal: ctx.abortSignal,
                 elicitation: ctx.elicitation,
+                questionElicitation: ctx.questionElicitation,
+                upstreamElicitation: ctx.elicitation,
                 // EncryptedChat: never detach into a durable task — task rows
                 // persist tool results in plaintext. Forcing inline execution
                 // keeps the result inside the encrypted conversation only.
@@ -296,12 +333,24 @@ export function buildMcpGatewayTool(params: {
                   ctx.suppressContentLogging || (await isGuardrailsV2Active())
                     ? undefined
                     : ctx.taskBridge,
+                // A dispatched call that waits for a free place on its
+                // server says so, on the run_tool call the user sees.
+                onUpstreamQueueChange: (queued) =>
+                  ctx.taskBridge?.reportQueued({
+                    toolCallId: options.toolCallId,
+                    queued,
+                  }),
                 // Lets a task minted inside run_tool attach its card to the
                 // run_tool call the user sees, not the synthetic inner id.
                 currentToolCallId: options.toolCallId,
                 // `run_tool` can dispatch a delegation tool, so this context
                 // needs the caller's ancestors for the executor's cycle check.
                 delegationChain: ctx.delegationChain,
+                // With progressive subagent loading that is how every
+                // subagent is called, so its tool calls surface nested under
+                // the run_tool call, as under a listed `agent__…` tool.
+                subagentToolStream: ctx.subagentToolStream,
+                generatedImages: ctx.generatedImages,
                 parentLlm: ctx.parentLlm,
                 openappaSubagent: ctx.appaSubagent,
                 // Every runner that drives an agent lands here — web
@@ -309,6 +358,7 @@ export function buildMcpGatewayTool(params: {
                 // — and all of them put the result through this file's
                 // bounded media extraction before a model sees it.
                 deliversMediaAsImageParts: true,
+                maxResultTextBytes: MAX_SELF_SIZED_RESULT_BYTES,
                 // EncryptedChat: a run_tool dispatch persists via mcpClient, so
                 // its stored row needs the same treatment as a direct call —
                 // encrypted under the conversation key, not redacted.
@@ -322,7 +372,7 @@ export function buildMcpGatewayTool(params: {
                   userId: ctx.userId,
                   llmSessionId: ctx.sessionId,
                   llmToolCallId: options.toolCallId,
-                  runId: ctx.runId,
+                  runId: ctx.usageRunId ?? ctx.runId,
                 }),
               },
             );
@@ -348,58 +398,27 @@ export function buildMcpGatewayTool(params: {
                 mcpTool.name,
                 toolArguments,
               );
-            } else if (!ctx.runId) {
+            } else {
               const targetToolName = resolveRunToolTargetName(
                 mcpTool.name,
                 toolArguments,
               );
-              const isStartAgentRun =
+              const isRuntimeLaunchTarget =
                 archestraMcpBranding.getToolShortName(targetToolName) ===
                   TOOL_START_AGENT_RUN_SHORT_NAME ||
-                targetToolName === TOOL_START_AGENT_RUN_SHORT_NAME;
-              const launchedRunId = isStartAgentRun
-                ? (
-                    archestraResponse.structuredContent as
-                      | { run?: { run_id?: unknown } }
-                      | undefined
-                  )?.run?.run_id
-                : undefined;
-              if (
-                typeof launchedRunId === "string" &&
-                launchedRunId.length > 0
-              ) {
-                ctx.runId = launchedRunId;
-                const sessionId = ctx.conversationId ?? ctx.sessionId ?? null;
-                if (sessionId) {
-                  try {
-                    await McpToolCallModel.create({
-                      agentId: ctx.agentId,
-                      mcpServerName: archestraMcpBranding.serverName,
-                      method: "tools/call",
-                      durationMs: Math.max(0, Date.now() - startTime),
-                      toolCall: {
-                        id: options.toolCallId,
-                        name: mcpTool.name,
-                        arguments: toolArguments || {},
-                      },
-                      toolResult: ctx.suppressContentLogging
-                        ? { redacted: true }
-                        : archestraResponse,
-                      userId: ctx.userId ?? null,
-                      runId: launchedRunId,
-                      sessionId,
-                      llmToolCallId: options.toolCallId ?? null,
-                      authMethod: null,
-                      oauthClientId: ctx.mcpGwToken?.oauthClientId ?? null,
-                      source: "chat",
-                    });
-                  } catch (dbError) {
-                    logger.info(
-                      { err: dbError },
-                      "Failed to persist archestra run launch tool call",
-                    );
-                  }
-                }
+                targetToolName === TOOL_START_AGENT_RUN_SHORT_NAME ||
+                isAgentTool(targetToolName);
+              if (isRuntimeLaunchTarget) {
+                await persistLaunchedRuntimeToolCall({
+                  ctx,
+                  toolName: mcpTool.name,
+                  toolArguments,
+                  toolCallId: options.toolCallId,
+                  response: archestraResponse,
+                  startTime,
+                  failureLogMessage:
+                    "Failed to persist archestra run launch tool call",
+                });
               }
             }
 
@@ -433,7 +452,14 @@ export function buildMcpGatewayTool(params: {
                 organizationId: ctx.organizationId,
                 userId: ctx.userId,
               }),
+              spillContext: ctx,
+              toolCallId: options.toolCallId,
             });
+            // The same flag a third-party result gets: the chat card must
+            // tell a failed built-in call from a finished one.
+            if (archestraResponse.isError && typeof toolResult === "object") {
+              toolResult = { ...toolResult, isError: true };
+            }
           } else {
             // Execute non-Archestra tools via shared helper with browser sync
             toolResult = await executeMcpTool({
@@ -443,6 +469,7 @@ export function buildMcpGatewayTool(params: {
               agentName: ctx.agentName,
               userId: ctx.userId,
               organizationId: ctx.organizationId,
+              conversationId: ctx.conversationId,
               isolationKey: ctx.scopeKey,
               mcpGwToken: ctx.mcpGwToken,
               abortSignal: ctx.abortSignal,
@@ -450,8 +477,16 @@ export function buildMcpGatewayTool(params: {
               taskBridge: (await isGuardrailsV2Active())
                 ? undefined
                 : ctx.taskBridge,
+              // A call that waits for a free place on its server says so,
+              // whether or not it may detach into a task.
+              onQueueChange: (queued) =>
+                ctx.taskBridge?.reportQueued({
+                  toolCallId: options.toolCallId,
+                  queued,
+                }),
               toolCallId: options.toolCallId,
               llmSessionId: ctx.sessionId,
+              usageRunId: ctx.usageRunId,
               isUiProvidingTool,
               suppressContentLogging: ctx.suppressContentLogging,
               encryptedChatAudit: ctx.encryptedChatAudit,
@@ -496,35 +531,12 @@ export function buildAgentDelegationTool(params: {
 }): Tool {
   const { agentTool, ctx } = params;
   const normalizedSchema = normalizeJsonSchema(agentTool.inputSchema);
-  const archestraContext: ArchestraContext = {
-    agent: { id: ctx.agentId, name: ctx.agentName },
-    agentId: ctx.agentId,
-    organizationId: ctx.organizationId,
-    userId:
-      ctx.mcpGwToken?.oauthClientId && !ctx.mcpGwToken.serviceAccountId
-        ? undefined
-        : ctx.userId,
-    conversationId: ctx.conversationId,
-    isolationKey: ctx.scopeKey,
-    chatOpsBindingId: ctx.chatOpsBindingId,
-    chatOpsThreadId: ctx.chatOpsThreadId,
-    chatOpsPinnedAgentId: ctx.chatOpsPinnedAgentId,
-    sessionId: ctx.sessionId,
-    scheduleTriggerRunId: ctx.scheduleTriggerRunId,
-    runId: ctx.runId,
-    agentRuntimeTier: ctx.agentRuntimeTier,
-    delegationChain: ctx.delegationChain,
-    openappaSubagent: ctx.appaSubagent,
-    abortSignal: ctx.abortSignal,
-    tokenAuth: buildTokenAuthContext({
-      mcpGwToken: ctx.mcpGwToken,
-      organizationId: ctx.organizationId,
-      userId: ctx.userId,
-      runId: ctx.runId,
-    }),
-  };
+  const isLoadBalancedRuntimeRouter =
+    (agentTool._meta as Record<string, unknown> | undefined)?.[
+      LOAD_BALANCED_RUNTIME_ROUTER_META_KEY
+    ] === true;
 
-  return {
+  const builtTool: Tool = {
     description: agentTool.description || `Agent tool: ${agentTool.name}`,
     inputSchema: jsonSchema(normalizedSchema),
     execute: async (args: Record<string, unknown>, options) =>
@@ -550,14 +562,50 @@ export function buildAgentDelegationTool(params: {
             return repeatNudge;
           }
 
-          const response = await executeArchestraTool(agentTool.name, args, {
-            ...archestraContext,
+          const archestraContext: ArchestraContext = {
+            agent: { id: ctx.agentId, name: ctx.agentName },
+            agentId: ctx.agentId,
+            organizationId: ctx.organizationId,
+            userId:
+              ctx.mcpGwToken?.oauthClientId && !ctx.mcpGwToken.serviceAccountId
+                ? undefined
+                : ctx.userId,
+            conversationId: ctx.conversationId,
+            isolationKey: ctx.scopeKey,
+            chatOpsBindingId: ctx.chatOpsBindingId,
+            chatOpsThreadId: ctx.chatOpsThreadId,
+            chatOpsPinnedAgentId: ctx.chatOpsPinnedAgentId,
+            sessionId: ctx.sessionId,
+            scheduleTriggerRunId: ctx.scheduleTriggerRunId,
+            runId: ctx.runId,
+            usageRunId: ctx.usageRunId,
+            agentRuntimeTier: ctx.agentRuntimeTier,
+            delegationChain: ctx.delegationChain,
+            openappaSubagent: ctx.appaSubagent,
+            abortSignal: ctx.abortSignal,
             // Surface the child's tool calls on the caller's conversation,
             // attributed to this delegation call (options.toolCallId).
             subagentToolStream: ctx.subagentToolStream,
+            generatedImages: ctx.generatedImages,
             currentToolCallId: options.toolCallId,
             parentLlm: ctx.parentLlm,
-          });
+            suppressContentLogging: ctx.suppressContentLogging,
+            encryptedChatAudit: ctx.encryptedChatAudit,
+            tokenAuth: buildTokenAuthContext({
+              mcpGwToken: ctx.mcpGwToken,
+              organizationId: ctx.organizationId,
+              userId: ctx.userId,
+              llmSessionId: ctx.sessionId,
+              llmToolCallId: options.toolCallId,
+              runId: ctx.usageRunId ?? ctx.runId,
+            }),
+          };
+
+          const response = await executeArchestraTool(
+            agentTool.name,
+            args,
+            archestraContext,
+          );
 
           span.setAttribute(
             ATTR_MCP_IS_ERROR_RESULT,
@@ -570,6 +618,19 @@ export function buildAgentDelegationTool(params: {
             startTime,
             isError: response.isError ?? false,
           });
+
+          if (!response.isError) {
+            await persistLaunchedRuntimeToolCall({
+              ctx,
+              toolName: agentTool.name,
+              toolArguments: args,
+              toolCallId: options.toolCallId,
+              response,
+              startTime,
+              failureLogMessage:
+                "Failed to persist archestra delegation run launch tool call",
+            });
+          }
 
           const content = response.content
             .map((item) =>
@@ -585,6 +646,78 @@ export function buildAgentDelegationTool(params: {
         },
       }),
   };
+
+  return isLoadBalancedRuntimeRouter
+    ? markLoadBalancedRuntimeRouterTool(builtTool)
+    : builtTool;
+}
+
+async function persistLaunchedRuntimeToolCall(params: {
+  ctx: ChatToolContext;
+  toolName: string;
+  toolArguments: Record<string, unknown> | undefined;
+  toolCallId: string;
+  response: CallToolResult;
+  startTime: number;
+  failureLogMessage: string;
+}): Promise<void> {
+  const {
+    ctx,
+    toolName,
+    toolArguments,
+    toolCallId,
+    response,
+    startTime,
+    failureLogMessage,
+  } = params;
+  const launchedRunId = (
+    response.structuredContent as { run?: { run_id?: unknown } } | undefined
+  )?.run?.run_id;
+  if (typeof launchedRunId !== "string" || launchedRunId.length === 0) {
+    return;
+  }
+  if (launchedRunId === ctx.runId || ctx.launchedRunIds?.has(launchedRunId)) {
+    return;
+  }
+  const sessionId = ctx.conversationId ?? ctx.sessionId ?? null;
+  if (!sessionId) {
+    return;
+  }
+  if (!ctx.launchedRunIds) {
+    ctx.launchedRunIds = new Set();
+  }
+  ctx.launchedRunIds.add(launchedRunId);
+  const persistedUserId =
+    ctx.userId && ctx.userId !== "system" && !isServiceAccountUserId(ctx.userId)
+      ? ctx.userId
+      : null;
+  try {
+    await McpToolCallModel.create({
+      agentId: ctx.agentId,
+      mcpServerName: archestraMcpBranding.serverName,
+      method: "tools/call",
+      durationMs: Math.max(0, Date.now() - startTime),
+      toolCall: {
+        id: toolCallId,
+        name: toolName,
+        arguments: ctx.suppressContentLogging
+          ? { redacted: true }
+          : toolArguments || {},
+      },
+      toolResult: ctx.suppressContentLogging ? { redacted: true } : response,
+      userId: persistedUserId,
+      runId: launchedRunId,
+      sessionId,
+      llmToolCallId: toolCallId ?? null,
+      authMethod: null,
+      oauthClientId: ctx.mcpGwToken?.oauthClientId ?? null,
+      serviceAccountId: ctx.mcpGwToken?.serviceAccountId ?? null,
+      source: "chat",
+    });
+  } catch (dbError) {
+    ctx.launchedRunIds.delete(launchedRunId);
+    logger.info({ err: dbError }, failureLogMessage);
+  }
 }
 
 /**
@@ -691,6 +824,13 @@ export async function buildArchestraToolOutput(params: {
    * then renders without a server binding (unchanged legacy behaviour).
    */
   tokenAuth?: TokenAuthContext;
+  /**
+   * Where a file the tool returned is saved, and the call it belongs to. Omit
+   * both when there is nowhere to save it; the model is then told that it
+   * cannot open the file.
+   */
+  spillContext?: SpillContext;
+  toolCallId?: string;
 }): Promise<
   | string
   | {
@@ -708,6 +848,8 @@ export async function buildArchestraToolOutput(params: {
     userId,
     organizationId,
     tokenAuth,
+    spillContext,
+    toolCallId,
   } = params;
   // A dispatched third-party tool already carries the identity whose
   // credential served it. Everything else here Archestra ran itself, with the
@@ -716,16 +858,25 @@ export async function buildArchestraToolOutput(params: {
   const executedAs =
     extractMcpExecutedAs(response) ?? platformExecutedAs(userId);
   const executedAsMeta = { [MCP_EXECUTED_AS_META_KEY]: executedAs };
-  // Never stringify an image block into the text summary — its base64 would
-  // bloat context and evade the history image-stripper. Images ride rawContent
-  // and reach the model as bounded media parts via toModelOutput instead.
-  const text = response.content
+  // Never stringify an image or audio block into the text summary — its
+  // base64 would bloat context and evade the history image-stripper. Images
+  // ride rawContent and reach the model as bounded media parts via
+  // toModelOutput instead. An embedded file is saved to the sandbox and
+  // becomes a line of text with its path.
+  const modelContent = await saveEmbeddedFiles({
+    content: response.content as ContentBlock[],
+    context: spillContext,
+    toolCallId,
+  });
+  const text = modelContent
     .map((item) =>
       item.type === "text"
         ? item.text
         : item.type === "image"
           ? "[image]"
-          : JSON.stringify(item),
+          : item.type === "audio"
+            ? "[audio]"
+            : JSON.stringify(item),
     )
     .join("\n");
 
@@ -937,7 +1088,33 @@ const STRUCTURED_RESULT_TOOL_SHORT_NAMES: ReadonlySet<string> = new Set([
   TOOL_ASK_USER_SHORT_NAME,
   TOOL_REQUEST_BATTERY_CREDENTIALS_SHORT_NAME,
   ...OPENAPPA_POLICY_CHANGE_TOOL_SHORT_NAMES,
+  ...OPENAPPA_SERVER_RULES_CHANGE_TOOL_SHORT_NAMES,
 ]);
+
+/**
+ * Whether a call opens a pull request on the policy repository in the
+ * caller's name. Such a call waits for the person's approval in the chat,
+ * whatever the Guardrails policy says and whether or not it is enforced:
+ * the file it proposes becomes the guardrails of a server's tools.
+ */
+function opensPolicyPullRequest(toolName: string): boolean {
+  return (
+    archestraMcpBranding.getToolShortName(toolName) ===
+    OPENAPPA_SERVER_RULES_PROPOSE_TOOL_SHORT_NAME
+  );
+}
+
+/**
+ * The same for a `run_tool` call, by the tool it dispatches to. The target
+ * is read as `run_tool` itself resolves it, so the bare short name it also
+ * accepts is the same call as the full one.
+ */
+function runToolOpensPolicyPullRequest(toolName: string, args: unknown) {
+  const dispatch = resolveRunToolDispatch({ toolName, args });
+  return (
+    dispatch.kind === "target" && opensPolicyPullRequest(dispatch.toolName)
+  );
+}
 
 /**
  * The execute skeleton shared by both tool kinds: the entry log, the MCP span,
@@ -1048,6 +1225,8 @@ interface ToolExecutionContext {
   agentName: string;
   userId: string;
   organizationId: string;
+  /** Id of a persisted `conversations` row; absent in headless executions. */
+  conversationId?: string;
   /**
    * Per-conversation/per-run scope key for browser tab selection and
    * MCP session reuse. Equals the conversation id in UI chat.
@@ -1067,6 +1246,12 @@ interface ToolExecutionContext {
   /** Detaches this call into a cancellable task if it runs long (chat only). */
   taskBridge?: ChatTaskBridge;
   /**
+   * Told `true` when the call has to wait for a free place on its server,
+   * then `false` when it starts. Separate from `taskBridge`: a call waits for
+   * its turn whether or not it may detach into a task.
+   */
+  onQueueChange?: (queued: boolean) => void;
+  /**
    * The model's id for this call, linking a task card to the call it backs
    * and the persisted tool-call row to the model's call.
    */
@@ -1076,6 +1261,8 @@ interface ToolExecutionContext {
    * the run hands the LLM proxy), recorded on the persisted tool-call row.
    */
   llmSessionId?: string;
+  /** The A2A run this call is recorded under, when the run has one. */
+  usageRunId?: string;
   /**
    * Set when the tool's gateway-listed definition carries a `ui://` resource,
    * i.e. it may be advertised top-level while unassigned. Gates the dynamic
@@ -1105,6 +1292,7 @@ interface ToolExecutionContext {
  */
 async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
   content: string;
+  isError?: true;
   _meta?: Record<string, unknown>;
   structuredContent?: Record<string, unknown>;
   rawContent?: ContentBlock[];
@@ -1116,24 +1304,30 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
     agentName,
     userId,
     organizationId,
+    conversationId,
     isolationKey,
     mcpGwToken,
     abortSignal,
     elicitation,
     taskBridge,
+    onQueueChange,
     toolCallId,
     llmSessionId,
+    usageRunId,
     isUiProvidingTool,
     suppressContentLogging,
     encryptedChatAudit,
   } = ctx;
   throwIfAborted(abortSignal);
+  // A turn outlives the request that started it. A user the identity provider
+  // deactivated since then (SCIM) runs no more tools.
+  if (userId && (await softDeletedUsers.isSoftDeleted(userId)))
+    throw new Error("Your account was deactivated in your identity provider");
   const startTime = Date.now();
 
   // For browser tools, ensure the correct conversation tab is selected first
-  const { browserStreamFeature } = await import(
-    "@/features/browser-stream/services/browser-stream.feature"
-  );
+  const { browserStreamFeature } =
+    await import("@/features/browser-stream/services/browser-stream.feature");
 
   if (
     isolationKey &&
@@ -1206,6 +1400,7 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
         // model's id for this call (the row's tool_call.id stays our own).
         ...(llmSessionId && { llmSessionId }),
         ...(toolCallId && { llmToolCallId: toolCallId }),
+        ...(usageRunId && { runId: usageRunId }),
       }
     : undefined;
 
@@ -1238,6 +1433,8 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
               }),
             }
           : {}),
+        // The call's circle reads "queued" until the call starts.
+        ...(onQueueChange ? { onQueueChange } : {}),
         // EncryptedChat: the persisted mcp_tool_calls row is encrypted under the
         // conversation key, or redacted when there is no escrow record.
         ...(suppressContentLogging
@@ -1287,17 +1484,36 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
   // The MCP path always returns ContentBlock[] in content — narrow from unknown.
   const mcpContent = result.content as ContentBlock[];
 
+  // The model reads a file the tool returned from the sandbox, by path.
+  const contentText = async (): Promise<string | undefined> => {
+    if (!mcpContent) return undefined;
+    const modelContent = await saveEmbeddedFiles({
+      content: mcpContent,
+      context: {
+        organizationId,
+        userId,
+        agentId,
+        conversationId,
+        scopeKey: isolationKey,
+        suppressContentLogging,
+      },
+      toolCallId,
+    });
+    return modelContent.map(contentBlockText).join("\n");
+  };
+
   // Check if MCP tool returned an error
   // Return error text as tool result instead of throwing so the AI SDK includes
   // it in the conversation as a tool-result message. This allows the frontend to
   // parse structured errors (e.g. auth-required with action URL) and render
   // actionable UI instead of showing a generic stream error.
   if (result.isError) {
-    const extractedError = mcpContent
-      ?.map((item) => (item.type === "text" ? item.text : JSON.stringify(item)))
-      .join("\n");
+    const extractedError = await contentText();
     return {
       content: extractedError || result.error || "Tool execution failed",
+      // The chat card reads this flag: a result the tool marked as an error
+      // carries no structured platform error to tell it from a success.
+      isError: true,
       ...(result._meta && Object.keys(result._meta).length > 0
         ? { _meta: result._meta }
         : {}),
@@ -1354,18 +1570,7 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
     // verbose LLM responses that describe or explain the already-visible UI.
     textContent = "OK";
   } else {
-    textContent = mcpContent
-      .map((item) => {
-        if (item.type === "text") {
-          return item.text;
-        }
-        if (item.type === "resource") {
-          if ("text" in item.resource) return item.resource.text;
-          return `[Resource: ${item.resource.uri}]`;
-        }
-        return JSON.stringify(item);
-      })
-      .join("\n");
+    textContent = (await contentText()) ?? "";
   }
 
   // The _meta block from tool definitions, containing the ui sub-object (SEP-1865).
@@ -1464,6 +1669,24 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
     structuredContent: result.structuredContent,
     rawContent: mcpContent,
   };
+}
+
+/**
+ * One MCP content block as text for the model's summary. An image or audio
+ * block becomes a marker, never its base64: the payload would bloat the
+ * context and evade the history image-stripper. Images ride `rawContent` and
+ * reach the model as bounded media parts through `toModelOutput`.
+ */
+function contentBlockText(item: ContentBlock): string {
+  if (item.type === "text") return item.text;
+  if (item.type === "image") return "[image]";
+  if (item.type === "audio") return "[audio]";
+  if (item.type === "resource") {
+    return "text" in item.resource
+      ? item.resource.text
+      : `[Resource: ${item.resource.uri}]`;
+  }
+  return JSON.stringify(item);
 }
 
 /**
@@ -1644,6 +1867,25 @@ interface ToolHookContext {
 }
 
 /**
+ * The call a hook script sees: a run_tool dispatch is presented as its target
+ * tool and that tool's own arguments, so a hook keyed on a tool name fires the
+ * same whether the model called the tool directly or through run_tool.
+ */
+function hookToolCall(
+  toolName: string,
+  toolInput: unknown,
+): { toolName: string; toolInput: unknown } {
+  const dispatch = resolveRunToolDispatch({ toolName, args: toolInput });
+  if (dispatch.kind !== "target" || !isRecord(toolInput)) {
+    return { toolName, toolInput };
+  }
+  return {
+    toolName: dispatch.toolName,
+    toolInput: readRunToolArgs(toolInput.tool_args) ?? toolInput.tool_args,
+  };
+}
+
+/**
  * Fires the PreToolUse lifecycle hook before a tool executes. Returns a block
  * reason string when a hook blocks (the caller must NOT execute the tool and
  * should return a tool-result describing the block); returns null to proceed.
@@ -1655,7 +1897,11 @@ async function firePreToolUseHook(params: {
   toolInput: unknown;
   toolCallId?: string;
 }): Promise<string | null> {
-  const { ctx, toolName, toolInput, toolCallId } = params;
+  const { ctx, toolCallId } = params;
+  const { toolName, toolInput } = hookToolCall(
+    params.toolName,
+    params.toolInput,
+  );
   if ((!ctx.conversationId && !ctx.scopeKey) || ctx.suppressContentLogging) {
     // EncryptedChat: hook dispatch would hand tool args to the hook sandbox,
     // which persists its payloads into the durable replay log in plaintext.
@@ -1777,7 +2023,11 @@ async function firePostToolUseHook(params: {
   toolResponse: string;
   toolCallId?: string;
 }): Promise<string | null> {
-  const { ctx, toolName, toolInput, toolResponse, toolCallId } = params;
+  const { ctx, toolResponse, toolCallId } = params;
+  const { toolName, toolInput } = hookToolCall(
+    params.toolName,
+    params.toolInput,
+  );
   if ((!ctx.conversationId && !ctx.scopeKey) || ctx.suppressContentLogging) {
     // EncryptedChat: see firePreToolUseHook — hook payloads persist in plaintext.
     return null;

@@ -1,17 +1,7 @@
 import { AgentConfigurationRedirect } from "@/components/agent-pages/agent-configuration-redirect";
+import { useParams } from "@/lib/navigation";
 
-export const dynamic = "force-dynamic";
-
-export default async function McpGatewayEditPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  return (
-    <AgentConfigurationRedirect
-      kind="mcp_gateway"
-      id={decodeURIComponent(id)}
-    />
-  );
+export default function McpGatewayEditPageServer() {
+  const { id } = useParams<{ id: string }>();
+  return <AgentConfigurationRedirect kind="mcp_gateway" id={id} />;
 }

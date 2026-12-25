@@ -299,6 +299,7 @@ export function pluginManifestPath(clientType: ClientType): string {
     case "claude-desktop":
       return ".claude-plugin/plugin.json";
     case "copilot-cli":
+    case "antigravity":
       return "plugin.json";
     case "codex":
       return ".codex-plugin/plugin.json";

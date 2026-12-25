@@ -58,18 +58,12 @@ describe("team routes", () => {
     makeTeamMember,
   }) => {
     const target = await makeTeam(organizationId, adminUser.id);
-    await makeTeamMember(target.id, adminUser.id, { role: "member" });
+    await makeTeamMember(target.id, adminUser.id);
     const role = await makeCustomRole(organizationId, {
       role: "team_creator",
       permission: { team: ["create"] },
     });
     await MemberModel.updateRole(adminUser.id, organizationId, role.role);
-    const promotion = await app.inject({
-      method: "PUT",
-      url: `/api/teams/${target.id}/members/${adminUser.id}`,
-      payload: { role: "admin" },
-    });
-    expect(promotion.statusCode, promotion.body).toBe(403);
     const child = await app.inject({
       method: "POST",
       url: "/api/teams",
@@ -127,49 +121,42 @@ describe("team routes", () => {
     expect(denied.statusCode).toBe(403);
   });
 
-  test("checks a team's organization without loading its members", async ({
+  test("a team manager links a group only to a team whose access they could hand a member", async ({
     makeTeam,
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeAgent,
   }) => {
-    const team = await makeTeam(organizationId, adminUser.id);
-    const doomed = await makeTeam(organizationId, adminUser.id);
-    const loadMembers = vi.spyOn(TeamModel, "getTeamMembers");
+    const shared = await makeTeam(organizationId, adminUser.id);
+    const plain = await makeTeam(organizationId, adminUser.id);
+    await makeAgent({
+      organizationId,
+      agentType: "agent",
+      access: { teams: [shared.id], level: "use" },
+    });
+    const role = await makeCustomRole(organizationId, {
+      permission: { team: ["read", "update"] },
+    });
+    const manager = await makeUser();
+    await makeMember(manager.id, organizationId, { role: role.role });
+    adminUser = manager;
+    const link = (teamId: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/teams/${teamId}/external-groups`,
+        payload: { groupIdentifier: "engineering" },
+      });
 
-    const update = await app.inject({
-      method: "PUT",
-      url: `/api/teams/${team.id}`,
-      payload: { name: "Renamed team" },
-    });
-    expect(update.statusCode, update.body).toBe(200);
-    // Only the updated team in the response lists its members.
-    expect(loadMembers).toHaveBeenCalledTimes(1);
-    loadMembers.mockClear();
+    const refused = await link(shared.id);
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(await TeamModel.getExternalGroups(shared.id)).toEqual([]);
 
-    const added = await app.inject({
-      method: "POST",
-      url: `/api/teams/${team.id}/external-groups`,
-      payload: { groupIdentifier: "engineering" },
-    });
-    expect(added.statusCode, added.body).toBe(200);
-    const groups = await app.inject({
-      method: "GET",
-      url: `/api/teams/${team.id}/external-groups`,
-    });
-    expect(groups.statusCode, groups.body).toBe(200);
-    const removed = await app.inject({
-      method: "DELETE",
-      url: `/api/teams/${team.id}/external-groups/${added.json().id}`,
-    });
-    expect(removed.statusCode, removed.body).toBe(200);
-    const deleted = await app.inject({
-      method: "DELETE",
-      url: `/api/teams/${doomed.id}`,
-    });
-    expect(deleted.statusCode, deleted.body).toBe(200);
-
-    expect(loadMembers).not.toHaveBeenCalled();
+    const linked = await link(plain.id);
+    expect(linked.statusCode, linked.body).toBe(200);
   });
 
-  test("links a group for one identity provider with a team role, and audits it", async ({
+  test("links a group for one identity provider, and audits it", async ({
     makeTeam,
     makeIdentityProvider,
     makeOrganization,
@@ -184,14 +171,12 @@ describe("team routes", () => {
       payload: {
         groupIdentifier: "Platform-Leads",
         identityProviderId: okta.id,
-        role: "admin",
       },
     });
     expect(linked.statusCode, linked.body).toBe(200);
     expect(linked.json()).toMatchObject({
       groupIdentifier: "platform-leads",
       identityProviderId: okta.id,
-      role: "admin",
     });
 
     // The same group may be linked again for any provider, but not twice
@@ -204,7 +189,6 @@ describe("team routes", () => {
     expect(anyProvider.statusCode, anyProvider.body).toBe(200);
     expect(anyProvider.json()).toMatchObject({
       identityProviderId: null,
-      role: "member",
     });
     const duplicate = await app.inject({
       method: "POST",
@@ -235,7 +219,7 @@ describe("team routes", () => {
           action: "team.updated",
           after: expect.objectContaining({
             externalGroups: expect.arrayContaining([
-              `platform-leads [admin via ${okta.id}]`,
+              `platform-leads [via ${okta.id}]`,
             ]),
           }),
         }),
@@ -255,7 +239,7 @@ describe("team routes", () => {
       });
       const other = await makeTeam(organizationId, adminUser.id);
       const agent = await makeAgent({ organizationId });
-      await makeTeamMember(child.id, adminUser.id, { role: "admin" });
+      await makeTeamMember(child.id, adminUser.id, { manages: true });
       await MemberModel.updateRole(adminUser.id, organizationId, "member");
       const limit = await LimitModel.create({
         entityType: "team",
@@ -306,8 +290,8 @@ describe("team routes", () => {
       await MemberModel.updateRole(adminUser.id, organizationId, "member");
       const own = await makeTeam(organizationId, adminUser.id);
       const other = await makeTeam(organizationId, adminUser.id);
-      await makeTeamMember(own.id, adminUser.id, { role: "admin" });
-      await makeTeamMember(other.id, adminUser.id, { role: "member" });
+      await makeTeamMember(own.id, adminUser.id, { manages: true });
+      await makeTeamMember(other.id, adminUser.id);
       const response = await app.inject({
         method: "PUT",
         url: `/api/teams/${own.id}`,

@@ -77,6 +77,7 @@ describe("azureAdapterFactory", () => {
       ).toBeUndefined();
       expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenCalledWith(
         "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
+        undefined,
       );
 
       mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
@@ -94,8 +95,29 @@ describe("azureAdapterFactory", () => {
       expect(client.openai._options?.defaultQuery).toBeUndefined();
       expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenCalledWith(
         "https://my-resource.services.ai.azure.com/openai/v1",
+        undefined,
       );
 
+      mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
+    });
+
+    test("signs in as the identity the request's connection names", () => {
+      mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
+      const azureIdentity = {
+        tenantId: "11111111-1111-1111-1111-111111111111",
+        clientId: "22222222-2222-2222-2222-222222222222",
+      };
+
+      azureAdapterFactory.createClient(undefined, {
+        azureIdentity,
+        baseUrl: "https://my-resource.services.ai.azure.com/openai/v1",
+        source: "api",
+      });
+
+      expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenLastCalledWith(
+        "https://my-resource.services.ai.azure.com/openai/v1",
+        azureIdentity,
+      );
       mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
     });
 
@@ -161,6 +183,80 @@ describe("azureAdapterFactory", () => {
       expect(client.openai._options?.baseURL).toBe(
         "https://my-resource.openai.azure.com/openai",
       );
+    });
+  });
+
+  describe("default reasoning_effort for the deployment's backing model", () => {
+    const completion = {
+      id: "chatcmpl-r",
+      object: "chat.completion",
+      created: 0,
+      model: "my-r1",
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "ok" },
+          finish_reason: "stop",
+        },
+      ],
+    };
+
+    async function sentBodies(apiKey: string | undefined) {
+      const bodies: Array<Record<string, unknown>> = [];
+      const fetchMock = vi.fn(async (_input: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        bodies.push(body);
+        if (body.stream) {
+          return new Response(
+            `data: ${JSON.stringify({
+              ...completion,
+              object: "chat.completion.chunk",
+              choices: [{ index: 0, delta: { content: "ok" } }],
+            })}\n\ndata: [DONE]\n\n`,
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return Response.json(completion);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      try {
+        const client = azureAdapterFactory.createClient(apiKey, {
+          baseUrl: "https://my-resource.services.ai.azure.com/openai/v1",
+          azureBackingModel: "DeepSeek-R1",
+          source: "api",
+        });
+        const request = {
+          model: "my-r1",
+          messages: [{ role: "user" as const, content: "hi" }],
+        };
+        await azureAdapterFactory.execute(client, request);
+        for await (const _chunk of await azureAdapterFactory.executeStream(
+          client,
+          request,
+        )) {
+          // drain
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      return bodies;
+    }
+
+    test.each([
+      ["an API key", "my-azure-key"],
+      ["Entra ID", undefined],
+    ])("adds it on connections using %s", async (_auth, apiKey) => {
+      mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
+      const bodies = await sentBodies(apiKey);
+      mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
+
+      expect(bodies).toHaveLength(2);
+      expect(
+        bodies.map((body) => [body.stream, body.reasoning_effort]),
+      ).toEqual([
+        [false, "medium"],
+        [true, "medium"],
+      ]);
     });
   });
 

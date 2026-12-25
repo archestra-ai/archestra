@@ -15,11 +15,11 @@ import {
   type InterruptPrompt,
 } from "@/components/exec/exec-terminal";
 import type { ExecSessionProgress } from "@/components/exec/exec-terminal-progress";
-import { useProfile } from "@/lib/agent.query";
 import {
   useMyAgentRun,
   useUploadAgentRunTerminalFiles,
 } from "@/lib/agent-runtime.query";
+import { useProfile } from "@/lib/agent.query";
 import websocketService from "@/lib/websocket/websocket";
 
 /**
@@ -40,6 +40,7 @@ export function AgentRunTerminal({
   active,
   title,
   toolbarStart,
+  compactControls,
   showManualCommand,
   showDisconnectedStatus,
   onCommandChange,
@@ -50,6 +51,7 @@ export function AgentRunTerminal({
   active: boolean;
   title?: string;
   toolbarStart?: ReactNode;
+  compactControls?: boolean;
   showManualCommand?: boolean;
   showDisconnectedStatus?: boolean;
   onCommandChange?: (command: string | null) => void;
@@ -78,6 +80,7 @@ export function AgentRunTerminal({
       isActive={active && !!run}
       title={title}
       toolbarStart={toolbarStart}
+      compactControls={compactControls}
       disconnectedLabel="Run finishing…"
       showManualCommand={showManualCommand}
       showDisconnectedStatus={showDisconnectedStatus}

@@ -7,12 +7,10 @@ import {
   DocsPage,
   E2eTestId,
   getDocsUrl,
-  MEMBER_ROLE_NAME,
 } from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Check, Plus, Trash2, X } from "lucide-react";
-import Link from "next/link";
 import {
   createContext,
   useContext,
@@ -23,6 +21,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { TableRowActions } from "@/components/table-row-actions";
 import { DataTable } from "@/components/ui/data-table";
 import { Input } from "@/components/ui/input";
@@ -36,7 +35,6 @@ import {
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useTeamSyncIdentityProviderOptions } from "@/lib/auth/identity-provider.query.ee";
-import { TeamMemberRoleSelect } from "./team-member-role-select";
 
 export function TeamSyncSection({
   open,
@@ -162,17 +160,6 @@ export function TeamSyncSection({
           );
         },
       },
-      {
-        id: "role",
-        header: "Team role",
-        size: 136,
-        cell: ({ row }) => {
-          const value = row.original;
-          if (value.kind === "add") return null;
-          if (value.kind === "draft") return <DraftRoleCell />;
-          return value.group.role === MEMBER_ROLE_NAME ? "Member" : "Admin";
-        },
-      },
       ...(readOnly
         ? []
         : [
@@ -223,9 +210,13 @@ export function TeamSyncSection({
           <h3 className="text-sm font-medium">Team Sync</h3>
           <p className="text-xs leading-relaxed text-muted-foreground">
             Add people to {team.name} from their identity provider groups. Each
-            sign-in gives them the group&apos;s team role and removes them once
-            they leave the group.{" "}
-            {readOnly && <span>Team admins manage these links. </span>}
+            sign-in adds them to the team and removes them once they leave the
+            group.{" "}
+            {readOnly && (
+              <span>
+                People with edit access to the team manage these links.{" "}
+              </span>
+            )}
             <ExternalDocsLink
               href={getDocsUrl(DocsPage.PlatformSsoTeamSync, "team-sync")}
             >
@@ -269,7 +260,7 @@ export function TeamSyncSection({
                   : undefined
             }
             emptyMessage="No groups linked yet"
-            fixedWidthColumnIds={["provider", "role", "actions"]}
+            fixedWidthColumnIds={["provider", "actions"]}
             flexibleColumnIds={["identifier"]}
           />
         )}
@@ -290,7 +281,6 @@ type GroupLink =
   archestraApiTypes.GetTeamExternalGroupsResponses["200"][number];
 type Provider =
   archestraApiTypes.GetIdentityProviderTeamSyncOptionsResponses["200"][number];
-type TeamRole = GroupLink["role"];
 type LinkBody = NonNullable<archestraApiTypes.AddTeamExternalGroupData["body"]>;
 type Row =
   | { kind: "group"; id: string; group: GroupLink }
@@ -315,7 +305,6 @@ function useDraftState(params: {
   const [active, setActive] = useState(false);
   const [providerId, setProviderId] = useState("");
   const [identifier, setIdentifier] = useState("");
-  const [role, setRole] = useState<TeamRole>(MEMBER_ROLE_NAME);
   const effectiveProviderId = params.providers.some((p) => p.id === providerId)
     ? providerId
     : (params.providers[0]?.id ?? "");
@@ -332,15 +321,12 @@ function useDraftState(params: {
     providers: params.providers,
     providerId: effectiveProviderId,
     identifier,
-    role,
     duplicate,
     canSubmit: canSubmit && !params.busy,
     setProviderId,
     setIdentifier,
-    setRole,
     open: () => {
       setIdentifier("");
-      setRole(MEMBER_ROLE_NAME);
       setActive(true);
     },
     close: () => {
@@ -352,7 +338,6 @@ function useDraftState(params: {
       params.onLink({
         identityProviderId: effectiveProviderId,
         groupIdentifier: value,
-        role,
       });
     },
   };
@@ -449,19 +434,6 @@ function DraftIdentifierCell() {
         }
       }}
       className="h-8 font-mono text-xs"
-    />
-  );
-}
-
-function DraftRoleCell() {
-  const draft = useDraft();
-  return (
-    <TeamMemberRoleSelect
-      size="sm"
-      className="w-full"
-      value={draft.role}
-      onChange={draft.setRole}
-      ariaLabel="Team role for the linked group"
     />
   );
 }

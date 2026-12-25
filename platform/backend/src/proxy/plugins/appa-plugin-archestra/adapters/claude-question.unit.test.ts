@@ -61,41 +61,43 @@ describe("Claude Desktop gateway question groups", () => {
     ).toBeUndefined();
   });
 
-  test.each([
-    2, 4, 5, 7, 12,
-  ])("keeps all %i choices within Claude's native limits", (count) => {
-    const asked = question(count);
-    const { questions } = claudeDesktopQuestion(asked);
-    expect(questions.length).toBeLessThanOrEqual(4);
-    for (const group of questions) {
-      expect(group.options.length).toBeGreaterThanOrEqual(2);
-      expect(group.options.length).toBeLessThanOrEqual(4);
-      expect(group.header.length).toBeLessThanOrEqual(12);
-    }
-    const originals = questions.flatMap((group) =>
-      group.options.filter((option) =>
-        asked.options.some((original) => original.label === option.label),
-      ),
-    );
-    expect(originals).toEqual(
-      asked.options.map(({ label, description }) => ({ label, description })),
-    );
-  });
-
-  test.each([
-    4, 5, 12,
-  ])("returns the last of %i choices and removes group skips", (count) => {
-    const asked = question(count);
-    const lastGroup = claudeDesktopQuestion(asked).questions.length - 1;
-    expect(
-      JSON.parse(
-        claudeDesktopGroupedAnswer(
-          answer(asked, { [lastGroup]: `Color ${count}` }),
-          asked,
+  test.each([2, 4, 5, 7, 12])(
+    "keeps all %i choices within Claude's native limits",
+    (count) => {
+      const asked = question(count);
+      const { questions } = claudeDesktopQuestion(asked);
+      expect(questions.length).toBeLessThanOrEqual(4);
+      for (const group of questions) {
+        expect(group.options.length).toBeGreaterThanOrEqual(2);
+        expect(group.options.length).toBeLessThanOrEqual(4);
+        expect(group.header.length).toBeLessThanOrEqual(12);
+      }
+      const originals = questions.flatMap((group) =>
+        group.options.filter((option) =>
+          asked.options.some((original) => original.label === option.label),
         ),
-      ),
-    ).toEqual({ action: "accept", selected: [`Color ${count}`] });
-  });
+      );
+      expect(originals).toEqual(
+        asked.options.map(({ label, description }) => ({ label, description })),
+      );
+    },
+  );
+
+  test.each([4, 5, 12])(
+    "returns the last of %i choices and removes group skips",
+    (count) => {
+      const asked = question(count);
+      const lastGroup = claudeDesktopQuestion(asked).questions.length - 1;
+      expect(
+        JSON.parse(
+          claudeDesktopGroupedAnswer(
+            answer(asked, { [lastGroup]: `Color ${count}` }),
+            asked,
+          ),
+        ),
+      ).toEqual({ action: "accept", selected: [`Color ${count}`] });
+    },
+  );
 
   test("reads the native text response for all four groups", () => {
     const asked = question(12);

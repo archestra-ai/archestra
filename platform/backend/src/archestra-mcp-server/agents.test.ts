@@ -1,11 +1,16 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
+
 import {
   ARCHESTRA_MCP_CATALOG_ID,
+  BUILT_IN_AGENT_IDS,
   ARCHESTRA_MCP_SERVER_NAME,
   type ArchestraToolShortName,
+  agentRuntimePermissionScope,
   buildAgentCatalogRuntime,
   buildCustomAgentRuntime,
+  DEFAULT_CREDENTIAL_GRANTS,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
+  type ResourcePermissionGrant,
   TOOL_CREATE_AGENT_SHORT_NAME,
   TOOL_EDIT_AGENT_SHORT_NAME,
   TOOL_GET_AGENT_SHORT_NAME,
@@ -28,11 +33,18 @@ import {
   OrganizationModel,
   ToolModel,
 } from "@/models";
+import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { makeKeyWithModel } from "@/routes/agent-runtime/agent-runtime-account.test-helpers";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { grantRoleEverywhere } from "@/test/wildcard-grants";
 import type { Agent } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
 import { archestraMcpBranding } from "./branding";
+
+// Metric registration needs the server's OpenMetrics registry.
+vi.mock("@/observability");
 
 describe("agent tool execution", () => {
   let testAgent: Agent;
@@ -126,64 +138,60 @@ describe("agent tool execution", () => {
   test.for([
     TOOL_GET_AGENT_SKILL_POLICY_SHORT_NAME,
     TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME,
-  ])("%s requires skill read permission even for an agent editor", async (tool, {
-    makeUser,
-    makeMember,
-    makeCustomRole,
-    makeAgent,
-  }) => {
-    const organizationId = mockContext.organizationId as string;
-    const user = await makeUser();
-    const role = await makeCustomRole(organizationId, {
-      permission: { agent: ["read", "update"] },
-    });
-    await makeMember(user.id, organizationId, { role: role.role });
-    const agent = await makeAgent({
-      organizationId,
-      authorId: user.id,
-      agentType: "agent",
-    });
-    const result = await executeArchestraTool(
-      `archestra__${tool}`,
-      {
-        id: agent.id,
-        ...(tool === TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME
-          ? { patch: { expectedRevision: 0, mode: "manual" } }
-          : {}),
-      },
-      { ...mockContext, userId: user.id },
-    );
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain(
-      "Permission to read skills",
-    );
-  });
+  ])(
+    "%s requires skill read permission even for an agent editor",
+    async (tool, { makeUser, makeMember, makeCustomRole, makeAgent }) => {
+      const organizationId = mockContext.organizationId as string;
+      const user = await makeUser();
+      const role = await makeCustomRole(organizationId, {
+        permission: { agent: ["read", "update"] },
+      });
+      await makeMember(user.id, organizationId, { role: role.role });
+      const agent = await makeAgent({
+        organizationId,
+        authorId: user.id,
+        agentType: "agent",
+      });
+      const result = await executeArchestraTool(
+        `archestra__${tool}`,
+        {
+          id: agent.id,
+          ...(tool === TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME
+            ? { patch: { expectedRevision: 0, mode: "manual" } }
+            : {}),
+        },
+        { ...mockContext, userId: user.id },
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("requires skill:read");
+    },
+  );
 
   test.for([
     TOOL_GET_AGENT_SKILL_POLICY_SHORT_NAME,
     TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME,
-  ])("%s refuses agents outside the caller's organization", async (tool, {
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const other = await makeOrganization();
-    const target = await makeAgent({
-      organizationId: other.id,
-      agentType: "agent",
-    });
-    const result = await executeArchestraTool(
-      `archestra__${tool}`,
-      {
-        id: target.id,
-        ...(tool === TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME
-          ? { patch: { expectedRevision: 0, mode: "manual" } }
-          : {}),
-      },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain("Agent not found");
-  });
+  ])(
+    "%s refuses agents outside the caller's organization",
+    async (tool, { makeOrganization, makeAgent }) => {
+      const other = await makeOrganization();
+      const target = await makeAgent({
+        organizationId: other.id,
+        agentType: "agent",
+      });
+      const result = await executeArchestraTool(
+        `archestra__${tool}`,
+        {
+          id: target.id,
+          ...(tool === TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME
+            ? { patch: { expectedRevision: 0, mode: "manual" } }
+            : {}),
+        },
+        mockContext,
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("Agent not found");
+    },
+  );
 
   test("skill policy updates cannot add a skill from another organization", async ({
     makeOrganization,
@@ -283,6 +291,150 @@ describe("agent tool execution", () => {
     expect((result.content[0] as any).text).toContain(
       `/agents/${extractCreatedId(result)}/edit`,
     );
+  });
+
+  test("create_agent and create_mcp_gateway create in the caller's organization", async ({
+    makeOrganization,
+  }) => {
+    // Another organization first, so a fallback to the first one shows.
+    await makeOrganization();
+    for (const tool of ["create_agent", "create_mcp_gateway"]) {
+      const result = await executeArchestraTool(
+        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${tool}`,
+        { name: `Org-bound ${tool}` },
+        mockContext,
+      );
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      const created = await AgentModel.findById(extractCreatedId(result));
+      expect(created?.organizationId).toBe(mockContext.organizationId);
+    }
+  });
+
+  test("create_agent delegates only to sub-agents in the caller's organization", async ({
+    makeAgent,
+    makeOrganization,
+  }) => {
+    const otherOrg = await makeOrganization();
+    const foreign = await makeAgent({
+      organizationId: otherOrg.id,
+      agentType: "agent",
+    });
+    const local = await makeAgent({
+      organizationId: mockContext.organizationId,
+      agentType: "agent",
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_agent`,
+      { name: "Delegating Agent", subAgentIds: [foreign.id, local.id] },
+      mockContext,
+    );
+
+    expect(result.isError, JSON.stringify(result.content)).toBe(false);
+    const text = (result.content[0] as any).text as string;
+    expect(text).toContain(`${foreign.id}: not_found`);
+    expect(text).toContain(`${local.id}: success`);
+  });
+
+  test("edit_agent changes only the prompt and model of a built-in agent, as the route does", async ({
+    makeAgent,
+  }) => {
+    const builtIn = await makeAgent({
+      name: "Platform Compaction",
+      agentType: "agent",
+      organizationId: mockContext.organizationId,
+      builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION },
+    });
+    const editTool = `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_agent`;
+
+    const renamed = await executeArchestraTool(
+      editTool,
+      { id: builtIn.id, name: "Renamed" },
+      mockContext,
+    );
+    expect(renamed.isError).toBe(true);
+    expect((renamed.content[0] as any).text).toContain(
+      "Not editable here: name",
+    );
+    expect((await AgentModel.findById(builtIn.id))?.name).toBe(
+      "Platform Compaction",
+    );
+
+    const prompted = await executeArchestraTool(
+      editTool,
+      { id: builtIn.id, systemPrompt: "Summarize briefly." },
+      mockContext,
+    );
+    expect(prompted.isError, JSON.stringify(prompted.content)).toBe(false);
+    expect((await AgentModel.findById(builtIn.id))?.systemPrompt).toBe(
+      "Summarize briefly.",
+    );
+  });
+
+  test("edit_agent answers not found for an agent the caller cannot read", async ({
+    makeAgent,
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    const owner = await makeUser();
+    await makeMember(owner.id, mockContext.organizationId as string, {
+      role: "admin",
+    });
+    const hidden = await makeAgent({
+      organizationId: mockContext.organizationId,
+      authorId: owner.id,
+      access: "personal",
+      agentType: "agent",
+    });
+    // No agent or gateway permission at all.
+    const role = await makeCustomRole(mockContext.organizationId as string, {
+      permission: { team: ["read"] },
+    });
+    const member = await makeUser();
+    await makeMember(member.id, mockContext.organizationId as string, {
+      role: role.role,
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_mcp_gateway`,
+      { id: hidden.id, name: "Probe" },
+      { ...mockContext, userId: member.id },
+    );
+    expect(result.isError).toBe(true);
+    // Neither a permission error nor the agent's type.
+    expect((result.content[0] as any).text).toContain("not found");
+    expect((result.content[0] as any).text).not.toContain("agent");
+  });
+
+  test("get_mcp_gateway does not reveal the type of an agent the caller cannot read", async ({
+    makeAgent,
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    const hidden = await makeAgent({
+      organizationId: mockContext.organizationId,
+      authorId: mockContext.userId,
+      access: "personal",
+      agentType: "agent",
+    });
+    const role = await makeCustomRole(mockContext.organizationId as string, {
+      permission: { team: ["read"] },
+    });
+    const member = await makeUser();
+    await makeMember(member.id, mockContext.organizationId as string, {
+      role: role.role,
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_mcp_gateway`,
+      { id: hidden.id },
+      { ...mockContext, userId: member.id },
+    );
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("not found");
+    expect((result.content[0] as any).text).not.toContain("is a agent");
   });
 
   test("create_agent stores the agent's own network policy and edit_agent clears it", async () => {
@@ -1055,76 +1207,81 @@ describe("agent tool execution", () => {
 });
 
 describe("agent RBAC visibility", () => {
-  test.for([
-    "admin",
-    "member",
-  ] as const)("list_agents scopes %s results and provider metadata to the context organization", async (role, {
-    makeUser,
-    makeOrganization,
-    makeMember,
-    makeAgent,
-    makeLlmProviderApiKey,
-  }) => {
-    const organization = await makeOrganization();
-    const unrelatedOrganization = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, organization.id, { role });
-    const localKey = await makeLlmProviderApiKey(organization.id, null, {
-      name: "Local provider",
-      provider: "openai",
-    });
-    const unrelatedKey = await makeLlmProviderApiKey(
-      unrelatedOrganization.id,
-      null,
+  test.for(["admin", "member"] as const)(
+    "list_agents scopes %s results and provider metadata to the context organization",
+    async (
+      role,
       {
-        name: "Unrelated provider",
-        provider: "openai",
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeAgent,
+        makeLlmProviderApiKey,
       },
-    );
-    const localAgent = await makeAgent({
-      name: "Local assistant",
-      agentType: "agent",
-      organizationId: organization.id,
-      llmApiKeyId: localKey.id,
-    });
-    await makeAgent({
-      name: "Unrelated assistant",
-      agentType: "agent",
-      organizationId: unrelatedOrganization.id,
-      llmApiKeyId: unrelatedKey.id,
-    });
-    const context: ArchestraContext = {
-      agent: { id: localAgent.id, name: localAgent.name },
-      userId: user.id,
-      organizationId: organization.id,
-    };
-    for (const args of [{}, { providerApiKeyId: localKey.id }]) {
-      const result = await executeArchestraTool(
+    ) => {
+      const organization = await makeOrganization();
+      const unrelatedOrganization = await makeOrganization();
+      const user = await makeUser();
+      await makeMember(user.id, organization.id, { role });
+      const localKey = await makeLlmProviderApiKey(organization.id, null, {
+        name: "Local provider",
+        provider: "openai",
+      });
+      const unrelatedKey = await makeLlmProviderApiKey(
+        unrelatedOrganization.id,
+        null,
+        {
+          name: "Unrelated provider",
+          provider: "openai",
+        },
+      );
+      const localAgent = await makeAgent({
+        name: "Local assistant",
+        agentType: "agent",
+        organizationId: organization.id,
+        llmApiKeyId: localKey.id,
+      });
+      await makeAgent({
+        name: "Unrelated assistant",
+        agentType: "agent",
+        organizationId: unrelatedOrganization.id,
+        llmApiKeyId: unrelatedKey.id,
+      });
+      const context: ArchestraContext = {
+        agent: { id: localAgent.id, name: localAgent.name },
+        userId: user.id,
+        organizationId: organization.id,
+      };
+      for (const args of [{}, { providerApiKeyId: localKey.id }]) {
+        const result = await executeArchestraTool(
+          archestraMcpBranding.getToolName(TOOL_LIST_AGENTS_SHORT_NAME),
+          args,
+          context,
+        );
+        expect(result.isError).toBe(false);
+        const parsed = JSON.parse((result.content[0] as any).text);
+        expect(parsed.total).toBe(1);
+        expect(parsed.agents).toMatchObject([
+          {
+            id: localAgent.id,
+            resolvedLlmProviderKeyName: "Local provider",
+          },
+        ]);
+      }
+      const unrelatedResult = await executeArchestraTool(
         archestraMcpBranding.getToolName(TOOL_LIST_AGENTS_SHORT_NAME),
-        args,
+        { providerApiKeyId: unrelatedKey.id },
         context,
       );
-      expect(result.isError).toBe(false);
-      const parsed = JSON.parse((result.content[0] as any).text);
-      expect(parsed.total).toBe(1);
-      expect(parsed.agents).toMatchObject([
-        {
-          id: localAgent.id,
-          resolvedLlmProviderKeyName: "Local provider",
-        },
-      ]);
-    }
-    const unrelatedResult = await executeArchestraTool(
-      archestraMcpBranding.getToolName(TOOL_LIST_AGENTS_SHORT_NAME),
-      { providerApiKeyId: unrelatedKey.id },
-      context,
-    );
-    expect(unrelatedResult.isError).toBe(false);
-    expect(JSON.parse((unrelatedResult.content[0] as any).text)).toMatchObject({
-      total: 0,
-      agents: [],
-    });
-  });
+      expect(unrelatedResult.isError).toBe(false);
+      expect(
+        JSON.parse((unrelatedResult.content[0] as any).text),
+      ).toMatchObject({
+        total: 0,
+        agents: [],
+      });
+    },
+  );
 
   test("list_agents only returns agents accessible to non-admin member", async ({
     makeUser,
@@ -1475,7 +1632,7 @@ describe("agent runtime and model tools", () => {
     return model;
   }
 
-  test("MCP templates and runtime edits require Configure runtime while ordinary edits work", async ({
+  test("MCP templates and runtime edits require Agent Runtime permissions while ordinary edits work", async ({
     makeUser,
     makeMember,
     makeCustomRole,
@@ -1492,7 +1649,9 @@ describe("agent runtime and model tools", () => {
       runtime: { template: "codex" },
     });
     expect(refused.isError).toBe(true);
-    expect(JSON.stringify(refused)).toContain("Configure runtime permission");
+    expect(JSON.stringify(refused)).toContain(
+      "permission to use the Codex runtime",
+    );
     const runtime = buildCustomAgentRuntime({
       image: "example.test/worker:v1",
     });
@@ -1514,7 +1673,7 @@ describe("agent runtime and model tools", () => {
         runtime: next,
       });
       expect(denied.isError).toBe(true);
-      expect(JSON.stringify(denied)).toContain("Configure runtime permission");
+      expect(JSON.stringify(denied)).toContain("configure every Agent Runtime");
     }
     expect((await AgentModel.findById(agent.id))?.runtime).toEqual(runtime);
   });
@@ -1528,14 +1687,327 @@ describe("agent runtime and model tools", () => {
     expect(result.isError).toBe(false);
     expect((result.content[0] as any).text).toContain("Runtime: Claude Code");
     const created = await findCreated(result);
-    expect(created?.runtime).toEqual(
-      buildAgentCatalogRuntime({
+    // A new agent names "each person chooses", as one saved from the page
+    // does: the caller here may configure the runtime.
+    expect(created?.runtime).toEqual({
+      ...buildAgentCatalogRuntime({
         id: "claude-code",
         image: config.agentRuntime.catalogImages["claude-code"],
       }),
-    );
+      accountLock: null,
+    });
     expect(created?.accessAllTools).toBe(true);
     expect(created?.systemPrompt).toContain("You are Claude Code");
+  });
+
+  test("create_agent starts from an administrator's runtime settings, which a caller who can only use the runtime keeps", async ({
+    makeUser,
+    makeMember,
+    makeCustomRole,
+  }) => {
+    await AgentRuntimeTemplateModel.saveSettings({
+      organizationId,
+      settings: {
+        revision: 0,
+        templates: [],
+        builtIns: {
+          "claude-code": { settings: { ttlHours: 6, idleTimeoutMinutes: 30 } },
+        },
+      },
+      popularAgentOverrides: null,
+    });
+    const create = async (name: string) =>
+      findCreated(
+        await call(TOOL_CREATE_AGENT_SHORT_NAME, {
+          name,
+          runtime: { template: "claude-code", idleTimeoutMinutes: 240 },
+        }),
+      );
+
+    expect((await create("Defaults"))?.runtime).toMatchObject({
+      ttlHours: 6,
+      idleTimeoutMinutes: 240,
+    });
+
+    const builder = await useOnlyClaudeCodeBuilder({
+      organizationId,
+      makeUser,
+      makeMember,
+      makeCustomRole,
+    });
+    mockContext.userId = builder.id;
+    const kept = await create("Use only");
+    expect(kept?.runtime).toMatchObject({
+      ttlHours: 6,
+      idleTimeoutMinutes: 30,
+    });
+    const edited = await call(TOOL_EDIT_AGENT_SHORT_NAME, {
+      id: kept?.id,
+      runtime: { template: "claude-code", ttlHours: 2 },
+    });
+    expect(edited.isError).not.toBe(true);
+    expect(
+      (await AgentModel.findById(kept?.id as string))?.runtime,
+    ).toMatchObject({ ttlHours: 6, idleTimeoutMinutes: 30 });
+  });
+
+  test("on the Claude Code runtime with no account named in its settings, the tools keep the agent's own Claude account and its lock", async ({
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    const builder = await useOnlyClaudeCodeBuilder({
+      organizationId,
+      makeUser,
+      makeMember,
+      makeCustomRole,
+    });
+    // Locked by whoever built it: the runtime's setting is not an agent's
+    // lock, so a runtime rebuilt from the template must not replace this one.
+    const locked = await makeAgent({
+      organizationId,
+      authorId: builder.id,
+      agentType: "agent",
+      runtime: {
+        ...buildAgentCatalogRuntime({
+          id: "claude-code",
+          image: config.agentRuntime.catalogImages["claude-code"],
+        }),
+        claudeCode: { authentication: "subscription" },
+        accountLock: "subscription",
+      },
+    });
+    mockContext.userId = builder.id;
+
+    const edited = await call(TOOL_EDIT_AGENT_SHORT_NAME, {
+      id: locked.id,
+      runtime: {
+        template: "claude-code",
+        claudeCode: { authentication: "subscription" },
+        ttlHours: 2,
+      },
+    });
+    const created = await findCreated(
+      await call(TOOL_CREATE_AGENT_SHORT_NAME, {
+        name: "Own account",
+        runtime: {
+          template: "claude-code",
+          claudeCode: { authentication: "provider" },
+        },
+      }),
+    );
+
+    expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+    expect((await AgentModel.findById(locked.id))?.runtime).toMatchObject({
+      claudeCode: { authentication: "subscription" },
+      accountLock: "subscription",
+    });
+    // The runtime sets no account, so the one the caller named is kept.
+    expect(created?.runtime).toMatchObject({
+      claudeCode: { authentication: "provider" },
+      accountLock: null,
+    });
+  });
+
+  test("while the Claude Code runtime's rule names a kind, the tools write nothing of it on an agent", async ({
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    const builder = await useOnlyClaudeCodeBuilder({
+      organizationId,
+      makeUser,
+      makeMember,
+      makeCustomRole,
+    });
+    const own = await makeAgent({
+      organizationId,
+      authorId: builder.id,
+      agentType: "agent",
+      runtime: {
+        ...buildAgentCatalogRuntime({
+          id: "claude-code",
+          image: config.agentRuntime.catalogImages["claude-code"],
+        }),
+        claudeCode: { authentication: "provider" },
+        accountLock: null,
+      },
+    });
+    await AgentRuntimeTemplateModel.saveSettings({
+      organizationId,
+      settings: {
+        revision: 0,
+        templates: [],
+        builtIns: {
+          "claude-code": { settings: { accounts: { kind: "subscription" } } },
+        },
+      },
+      popularAgentOverrides: null,
+    });
+    mockContext.userId = builder.id;
+
+    // A runtime rebuilt from the template keeps the agent's own account.
+    const edited = await call(TOOL_EDIT_AGENT_SHORT_NAME, {
+      id: own.id,
+      runtime: { template: "claude-code", ttlHours: 2 },
+    });
+    const created = await findCreated(
+      await call(TOOL_CREATE_AGENT_SHORT_NAME, {
+        name: "Under the rule",
+        runtime: { template: "claude-code" },
+      }),
+    );
+
+    expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+    expect((await AgentModel.findById(own.id))?.runtime).toMatchObject({
+      claudeCode: { authentication: "provider" },
+      accountLock: null,
+    });
+    // The rule holds for a new agent's runs, and is no lock of its own.
+    expect(created?.runtime).toMatchObject({ accountLock: null });
+  });
+
+  test("create_agent never stores the connection a runtime fixes: a model alone is checked against it, and a connection the caller names by the ordinary rules", async ({
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    // A company connection the caller was never granted themselves.
+    const fixed = await makeKeyWithModel({
+      organizationId,
+      provider: "anthropic",
+      modelId: "claude-sonnet-4-5",
+      adminsOnly: true,
+    });
+    const shared = await makeKeyWithModel({
+      organizationId,
+      provider: "anthropic",
+      modelId: "claude-haiku-4-5",
+    });
+    await AgentRuntimeTemplateModel.saveSettings({
+      organizationId,
+      settings: {
+        revision: 0,
+        templates: [],
+        builtIns: {
+          "claude-code": {
+            settings: { accounts: { llmApiKeyId: fixed.key.id } },
+          },
+        },
+      },
+      popularAgentOverrides: null,
+    });
+    const builder = await useOnlyClaudeCodeBuilder({
+      organizationId,
+      makeUser,
+      makeMember,
+      makeCustomRole,
+    });
+    mockContext.userId = builder.id;
+    const create = (name: string, account: object) =>
+      call(TOOL_CREATE_AGENT_SHORT_NAME, {
+        name,
+        runtime: { template: "claude-code" },
+        ...account,
+      });
+
+    const onRuntimeConnection = await findCreated(
+      await create("A model of the runtime's connection", {
+        modelId: fixed.model.id,
+      }),
+    );
+    const foreignModel = await create("A model of another connection", {
+      modelId: shared.model.id,
+    });
+    // The caller was granted no connection: naming one is refused as on a
+    // runtime that fixes none, the runtime's own included.
+    const named = await Promise.all(
+      [shared, fixed].map((connection) =>
+        create("A connection they name", {
+          llmApiKeyId: connection.key.id,
+          modelId: connection.model.id,
+        }),
+      ),
+    );
+
+    // The model runs on the runtime's connection, which the agent never
+    // stores, and neither does its runtime carry the runtime's rule.
+    expect(onRuntimeConnection).toMatchObject({
+      llmApiKeyId: null,
+      modelId: fixed.model.id,
+    });
+    expect(onRuntimeConnection?.runtime).not.toHaveProperty("accounts");
+    expect(foreignModel.isError).toBe(true);
+    expect(JSON.stringify(foreignModel.content)).toContain(
+      "The Claude Code runtime runs its agents on one connection, and the model you chose is not one of its models.",
+    );
+    for (const refused of named) {
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain(
+        "The selected model and API key must be linked and available to you",
+      );
+    }
+
+    // An agent that kept its own connection from before the rule: a model
+    // of the runtime's connection, sent alone, is checked against that
+    // connection, and the agent's own stays stored.
+    const kept = await makeAgent({
+      organizationId,
+      authorId: builder.id,
+      agentType: "agent",
+      runtime: buildAgentCatalogRuntime({
+        id: "claude-code",
+        image: config.agentRuntime.catalogImages["claude-code"],
+      }),
+      llmApiKeyId: shared.key.id,
+      modelId: shared.model.id,
+    });
+    const remodelled = await call(TOOL_EDIT_AGENT_SHORT_NAME, {
+      id: kept.id,
+      modelId: fixed.model.id,
+    });
+    expect(remodelled.isError, JSON.stringify(remodelled.content)).not.toBe(
+      true,
+    );
+    expect(await AgentModel.findById(kept.id)).toMatchObject({
+      llmApiKeyId: shared.key.id,
+      modelId: fixed.model.id,
+    });
+  });
+
+  test("a caller who can use only one runtime can't move an agent to an image that is none of them", async ({
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    const runtime = buildAgentCatalogRuntime({
+      id: "claude-code",
+      image: config.agentRuntime.catalogImages["claude-code"],
+    });
+    const builder = await useOnlyClaudeCodeBuilder({
+      organizationId,
+      makeUser,
+      makeMember,
+      makeCustomRole,
+    });
+    const agent = await makeAgent({
+      organizationId,
+      authorId: builder.id,
+      agentType: "agent",
+      runtime,
+    });
+    mockContext.userId = builder.id;
+    const refused = await call(TOOL_EDIT_AGENT_SHORT_NAME, {
+      id: agent.id,
+      runtime: { image: "example.test/own:v1" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused)).toContain("configure every Agent Runtime");
+    expect((await AgentModel.findById(agent.id))?.runtime).toEqual(runtime);
   });
 
   test("create_agent applies runtime overrides on top of a template", async ({
@@ -1589,7 +2061,7 @@ describe("agent runtime and model tools", () => {
     makeMember,
     makeCustomRole,
   }) => {
-    const define = (key: string, initialGrants?: []) =>
+    const define = (key: string, initialGrants?: ResourcePermissionGrant[]) =>
       createRuntimeCredentialDefinition({
         organizationId,
         userId: mockContext.userId as string,
@@ -1604,13 +2076,19 @@ describe("agent runtime and model tools", () => {
         },
         initialGrants,
       });
-    // Shared with the organization, as a new credential is by default.
-    await define("shared");
-    // Kept to admins: its value would reach every run of the new Agent.
-    await define("restricted", []);
+    await define("shared", DEFAULT_CREDENTIAL_GRANTS);
+    // Kept to its creator, as a new organization credential is by default:
+    // its value would reach every run of the new Agent.
+    await define("restricted");
     const member = await makeUser();
     const runtimeRole = await makeCustomRole(organizationId, {
-      permission: { agent: ["configure-runtime"] },
+      permission: { agent: ["read"] },
+    });
+    await grantRoleEverywhere({
+      organizationId,
+      resource: "agentRuntime",
+      roleId: runtimeRole.id,
+      actions: ["read", "use", "configure"],
     });
     await makeMember(member.id, organizationId, {
       role: `member,${runtimeRole.role}`,
@@ -1655,6 +2133,7 @@ describe("agent runtime and model tools", () => {
     expect((await findCreated(result))?.runtime).toEqual({
       ...buildCustomAgentRuntime({ image: "example.test/agent:1" }),
       inferenceProtocol: "openai_chat",
+      accountLock: null,
     });
   });
 
@@ -1715,7 +2194,7 @@ describe("agent runtime and model tools", () => {
       runtime: { template: "claude-code" },
     });
     expect((disabled.content[0] as any).text).toContain(
-      "Agent Sandbox controller installed",
+      "no Kubernetes cluster",
     );
 
     const after = await AgentModel.findAllPaginated(
@@ -1993,6 +2472,41 @@ describe("agent runtime and model tools", () => {
       ).models,
     ).toEqual([]);
   });
+
+  test("create_agent, edit_agent, and get_agent configure and return subagentLoadBalancing", async () => {
+    const created = await call(TOOL_CREATE_AGENT_SHORT_NAME, {
+      name: "Code Review Router",
+      subagentLoadBalancing: {
+        enabled: true,
+        algorithm: "round_robin",
+      },
+    });
+    expect(created.isError).toBe(false);
+    const agentId = extractCreatedId(created);
+
+    const fetched = await call(TOOL_GET_AGENT_SHORT_NAME, { id: agentId });
+    expect(fetched.isError).toBe(false);
+    expect((fetched.structuredContent as any).subagentLoadBalancing).toEqual({
+      enabled: true,
+      algorithm: "round_robin",
+    });
+
+    const edited = await call(TOOL_EDIT_AGENT_SHORT_NAME, {
+      id: agentId,
+      subagentLoadBalancing: {
+        enabled: true,
+        algorithm: "random",
+      },
+    });
+    expect(edited.isError).toBe(false);
+
+    const refetched = await call(TOOL_GET_AGENT_SHORT_NAME, { id: agentId });
+    expect(refetched.isError).toBe(false);
+    expect((refetched.structuredContent as any).subagentLoadBalancing).toEqual({
+      enabled: true,
+      algorithm: "random",
+    });
+  });
 });
 
 function extractCreatedId(
@@ -2008,4 +2522,39 @@ function extractCreatedId(
   }
 
   return createdAgentId;
+}
+
+/** An agent builder who may use the Claude Code runtime but not configure it. */
+async function useOnlyClaudeCodeBuilder(fixtures: {
+  organizationId: string;
+  makeUser: () => Promise<{ id: string }>;
+  makeMember: (
+    userId: string,
+    organizationId: string,
+    options: { role: string },
+  ) => Promise<unknown>;
+  makeCustomRole: (
+    organizationId: string,
+    options: { permission: Record<string, string[]> },
+  ) => Promise<{ role: string }>;
+}) {
+  const builder = await fixtures.makeUser();
+  const { organizationId } = fixtures;
+  const role = await fixtures.makeCustomRole(organizationId, {
+    permission: { agent: ["read", "create", "update"] },
+  });
+  await fixtures.makeMember(builder.id, organizationId, { role: role.role });
+  const key = {
+    organizationId,
+    resource: "agentRuntime" as const,
+    scope: agentRuntimePermissionScope({ kind: "built-in", id: "claude-code" }),
+  };
+  await ResourcePermissionPolicyModel.replace({
+    ...key,
+    revision: 0,
+    grants: [
+      { subject: { type: "user", id: builder.id }, actions: ["read", "use"] },
+    ],
+  });
+  return builder;
 }

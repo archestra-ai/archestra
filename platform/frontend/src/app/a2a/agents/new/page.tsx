@@ -1,8 +1,6 @@
-import { permanentRedirect } from "next/navigation";
+import { ClientRedirect } from "@/components/client-redirect";
 import { a2aRemoteAgentNewHref } from "@/lib/a2a-remote-agent-route";
 
-export const dynamic = "force-dynamic";
-
-export default async function NewA2aRemoteAgentPageServer() {
-  permanentRedirect(a2aRemoteAgentNewHref());
+export default function NewA2aRemoteAgentPage() {
+  return <ClientRedirect to={a2aRemoteAgentNewHref()} />;
 }

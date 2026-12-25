@@ -14,7 +14,6 @@ import {
   withGithubMessage,
 } from "./openappa-github";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture, not a React hook
 const server = useMswServer();
 const REPO = "https://api.github.com/repos/example/policies";
 

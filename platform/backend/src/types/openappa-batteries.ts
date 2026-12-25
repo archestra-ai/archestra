@@ -13,6 +13,9 @@ export const BatteryPackageFileSchema = z.strictObject({
 });
 export type BatteryPackageFile = z.infer<typeof BatteryPackageFileSchema>;
 
+/** The most files one battery package may hold. */
+export const BATTERY_PACKAGE_MAX_FILES = 64;
+
 /** The variables a battery may read: the runtime's provider-credential namespace. */
 export const BATTERY_CREDENTIAL_VARIABLE = /^APPA_PROVIDER_[A-Z0-9_]+$/;
 
@@ -146,6 +149,8 @@ const ServedBatterySchema = z.object({
   target: z.union([BatteryTargetNameSchema, z.null()]),
   installId: z.string().nullable(),
   credentialBindings: z.record(z.string(), z.string()),
+  /** The MCP servers it governs; absent from a record an earlier build stored. */
+  catalogIds: z.array(z.string()).optional(),
 });
 
 /**
@@ -240,16 +245,22 @@ export const EffectivePolicyViewSchema = EffectivePolicySchema.omit({
 });
 export type EffectivePolicyView = z.infer<typeof EffectivePolicyViewSchema>;
 
-/** Where an include entry's bytes come from: the pinned bundle or a stored upload. */
-export const BatterySourceSchema = z.enum(["bundled", "upload"]);
+/**
+ * Where an include entry's bytes come from: the pinned bundle, a stored upload
+ * or the policy repository's `batteries/` folder.
+ */
+export const BatterySourceSchema = z.enum(["bundled", "upload", "repository"]);
 export type BatterySource = z.infer<typeof BatterySourceSchema>;
 
 /** The policy file supplied by an exact include in the organization's root TOML. */
 export const BatteryPolicySourceSchema = z.object({
   entry: z.string(),
   name: z.string(),
+  /** A battery's policy, or a file of the policy repository the root includes. */
+  kind: z.enum(["battery", "repository"]),
   content: z.string(),
 });
+export type BatteryPolicySource = z.infer<typeof BatteryPolicySourceSchema>;
 
 /** What a catalog entry was matched on; a name alone is a weak signal. */
 export const BatteryMatchEvidenceSchema = z.enum(["host", "image", "name"]);
@@ -282,6 +293,13 @@ export const BatteryMatchesSchema = z.object({
 });
 export type BatteryMatches = z.infer<typeof BatteryMatchesSchema>;
 
+/** What a battery calls a variable it reads. A variable without one has only its name. */
+const BatteryCredentialNoteSchema = z.object({
+  variable: z.string(),
+  label: z.string(),
+  description: z.string().nullable(),
+});
+
 export const BatterySummarySchema = z.object({
   name: z.string(),
   description: z.string(),
@@ -294,6 +312,13 @@ export const BatterySummarySchema = z.object({
   scope: BatteryScopeSchema,
   helpers: z.array(z.string()),
   credentials: z.array(z.string()),
+  /** The `credentials` it works without. */
+  optionalCredentials: z.array(z.string()),
+  /** The variables it reads from each person's own connection, which nobody binds. */
+  principalCredentials: z.array(z.string()),
+  /** The shared variable that serves a person without a connection, by the variable of their own. */
+  principalFallbacks: z.record(z.string(), z.string()),
+  credentialNotes: z.array(BatteryCredentialNoteSchema),
   setup: z.string().nullable(),
   installs: z.array(BatteryInstallSchema),
 });
@@ -309,9 +334,25 @@ const BatteryServerViewSchema = z.object({
 const BatteryCredentialViewSchema = z.object({
   variable: z.string(),
   key: z.string().nullable(),
+  /** Whether the battery works while it is unbound. */
+  optional: z.boolean(),
   /** Null while the variable is unbound; a union so the generated client keeps the null. */
   source: z.union([CredentialSourceSchema, z.null()]),
   readers: z.array(z.string()),
+});
+
+/**
+ * The shared key a battery on several MCP servers lacks. Such a battery reads
+ * each person's own key from their connection to the server whose tool is
+ * called. A check that names no tool, such as who is in an audience, names no
+ * server either, so only the shared key can answer it. A battery whose own-key
+ * scripts are all annotators that are sent the call's name lacks none.
+ */
+const MissingSharedKeySchema = z.object({
+  /** The variable to bind; null when the battery names no shared key at all. */
+  variable: z.union([z.string(), z.null()]),
+  /** The key it is bound to, which has no organization value; null while it is unbound. */
+  key: z.union([z.string(), z.null()]),
 });
 
 /** One include entry as the panel shows it: what it spells and what came of it. */
@@ -328,6 +369,18 @@ export const PolicyBatteryViewSchema = z.object({
   line: z.number(),
   servers: z.array(BatteryServerViewSchema),
   credentials: z.array(BatteryCredentialViewSchema),
+  /** The variables it reads from each person's own connection, which nobody binds. */
+  principalCredentials: z.array(z.string()),
+  /** The shared variable that serves a person without a connection, by the variable of their own. */
+  principalFallbacks: z.record(z.string(), z.string()),
+  /**
+   * Set while it is on more than one MCP server, a script of it reads each
+   * person's own key for a question that names no tool, and no shared key
+   * with a value stands in; null otherwise. Its status does not change:
+   * checks that name a tool still work.
+   */
+  missingSharedKey: z.union([MissingSharedKeySchema, z.null()]),
+  credentialNotes: z.array(BatteryCredentialNoteSchema),
   helpers: z.array(z.string()),
 });
 export type PolicyBatteryView = z.infer<typeof PolicyBatteryViewSchema>;
@@ -354,6 +407,12 @@ export const PolicyDeclarationsViewSchema = z.object({
     }),
   ),
   unusedAliases: z.array(UnusedAliasViewSchema),
+  /**
+   * The policy repository's files the root includes, as the composition
+   * folds them in at the accepted commit, in include order: the MCP
+   * servers' rules files among them.
+   */
+  repositoryFiles: z.array(z.object({ path: z.string() })),
   rootRevision: z.number(),
   /** The refusal message; read `composition.refusal` for what it refused. */
   lastError: z.string().nullable(),
@@ -410,7 +469,7 @@ export const UploadBatteryPackageSchema = z.strictObject({
   files: z
     .array(BatteryPackageFileSchema)
     .min(1)
-    .max(64)
+    .max(BATTERY_PACKAGE_MAX_FILES)
     .refine(
       (files) => new Set(files.map((file) => file.path)).size === files.length,
       "Each file path may appear once",

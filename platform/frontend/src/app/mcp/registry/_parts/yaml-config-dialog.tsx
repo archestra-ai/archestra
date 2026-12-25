@@ -19,6 +19,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import {
   useGetDeploymentYamlPreview,
   useUpdateInternalMcpCatalogItem,
@@ -57,7 +58,10 @@ export function YamlConfigContent({
 }: YamlConfigContentProps) {
   const appName = useAppName();
   const updateMutation = useUpdateInternalMcpCatalogItem();
-  const { data: canEditYaml } = useMcpDeploymentPermission(item?.id);
+  const { data: canDeployYaml } = useMcpDeploymentPermission(item?.id);
+  // A server managed as code keeps the YAML its code set.
+  const lockedReason = useIacManagedLockReason(item?.labels);
+  const canEditYaml = !!canDeployYaml && !lockedReason;
 
   // Fetch the deployment YAML preview (generates default if not stored)
   const { data: yamlPreview, isLoading: isLoadingYaml } =

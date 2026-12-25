@@ -57,14 +57,17 @@ if (!isCI && !process.env.NODE_COMPILE_CACHE) {
 }
 
 /**
- * Partition test files by explicit database usage and Vitest module mocking.
+ * Partition test files by explicit database usage and module isolation needs.
  *
  * `vi.mock`/`vi.doMock` registrations live in the worker's shared module/mock
  * registry, which Vitest does NOT reset between files when `isolate: false`
  * (see https://vitest.dev/guide/improving-performance and
- * vitest-dev/vitest#4894, #10145) — so mock-using files must keep isolation,
- * while everything else can share each worker's module cache and skip
- * re-importing the whole backend graph per file (~6s/file saved).
+ * vitest-dev/vitest#4894, #10145) — so mock-using files must keep isolation.
+ * `vi.resetModules` also needs isolation: it reloads app singletons while
+ * external packages retain theirs (for example, the Prometheus registry).
+ * A later file can then register a gauge twice. Everything else can share
+ * each worker's module cache and skip re-importing the whole backend graph
+ * per file (~6s/file saved).
  *
  * Rollback-eligible files join the clean project and select transaction
  * teardown through their filename in setup hooks, retaining its shared module
@@ -80,7 +83,8 @@ function partitionTestFiles(): {
   rollback: string[];
 } {
   const root = path.resolve(__dirname, "./src");
-  const usesModuleMocks = /\bvi\.(mock|doMock|unmock|doUnmock|hoisted)\(/;
+  const needsModuleIsolation =
+    /\bvi\.(mock|doMock|unmock|doUnmock|hoisted|resetModules)\(/;
   const mocked: string[] = [];
   const clean: string[] = [];
   const unitMocked: string[] = [];
@@ -96,16 +100,18 @@ function partitionTestFiles(): {
     const relative = `./${path.relative(__dirname, absolute)}`;
     const databaseFree = entry.name.endsWith(".unit.test.ts");
     const rollsBack = entry.name.endsWith(".rollback.test.ts");
-    const moduleMocks = usesModuleMocks.test(readFileSync(absolute, "utf-8"));
+    const isolated = needsModuleIsolation.test(readFileSync(absolute, "utf-8"));
     if (databaseFree) {
-      (moduleMocks ? unitMocked : unit).push(relative);
+      (isolated ? unitMocked : unit).push(relative);
     } else if (rollsBack) {
-      if (moduleMocks) {
-        throw new Error(`${relative} cannot use module mocks with rollback`);
+      if (isolated) {
+        throw new Error(
+          `${relative} cannot use module mocks or resetModules with rollback`,
+        );
       }
       rollback.push(relative);
     } else {
-      (moduleMocks ? mocked : clean).push(relative);
+      (isolated ? mocked : clean).push(relative);
     }
   }
 
@@ -120,6 +126,10 @@ function partitionTestFiles(): {
 }
 
 const testFiles = partitionTestFiles();
+
+// First setup file of every project. Inert unless ARCHESTRA_TEST_COVERAGE_MAP
+// is set (the nightly run, see src/test/coverage-map.ts).
+const coverageRecorder = "./src/test/coverage-map-recorder.ts";
 
 // The backend loads the NAPI addons (@archestra/*-rs), which a fresh checkout
 // lacks: they are gitignored and pnpm install never builds them. Install the
@@ -180,6 +190,9 @@ export default defineConfig({
     // stub left behind by one test file poisons later files sharing the worker.
     unstubGlobals: true,
     unstubEnvs: true,
+    // Mocks keep their recorded calls between tests unless a test clears
+    // them, as before Vitest 5 made clearing the default.
+    clearMocks: false,
 
     // Projects copy this value and would ignore `--maxWorkers` on the CLI.
     ...(cliSetsMaxWorkers() ? {} : { maxWorkers: MAX_WORKERS }),
@@ -200,7 +213,7 @@ export default defineConfig({
 
     // Persist transformed modules between local reruns. CI instead uses its
     // workflow caches, and avoids the experimental cache path entirely.
-    experimental: { fsModuleCache: !isCI },
+    fsModuleCache: !isCI,
 
     sequence: {
       // Shuffle files and tests, to balance load and surface order
@@ -225,7 +238,7 @@ export default defineConfig({
           name: "unit",
           include: testFiles.unit,
           isolate: false,
-          setupFiles: ["./src/test/worker-globals.ts"],
+          setupFiles: [coverageRecorder, "./src/test/worker-globals.ts"],
           // An accidental runtime config/database import must fail even on CI,
           // where a database URL is available to the database-backed projects.
           env: { ARCHESTRA_DATABASE_URL: "", DATABASE_URL: "" },
@@ -237,6 +250,7 @@ export default defineConfig({
           name: "unit-mocked",
           include: testFiles.unitMocked,
           isolate: true,
+          setupFiles: [coverageRecorder],
           env: { ARCHESTRA_DATABASE_URL: "", DATABASE_URL: "" },
         },
       },
@@ -250,7 +264,11 @@ export default defineConfig({
           // Vitest's current test-file context. Both variants share workers.
           // All database-backed projects share one migrated snapshot.
           globalSetup: ["./src/test/global-setup.ts"],
-          setupFiles: ["./src/test/worker-globals.ts", "./src/test/setup.ts"],
+          setupFiles: [
+            coverageRecorder,
+            "./src/test/worker-globals.ts",
+            "./src/test/setup.ts",
+          ],
           // Workers are shared in this project, so the test setup restores
           // shared mutable state (the config object) between tests. The
           // isolated project skips that — its per-file registries can't leak,
@@ -265,7 +283,7 @@ export default defineConfig({
           include: testFiles.mocked,
           isolate: true,
           globalSetup: ["./src/test/global-setup.ts"],
-          setupFiles: ["./src/test/setup.ts"],
+          setupFiles: [coverageRecorder, "./src/test/setup.ts"],
         },
       },
     ],

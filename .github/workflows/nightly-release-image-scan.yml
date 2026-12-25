@@ -1,0 +1,219 @@
+name: Nightly Release Image Scan
+
+# The merge queue scans a release's images, and publication scans the same
+# bytes again before tagging them. An advisory published in between holds the
+# release, and the only way out is a new version. A line can go days between
+# releases, so rebuild every image a release on main and on each supported
+# release line would publish, scan it under the release policy, and alert in
+# Slack before anyone cuts a release that would be held.
+#
+# Advisory only: these builds gate nothing and are never publication evidence.
+# They cover linux/amd64; releases still scan both architectures.
+
+on:
+  schedule:
+    # After the 04:17 UTC Platform byte scan, which covers main's Platform images.
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+    inputs:
+      test-alert:
+        description: "Skip the scan and post a test message to the alerts channel"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: nightly-release-image-scan
+  cancel-in-progress: false
+
+jobs:
+  targets:
+    name: Select release images per line
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Read each line's image inventory.
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # Every supported line's head.
+      - name: Select images
+        id: targets
+        run: python3 .github/scripts/nightly-release-image-scan.py targets
+
+  scan:
+    name: Scan ${{ matrix.branch }} ${{ matrix.image }}
+    needs: [targets]
+    if: ${{ !inputs.test-alert }}
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
+    timeout-minutes: 60
+    permissions:
+      contents: read # Checkout the line's head.
+      id-token: write # Docker Hub OIDC pull login for Docker Scout; Google Cloud for build caches.
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    env:
+      IMAGE_REFERENCE: nightly-scan-${{ matrix.image }}:${{ matrix.sha }}
+    steps:
+      - name: Reclaim disk space (background)
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup &
+      - name: Checkout line head
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          ref: ${{ matrix.sha }}
+      - name: Read release version
+        id: version
+        run: echo "version=$(jq -er .platform .github/release-please/.release-please-manifest.json)" >> "$GITHUB_OUTPUT"
+      - name: Log in to Docker Hardened Images
+        uses: $/.github/actions/dhi-login
+        with:
+          dockerfile: ${{ matrix.dockerfile || format('{0}/Dockerfile', matrix.context) }}
+          dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
+      # Main's image builds keep these caches in Artifact Registry
+      # (build-native-multi-arch-image.yml); this job only reads them.
+      - name: Choose build cache registry
+        id: build-cache
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.50.0
+        with:
+          registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
+          fallback: ghcr.io/archestra-ai/ci
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          project: friendly-path-465518-r6
+      - name: Build image
+        uses: $/.github/actions/build-docker-image
+        with:
+          context: ${{ matrix.context }}
+          dockerfile: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: "false"
+          load: "true"
+          provenance: "false"
+          tags: ${{ env.IMAGE_REFERENCE }}
+          version: ${{ steps.version.outputs.version }}
+          # Read-only: the publish paths own cache export for these images.
+          cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}:buildcache-amd64
+      - name: Log in to Docker Hub
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
+        with:
+          username: archestra
+          dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
+      # The VEX document lives on main only, and this job checked out the
+      # line's head, so a release line has no copy of it.
+      - name: Read our VEX document from main
+        run: |
+          git fetch --no-tags --depth 1 origin main
+          git show FETCH_HEAD:vex/openvex.json > "${RUNNER_TEMP}/openvex.json"
+      - name: Scan image
+        uses: $/.github/actions/scan-docker-image
+        with:
+          image: local://${{ env.IMAGE_REFERENCE }}
+          vex-document: ${{ runner.temp }}/openvex.json
+          vex-image: ${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}
+          exit-code: "true"
+
+  notify:
+    name: Report scan failures
+    needs: [targets, scan]
+    if: ${{ always() && github.repository == 'archestra-ai/archestra' && (needs.targets.result == 'failure' || needs.scan.result == 'failure' || inputs.test-alert) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read # List the failed scan jobs of this run and tonight's release run.
+      contents: read # Check out the scripts.
+      id-token: write # Workload Identity Federation to read the webhook or bot token from Secret Manager.
+      pull-requests: read # Read main's release PR and its queue state.
+    outputs:
+      release-fixer-owns-main: ${{ steps.release-fixer.outputs.owned }}
+      channel: ${{ steps.alert.outputs.channel }}
+      ts: ${{ steps.alert.outputs.ts }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # When the Release Fixer agent takes main's release candidate later
+      # tonight (nightly-releases.yml), it fixes main's failures too.
+      - name: Ask whether Release Fixer takes main tonight
+        id: release-fixer
+        if: ${{ !inputs.test-alert }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
+          RELEASE_FIXER_ENABLED: ${{ vars.RELEASE_FIXER_GCP_SERVICE_ACCOUNT }}
+        run: python3 .github/scripts/release-fixer.py owns-main
+
+      # One line per failed job: a failed "Scan image" step is a finding (or
+      # a Scout outage that outlasted its retries); any other step is a build failure.
+      # Main's scans are left out when Release Fixer takes them; with nothing
+      # else failed, there is no alert.
+      - name: List the failed jobs
+        id: failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOBS_URL: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+          OWNS_MAIN: ${{ steps.release-fixer.outputs.owned }}
+        run: |
+          set -euo pipefail
+          failures="$(gh api --paginate "$JOBS_URL?per_page=100" --jq '
+            .jobs[] | select(.conclusion == "failure") |
+            select(env.OWNS_MAIN != "true" or (.name | startswith("Scan main ") | not)) |
+            ([.steps[] | select(.conclusion == "failure") | .name][0] // "setup") as $step |
+            "• <\(.html_url)|\(.name)>: " + (if $step == "Scan image" then "fixable critical/high CVEs" else "failed at \($step)" end)')"
+          if [[ -z "$failures" && "$OWNS_MAIN" == "true" ]]; then
+            echo "Only main's images failed: the Release Fixer agent takes them tonight."
+            exit 0
+          fi
+          {
+            echo "post=true"
+            echo "details<<EOF_FAILURES"
+            echo "${failures:-• No failed job was listed; check the run.}"
+            echo "EOF_FAILURES"
+          } >> "$GITHUB_OUTPUT"
+
+      # The webhook (or, with CI_ALERTS_SLACK_CHANNEL_ID set, the bot token)
+      # lives in GCP Secret Manager. A dedicated service account reads only the
+      # alerting secrets, so no repository secret holds it.
+      - name: Post failures to #alerts
+        id: alert
+        if: steps.failures.outputs.post == 'true'
+        uses: $/.github/actions/post-failure-alert
+        with:
+          summary: 'Nightly release image scan found images a release would be held on. Fix them before cutting a release (see platform/dev/RELEASE.md, "Image CVE Gate").'
+          details: ${{ steps.failures.outputs.details }}
+          test: ${{ inputs.test-alert || 'false' }}
+          slack-channel: ${{ vars.CI_ALERTS_SLACK_CHANNEL_ID }}
+          service-account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
+          workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          github-token: ${{ github.token }}
+
+  # Hands the findings to the CI Fixer agent, which upgrades the flagged
+  # images and replies in the alert's thread with its pull request. Its pull
+  # requests read as routine dependency bumps: no advisory details in GitHub.
+  # Not for a test alert, and not for a webhook post, which has no thread.
+  fix:
+    name: Start the CI Fixer agent
+    needs: notify
+    if: ${{ always() && needs.notify.result == 'success' && needs.notify.outputs.ts != '' && !inputs.test-alert }}
+    permissions:
+      contents: read # Check out the scripts.
+      actions: read # List the failed scan jobs of this run.
+      id-token: write # Sign in to Google Cloud (staging tunnel), Archestra and Secret Manager.
+    uses: $/.github/workflows/start-alert-fix-agent.yml
+    with:
+      kind: release-image-cves
+      release_fixer_owns_main: ${{ needs.notify.outputs.release-fixer-owns-main == 'true' }}
+      source_run_id: ${{ github.run_id }}
+      slack_channel: ${{ needs.notify.outputs.channel }}
+      slack_thread_ts: ${{ needs.notify.outputs.ts }}

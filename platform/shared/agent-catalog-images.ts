@@ -1,6 +1,11 @@
 /** Maintained runtime image names shared by the catalog and background prefetch. */
 import AGENT_CATALOG_IMAGE_NAMES from "./agent-catalog-images.json";
-import { DEFAULT_CLAUDE_CODE_MODEL } from "./model-constants";
+import {
+  type ClaudeSubscriptionRuntime,
+  DEFAULT_CLAUDE_CODE_MODEL,
+  getAgentRuntimeModelCompatibility,
+  isClaudeCodeRuntimeCommand,
+} from "./model-constants";
 
 export type AgentCatalogId = keyof typeof AGENT_CATALOG_IMAGE_NAMES;
 
@@ -70,24 +75,82 @@ export function followAgentCatalogImage(params: {
   image: string;
   catalogImages: Record<AgentCatalogId, string>;
 }): string {
+  const id = agentCatalogIdForImage(params);
+  return id ? params.catalogImages[id] : params.image;
+}
+
+/**
+ * Why an Agent may not save `image`, or null when it launches as written.
+ *
+ * Every tag of a maintained image launches as this deployment's catalog image
+ * (`followAgentCatalogImage`), so a tag someone types, such as an older
+ * release candidate, would be saved and shown while another image runs.
+ * Saving such a tag is refused instead, naming the image that would run. The
+ * catalog's own tag is accepted with or without its digest, and a digest pin
+ * launches as written.
+ */
+export function maintainedImageTagConflict(params: {
+  image: string;
+  catalogImages: Record<AgentCatalogId, string>;
+}): string | null {
+  const launched = followAgentCatalogImage(params);
+  if (imageTag(launched) === imageTag(params.image)) return null;
+  const repository = imageRepository(params.image);
+  return `Every tag of ${repository} runs as this deployment's release, ${launched.split("@")[0]}. To run a different build, pin it by digest: ${repository}@sha256:<digest>.`;
+}
+
+/**
+ * Whether a retained workspace saved on `saved` may continue its run on
+ * `next`, the image its Agent launches now. A maintained image follows the
+ * deployment's catalog (see `followAgentCatalogImage`). Any image also moves
+ * to another tag or digest of its own repository: that is how a release of an
+ * Agent's own image ships, the same Agent on a newer build. An image from
+ * another repository is a different Agent, whose run starts again instead.
+ */
+export function workspaceFollowsImage(params: {
+  saved: string;
+  next: string;
+  catalogImages: Record<AgentCatalogId, string>;
+}): boolean {
+  return (
+    params.saved === params.next ||
+    followAgentCatalogImage({
+      image: params.saved,
+      catalogImages: params.catalogImages,
+    }) === params.next ||
+    imageRepository(params.saved) === imageRepository(params.next)
+  );
+}
+
+/**
+ * The maintained template whose image a saved runtime launches, or null for
+ * any other image. Matches the same references `followAgentCatalogImage`
+ * moves to the current catalog image.
+ */
+export function agentCatalogIdForImage(params: {
+  image: string;
+  catalogImages: Record<AgentCatalogId, string>;
+}): AgentCatalogId | null {
   const at = params.image.indexOf("@");
-  if (at !== -1 && !hasTag(params.image.slice(0, at))) return params.image;
+  if (at !== -1 && !hasTag(params.image.slice(0, at))) return null;
   const repository = imageRepository(params.image);
   for (const [id, name] of Object.entries(AGENT_CATALOG_IMAGE_NAMES) as [
     AgentCatalogId,
     string,
   ][]) {
-    const current = params.catalogImages[id];
     if (
-      repository === imageRepository(current) ||
+      repository === imageRepository(params.catalogImages[id]) ||
       repository === `${AGENT_CATALOG_IMAGE_REGISTRY}/${name}` ||
+      // Main-branch builds publish here; development installs (staging) that
+      // move to a mirror of it keep their Agents on the catalog.
+      repository === `${AGENT_CATALOG_IMAGE_REGISTRY}/ci/${name}` ||
       repository ===
         `europe-west1-docker.pkg.dev/friendly-path-465518-r6/archestra-public/${name}`
     ) {
-      return current;
+      return id;
     }
   }
-  return params.image;
+  return null;
 }
 
 /** Display name of each maintained CLI template. */
@@ -178,6 +241,82 @@ export function resolveAgentCatalogId(runtime: unknown): AgentCatalogId | null {
     : null;
 }
 
+/**
+ * The maintained catalog runtime a command launches, or null for any other
+ * command: `archestra-<id>` or its standalone `archestra-<id>-runtime` wrapper.
+ */
+export function agentCatalogIdForCommand(
+  command?: string | null,
+): AgentCatalogId | null {
+  if (!command?.startsWith("archestra-")) return null;
+  const id = command.slice("archestra-".length).replace(/-runtime$/, "");
+  return Object.hasOwn(AGENT_CATALOG_IMAGE_NAMES, id)
+    ? (id as AgentCatalogId)
+    : null;
+}
+
+/**
+ * Whether a runtime can run on a person's own Claude subscription: the
+ * maintained Claude Code runtime, or a custom image that declares Claude Code
+ * settings. A custom image without them is never offered the subscription.
+ */
+export function runtimeSupportsClaudeSubscription(
+  runtime: ClaudeSubscriptionRuntime,
+): boolean {
+  const command = runtime.command?.[0];
+  if (isClaudeCodeRuntimeCommand(command)) return true;
+  return !agentCatalogIdForCommand(command) && !!runtime.claudeCode;
+}
+
+/**
+ * Whether a runtime's settings ask for the person's Claude subscription. The
+ * maintained Claude Code runtime does unless set to provider authentication;
+ * a custom image only when it declares subscription authentication. Callers
+ * still apply the Bedrock and Vertex exception for the maintained runtime.
+ */
+export function runtimeRequestsClaudeSubscription(
+  runtime: ClaudeSubscriptionRuntime,
+): boolean {
+  if (isClaudeCodeRuntimeCommand(runtime.command?.[0])) {
+    return runtime.claudeCode?.authentication !== "provider";
+  }
+  return (
+    runtimeSupportsClaudeSubscription(runtime) &&
+    runtime.claudeCode?.authentication === "subscription"
+  );
+}
+
+/**
+ * Whether an Agent Runtime agent that follows the organization's default model
+ * can run `provider`/`modelId` as that default. A Claude Code runtime not set
+ * to provider authentication runs a default it can't use from a provider on
+ * the person's own Claude subscription instead, except a Bedrock model, which
+ * it runs with provider billing (so that one must be a Claude model).
+ */
+export function getAgentRuntimeDefaultModelCompatibility(
+  params: Parameters<typeof getAgentRuntimeModelCompatibility>[0] & {
+    claudeCodeAuthentication?: "provider" | "subscription" | null;
+  },
+): { compatible: true } | { compatible: false; message: string } {
+  const { claudeCodeAuthentication, ...model } = params;
+  const command = params.runtimeCommand?.[0];
+  if (
+    isClaudeCodeRuntimeCommand(command) &&
+    (claudeCodeAuthentication === "subscription" ||
+      (claudeCodeAuthentication !== "provider" &&
+        params.provider !== "bedrock"))
+  ) {
+    return { compatible: true };
+  }
+  if (
+    !agentCatalogIdForCommand(command) &&
+    claudeCodeAuthentication === "subscription"
+  ) {
+    return { compatible: true };
+  }
+  return getAgentRuntimeModelCompatibility(model);
+}
+
 const CATALOG_ID_BY_COMMAND: Record<string, AgentCatalogId> =
   Object.fromEntries(
     (Object.keys(AGENT_CATALOG_IMAGE_NAMES) as AgentCatalogId[]).map((id) => [
@@ -204,6 +343,12 @@ const CATALOG_RUNTIME_PROFILES: Record<
 function imageRepository(image: string): string {
   const name = image.split("@")[0];
   return hasTag(name) ? name.slice(0, name.lastIndexOf(":")) : name;
+}
+
+/** The tag a reference names, without its digest; null when it names none. */
+function imageTag(image: string): string | null {
+  const name = image.split("@")[0];
+  return hasTag(name) ? name.slice(name.lastIndexOf(":") + 1) : null;
 }
 
 /** Whether a reference (without digest) names a tag. A registry port is not one. */

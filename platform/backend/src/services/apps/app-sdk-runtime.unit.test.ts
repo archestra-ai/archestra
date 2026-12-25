@@ -68,7 +68,7 @@ export class PostMessageTransport {
 }
 `;
 
-// biome-ignore lint/suspicious/noExplicitAny: the SDK's window surface is untyped by design
+// oxlint-disable-next-line typescript/no-explicit-any -- the SDK's window surface is untyped by design
 let archestra: any;
 const originalConsoleError = console.error;
 
@@ -82,7 +82,7 @@ beforeAll(async () => {
   globalThis.__sdkTestCalls = calls;
   globalThis.__sdkTestResults = results;
   globalThis.__sdkTestModelContext = modelContextCalls;
-  // biome-ignore lint/suspicious/noExplicitAny: minimal browser-shaped global
+  // oxlint-disable-next-line typescript/no-explicit-any -- minimal browser-shaped global
   (globalThis as any).window = {
     addEventListener: () => {},
     parent: { postMessage: () => {} },
@@ -99,7 +99,7 @@ beforeAll(async () => {
     join(__dirname, "../../static/archestra-app-sdk.js"),
   ).href;
   await import(sdkUrl);
-  // biome-ignore lint/suspicious/noExplicitAny: see above
+  // oxlint-disable-next-line typescript/no-explicit-any -- see above
   archestra = (globalThis as any).window.archestra;
   await archestra.ready;
 });
@@ -107,7 +107,7 @@ beforeAll(async () => {
 afterAll(() => {
   // the SDK wraps console.error for diagnostics; don't leak that to other suites
   console.error = originalConsoleError;
-  // biome-ignore lint/suspicious/noExplicitAny: cleanup
+  // oxlint-disable-next-line typescript/no-explicit-any -- cleanup
   delete (globalThis as any).window;
 });
 
@@ -907,7 +907,7 @@ describe("Apps SDK runtime", () => {
 
     expect(() => archestra.ui.updateModelContext("")).toThrow(TypeError);
     expect(() => archestra.ui.updateModelContext("   ")).toThrow(TypeError);
-    // biome-ignore lint/suspicious/noExplicitAny: exercising the non-string guard
+    // oxlint-disable-next-line typescript/no-explicit-any -- exercising the non-string guard
     expect(() => (archestra.ui.updateModelContext as any)(42)).toThrow(
       TypeError,
     );

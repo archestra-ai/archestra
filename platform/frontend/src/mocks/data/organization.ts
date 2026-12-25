@@ -9,6 +9,8 @@ export function makeOrganization(
     id: "test-org",
     name: "Test Org",
     slug: "test-org",
+    defaultAutoRouterId: null,
+    autoRoutingEnabled: false,
     analyticsInstanceId: "00000000-0000-4000-8000-000000000001",
     logo: null,
     logoDark: null,
@@ -16,20 +18,26 @@ export function makeOrganization(
     metadata: null,
     onboardingComplete: true,
     onboardingSurveyCompletedAt: null,
+    firstRunSetupCompletedAt: null,
+    telemetryEnabled: true,
     theme: "modern-minimal",
     customFont: "inter",
     onlineMcpCatalogEnabled: true,
     defaultPersonalAgentAccessAllTools: true,
     mcpIdleHibernationEnabled: false,
+    mcpRuntimeTiers: null,
     onlineSkillCatalogEnabled: true,
     skillMarketplaceAnonymousAccess: false,
     skillToolsEnabled: false,
     newAppsDisabledByDefault: false,
     newAppsLockedByDefault: false,
+    iacManagedLabel: null,
     playwrightMcpEnabled: true,
     allowChatFileUploads: true,
+    fileStorageBlobProviderId: null,
     allowUnauthenticatedLlmProxyRequests: false,
     keepMediaInLogs: false,
+    blockUnpricedModels: false,
     allowToolAutoAssignment: true,
     // Configured, so the knowledge section renders its pages rather than the
     // "Configuration is needed" placeholder every route below /knowledge is
@@ -59,6 +67,7 @@ export function makeOrganization(
     defaultUserLimitModel: null,
     defaultUserLimitCleanupInterval: "1h",
     defaultMemberRole: null,
+    departingMemberOwnerId: null,
     defaultAgentId: null,
     favicon: null,
     appName: null,
@@ -75,6 +84,7 @@ export function makeOrganization(
     requireTwoFactor: false,
     sessionMaxAgeSeconds: null,
     oauthAccessTokenLifetimeSeconds: 3600,
+    connectionPageHidden: false,
     connectionDefaultMcpGatewayId: null,
     connectionDefaultLlmProxyId: null,
     connectionDefaultClientId: null,
@@ -106,9 +116,9 @@ export function makeOrganization(
 
 export const organizationSeed = makeOrganization();
 
-/** The seeded organization has no default model, so nothing is auto routed. */
+/** The seeded organization has no default model and no auto router that routes. */
 export const organizationDefaultModelSeed: archestraApiTypes.GetOrganizationDefaultModelResponses["200"] =
-  { model: null, autoRouting: { active: false } };
+  { model: null, defaultAutoRouterId: null, autoRouters: [] };
 
 type AppearanceSettings =
   archestraApiTypes.GetAppearanceSettingsResponses["200"];
@@ -180,6 +190,16 @@ export function makeTeamsList(
 }
 
 export const teamsSeed = makeTeamsList();
+
+/** The log archive, as GET /api/organization/log-archive returns it: no blob provider picked, and the last run archived nothing. */
+export const logArchiveSeed: archestraApiTypes.GetLogArchiveResponses["200"] = {
+  blobProviderId: null,
+  afterDays: 35,
+  lastRunAt: "2026-01-01T00:00:00.000Z",
+  lastRunStatus: "success",
+  lastRunError: null,
+  archived: { interactions: 0, mcpToolCalls: 0 },
+};
 
 /** The default Agent Runtime tiers, as GET /api/organization/agent-runtime-tiers returns them. */
 export const agentRuntimeTiersSeed: archestraApiTypes.GetAgentRuntimeTiersResponses["200"] =

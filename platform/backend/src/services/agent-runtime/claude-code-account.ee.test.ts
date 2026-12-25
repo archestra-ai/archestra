@@ -11,7 +11,6 @@ import { useMswServer } from "@/test/msw";
 import type { ResolvedAgentRuntime } from "@/types";
 import { claudeCodeAccountManager as manager } from "./claude-code-account";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 beforeEach(() => {
   vi.spyOn(agentRuntimeManager, "isEnabled", "get").mockReturnValue(true);
@@ -38,6 +37,7 @@ test("managed Vault stores the token remotely and deletes it on disconnect", asy
   const user = await makeUser();
   const runtime: ResolvedAgentRuntime = {
     agentId: agent.id,
+    accountLock: null,
     organizationId: organization.id,
     secretId: null,
     environmentId: null,

@@ -10,6 +10,7 @@ import {
   handleApiError,
   throwOnApiError,
 } from "@/lib/utils/api";
+import { fetchAllPages } from "@/lib/utils/fetch-all-pages";
 
 const {
   bulkDeleteConnectors,
@@ -79,17 +80,23 @@ export function useConnectors(params?: string | Partial<ConnectorsListParams>) {
       ? ["connectors", { knowledgeBaseId, limit, offset }]
       : ["connectors", { limit, offset }],
     queryFn: async () => {
-      const { data, error } = await getConnectors({
-        query: {
-          knowledgeBaseId,
-          limit: limit ?? 100,
-          offset: offset ?? 0,
-          // No caller shows the agents a connector is assigned to.
-          includeAssignedAgents: false,
-        },
-      });
-      throwOnApiError(error);
-      return data?.data ?? [];
+      const fetchPage = async (page: { limit: number; offset: number }) => {
+        const { data, error } = await getConnectors({
+          query: {
+            knowledgeBaseId,
+            ...page,
+            // No caller shows the agents a connector is assigned to.
+            includeAssignedAgents: false,
+          },
+        });
+        throwOnApiError(error);
+        return { data: data?.data ?? [], total: data?.pagination?.total };
+      };
+      // Without a `limit`, every connector: callers list them in pickers.
+      if (limit !== undefined) {
+        return (await fetchPage({ limit, offset: offset ?? 0 })).data;
+      }
+      return fetchAllPages(fetchPage);
     },
     enabled,
     refetchInterval: (query) => {

@@ -62,44 +62,48 @@ describe("bounded multipart parsing", () => {
     "toString",
     "epilogue",
     "oversized-boundary",
-  ])("handles adversarial multipart %s without parser crashes or event-loop stalls", async (kind) => {
-    const app = Fastify();
-    await registerMediaMultipartParser(app);
-    app.post(
-      "/",
-      async (request) =>
-        (
-          await parseMediaMultipart(request, {
-            fileFields: ["file"],
-            maxFiles: 1,
-            maxFileBytes: 64,
-            maxTotalFileBytes: 64,
-          })
-        ).fields,
-    );
-    const boundary =
-      kind === "oversized-boundary" ? "x".repeat(252) : "safe-boundary";
-    const extra = ["__proto__", "constructor", "toString"].includes(kind)
-      ? `${kind}: synthetic\r\n`
-      : "";
-    try {
-      const response = await app.inject({
-        method: "POST",
-        url: "/",
-        headers: {
-          "content-type": `multipart/form-data; boundary=${boundary}`,
-        },
-        payload: `--${boundary}\r\n${extra}Content-Disposition: form-data; name="model"\r\n\r\nalias\r\n--${boundary}--\r\n${kind === "epilogue" ? "synthetic epilogue" : ""}`,
-      });
-      expect(response.statusCode).toBe(
-        kind === "oversized-boundary" ? 400 : 200,
+  ])(
+    "handles adversarial multipart %s without parser crashes or event-loop stalls",
+    async (kind) => {
+      const app = Fastify();
+      await registerMediaMultipartParser(app);
+      app.post(
+        "/",
+        async (request) =>
+          (
+            await parseMediaMultipart(request, {
+              fileFields: ["file"],
+              maxFiles: 1,
+              maxFileBytes: 64,
+              maxTotalFileBytes: 64,
+            })
+          ).fields,
       );
-      if (kind !== "oversized-boundary")
-        expect(response.json()).toEqual({ model: "alias" });
-    } finally {
-      await app.close();
-    }
-  }, 2000);
+      const boundary =
+        kind === "oversized-boundary" ? "x".repeat(252) : "safe-boundary";
+      const extra = ["__proto__", "constructor", "toString"].includes(kind)
+        ? `${kind}: synthetic\r\n`
+        : "";
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url: "/",
+          headers: {
+            "content-type": `multipart/form-data; boundary=${boundary}`,
+          },
+          payload: `--${boundary}\r\n${extra}Content-Disposition: form-data; name="model"\r\n\r\nalias\r\n--${boundary}--\r\n${kind === "epilogue" ? "synthetic epilogue" : ""}`,
+        });
+        expect(response.statusCode).toBe(
+          kind === "oversized-boundary" ? 400 : 200,
+        );
+        if (kind !== "oversized-boundary")
+          expect(response.json()).toEqual({ model: "alias" });
+      } finally {
+        await app.close();
+      }
+    },
+    2000,
+  );
   test("accepts the exact per-file bound", async () => {
     const form = new FormData();
     form.append("file", new File([bytes], "input.wav"));
@@ -135,38 +139,35 @@ describe("bounded multipart parsing", () => {
       ],
     });
   });
-  test.each([
-    "model",
-    "mask",
-  ])("rejects duplicate scalar %s parts", async (field) => {
-    const form = new FormData();
-    for (let i = 0; i < 2; i++) {
-      if (field === "model") form.append(field, "alias");
-      else form.append(field, new File([bytes], "mask.png"));
-    }
-    expect((await upload(form)).statusCode).toBe(400);
-  });
-  test.each([
-    "file",
-    "aggregate",
-    "field",
-    "wire",
-    "count",
-  ])("enforces %s limits", async (kind) => {
-    const form = new FormData();
-    form.append("file", new File([bytes], "input.wav"));
-    if (kind === "aggregate")
-      form.append("image[]", new File([bytes], "two.png"));
-    if (kind === "field") form.append("prompt", "x".repeat(33));
-    if (kind === "count")
-      for (let i = 0; i < 5; i++) form.append(`field${i}`, "x");
-    const response = await upload(form, {
-      maxFileBytes: kind === "file" ? 7 : 64,
-      maxTotalFileBytes: kind === "aggregate" ? 15 : 128,
-      bodyLimit: kind === "wire" ? 100 : 8192,
-    });
-    expect(response.statusCode, response.body).toBe(413);
-  });
+  test.each(["model", "mask"])(
+    "rejects duplicate scalar %s parts",
+    async (field) => {
+      const form = new FormData();
+      for (let i = 0; i < 2; i++) {
+        if (field === "model") form.append(field, "alias");
+        else form.append(field, new File([bytes], "mask.png"));
+      }
+      expect((await upload(form)).statusCode).toBe(400);
+    },
+  );
+  test.each(["file", "aggregate", "field", "wire", "count"])(
+    "enforces %s limits",
+    async (kind) => {
+      const form = new FormData();
+      form.append("file", new File([bytes], "input.wav"));
+      if (kind === "aggregate")
+        form.append("image[]", new File([bytes], "two.png"));
+      if (kind === "field") form.append("prompt", "x".repeat(33));
+      if (kind === "count")
+        for (let i = 0; i < 5; i++) form.append(`field${i}`, "x");
+      const response = await upload(form, {
+        maxFileBytes: kind === "file" ? 7 : 64,
+        maxTotalFileBytes: kind === "aggregate" ? 15 : 128,
+        bodyLimit: kind === "wire" ? 100 : 8192,
+      });
+      expect(response.statusCode, response.body).toBe(413);
+    },
+  );
   test("rejects unexpected files and non-array bracket syntax", async () => {
     const form = new FormData();
     form.append("file[]", new File([bytes], "input.wav"));

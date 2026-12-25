@@ -35,16 +35,15 @@ describe("conversation bootstrap route", () => {
       req.organizationId = organization.id;
     });
 
-    const [bootstrap, chat, agent, agentTool, keys, models] = await Promise.all(
-      [
-        import("./bootstrap"),
-        import("./chat/routes"),
-        import("./agent"),
-        import("./agent-tool"),
-        import("./llm-provider-api-keys"),
-        import("./llm-provider-models"),
-      ],
-    );
+    // One at a time: these modules share an import cycle, and loading them
+    // concurrently can evaluate it out of order in a worker that shares its
+    // module registry with other test files.
+    const bootstrap = await import("./bootstrap");
+    const chat = await import("./chat/routes");
+    const agent = await import("./agent");
+    const agentTool = await import("./agent-tool");
+    const keys = await import("./llm-provider-api-keys");
+    const models = await import("./llm-provider-models");
     await app.register(bootstrap.default);
     await app.register(chat.default);
     await app.register(agent.default);

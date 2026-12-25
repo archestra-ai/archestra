@@ -151,12 +151,21 @@ describe("LlmProviderApiKeyModelLinkModel", () => {
       ]);
       const flagshipOnly = await linkedKey("anthropic", ["claude-opus-5"]);
       const noFastTier = await linkedKey("groq", ["openai/gpt-oss-120b"]);
+      const gemini = await linkedKey("gemini", [
+        "gemini-3.8-pro",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash-lite",
+        "gemini-3.8-flash",
+      ]);
+      const geminiWithoutFast = await linkedKey("gemini", ["gemini-3-pro"]);
 
       expect(await fastModelOf(openai)).toBe("gpt-6-luna");
       expect(await fastModelOf(anthropic)).toBe("claude-haiku-5-5-20261001");
       expect(await fastModelOf(proOverFast)).toBeNull();
       expect(await fastModelOf(flagshipOnly)).toBeNull();
       expect(await fastModelOf(noFastTier)).toBeNull();
+      expect(await fastModelOf(gemini)).toBe("gemini-3.8-flash");
+      expect(await fastModelOf(geminiWithoutFast)).toBeNull();
     });
   });
 
@@ -753,44 +762,46 @@ describe("LlmProviderApiKeyModelLinkModel", () => {
       },
     ];
 
-    test.for(cases)("$provider marks $expected as best for $catalog", async ({
-      provider,
-      catalog,
-      expected,
-    }, { makeOrganization, makeSecret, makeLlmProviderApiKey }) => {
-      const org = await makeOrganization();
-      const secret = await makeSecret();
-      const apiKey = await makeLlmProviderApiKey(org.id, secret.id, {
-        provider,
-      });
+    test.for(cases)(
+      "$provider marks $expected as best for $catalog",
+      async (
+        { provider, catalog, expected },
+        { makeOrganization, makeSecret, makeLlmProviderApiKey },
+      ) => {
+        const org = await makeOrganization();
+        const secret = await makeSecret();
+        const apiKey = await makeLlmProviderApiKey(org.id, secret.id, {
+          provider,
+        });
 
-      const models = [];
-      for (const modelId of catalog) {
-        models.push(
-          await ModelModel.create({
-            externalId: `${provider}/${modelId}`,
-            provider,
-            modelId,
-            description: modelId,
-            inputModalities: ["text"],
-            outputModalities: ["text"],
-            supportsToolCalling: true,
-            lastSyncedAt: new Date(),
-          }),
+        const models = [];
+        for (const modelId of catalog) {
+          models.push(
+            await ModelModel.create({
+              externalId: `${provider}/${modelId}`,
+              provider,
+              modelId,
+              description: modelId,
+              inputModalities: ["text"],
+              outputModalities: ["text"],
+              supportsToolCalling: true,
+              lastSyncedAt: new Date(),
+            }),
+          );
+        }
+
+        await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
+          apiKey.id,
+          models.map((model) => ({ id: model.id, modelId: model.modelId })),
+          provider,
         );
-      }
 
-      await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
-        apiKey.id,
-        models.map((model) => ({ id: model.id, modelId: model.modelId })),
-        provider,
-      );
-
-      const best = await LlmProviderApiKeyModelLinkModel.getBestModel(
-        apiKey.id,
-      );
-      expect(best?.modelId).toBe(expected);
-    });
+        const best = await LlmProviderApiKeyModelLinkModel.getBestModel(
+          apiKey.id,
+        );
+        expect(best?.modelId).toBe(expected);
+      },
+    );
   });
 });
 

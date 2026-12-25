@@ -10,10 +10,10 @@ routes render inside their claim transaction, and tests assert exact output.
 
 ## Flow
 
-1. **Bootstrap.** The user runs the Connect page's terminal command, which runs
-   the Node.js installer from `GET /api/client-connections/installer`
-   (`bootstrap/client-connection-installer.ts`). It holds no deployment
-   credentials. It starts a connection request and opens the approval page.
+1. **Bootstrap.** The Node.js installer (`bootstrap/client-connection-installer.ts`)
+   holds no deployment credentials. No route serves it now and the Connect
+   page gives no terminal command: it is kept to be ported to the Archestra
+   app. It starts a connection request and opens the approval page.
 2. **Approval.** The user signs in, checks the displayed code, and approves in
    the browser. The protocol is described in
    `routes/client-connection/README.md`.
@@ -65,7 +65,7 @@ guard/              startup guard renderers
   startup-guard.windows.ts  PowerShell guard
   clients/                  per-client descriptors: binary, paths, disconnect steps
 payloads/           files the scripts write to disk (handoff helpers, OpenCode plugin)
-bootstrap/          the Node.js installer served by the client-connection routes
+bootstrap/          the Node.js installer: kept, not served; to be ported to the app
 desktop/            Claude Desktop extension bundle and its installer
 ```
 

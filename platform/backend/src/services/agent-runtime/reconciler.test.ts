@@ -1,7 +1,19 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
 import { AgentRunModel, AgentWorkspaceModel } from "@/models";
+import type { AgentWorkspace } from "@/types/agent-workspace";
+import { resolveAgentRuntimeBackendDriver } from "./backends";
 import { agentRunReconciler } from "./reconciler";
+
+vi.mock("./backends", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./backends")>();
+  return {
+    ...actual,
+    resolveAgentRuntimeBackendDriver: vi.fn(
+      actual.resolveAgentRuntimeBackendDriver,
+    ),
+  };
+});
 
 describe("AgentRunReconciler", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -45,5 +57,56 @@ describe("AgentRunReconciler", () => {
     releaseListOpen?.([]);
     await first;
     expect(pendingSpy).toHaveBeenCalledOnce();
+  });
+
+  describe("a workspace being suspended", () => {
+    const workspace = {
+      id: "workspace-1",
+      backend: "kubernetes",
+      state: "suspending",
+      expiresAt: new Date(Date.now() + 60 * 60_000),
+      lastActivityAt: new Date(0),
+      lastTaskId: "task-1",
+    } as unknown as AgentWorkspace;
+
+    function reconcileWith(suspendError: unknown) {
+      vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(true);
+      vi.spyOn(AgentWorkspaceModel, "listForReaping").mockResolvedValue([
+        workspace,
+      ]);
+      vi.spyOn(AgentRunModel, "findByTaskId").mockResolvedValue(null);
+      vi.spyOn(AgentRunModel, "listOpen").mockResolvedValue([]);
+      vi.spyOn(
+        AgentRunModel,
+        "listRetainedForCredentialRefresh",
+      ).mockResolvedValue([]);
+      vi.spyOn(
+        AgentRunModel,
+        "listPendingCompletionNotifications",
+      ).mockResolvedValue([]);
+      const transition = vi
+        .spyOn(AgentWorkspaceModel, "transition")
+        .mockResolvedValue(true);
+      vi.mocked(resolveAgentRuntimeBackendDriver).mockReturnValue({
+        suspendWorkspace: vi.fn().mockRejectedValue(suspendError),
+      } as never);
+      return { transition, done: agentRunReconciler.reconcile() };
+    }
+
+    test("is deleted when its sandbox no longer exists", async () => {
+      const { transition, done } = reconcileWith({ statusCode: 404 });
+      await done;
+      expect(transition).toHaveBeenCalledWith({
+        id: "workspace-1",
+        from: "suspending",
+        to: "deleting",
+      });
+    });
+
+    test("stays suspending for a retry on any other error", async () => {
+      const { transition, done } = reconcileWith(new Error("API timeout"));
+      await done;
+      expect(transition).not.toHaveBeenCalled();
+    });
   });
 });

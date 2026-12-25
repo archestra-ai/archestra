@@ -75,12 +75,12 @@ describe("format-relative-time", () => {
       { ago: (now: Date) => subHours(now, 2), expected: "2h ago" },
       { ago: (now: Date) => subDays(now, 1), expected: "1d ago" },
       { ago: (now: Date) => subMonths(now, 3), expected: "3mo ago" },
-    ])("abbreviates units to fit a table cell ($expected)", ({
-      ago,
-      expected,
-    }) => {
-      expect(formatCompactRelativeTime(ago(new Date()))).toBe(expected);
-    });
+    ])(
+      "abbreviates units to fit a table cell ($expected)",
+      ({ ago, expected }) => {
+        expect(formatCompactRelativeTime(ago(new Date()))).toBe(expected);
+      },
+    );
   });
 
   describe("formatDate", () => {

@@ -230,7 +230,9 @@ export function soleAvailableLlmProviderApiKeyId(
   const keys = client.getQueryData<AvailableLlmProviderApiKeys>(
     availableKeysQueryKey(undefined, undefined),
   );
-  return keys?.length === 1 ? keys[0].id : undefined;
+  // The unscoped catalog also includes personal Copilot models. A GitHub
+  // App key only lists the models linked to the App.
+  return keys?.length === 1 && !keys[0].isGithubAppKey ? keys[0].id : undefined;
 }
 
 export function useCreateLlmProviderApiKey() {
@@ -377,7 +379,6 @@ export function useDeleteLlmProviderApiKey() {
       // mapped only the deleted key, and the pool members that used it.
       queryClient.invalidateQueries({ queryKey: ["virtual-api-keys"] });
       queryClient.invalidateQueries({ queryKey: ["all-virtual-api-keys"] });
-      queryClient.invalidateQueries({ queryKey: ["llm-oauth-clients"] });
       queryClient.invalidateQueries({ queryKey: ["oauth-clients"] });
       queryClient.invalidateQueries({ queryKey: ["model-pools"] });
     },
@@ -410,7 +411,6 @@ export function useBulkDeleteLlmProviderApiKeys() {
       // mapped only the deleted key, and the pool members that used it.
       queryClient.invalidateQueries({ queryKey: ["virtual-api-keys"] });
       queryClient.invalidateQueries({ queryKey: ["all-virtual-api-keys"] });
-      queryClient.invalidateQueries({ queryKey: ["llm-oauth-clients"] });
       queryClient.invalidateQueries({ queryKey: ["oauth-clients"] });
       queryClient.invalidateQueries({ queryKey: ["model-pools"] });
     },

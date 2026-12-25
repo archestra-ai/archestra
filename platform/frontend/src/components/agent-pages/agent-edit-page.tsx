@@ -2,12 +2,12 @@
 
 import { BUILT_IN_AGENT_IDS, E2eTestId } from "@archestra/shared";
 import { ArrowLeft, ArrowRight, Info, Loader2, PackageX } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AgentForm, type AgentFormSection } from "@/components/agent-form";
+import { AgentRuntimeBadge } from "@/components/chat/runtime-capable-indicator";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { QueryLoadError } from "@/components/query-load-error";
-import { ResourcePermissions } from "@/components/resource-permissions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,6 +30,7 @@ import { useProfile } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { notYoursToChange } from "@/lib/design/resource-lexicon";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import {
   AGENT_PAGE_CONFIGS,
@@ -111,6 +112,7 @@ function AgentEditor({ agent }: { agent: Agent }) {
   const {
     canEdit,
     isBuiltIn,
+    lockedReason,
     isPending: isAccessPending,
   } = useAgentAccess(agent, "agent");
   // The channel editor reads the org's channel bindings, so the step only
@@ -121,7 +123,8 @@ function AgentEditor({ agent }: { agent: Agent }) {
   const steps = getAgentSetupSteps({
     agentType: agent.agentType,
     builtIn: isBuiltIn,
-  }).filter((entry) => entry.id !== "messaging" || !!canReadAgentTriggers);
+    canReadTriggers: !!canReadAgentTriggers,
+  });
   const stepParam = searchParams.get("step");
   const step = steps.find((entry) => entry.id === stepParam)?.id ?? steps[0].id;
   const stepIndex = steps.findIndex((entry) => entry.id === step);
@@ -216,10 +219,20 @@ function AgentEditor({ agent }: { agent: Agent }) {
       onBackRequest={() => requestNavigate(overviewHref)}
       header={{
         // One line beside the progress bar: a long name truncates rather
-        // than wrapping under it.
+        // than wrapping under it. The people who administer runtimes see
+        // which one the agent is on beside it; nobody else sees a mark here.
         title: (
-          <span className="block min-w-0 truncate" title={`Edit ${agent.name}`}>
-            Edit {agent.name}
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate" title={`Edit ${agent.name}`}>
+              Edit {agent.name}
+            </span>
+            {agent.runtime && (
+              // From `sm` up, as on the agent's own page: on a phone the
+              // name needs the row.
+              <span className="hidden sm:contents">
+                <AgentRuntimeBadge runtime={agent.runtime} appearance="icon" />
+              </span>
+            )}
           </span>
         ),
         documentTitle: `Edit ${agent.name}`,
@@ -243,7 +256,9 @@ function AgentEditor({ agent }: { agent: Agent }) {
             <AlertDescription>
               You can view this {config.singularInSentence}&apos;s configuration
               but not change it.{" "}
-              {notYoursToChange({ resource: "agent", scope: agent.scope })}.
+              {lockedReason ??
+                notYoursToChange({ resource: "agent", scope: agent.scope })}
+              .
             </AlertDescription>
           </Alert>
         )}
@@ -357,8 +372,6 @@ function AgentEditor({ agent }: { agent: Agent }) {
           // on Configuration, where who can use the agent belongs.
           <div className={cn("-mt-6", step !== "configuration" && "hidden")}>
             <ResourcePermissions
-              embedded
-              standalone
               resource={permissionResource}
               scope={agent.id}
               onDirtyChange={setPermissionsDirty}
@@ -366,7 +379,7 @@ function AgentEditor({ agent }: { agent: Agent }) {
               lockedReason={
                 agent.isPersonalGateway
                   ? "A personal MCP gateway is only for its owner."
-                  : undefined
+                  : lockedReason && `${lockedReason}.`
               }
             />
           </div>

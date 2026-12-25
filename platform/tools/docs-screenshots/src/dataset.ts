@@ -54,7 +54,96 @@ export const AGENTS = [
     systemPrompt:
       "Build the weekly pipeline report: new opportunities, stage changes, and deals at risk. Flag any deal whose close date slipped more than twice.",
   },
+  {
+    name: "Task Router",
+    icon: "🧭",
+    description: "Distributes coding work across dedicated runtime workers with automatic failover",
+    systemPrompt:
+      "Delegate implementation and debugging tasks to your assigned runtime workers, and summarize what each worker completed.",
+  },
+  {
+    name: "Worker Claude Code",
+    icon: "🛠️",
+    description: "Primary Claude Code worker for feature implementation and pull requests",
+    systemPrompt: "Implement requested repository changes, run tests, and summarize the diff.",
+  },
+  {
+    name: "Worker Codex",
+    icon: "⚙️",
+    description: "Secondary Codex worker for parallel tasks and overflow runs",
+    systemPrompt: "Implement requested repository changes, verify tests pass, and report results.",
+  },
+  {
+    name: "Worker OpenCode",
+    icon: "🧪",
+    description: "Canary OpenCode worker for gradual runtime rollouts",
+    systemPrompt: "Handle delegated repository tasks and report test outcomes clearly.",
+  },
 ] as const;
+
+/**
+ * Dedicated Agent Runtime configurations seeded directly on worker agents
+ * so the Subagents screenshot works whether or not the stack has Kubernetes.
+ */
+export const AGENT_RUNTIMES = [
+  {
+    agent: "Worker Claude Code",
+    runtime: {
+      image: "ghcr.io/archestra-ai/agent-claude-code:latest",
+      command: ["archestra-claude-code"],
+      inferenceProtocol: "anthropic",
+      backend: "kubernetes",
+      steerMode: "tmux_keys",
+      privileged: false,
+      environment: null,
+      credentials: null,
+      ttlHours: null,
+      idleTimeoutMinutes: null,
+    },
+  },
+  {
+    agent: "Worker Codex",
+    runtime: {
+      image: "ghcr.io/archestra-ai/agent-codex:latest",
+      command: ["archestra-codex"],
+      inferenceProtocol: "openai_responses",
+      backend: "kubernetes",
+      steerMode: "tmux_keys",
+      privileged: false,
+      environment: null,
+      credentials: null,
+      ttlHours: null,
+      idleTimeoutMinutes: null,
+    },
+  },
+  {
+    agent: "Worker OpenCode",
+    runtime: {
+      image: "ghcr.io/archestra-ai/agent-opencode:latest",
+      command: ["archestra-opencode"],
+      inferenceProtocol: "openai_chat",
+      backend: "kubernetes",
+      steerMode: "tmux_keys",
+      privileged: false,
+      environment: null,
+      credentials: null,
+      ttlHours: null,
+      idleTimeoutMinutes: null,
+    },
+  },
+] as const;
+
+/** Weighted Agent Runtime Delegation example shown on the Subagents docs page. */
+export const AGENT_RUNTIME_DELEGATION = {
+  agent: "Task Router",
+  algorithm: "weighted" as const,
+  subagents: [
+    { name: "Worker Claude Code", weight: 60 },
+    { name: "Worker Codex", weight: 30 },
+    { name: "Worker OpenCode", weight: 10 },
+    { name: "Incident Responder" },
+  ],
+} as const;
 
 /**
  * Provider keys the persona owns, so key pickers have something to show. The
@@ -65,6 +154,43 @@ export const PROVIDER_KEYS = [
   { name: "OpenAI production", provider: "openai", apiKey: "sk-docs-example-openai" },
   { name: "Anthropic production", provider: "anthropic", apiKey: "sk-ant-api03-docs-example" },
 ] as const;
+
+/** Keys shared with the whole organization, the only kind an auto router runs on. Jev accepts any key until it is called. */
+export const SHARED_PROVIDER_KEYS = [
+  { name: "OpenAI shared", provider: "openai", apiKey: "sk-docs-example-openai-shared" },
+  { name: "Anthropic shared", provider: "anthropic", apiKey: "sk-ant-api03-docs-example-shared" },
+  { name: "Jev shared", provider: "jev", apiKey: "jev-docs-example" },
+] as const;
+
+/**
+ * The auto router on LLM → Auto Routing, and the scored sessions its plan is
+ * fitted on: more than the backend's default minimum for a first plan (1000).
+ * Each session needs the fast, normal or smart tier with the probabilities
+ * of its kind; harder sessions run longer. Each tier model gets a custom
+ * price, since the plan is priced per tier and the mocked ids have no registry
+ * price to fall back on.
+ */
+export const AUTO_ROUTER = {
+  name: "auto",
+  budgetPreset: "balanced",
+  tiers: {
+    fast: { key: "OpenAI shared", model: "gpt-6-luna", pricePerMillion: { input: "0.40", output: "1.60" } },
+    normal: { key: "Anthropic shared", model: "claude-sonnet-5-5", pricePerMillion: { input: "3.00", output: "15.00" } },
+    smart: { key: "Anthropic shared", model: "claude-opus-5-5", pricePerMillion: { input: "5.00", output: "25.00" } },
+  },
+  decisionModel: { key: "Jev shared", model: "jev-1.13.0" },
+  history: {
+    sessions: 1400,
+    days: 28,
+    kinds: [
+      { share: 0.4, tierNeeded: [0.93, 0.05, 0.02], requests: [1, 2] },
+      { share: 0.4, tierNeeded: [0.15, 0.7, 0.15], requests: [2, 6] },
+      { share: 0.2, tierNeeded: [0.04, 0.21, 0.75], requests: [4, 12] },
+    ],
+    clients: ["anthropic_claude_code", "cursor"],
+    request: { input: [3000, 12000], cacheRead: [0, 8000], output: [300, 2000] },
+  },
+} as const;
 
 export const MCP_GATEWAYS = [{ name: "Engineering Gateway" }, { name: "Support Gateway" }] as const;
 
@@ -148,12 +274,23 @@ expect allow
 ] as const;
 
 /** Yells on Guardrails → Yells: agents that could not finish a task because of the policy. */
+/**
+ * The persona's linked device. Only the MCP bridge can link one, when it runs
+ * on a real device, so the row is seeded as SQL.
+ */
+export const DESKTOP_DEVICE = {
+  id: "de51ce00-0000-4000-8000-000000000001",
+  name: "Jordans-MacBook-Pro",
+  platform: "macos",
+  version: "0.1.2",
+  daysAgo: 2,
+};
+
 export const YELLS = [
   {
     id: "5e11a0e1-0000-4000-8000-000000000001",
     user: "priya",
     minutesAgo: 35,
-    superyell: false,
     message:
       "Blocked from opening an issue in acme/sdk after reading #incident-review. The issue only describes the SDK retry bug, with no customer details, but the session can no longer send anything public.",
   },
@@ -161,7 +298,6 @@ export const YELLS = [
     id: "5e11a0e1-0000-4000-8000-000000000002",
     user: "marcus",
     minutesAgo: 180,
-    superyell: true,
     message:
       "Could not publish the v3.2.0 release notes to the public changelog: the notes were drafted after reading the internal release thread, and every approval covered only one call.",
   },
@@ -169,7 +305,6 @@ export const YELLS = [
     id: "5e11a0e1-0000-4000-8000-000000000003",
     user: "daniel",
     minutesAgo: 1440,
-    superyell: false,
     message:
       "The remedy plan offered approval for a GitHub search that needs no approval: reading public issues should not need a review.",
   },
@@ -503,7 +638,7 @@ export const CHANNEL_BINDINGS = {
   ],
 } as const;
 
-/** Monthly budgets on Costs & Limits → Limits, by the kind of record they apply to. */
+/** Monthly budgets on Cost Management → Limits, by the kind of record they apply to. */
 export const LIMITS = [
   { entity: "organization", name: "id", dollars: 2500 },
   { entity: "teams", name: "Platform Engineering", dollars: 800 },
@@ -536,6 +671,21 @@ export const USAGE = [
   { user: "persona", agent: "Research Assistant", client: null, type: "openai:responses", model: "gpt-5.4", billingMode: "metered", authMethod: "internal", source: "chat", perDay: 10, inputTokens: 16000, outputTokens: 1800, inputPrice: 2.5, outputPrice: 15, cacheShare: 0.3 },
 ] as const;
 
+/**
+ * Coding clients members set up through the Connect page, for Usage. Sofia and Daniel set up nothing, so
+ * Coverage shows who has not connected; Marcus's Cursor makes no calls, so he
+ * is connected but inactive. Times count back from the capture, inside the
+ * three days the Logs page reads; `disconnectedHoursAgo` adds a disconnect.
+ */
+export const CONNECTIONS = [
+  { id: "c0ec7100-0000-4000-8000-000000000001", user: "persona", client: "claude-code", platform: "macos", device: "Jordans-MacBook-Pro", hoursAgo: 52 },
+  { id: "c0ec7100-0000-4000-8000-000000000002", user: "persona", client: "codex", platform: "macos", device: "Jordans-MacBook-Pro", hoursAgo: 31 },
+  { id: "c0ec7100-0000-4000-8000-000000000003", user: "persona", client: "cursor", platform: "macos", device: "Jordans-MacBook-Pro", hoursAgo: 19 },
+  { id: "c0ec7100-0000-4000-8000-000000000004", user: "priya", client: "claude-code", platform: "macos", device: "priya-mbp", hoursAgo: 44 },
+  { id: "c0ec7100-0000-4000-8000-000000000005", user: "marcus", client: "cursor", platform: "linux", device: "marcus-workstation", hoursAgo: 7 },
+  { id: "c0ec7100-0000-4000-8000-000000000006", user: "marcus", client: "codex", platform: "linux", device: "marcus-workstation", hoursAgo: 66, disconnectedHoursAgo: 3 },
+] as const;
+
 /** Which team runs each agent, and where it runs, so team and environment budgets have usage. */
 export const AGENT_PLACEMENT = [
   { agent: "Support Triage", team: "Customer Support", environment: "production" },
@@ -543,6 +693,10 @@ export const AGENT_PLACEMENT = [
   { agent: "Research Assistant", team: "Data Science", environment: "staging" },
   { agent: "Release Notes Writer", team: "Platform Engineering", environment: "staging" },
   { agent: "Sales Ops Analyst", team: "Data Science", environment: "production" },
+  { agent: "Task Router", team: "Platform Engineering", environment: "production" },
+  { agent: "Worker Claude Code", team: "Platform Engineering", environment: "production" },
+  { agent: "Worker Codex", team: "Platform Engineering", environment: "production" },
+  { agent: "Worker OpenCode", team: "Platform Engineering", environment: "production" },
 ] as const;
 
 /** A complete incident investigation, including parallel tools on the timeline. */

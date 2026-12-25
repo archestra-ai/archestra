@@ -20,6 +20,8 @@ export function makeLlmProviderApiKey(
     baseUrl: null,
     inferenceBaseUrl: null,
     extraHeaders: null,
+    azureIdentity: null,
+    vertexAiSettings: null,
     isSystem: false,
     isPrimary: true,
     createdAt: "2026-01-01T00:00:00.000Z",

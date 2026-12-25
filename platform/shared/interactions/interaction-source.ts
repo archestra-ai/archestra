@@ -26,6 +26,7 @@ export const InteractionSourceSchema = z.enum([
   // Retained for historical logs after the legacy feature was removed.
   "guardrail:dual_llm",
   "guardrail:annotator",
+  "guardrail:sanitizer",
   "guardrail:hitl_summary",
   "chatops:slack",
   "chatops:ms-teams",
@@ -33,6 +34,7 @@ export const InteractionSourceSchema = z.enum([
   "chatops:jira",
   "email",
   "schedule-trigger",
+  "webhook-trigger",
   "knowledge:embedding",
   "knowledge:reranker",
   "knowledge:query-expansion",
@@ -41,6 +43,9 @@ export const InteractionSourceSchema = z.enum([
   "app:llm_complete",
   "app:recording_enhancement",
   "tool_search_text:generation",
+  "dreamer:miner",
+  "dreamer:run",
+  "dreamer:embed",
 ]);
 
 export type InteractionSource = z.infer<typeof InteractionSourceSchema>;
@@ -92,6 +97,7 @@ export const INTERACTION_SOURCE_DISPLAY: Record<
   "skill:description_generation": { label: "Skill Description Generation" },
   "guardrail:dual_llm": { label: "Dual LLM Sanitization (legacy)" },
   "guardrail:annotator": { label: "Guardrails Annotator" },
+  "guardrail:sanitizer": { label: "Guardrails Sanitizer" },
   "guardrail:hitl_summary": { label: "Guardrails Review Summary" },
   "chatops:slack": { label: "Slack" },
   "chatops:ms-teams": { label: "MS Teams" },
@@ -99,6 +105,7 @@ export const INTERACTION_SOURCE_DISPLAY: Record<
   "chatops:jira": { label: "Jira" },
   email: { label: "Email" },
   "schedule-trigger": { label: "Scheduled Trigger" },
+  "webhook-trigger": { label: "Webhook Trigger" },
   "knowledge:embedding": { label: "Knowledge - Embedding" },
   "knowledge:reranker": { label: "Knowledge - Reranker" },
   "knowledge:query-expansion": { label: "Knowledge - Query Expansion" },
@@ -109,6 +116,9 @@ export const INTERACTION_SOURCE_DISPLAY: Record<
   "app:llm_complete": { label: "App LLM Completion" },
   "app:recording_enhancement": { label: "App Recording Enhancement" },
   "tool_search_text:generation": { label: "Tool Search Text Generation" },
+  "dreamer:miner": { label: "Nocturne Miner" },
+  "dreamer:run": { label: "Nocturne Run" },
+  "dreamer:embed": { label: "Nocturne Embeddings" },
 };
 
 /**

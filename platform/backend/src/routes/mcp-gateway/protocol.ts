@@ -2,12 +2,12 @@ import type { IncomingHttpHeaders } from "node:http";
 import {
   MCP_APPS_SERVER_EXTENSION_CAPABILITIES,
   MCP_ENTERPRISE_AUTH_EXTENSION_CAPABILITIES,
+  MCP_FILES_SERVER_EXTENSION_CAPABILITIES,
   MCP_OAUTH_CLIENT_CREDENTIALS_SERVER_EXTENSION_CAPABILITIES,
   MCP_SKILLS_SERVER_EXTENSION_CAPABILITIES,
 } from "@archestra/shared";
 import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 
-import { skillsSurfaceEnabled } from "@/services/agent-skill-resolution";
 import type { McpServerCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
 import { MCP_TASKS_EXTENSION_ID } from "./tasks";
 
@@ -156,6 +156,8 @@ export const HEADER_MISMATCH_ERROR_CODE = -32020;
  */
 export const RESOURCE_NOT_FOUND_ERROR_CODE = -32602;
 export const UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE = -32022;
+/** A request needs a client capability the request did not declare. */
+export const MISSING_REQUIRED_CLIENT_CAPABILITY_ERROR_CODE = -32021;
 
 /**
  * Every result carries `resultType`. `complete` is an ordinary result;
@@ -266,17 +268,19 @@ export function buildGatewayServerCapabilities(
       ...(revision === STATELESS_MCP_PROTOCOL_REVISION
         ? { [MCP_TASKS_EXTENSION_ID]: {} }
         : {}),
+      // File Uploads is defined from 2026-07-28 on only. Advertised for the
+      // gateway as a whole: a tool whose server lacks it fails its call with
+      // a reason, rather than every caller probing each server first.
+      ...(revision === STATELESS_MCP_PROTOCOL_REVISION
+        ? MCP_FILES_SERVER_EXTENSION_CAPABILITIES
+        : {}),
       ...MCP_APPS_SERVER_EXTENSION_CAPABILITIES,
       ...MCP_ENTERPRISE_AUTH_EXTENSION_CAPABILITIES,
       ...MCP_OAUTH_CLIENT_CREDENTIALS_SERVER_EXTENSION_CAPABILITIES,
       // Declared on both revisions (the methods carry no per-request
-      // capability mechanics), gated solely on the deployment flag. The method
-      // dispatch reads the same predicate, so a client never sees a capability
-      // whose methods are absent. Nothing else has to be ready: publication
+      // capability mechanics). Nothing else has to be ready: publication
       // digests are computed and persisted on the first read that needs them.
-      ...(skillsSurfaceEnabled()
-        ? MCP_SKILLS_SERVER_EXTENSION_CAPABILITIES
-        : {}),
+      ...MCP_SKILLS_SERVER_EXTENSION_CAPABILITIES,
     },
     prompts: {},
     tools: {
@@ -401,6 +405,12 @@ export function deriveRequestTargetName(body: unknown): string | undefined {
       return typeof params.name === "string" ? params.name : undefined;
     case "resources/read":
       return typeof params.uri === "string" ? params.uri : undefined;
+    // The Tasks extension names the task: a client sends its id as
+    // `Mcp-Name` when it polls, updates or cancels it.
+    case "tasks/get":
+    case "tasks/update":
+    case "tasks/cancel":
+      return typeof params.taskId === "string" ? params.taskId : undefined;
     default:
       return undefined;
   }

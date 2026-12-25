@@ -67,9 +67,12 @@ export function toolNotEnabledForConversationMessage(toolName: string): string {
   const searchToolsName = archestraMcpBranding.getToolName(
     TOOL_SEARCH_TOOLS_SHORT_NAME,
   );
+  const runToolName = archestraMcpBranding.getToolName(
+    TOOL_RUN_TOOL_SHORT_NAME,
+  );
   return (
     `Tool "${toolName}" is not enabled for this conversation. Call ` +
-    `${searchToolsName} to see the tools available here, then call run_tool ` +
+    `${searchToolsName} to see the tools available here, then call ${runToolName} ` +
     "with one of those. Do not guess tool names."
   );
 }
@@ -145,8 +148,25 @@ export function recoveredShortNameNotice(
   return (
     `Note: "${requestedName}" is not an exact tool name; it was interpreted as ` +
     `"${fullName}". Call ${runToolName} with the exact full name "${fullName}" ` +
-    "(the server__tool form) next time — short names are accepted only as a " +
-    "fallback and may stop resolving if another tool matches the same short name."
+    "(the server__tool form) next time."
+  );
+}
+
+/**
+ * Refusal when a short name matches exactly one third-party tool. Nothing ran:
+ * the model calls again with the exact name, which is the name guardrails rule on.
+ */
+export function inexactShortNameMessage(
+  requestedName: string,
+  fullName: string,
+): string {
+  const runToolName = archestraMcpBranding.getToolName(
+    TOOL_RUN_TOOL_SHORT_NAME,
+  );
+  return (
+    `"${requestedName}" is not an exact tool name, so it was not run. Call ` +
+    `${runToolName} again with tool_name set to "${fullName}" (the ` +
+    "server__tool form) and the same tool_args."
   );
 }
 

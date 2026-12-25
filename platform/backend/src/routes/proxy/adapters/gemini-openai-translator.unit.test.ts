@@ -63,12 +63,15 @@ describe("openaiToGemini — reasoning and output limits", () => {
     ["gemini-4-new-family-preview", "high"],
     ["gemini-3.10-pro", "minimal"],
     ["gemini-3.80-flash", "minimal"],
-  ] as const)("forwards %s effort %s for provider validation", (model, reasoning_effort) => {
-    const { geminiBody } = openaiToGemini(req({ model, reasoning_effort }));
-    expect(geminiBody.generationConfig?.thinkingConfig).toEqual({
-      thinkingLevel: reasoning_effort,
-    });
-  });
+  ] as const)(
+    "forwards %s effort %s for provider validation",
+    (model, reasoning_effort) => {
+      const { geminiBody } = openaiToGemini(req({ model, reasoning_effort }));
+      expect(geminiBody.generationConfig?.thinkingConfig).toEqual({
+        thinkingLevel: reasoning_effort,
+      });
+    },
+  );
 
   test.each([
     ["gemini-2.5-pro", "none"],
@@ -90,29 +93,32 @@ describe("openaiToGemini — reasoning and output limits", () => {
     );
   });
 
-  test.each([
-    undefined,
-    null,
-  ])("preserves model defaults for effort %s", (reasoning_effort) => {
-    const { geminiBody } = openaiToGemini(
-      req({ model: "gemini-3.99-flash", reasoning_effort }),
-    );
-    expect(geminiBody.generationConfig?.thinkingConfig).toBeUndefined();
-    expect(geminiBody.generationConfig?.maxOutputTokens).toBeUndefined();
-  });
+  test.each([undefined, null])(
+    "preserves model defaults for effort %s",
+    (reasoning_effort) => {
+      const { geminiBody } = openaiToGemini(
+        req({ model: "gemini-3.99-flash", reasoning_effort }),
+      );
+      expect(geminiBody.generationConfig?.thinkingConfig).toBeUndefined();
+      expect(geminiBody.generationConfig?.maxOutputTokens).toBeUndefined();
+    },
+  );
 
   test.each([
     [undefined, 32, 32],
     [64, 32, 32],
     [64, null, 64],
     [64, undefined, 64],
-  ])("maps output caps %s / %s to %s", (max_tokens, max_completion_tokens, expected) => {
-    const { geminiBody } = openaiToGemini(
-      req({ max_tokens, max_completion_tokens, stream: true }),
-    );
-    expect(geminiBody.generationConfig?.maxOutputTokens).toBe(expected);
-    expect(geminiBody._isStreaming).toBe(true);
-  });
+  ])(
+    "maps output caps %s / %s to %s",
+    (max_tokens, max_completion_tokens, expected) => {
+      const { geminiBody } = openaiToGemini(
+        req({ max_tokens, max_completion_tokens, stream: true }),
+      );
+      expect(geminiBody.generationConfig?.maxOutputTokens).toBe(expected);
+      expect(geminiBody._isStreaming).toBe(true);
+    },
+  );
 });
 
 describe("openaiToGemini — tool schema sanitization", () => {
@@ -135,7 +141,7 @@ describe("openaiToGemini — tool schema sanitization", () => {
           },
         },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal tool shape for the test
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool shape for the test
     } as any);
 
     const { geminiBody } = openaiToGemini(request);
@@ -163,7 +169,7 @@ describe("openaiToGemini — tool schema sanitization", () => {
           },
         },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal tool shape for the test
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool shape for the test
     } as any);
 
     const { geminiBody } = openaiToGemini(request);
@@ -188,7 +194,7 @@ describe("openaiToGemini — multimodal user content", () => {
           ],
         },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal multimodal message
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal multimodal message
     } as any);
 
     const { geminiBody } = openaiToGemini(request);
@@ -213,7 +219,7 @@ describe("openaiToGemini — multimodal user content", () => {
           ],
         },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal multimodal message
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal multimodal message
     } as any);
 
     expect(() => openaiToGemini(request)).toThrow(
@@ -234,7 +240,7 @@ describe("openaiToGemini — multimodal user content", () => {
           ],
         },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal multimodal message
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal multimodal message
     } as any);
 
     const { geminiBody } = openaiToGemini(request);
@@ -259,7 +265,7 @@ describe("openaiToGemini — multimodal user content", () => {
           content: [{ type: "text", text: "the result" }],
         },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal tool-result message
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool-result message
     } as any);
 
     const { geminiBody } = openaiToGemini(request);
@@ -517,7 +523,7 @@ describe("openaiToGemini — trailing model turn repair", () => {
             ],
           },
         ],
-        // biome-ignore lint/suspicious/noExplicitAny: minimal tool-call message
+        // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool-call message
       } as any),
     );
 
@@ -568,7 +574,7 @@ describe("openaiToGemini — trailing model turn repair", () => {
             ],
           },
         ],
-        // biome-ignore lint/suspicious/noExplicitAny: minimal tool-call message
+        // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool-call message
       } as any),
     );
 
@@ -601,7 +607,7 @@ describe("openaiToGemini — trailing model turn repair", () => {
             ],
           },
         ],
-        // biome-ignore lint/suspicious/noExplicitAny: minimal tool-call message
+        // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool-call message
       } as any),
     );
 
@@ -708,14 +714,17 @@ describe("native Gemini mixed-provider translation", () => {
         },
       ],
     },
-  ])("rejects unrepresentable features rather than dropping them: %j", (extra) => {
-    expect(() =>
-      geminiToOpenai({
-        ...request,
-        ...extra,
-      } as Gemini.Types.GenerateContentRequest),
-    ).toThrow("cannot translate");
-  });
+  ])(
+    "rejects unrepresentable features rather than dropping them: %j",
+    (extra) => {
+      expect(() =>
+        geminiToOpenai({
+          ...request,
+          ...extra,
+        } as Gemini.Types.GenerateContentRequest),
+      ).toThrow("cannot translate");
+    },
+  );
   test("maps system, schema, tool choice, sampling and output limit", () => {
     expect(
       geminiToOpenai({

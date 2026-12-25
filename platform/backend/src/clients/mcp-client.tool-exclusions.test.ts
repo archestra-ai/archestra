@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: tests inspect MCP payloads dynamically
+// oxlint-disable typescript/no-explicit-any -- tests inspect MCP payloads dynamically
 import { vi } from "vitest";
 import {
   AgentModel,

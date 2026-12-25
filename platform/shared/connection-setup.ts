@@ -12,15 +12,42 @@ export {
   type OpenCodeFamilyClientId,
 } from "./opencode-family";
 
+/** The systems a connection setup is made for. */
+export type ConnectPlatform = "macos" | "linux" | "windows";
+
+/**
+ * The system a browser runs on, from what it says of itself: its platform
+ * name or its user agent. macOS when nothing matches.
+ */
+export function connectPlatformOf(hint: string): ConnectPlatform {
+  const raw = hint.toLowerCase();
+  // macOS/darwin must come before the "win" check: "darwin" contains "win".
+  if (
+    raw.includes("mac") ||
+    raw.includes("darwin") ||
+    raw.includes("iphone") ||
+    raw.includes("ipad")
+  ) {
+    return "macos";
+  }
+  if (raw.includes("win")) return "windows";
+  if (raw.includes("linux") || raw.includes("android") || raw.includes("x11")) {
+    return "linux";
+  }
+  return "macos";
+}
+
 /** Clients whose proxy requests carry a native conversation identity. */
 export const NATIVE_SESSION_CLIENT_LABELS = {
   "claude-code": "Claude Code",
   "claude-desktop": "Claude Desktop",
+  "grok-build": "Grok Build",
   codex: "Codex",
   chatgpt: "ChatGPT",
   "copilot-cli": "Copilot CLI",
   pi: "Pi",
   "kimi-code": "Kimi Code",
+  cursor: "Cursor",
   opencode: OPENCODE_FAMILY.opencode.label,
   kilo: OPENCODE_FAMILY.kilo.label,
 } as const;
@@ -54,7 +81,8 @@ export function copilotCliUsesResponsesWire(
  * Copilot CLI reaches OpenAI, Azure, GitHub Copilot and xAI through the
  * Responses API, so a model its provider serves only on other endpoints
  * (Claude on GitHub Copilot serves only Chat Completions) cannot answer it. A
- * model with no endpoint list is taken to serve both.
+ * model with no endpoint list is taken to serve both. Other clients, including
+ * Grok Build, are not filtered here.
  */
 export function connectionModelServesClient(params: {
   clientId: string;
@@ -76,14 +104,17 @@ export function connectionModelServesClient(params: {
  * provider's usual model when it is, else the newest general GPT line on the
  * providers that carry one (OpenAI first of all; GitHub Copilot when its usual
  * Claude model is not in the list, as for a client that reaches it through the
- * Responses API only), else the first model listed.
+ * Responses API only), else the first model listed. A native API model is used
+ * only when the caller opts in and the catalog is empty.
  */
 export function defaultConnectionModel({
   provider,
   modelIds,
+  allowProviderDefault = false,
 }: {
   provider: SupportedProvider;
   modelIds: readonly string[];
+  allowProviderDefault?: boolean;
 }): string | null {
   const usual = modelIds.find(
     (id) => id === PROVIDER_MODEL_TIERS[provider].normal,
@@ -98,7 +129,11 @@ export function defaultConnectionModel({
     if (provider === "openai" && preferred) return preferred;
     if (provider === "github-copilot" && !usual && preferred) return preferred;
   }
-  return usual ?? modelIds[0] ?? null;
+  return (
+    usual ??
+    modelIds[0] ??
+    (allowProviderDefault ? PROVIDER_MODEL_TIERS[provider].normal : null)
+  );
 }
 
 export const CONNECTION_SETUP_WINDOW_MS = 10 * 60 * 1000;
@@ -128,14 +163,6 @@ export const CONNECT_SETUP_PARTS = [
 
 export type ConnectSetupPart = (typeof CONNECT_SETUP_PARTS)[number];
 
-/** Reads a comma-separated `exclude` value, dropping anything unknown. */
-export function parseConnectExclude(
-  value: string | null | undefined,
-): ConnectSetupPart[] {
-  const listed = new Set((value ?? "").split(","));
-  return CONNECT_SETUP_PARTS.filter((part) => listed.has(part));
-}
-
 /**
  * Apps with a setup installer: the installer and disconnect.md accept these,
  * and connect.md points them to the Connect page. The Connect page features
@@ -147,18 +174,22 @@ export const INSTALLER_CLIENT_IDS = [
   "codex",
   "chatgpt",
   "claude-desktop",
+  "antigravity",
   "copilot-cli",
   "opencode",
   "kilo",
   "pi",
   "kimi-code",
+  "grok-build",
 ] as const;
 
 export type InstallerClientId = (typeof INSTALLER_CLIENT_IDS)[number];
 
 export const INSTALLER_CLIENT_LABELS: Record<InstallerClientId, string> = {
+  "grok-build": "Grok Build",
   "claude-code": "Claude Code",
   "claude-desktop": "Claude Desktop",
+  antigravity: "Antigravity",
   cursor: "Cursor",
   codex: "Codex",
   chatgpt: "ChatGPT",
@@ -178,8 +209,11 @@ export const INSTALLER_CLIENT_KEY_PROVIDERS: Record<
   InstallerClientId,
   readonly SupportedProvider[]
 > = {
+  "grok-build": ["xai", "openai", "anthropic"],
   "claude-code": ["anthropic", "bedrock"],
   "claude-desktop": ["anthropic"],
+  // Antigravity sends its model requests to its own service only.
+  antigravity: [],
   cursor: MODEL_ROUTER_SUPPORTED_PROVIDERS,
   codex: ["openai"],
   chatgpt: ["openai"],
@@ -219,8 +253,8 @@ export function isPlainMcpClientServerName(name: string): boolean {
  * Claude Desktop).
  */
 export function startupGuardStem(id: string): string | undefined {
-  // Pi invokes the guard from its native launcher, not a shell-profile wrapper.
-  if (id === "pi") return undefined;
+  // Native launchers own their guard files and their disconnect lifecycle.
+  if (id === "pi" || id === "grok-build") return undefined;
   if (id === "chatgpt") return startupGuardStem("codex");
   const guard = STARTUP_GUARD_INSTALL[id as keyof typeof STARTUP_GUARD_INSTALL];
   return guard?.scriptRelpath
@@ -244,58 +278,28 @@ export function startupGuardDisconnectCommand(
 }
 
 /**
- * What a setup leaves on the user's machine, one short line each, as the
- * Connect page's disconnect dialogs list it. Kept in line with the
- * inventories in frontend/src/app/disconnect.md/route.ts.
+ * Cursor's disconnect command: runs the cleanup helper the Cursor setup
+ * leaves beside its Guardrails hook, which removes everything that setup
+ * added. Like a startup check's, it succeeds when the helper has already
+ * removed itself, and a real failure still fails.
+ *
+ * Cursor's settings change only while Cursor is closed. With `wait`, for a
+ * person in a terminal, the helper waits two minutes for them to quit it.
+ * Without, for a chat inside Cursor, it leaves a copy of itself that makes
+ * the change when Cursor next closes.
  */
-export const INSTALLER_CLIENT_FOOTPRINT: Record<InstallerClientId, string[]> = {
-  "claude-code": [
-    "MCP server entry (claude mcp add, user scope)",
-    "Plugin and skills",
-    "~/.claude/settings.json (model routing)",
-    "Startup check in your shell profile",
-  ],
-  cursor: ["~/.cursor/mcp.json", "~/.cursor/skills/"],
-  codex: [
-    "~/.codex/config.toml (gateway, model provider, skills marketplace)",
-    "Plugins from the skills marketplace",
-    "Startup check in your shell profile",
-  ],
-  chatgpt: [
-    "~/.codex/config.toml (gateway, model provider, plugins)",
-    "Shared skills installed through the plugin marketplace",
-    "Startup check in your shell profile",
-  ],
-  pi: [
-    "arcpi launcher and connection checks on your user PATH",
-    "Private restoration snapshot (arcpi --disconnect)",
-    "Shared skills association (shared marketplace files are preserved)",
-    "~/.pi/agent/extensions/archestra-pi.js (native guardrails and model routing)",
-    "~/.pi/agent/mcp.json (gateway)",
-    "~/.archestra/pi/connection.json (model settings and access key)",
-  ],
-  "kimi-code": [
-    "~/.kimi-code/config.toml (model routing, permission mode and gateway tool rules)",
-    "~/.kimi-code/mcp.json (gateway)",
-    "~/.kimi-code/AGENTS.md (instructions block)",
-    "Skills in ~/.archestra/kimi-code/skills/",
-    "Startup check in your shell profile",
-  ],
-  "claude-desktop": ["A dedicated Claude Desktop profile"],
-  "copilot-cli": [
-    "MCP server entry (copilot mcp add)",
-    "~/.copilot/settings.json (skills marketplace)",
-    "Provider and model settings in ~/.copilot/providers.json and settings.json",
-    "Startup check in your shell profile",
-  ],
-  ...openCodeFamilyRecord((client) => [
-    `${client.configFile} (gateway and model routing)`,
-    `Skills folder in ~/.config/${client.dir}/skills/`,
-    "Routing plugin archestra-llm-proxy.js",
-    "~/.archestra state file",
-    "Startup check in your shell profile",
-  ]),
-};
+export function cursorDisconnectCommand(
+  platform: "bash" | "windows",
+  options: { wait: boolean },
+): string {
+  const wait = options.wait ? " --wait" : "";
+  if (platform === "windows") {
+    const script = "$HOME\\.cursor\\archestra\\disconnect.cjs";
+    return `if (Test-Path -LiteralPath "${script}" -PathType Leaf) { node "${script}"${wait}; if ($LASTEXITCODE -ne 0) { throw "Local cleanup failed (exit $LASTEXITCODE)." } } else { Write-Host 'No local cleanup script remains.'; $global:LASTEXITCODE=0 }`;
+  }
+  const script = "$HOME/.cursor/archestra/disconnect.cjs";
+  return `if [ -f "${script}" ]; then node "${script}"${wait}; else printf '%s\\n' 'No local cleanup script remains.'; fi`;
+}
 
 /**
  * The profile id the Claude Desktop installer writes:
@@ -317,6 +321,11 @@ export interface OAuthAgentIdentity {
   clientIdPattern?: string;
   clientNamePattern?: string;
   redirectUri?: string;
+  /**
+   * A hosted connector, such as claude.ai's: its sign-in is on no one
+   * computer, so revoking a computer leaves it.
+   */
+  hosted?: boolean;
 }
 
 /**
@@ -358,13 +367,22 @@ export const OAUTH_AGENTS = {
         clientNamePattern: "^Claude Desktop \\(.*\\)$",
         redirectUri: "http://127.0.0.1:53280/callback",
       },
-      { clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata" },
+      {
+        clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        hosted: true,
+      },
     ],
   },
-  // DCR with Cursor's own URL scheme as the redirect.
+  // DCR as "Cursor". The app and the command-line agent of Cursor 3.30
+  // register the same pair of redirects, one on cursor.com and one on a
+  // loopback port; older apps registered Cursor's own URL scheme.
   cursor: {
     label: "Cursor",
     identities: [
+      {
+        clientNamePattern: "^Cursor$",
+        redirectUri: "https://www.cursor.com/agents/mcp/oauth/callback",
+      },
       { redirectUri: "cursor://anysphere.cursor-mcp/oauth/callback" },
     ],
   },
@@ -415,6 +433,11 @@ export const OAUTH_RECOGNISED_CLIENT_IDS = Object.keys(
   OAUTH_AGENTS,
 ) as OAuthAgentId[];
 
+/** The agent a Connect client signs in to the gateway as: ChatGPT as Codex. */
+export function oauthAgentIdOf(clientId: string): string {
+  return clientId === "chatgpt" ? "codex" : clientId;
+}
+
 export function isOAuthRecognisedClient(id: string): id is OAuthAgentId {
   return Object.hasOwn(OAUTH_AGENTS, id);
 }
@@ -430,15 +453,6 @@ export function signedInAgentId(oauthClientId: string): string {
 /** The OAuth client id behind {@link signedInAgentId}, or null. */
 export function oauthClientIdOf(agentId: string): string | null {
   return agentId.startsWith("oauth:") ? agentId.slice("oauth:".length) : null;
-}
-
-/** Whether revoking an agent signs it out of the gateway. */
-export function revokeSignsOut(agentId: string): boolean {
-  return (
-    agentId === "chatgpt" ||
-    isOAuthRecognisedClient(agentId) ||
-    oauthClientIdOf(agentId) !== null
-  );
 }
 
 /** A known agent's name; null for one known only from its sign-in. */

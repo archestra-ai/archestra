@@ -50,6 +50,8 @@ interface OpenAiCompatibleAdapterOptions {
     apiKey: string | undefined,
     options: CreateClientOptions,
   ) => OpenAIProvider;
+  /** Adapt the outbound wire format for providers with Chat Completions differences. */
+  prepareRequest?: (request: Request) => Request;
   /**
    * Override context-overflow detection. The default matches OpenAI's structured
    * `error.code === "context_length_exceeded"`; providers that signal overflow
@@ -82,6 +84,7 @@ export function createOpenAiCompatibleAdapterFactory(
     interactionType,
     getBaseUrl,
     createClient,
+    prepareRequest = (request) => request,
     isSubscriptionCredential,
   } = options;
 
@@ -96,8 +99,14 @@ export function createOpenAiCompatibleAdapterFactory(
       return new OpenAIRequestAdapter(request, provider);
     },
 
-    createResponseAdapter(response: Response): LLMResponseAdapter<Response> {
-      return new OpenAIResponseAdapter(response, { provider });
+    createResponseAdapter(
+      response: Response,
+      request?: Request,
+    ): LLMResponseAdapter<Response> {
+      return new OpenAIResponseAdapter(response, {
+        provider,
+        requestedModel: request?.model,
+      });
     },
 
     createStreamAdapter(
@@ -119,7 +128,7 @@ export function createOpenAiCompatibleAdapterFactory(
     async execute(client: unknown, request: Request): Promise<Response> {
       const openaiClient = client as OpenAIProvider;
       const params = {
-        ...request,
+        ...prepareRequest(request),
         stream: false,
       } as unknown as ChatCompletionCreateParamsNonStreaming;
       return openaiClient.chat.completions.create(
@@ -134,7 +143,7 @@ export function createOpenAiCompatibleAdapterFactory(
     ): Promise<AsyncIterable<StreamChunk>> {
       const openaiClient = client as OpenAIProvider;
       const params = {
-        ...request,
+        ...prepareRequest(request),
         stream: true,
         stream_options: { include_usage: true },
       } as unknown as ChatCompletionCreateParamsStreaming;

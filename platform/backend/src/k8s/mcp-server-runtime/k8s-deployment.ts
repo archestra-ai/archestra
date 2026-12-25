@@ -2,10 +2,10 @@ import { PassThrough } from "node:stream";
 import {
   type ImagePullPolicy,
   type ImagePullSecretConfig,
-  isPlaywrightCatalogItem,
   type LocalConfigSchema,
   MCP_ORCHESTRATOR_DEFAULTS,
   type McpDeploymentState,
+  type McpServerResources,
   PLAYWRIGHT_MCP_CATALOG_ID,
   TimeInMs,
 } from "@archestra/shared";
@@ -43,6 +43,7 @@ import type {
   K8sNetworkPolicyCapabilities,
   McpServer,
 } from "@/types";
+import { resolveMcpServerResources } from "@/utils/mcp-server-resources";
 import {
   applyDeploymentObservation,
   deriveOrdinaryDeploymentState,
@@ -51,16 +52,21 @@ import {
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE state machine import
 import {
   assertActionTransition,
   deriveDeploymentState as deriveHibernationDeploymentState,
   MCP_FOREIGN_REPLICA_OWNER_ANNOTATION,
   MCP_HIBERNATED_ANNOTATION,
   MCP_PRE_HIBERNATION_REPLICAS_ANNOTATION,
-  // biome-ignore lint/style/noRestrictedImports: runtime-gated EE state machine import
 } from "./hibernation-state-machine.ee";
-// SPDX-SnippetEnd
 import { getMcpImagePullPolicy } from "./image-pull-policy";
+// SPDX-SnippetEnd
+import {
+  assertInstallValuesSecure,
+  assertUserConfigValuesSecure,
+  normalizeInstallEnvKey,
+} from "./install-value-security";
 import {
   customYamlToDeployment,
   findDockerImagePlaceholderContainer,
@@ -127,6 +133,14 @@ const AWS_APPLICATION_NETWORK_POLICY_RESOURCE = {
 // How long streamLogs will keep an open WS waiting for the pod to become
 // Ready before giving up. 5 minutes covers a slow image pull on first install.
 const POD_READY_WAIT_MS = 5 * TimeInMs.Minute;
+/**
+ * The container runtime's default syscall filter for MCP server pods. Kubernetes
+ * runs a pod without a profile unconfined unless the kubelet sets
+ * `--seccomp-default`.
+ */
+const RUNTIME_DEFAULT_SECCOMP: k8s.V1SeccompProfile = {
+  type: "RuntimeDefault",
+};
 
 /**
  * Default transport-level health contract for managed HTTP MCP servers.
@@ -661,6 +675,12 @@ export default class K8sDeployment {
   assignedHttpPort?: number;
   // Track the HTTP endpoint URL for streamable-http servers
   httpEndpointUrl?: string;
+  // What the live Deployment runs, as last read from the cluster. The catalog
+  // row is only what the NEXT restart will run: a transport edit marks a
+  // single-tenant install "restart required" and leaves its pod alone.
+  private deployedUid?: string;
+  private deployedTransport?: DeployedTransport;
+  private replacedByAnotherProcess = false;
 
   constructor(options: K8sDeploymentOptions) {
     this.mcpServer = options.mcpServer;
@@ -2222,23 +2242,9 @@ export default class K8sDeployment {
    * until someone with deploy permission fixes them.
    */
   generateDeploymentSpec(
-    dockerImage: string,
-    localConfig: z.infer<typeof LocalConfigSchema>,
-    needsHttp: boolean,
-    httpPort: number,
-    nodeSelector?: k8s.V1PodSpec["nodeSelector"] | null,
-    tolerations?: k8s.V1Toleration[] | null,
-    resolvedImagePullSecretNames?: Array<{ name: string }>,
+    ...args: Parameters<K8sDeployment["buildDeploymentSpec"]>
   ): k8s.V1Deployment {
-    const deployment = this.buildDeploymentSpec(
-      dockerImage,
-      localConfig,
-      needsHttp,
-      httpPort,
-      nodeSelector,
-      tolerations,
-      resolvedImagePullSecretNames,
-    );
+    const deployment = this.buildDeploymentSpec(...args);
     const violations = findPlatformCredentialReferences({
       podSpec: deployment.spec?.template?.spec,
       serviceAccountName: deployment.spec?.template?.spec?.serviceAccountName,
@@ -2269,6 +2275,7 @@ export default class K8sDeployment {
     nodeSelector?: k8s.V1PodSpec["nodeSelector"] | null,
     tolerations?: k8s.V1Toleration[] | null,
     resolvedImagePullSecretNames?: Array<{ name: string }>,
+    runtimeResources?: McpServerResources,
   ): k8s.V1Deployment {
     // Check if YAML override is provided
     if (this.catalogItem?.deploymentSpecYaml) {
@@ -2407,30 +2414,14 @@ export default class K8sDeployment {
               }),
           // Add volume mounts for mounted secrets
           ...(volumeMounts.length > 0 ? { volumeMounts } : {}),
-          // Set resource requests/limits for the container (with defaults).
-          // Ephemeral-storage governance keeps the scheduler disk-aware and
-          // prevents DiskPressure eviction cascades on over-packed nodes.
-          resources: {
-            requests: {
-              memory: isPlaywrightCatalogItem(this.catalogItem?.id ?? "")
-                ? PLAYWRIGHT_MEMORY_REQUEST
-                : config.orchestrator.mcpServerResources.requests.memory,
-              cpu: config.orchestrator.mcpServerResources.requests.cpu,
-              "ephemeral-storage":
-                config.orchestrator.mcpServerResources.requests
-                  .ephemeralStorage,
-            },
-            limits: {
-              memory: isPlaywrightCatalogItem(this.catalogItem?.id ?? "")
-                ? PLAYWRIGHT_MEMORY_LIMIT
-                : config.orchestrator.mcpServerResources.limits.memory,
-              "ephemeral-storage":
-                config.orchestrator.mcpServerResources.limits.ephemeralStorage,
-            },
-          },
+          resources: resolveMcpServerResources(
+            runtimeResources,
+            this.catalogItem?.id,
+          ),
         },
       ],
       restartPolicy: "Always",
+      securityContext: { seccompProfile: RUNTIME_DEFAULT_SECCOMP },
     };
 
     // Build pod template metadata
@@ -2590,6 +2581,19 @@ export default class K8sDeployment {
     // SPDX-SnippetEnd
 
     // Apply additional system-managed settings that may not be in YAML
+    // 0. The runtime's default syscall filter, unless the manifest picks its
+    //    own profile (a Localhost profile, say). MCP servers run third-party
+    //    code; without a profile most clusters run them unconfined.
+    if (
+      deployment.spec?.template?.spec &&
+      !deployment.spec.template.spec.securityContext?.seccompProfile
+    ) {
+      deployment.spec.template.spec.securityContext = {
+        ...deployment.spec.template.spec.securityContext,
+        seccompProfile: RUNTIME_DEFAULT_SECCOMP,
+      };
+    }
+
     // 1. Apply nodeSelector if provided
     if (
       nodeSelector &&
@@ -2901,6 +2905,13 @@ export default class K8sDeployment {
     // Process all environment variables from catalog
     if (this.catalogItem?.localConfig?.environment) {
       for (const envDef of this.catalogItem.localConfig.environment) {
+        if (envDef.promptOnInstallation) {
+          const installValue = this.environmentValues?.[envDef.key];
+          if (installValue !== undefined) {
+            assertInstallValuesSecure({ [envDef.key]: String(installValue) });
+          }
+        }
+
         // Track secret-type env vars
         if (envDef.type === "secret") {
           secretEnvVars.add(envDef.key);
@@ -2952,9 +2963,41 @@ export default class K8sDeployment {
 
     // Add user config values as environment variables
     if (this.userConfigValues) {
+      const seenUserEnvKeys = new Set<string>();
       Object.entries(this.userConfigValues).forEach(([key, value]) => {
-        // Convert to uppercase with underscores for environment variable convention
-        const envKey = key.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+        const envKey = normalizeInstallEnvKey(key);
+        if (this.catalogItem) {
+          const fieldConfig = this.catalogItem.userConfig?.[key];
+          if (
+            !fieldConfig ||
+            (fieldConfig.headerName &&
+              fieldConfig.promptOnInstallation === false)
+          ) {
+            throw new Error(`${key} is not declared for installation`);
+          }
+        }
+        assertUserConfigValuesSecure({
+          [key]: value != null ? String(value) : "",
+        });
+        if (this.catalogItem) {
+          const conflictsWithAdminValue =
+            this.catalogItem.localConfig?.environment?.some(
+              (envDef) =>
+                (!envDef.promptOnInstallation || envDef.credentialId) &&
+                normalizeInstallEnvKey(envDef.key) === envKey,
+            );
+          if (conflictsWithAdminValue) {
+            throw new Error(
+              `${key} conflicts with an admin-fixed environment variable`,
+            );
+          }
+          if (seenUserEnvKeys.has(envKey)) {
+            throw new Error(
+              `${key} conflicts with another user config key after normalization`,
+            );
+          }
+        }
+        seenUserEnvKeys.add(envKey);
         envMap.set(envKey, value != null ? String(value) : "");
       });
     }
@@ -3026,6 +3069,24 @@ export default class K8sDeployment {
    * Called by the manager after lazy-loading a deployment on a different replica.
    */
   async resolveHttpEndpoint(): Promise<void> {
+    // This process did not create the Deployment, so it has to read what the
+    // pod runs before it decides how to reach it.
+    try {
+      this.recordDeployed(
+        await this.k8sAppsApi.readNamespacedDeployment({
+          name: this.deploymentName,
+          namespace: this.namespace,
+        }),
+        { ownDeployment: true },
+      );
+    } catch (error) {
+      if (!isK8sNotFoundError(error)) {
+        logger.warn(
+          { err: error },
+          `Failed to read the deployed transport of ${this.deploymentName}; using the catalog's`,
+        );
+      }
+    }
     await this.ensureHttpServerConfigured();
   }
 
@@ -3033,7 +3094,7 @@ export default class K8sDeployment {
    * Ensure HTTP server configuration (Service and URL) is set up
    */
   private async ensureHttpServerConfigured(): Promise<void> {
-    const needsHttp = await this.needsHttpPort();
+    const needsHttp = await this.servesHttp();
     if (!needsHttp) {
       return;
     }
@@ -3168,6 +3229,7 @@ export default class K8sDeployment {
         );
         await lifecycle?.assertOwned?.();
         await this.adoptRuntimeOwner(existingDeployment);
+        this.recordDeployed(existingDeployment, { ownDeployment: true });
 
         // SELF-HEAL: a Deployment created before the catalog-stable selector fix
         // (#6340) still labels its pods with the per-install `mcpServer.id`, while
@@ -3238,21 +3300,17 @@ export default class K8sDeployment {
           if (this.observeState("hibernated")) {
             this.errorMessage = null;
           }
-          if (
-            config.orchestrator.mcpIdleHibernation.betaEnabled &&
-            !config.orchestrator.mcpIdleHibernation.hardDisabled
-          ) {
+          if (!config.orchestrator.mcpIdleHibernation.hardDisabled) {
             logger.info(
               `Deployment ${this.deploymentName} is hibernated — adopted without scaling up`,
             );
             return;
           }
           // The operator's kill switch (…MCP_IDLE_HIBERNATION_SECONDS=0) is
-          // set, or the beta flag that offers the feature is off. Leaving the
-          // deployment asleep would strand it: no sweeper runs, so only a
-          // tool call would ever wake it. Deployment-level off means "always
-          // on", so scale it back up here and let the periodic refresh
-          // complete the wake once it reports available replicas.
+          // set. Leaving the deployment asleep would strand it: no sweeper
+          // runs, so only a tool call would ever wake it. Deployment-level off
+          // means "always on", so scale it back up here and let the periodic
+          // refresh complete the wake once it reports available replicas.
           // (An org toggle that is merely OFF is deliberately NOT enough to
           // force a wake: nothing new gets hibernated, and ensureAwake still
           // wakes what is asleep on the next call that needs it.)
@@ -3380,6 +3438,13 @@ export default class K8sDeployment {
         })),
       };
 
+      const runtimeResources = catalogItem.deploymentSpecYaml
+        ? undefined
+        : await InternalMcpCatalogModel.resolveRuntimeResources(
+            catalogItem.localConfig,
+            catalogItem.organizationId,
+          );
+
       // Get the cached nodeSelector and tolerations from the platform pod (if available)
       // This allows MCP servers to inherit the same scheduling constraints
       const platformNodeSelector = getCachedPlatformNodeSelector();
@@ -3410,6 +3475,7 @@ export default class K8sDeployment {
             platformNodeSelector,
             platformTolerations,
             resolvedImagePullSecretNames,
+            runtimeResources,
           ),
         );
         await lifecycle?.assertOwned?.();
@@ -3437,12 +3503,23 @@ export default class K8sDeployment {
             ),
           };
         }
-        await mutate(() =>
+        const deployedTransport: DeployedTransport = needsHttp
+          ? "streamable-http"
+          : "stdio";
+        deploymentSpec.metadata ??= {};
+        deploymentSpec.metadata.annotations = {
+          ...deploymentSpec.metadata.annotations,
+          [MCP_TRANSPORT_ANNOTATION]: deployedTransport,
+        };
+        const created = await mutate(() =>
           this.k8sAppsApi.createNamespacedDeployment({
             namespace: this.namespace,
             body: deploymentSpec,
           }),
         );
+        this.deployedUid = created?.metadata?.uid;
+        this.deployedTransport = deployedTransport;
+        this.replacedByAnotherProcess = false;
         logger.debug(`Deployment ${this.deploymentName} created`);
       } catch (createError) {
         // A concurrent reconcile (e.g. another orchestrator replica that also saw
@@ -4797,7 +4874,43 @@ export default class K8sDeployment {
   }
 
   /**
-   * Check if this MCP server needs an HTTP port
+   * Whether the running pod serves streamable HTTP. A Deployment created
+   * before the transport was recorded on it falls back to the catalog row.
+   */
+  private async servesHttp(): Promise<boolean> {
+    if (this.deployedTransport) {
+      return this.deployedTransport === "streamable-http";
+    }
+    return await this.needsHttpPort();
+  }
+
+  /**
+   * Record the identity and transport of the live Deployment. A read that
+   * finds another Deployment than the one this object knew means another
+   * process replaced it; this object's own create or adoption does not.
+   */
+  private recordDeployed(
+    deployment: k8s.V1Deployment,
+    options?: { ownDeployment?: boolean },
+  ): void {
+    const uid = deployment.metadata?.uid;
+    if (options?.ownDeployment) {
+      this.replacedByAnotherProcess = false;
+    } else if (uid && this.deployedUid && uid !== this.deployedUid) {
+      this.replacedByAnotherProcess = true;
+    }
+    this.deployedUid = uid ?? this.deployedUid;
+    const transport =
+      deployment.metadata?.annotations?.[MCP_TRANSPORT_ANNOTATION];
+    this.deployedTransport =
+      transport === "stdio" || transport === "streamable-http"
+        ? transport
+        : undefined;
+  }
+
+  /**
+   * Whether the catalog asks for an HTTP port: what the next pod this object
+   * creates will serve, not necessarily what the running one does.
    */
   private async needsHttpPort(): Promise<boolean> {
     const catalogItem = await this.getCatalogItem();
@@ -4933,7 +5046,7 @@ export default class K8sDeployment {
    * Assign HTTP port from the pod/service
    */
   private async assignHttpPortIfNeeded(pod: k8s.V1Pod): Promise<void> {
-    const needsHttp = await this.needsHttpPort();
+    const needsHttp = await this.servesHttp();
     if (needsHttp && pod.status?.podIP) {
       const catalogItem = await this.getCatalogItem();
       const httpPort = catalogItem?.localConfig?.httpPort || 8080;
@@ -5829,6 +5942,7 @@ export default class K8sDeployment {
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
       if (this.stateGeneration !== generation) return;
       // SPDX-SnippetEnd
+      this.recordDeployed(deployment);
 
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -6063,7 +6177,16 @@ export default class K8sDeployment {
    * Check if this pod uses streamable HTTP transport
    */
   async usesStreamableHttp(): Promise<boolean> {
-    return await this.needsHttpPort();
+    return await this.servesHttp();
+  }
+
+  /**
+   * True once a state refresh found a different Deployment under this name:
+   * another process restarted the install, so everything this object was built
+   * from (catalog row, install row, endpoint) may be out of date.
+   */
+  get wasReplacedByAnotherProcess(): boolean {
+    return this.replacedByAnotherProcess;
   }
 
   /**
@@ -6082,7 +6205,7 @@ export default class K8sDeployment {
   async getRunningPodHttpEndpoint(): Promise<
     { endpointUrl: string; podName: string } | undefined
   > {
-    const needsHttp = await this.needsHttpPort();
+    const needsHttp = await this.servesHttp();
     if (!needsHttp) {
       return undefined;
     }
@@ -6301,10 +6424,9 @@ const CREDENTIAL_REFRESH_ANNOTATION = "archestra.ai/credential-refresh-at";
 const CREDENTIALS_RESOLVED_ANNOTATION = "archestra.ai/credentials-resolved";
 
 /**
- * The built-in Playwright server runs one Chromium shared by every browser
- * session in its Environment, with a context per conversation. The generic MCP
- * server default (sized for small tool servers) starves it: pages slow to a
- * crawl and screenshots time out long before the pod is OOM-killed.
+ * The transport the Deployment's pod was created to serve. Every backend
+ * process reads it instead of trusting its own copy of the catalog row.
  */
-const PLAYWRIGHT_MEMORY_REQUEST = "512Mi";
-const PLAYWRIGHT_MEMORY_LIMIT = "2Gi";
+const MCP_TRANSPORT_ANNOTATION = "archestra.ai/mcp-transport";
+
+type DeployedTransport = "stdio" | "streamable-http";

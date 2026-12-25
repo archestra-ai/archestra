@@ -1,12 +1,24 @@
+import {
+  ARCHESTRA_MCP_CATALOG_ID,
+  TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME,
+} from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import { chatOpsManager } from "@/agents/chatops/chatops-manager";
 import { slackAppFactory } from "@/agents/chatops/slack-app-factory";
+import { mutationCaller } from "@/auth/mutation-caller";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
-import { ChatOpsChannelBindingModel, ChatOpsConfigModel } from "@/models";
+import {
+  AgentToolModel,
+  ChatOpsChannelBindingModel,
+  ChatOpsConfigModel,
+  OrganizationModel,
+  SlackAgentBotLabelModel,
+  ToolModel,
+} from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 import chatopsRoutes from "./chatops";
@@ -50,6 +62,8 @@ vi.mock("@slack/web-api", async (importOriginal) => ({
     apps = {
       connections: { open: () => Promise.resolve({ ok: true }) },
       manifest: {
+        export: () => Promise.resolve({ ok: true, manifest: { features: {} } }),
+        update: () => Promise.resolve({ ok: true }),
         create: () =>
           Promise.resolve({
             ok: true,
@@ -78,6 +92,8 @@ describe("Slack agent bots", () => {
 
     app = createFastifyInstance();
     app.addHook("onRequest", async (request) => {
+      // A person's request, as the auth plugin opens it.
+      mutationCaller.openRequest();
       Object.assign(request, { user, organizationId });
     });
     registerAuditLogHook(app);
@@ -140,6 +156,7 @@ describe("Slack agent bots", () => {
           connected: false,
           botUserId: null,
           teamId: null,
+          labels: [],
           installed: true,
           needsAppLevelToken: false,
           missingScopes: [],
@@ -156,6 +173,36 @@ describe("Slack agent bots", () => {
       workspaceName: null,
     });
     expect(list.body).not.toContain("xoxb-marketing");
+  });
+
+  test("a new bot brings its agent the tool to post as it; reconnecting does not undo a removal", async ({
+    makeInternalAgent,
+  }) => {
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+    const tool = await ToolModel.findByName(
+      `archestra__${TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME}`,
+    );
+    if (!tool) throw new Error("post_channel_message row missing");
+    const agent = await makeInternalAgent({ organizationId });
+    vi.mocked(chatOpsManager.getSlackProvider).mockReturnValue({
+      getBotUserId: () => "UBOT_SENTRY",
+    } as ReturnType<typeof chatOpsManager.getSlackProvider>);
+    const bot = {
+      botToken: "xoxb-sentry",
+      appLevelToken: "xapp-sentry",
+      appId: "A_SENTRY",
+      connectionMode: "socket",
+    };
+
+    expect((await connect(agent.id, bot)).statusCode).toBe(200);
+    expect(await AgentToolModel.exists(agent.id, tool.id)).toBe(true);
+
+    await AgentToolModel.delete({ agentId: agent.id, toolId: tool.id });
+    expect(
+      (await connect(agent.id, { ...bot, botToken: "xoxb-rotated" }))
+        .statusCode,
+    ).toBe(200);
+    expect(await AgentToolModel.exists(agent.id, tool.id)).toBe(false);
   });
 
   test("names who created a bot, and only the viewer's own token lets them create apps", async ({
@@ -423,10 +470,17 @@ describe("Slack agent bots", () => {
     }) => {
       await connectMainApp("socket");
       const agent = await makeInternalAgent({ organizationId });
+      await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
 
       const response = await convert(agent.id);
 
       expect(response.statusCode).toBe(200);
+      const tool = await ToolModel.findByName(
+        `archestra__${TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME}`,
+      );
+      expect(tool && (await AgentToolModel.exists(agent.id, tool.id))).toBe(
+        true,
+      );
       expect(await ChatOpsConfigModel.getSlackAgentBots()).toEqual([
         expect.objectContaining({
           agentId: agent.id,
@@ -704,6 +758,140 @@ describe("Slack agent bots", () => {
           workspaceId: "T1",
         }),
       ).toBeNull();
+    });
+  });
+
+  describe("a bot managed as code", () => {
+    const LOCK = { key: "managed-by", value: "terraform" };
+
+    beforeEach(async () => {
+      await OrganizationModel.patch(organizationId, { iacManagedLabel: LOCK });
+    });
+
+    const expectLocked = (response: { statusCode: number; body: string }) => {
+      expect(response.statusCode, response.body).toBe(409);
+      expect(JSON.parse(response.body).error).toMatchObject({
+        internal_code: "iac_managed_locked",
+      });
+    };
+
+    test("cannot be edited, replaced or removed by a person, and lists its labels", async ({
+      makeInternalAgent,
+    }) => {
+      const agent = await makeInternalAgent({ organizationId });
+      await connect(agent.id, { botToken: "xoxb-1", appId: "A_CODE" });
+      await SlackAgentBotLabelModel.syncLabels(agent.id, [LOCK]);
+
+      const list = await app.inject({
+        method: "GET",
+        url: "/api/chatops/config/slack/agents",
+      });
+      expect(list.json().bots[0].labels).toEqual([
+        expect.objectContaining(LOCK),
+      ]);
+      expectLocked(await connect(agent.id, { enabled: false }));
+      expectLocked(
+        await app.inject({
+          method: "DELETE",
+          url: `/api/chatops/config/slack/agents/${agent.id}`,
+        }),
+      );
+      expectLocked(
+        await app.inject({
+          method: "POST",
+          url: `/api/chatops/config/slack/agents/${agent.id}/app`,
+          payload: { appName: "replacement", connectionMode: "socket" },
+        }),
+      );
+      expect(await ChatOpsConfigModel.getSlackAgentBots()).toEqual([
+        expect.objectContaining({ agentId: agent.id, appId: "A_CODE" }),
+      ]);
+
+      await SlackAgentBotLabelModel.syncLabels(agent.id, []);
+      expect((await connect(agent.id, { enabled: false })).statusCode).toBe(
+        200,
+      );
+    });
+
+    test("a person cannot put the label on a bot", async ({
+      makeInternalAgent,
+    }) => {
+      const agent = await makeInternalAgent({ organizationId });
+      expectLocked(
+        await connect(agent.id, {
+          botToken: "xoxb-1",
+          appId: "A_SNEAKY",
+          labels: [LOCK],
+        }),
+      );
+      expect(await ChatOpsConfigModel.getSlackAgentBots()).toEqual([]);
+    });
+
+    test("its labels go with it, so the agent's next bot starts without them", async ({
+      makeInternalAgent,
+    }) => {
+      const agent = await makeInternalAgent({ organizationId });
+      const other = { key: "team", value: "growth" };
+      await connect(agent.id, {
+        botToken: "xoxb-1",
+        appId: "A_FIRST",
+        labels: [other],
+      });
+      expect(await SlackAgentBotLabelModel.getLabelsFor(agent.id)).toEqual([
+        expect.objectContaining(other),
+      ]);
+
+      const removed = await app.inject({
+        method: "DELETE",
+        url: `/api/chatops/config/slack/agents/${agent.id}`,
+      });
+      expect(removed.statusCode, removed.body).toBe(200);
+      expect(await SlackAgentBotLabelModel.getLabelsFor(agent.id)).toEqual([]);
+
+      // Labels a removed bot left behind (written outside the routes) do not
+      // carry over to a bot connected later.
+      await SlackAgentBotLabelModel.syncLabels(agent.id, [LOCK]);
+      await ChatOpsConfigModel.deleteSlackAgentBot(agent.id);
+      const reconnected = await connect(agent.id, {
+        botToken: "xoxb-2",
+        appId: "A_SECOND",
+      });
+      expect(reconnected.statusCode, reconnected.body).toBe(200);
+      expect(await SlackAgentBotLabelModel.getLabelsFor(agent.id)).toEqual([]);
+    });
+
+    test("updating every app skips it for a person, saying why", async ({
+      makeInternalAgent,
+    }) => {
+      const managed = await makeInternalAgent({ organizationId });
+      const handMade = await makeInternalAgent({ organizationId });
+      await connect(managed.id, { botToken: "xoxb-1", appId: "A_CODE" });
+      await connect(handMade.id, { botToken: "xoxb-2", appId: "A_HAND" });
+      await SlackAgentBotLabelModel.syncLabels(managed.id, [LOCK]);
+      await ChatOpsConfigModel.saveSlackAppConfigToken(
+        {
+          accessToken: "xoxe.xoxp-admin",
+          refreshToken: "xoxe-admin",
+          expiresAt: Date.now() + 3_600_000,
+        },
+        user.id,
+      );
+
+      const migrated = await app.inject({
+        method: "POST",
+        url: "/api/chatops/config/slack/apps/migrate",
+      });
+
+      expect(migrated.statusCode, migrated.body).toBe(200);
+      expect(migrated.json().migrated).toEqual([
+        expect.objectContaining({ appId: "A_HAND", ok: true }),
+        {
+          appId: "A_CODE",
+          agentId: managed.id,
+          ok: false,
+          error: expect.stringContaining("Managed as code"),
+        },
+      ]);
     });
   });
 });

@@ -34,7 +34,7 @@ import { describe, expect, test } from "@/test";
  * model identified in the snapshot-before-authz audit.
  */
 
-// biome-ignore lint/suspicious/noExplicitAny: fixture context varies per case
+// oxlint-disable-next-line typescript/no-explicit-any -- fixture context varies per case
 type TestCtx = any;
 
 type ScopeCase = {
@@ -309,40 +309,44 @@ const CASES: ScopeCase[] = [
 ];
 
 describe("audit snapshot scope invariant — cross-org returns null", () => {
-  test.for(
-    CASES,
-  )("$name returns null when id belongs to a different org", async (caseDef, {
-    makeOrganization,
-    makeInternalMcpCatalog,
-    makeCustomRole,
-    makeVirtualApiKey,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-    makeAdmin,
-    makeMember,
-    makeSecret,
-    makeTeam,
-    makeAgent,
-    makeTool,
-    makeAgentTool,
-  }) => {
-    const { id, orgA } = await caseDef.setup({
-      makeOrganization,
-      makeInternalMcpCatalog,
-      makeCustomRole,
-      makeVirtualApiKey,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-      makeAdmin,
-      makeMember,
-      makeSecret,
-      makeTeam,
-      makeAgent,
-      makeTool,
-      makeAgentTool,
-    });
-    expect(await caseDef.fetch(id, orgA)).toBeNull();
-  });
+  test.for(CASES)(
+    "$name returns null when id belongs to a different org",
+    async (
+      caseDef,
+      {
+        makeOrganization,
+        makeInternalMcpCatalog,
+        makeCustomRole,
+        makeVirtualApiKey,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeTeam,
+        makeAgent,
+        makeTool,
+        makeAgentTool,
+      },
+    ) => {
+      const { id, orgA } = await caseDef.setup({
+        makeOrganization,
+        makeInternalMcpCatalog,
+        makeCustomRole,
+        makeVirtualApiKey,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeTeam,
+        makeAgent,
+        makeTool,
+        makeAgentTool,
+      });
+      expect(await caseDef.fetch(id, orgA)).toBeNull();
+    },
+  );
 });
 
 describe("audit snapshot scope invariant — deleted agent targets return null", () => {

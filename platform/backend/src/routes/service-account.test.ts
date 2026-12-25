@@ -2,6 +2,7 @@ import {
   ADMIN_ROLE_NAME,
   ARCHESTRA_TOKEN_PREFIX,
   MEMBER_ROLE_NAME,
+  PLATFORM_ADMIN_ROLE_NAME,
   ROLE_ASSIGNMENT_BLOCKED_CODE,
 } from "@archestra/shared";
 import { adminPermissions } from "@archestra/shared/access-control";
@@ -151,6 +152,102 @@ describe("service account routes", () => {
       },
     });
     expect(invalid.statusCode).toBe(400);
+  });
+
+  test("persists and audits a description, and a blank one clears it", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/service-accounts",
+      payload: {
+        name: "Nightly sync",
+        role: MEMBER_ROLE_NAME,
+        description: "  Copies tickets into the knowledge base every night  ",
+      },
+    });
+    expect(created.statusCode).toBe(200);
+    const id = created.json().id;
+    expect(created.json().description).toBe(
+      "Copies tickets into the knowledge base every night",
+    );
+    const listed = await app.inject({
+      method: "GET",
+      url: "/api/service-accounts",
+    });
+    expect(
+      listed.json().find((item: { id: string }) => item.id === id).description,
+    ).toBe("Copies tickets into the knowledge base every night");
+
+    // Editing another field leaves it alone; a blank value clears it.
+    await app.inject({
+      method: "PATCH",
+      url: `/api/service-accounts/${id}`,
+      payload: { name: "Nightly ticket sync" },
+    });
+    const cleared = await app.inject({
+      method: "PATCH",
+      url: `/api/service-accounts/${id}`,
+      payload: { description: "   " },
+    });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json().description).toBeNull();
+
+    const audit = await AuditLogModel.findPaginated({
+      organizationId,
+      resourceId: id,
+      limit: 10,
+      offset: 0,
+    });
+    expect(audit.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          before: expect.objectContaining({
+            description: "Copies tickets into the knowledge base every night",
+          }),
+          after: expect.objectContaining({ description: null }),
+        }),
+      ]),
+    );
+  });
+
+  test("assigns fixed roles a caller holds and refuses ones carrying permissions they lack", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    // The caller holds no basic role: only fixed ones, composed. Granting
+    // reads their permissions through the same resolution a request does.
+    const composer = await makeUser();
+    await makeMember(composer.id, organizationId, {
+      role: "fixed:service-accounts:writer,fixed:agents:reader",
+    });
+    user = composer;
+
+    const granted = await app.inject({
+      method: "POST",
+      url: "/api/service-accounts",
+      payload: {
+        name: "Agent lister",
+        role: "fixed:agents:reader,fixed:service-accounts:reader",
+      },
+    });
+    expect(granted.statusCode, granted.body).toBe(200);
+    expect(granted.json().role).toBe(
+      "fixed:agents:reader,fixed:service-accounts:reader",
+    );
+
+    const refused = await app.inject({
+      method: "POST",
+      url: "/api/service-accounts",
+      payload: { name: "User manager", role: "fixed:users:writer" },
+    });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error.message).toContain("member:create");
+
+    const unknown = await app.inject({
+      method: "POST",
+      url: "/api/service-accounts",
+      payload: { name: "Typo", role: "fixed:agents:readr" },
+    });
+    expect(unknown.statusCode).toBe(400);
   });
 
   test("a custom access-policy editor can create an account with a role sharing items they cannot manage", async ({
@@ -355,6 +452,92 @@ describe("service account routes", () => {
     expect(deleteResponse.json()).toEqual({ success: true });
   });
 
+  test("a maintainer cannot issue or revive keys for an account whose role outranks them", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const maintainer = await makeUser();
+    await makeMember(maintainer.id, organizationId, {
+      role: PLATFORM_ADMIN_ROLE_NAME,
+    });
+    user = maintainer;
+    const account = (
+      await app.inject({
+        method: "POST",
+        url: "/api/service-accounts",
+        payload: { name: "Provisioner", role: MEMBER_ROLE_NAME },
+      })
+    ).json();
+    const issue = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/service-accounts/${account.id}/tokens`,
+        payload: { name: "key" },
+      });
+    const key = await issue();
+    expect(key.statusCode, key.body).toBe(200);
+    const patchKey = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/service-accounts/${account.id}/tokens/${key.json().id}`,
+        payload,
+      });
+    const shortLived = (
+      await app.inject({
+        method: "POST",
+        url: `/api/service-accounts/${account.id}/tokens`,
+        payload: { name: "short-lived", expiresIn: 3600 },
+      })
+    ).json();
+    const storedTokens = async () =>
+      (await ServiceAccountModel.findById(account.id, organizationId))
+        ?.tokens ?? [];
+    const expiry = async () =>
+      (await storedTokens()).find((token) => token.id === shortLived.id)
+        ?.expiresAt;
+    const issuedExpiry = await expiry();
+    expect(issuedExpiry).toBeInstanceOf(Date);
+    const patchAccount = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/service-accounts/${account.id}`,
+        payload,
+      });
+
+    // An administrator raises the account above its maintainer.
+    await ServiceAccountModel.update(account.id, organizationId, {
+      role: ADMIN_ROLE_NAME,
+    });
+
+    expect((await issue()).statusCode).toBe(403);
+    expect((await patchKey({ name: "renamed" })).statusCode).toBe(200);
+    expect((await patchKey({ disabled: true })).statusCode).toBe(200);
+    expect((await patchKey({ disabled: false })).statusCode).toBe(403);
+    const extended = await app.inject({
+      method: "PATCH",
+      url: `/api/service-accounts/${account.id}/tokens/${shortLived.id}`,
+      payload: { expiresAt: new Date(Date.now() + 30 * 86_400_000) },
+    });
+    expect(extended.statusCode).toBe(403);
+    expect(await expiry()).toEqual(issuedExpiry);
+
+    expect((await patchAccount({ disabled: true })).statusCode).toBe(200);
+    expect((await patchAccount({ name: "Renamed" })).statusCode).toBe(200);
+    expect((await patchAccount({ disabled: false })).statusCode).toBe(403);
+    const bulk = await app.inject({
+      method: "PATCH",
+      url: "/api/service-accounts/bulk",
+      payload: { ids: [account.id], disabled: false },
+    });
+    expect(bulk.json().succeeded).toEqual([]);
+    expect(
+      await ServiceAccountModel.findById(account.id, organizationId),
+    ).toMatchObject({ disabled: true });
+    expect(await storedTokens()).toContainEqual(
+      expect.objectContaining({ id: key.json().id, disabled: true }),
+    );
+  });
+
   test("rejects service account creation with an unknown role", async () => {
     const response = await app.inject({
       method: "POST",
@@ -372,6 +555,46 @@ describe("service account routes", () => {
         type: "api_validation_error",
       },
     });
+  });
+
+  test("rejects a duplicate name on create and rename with a conflict", async () => {
+    const create = (name: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/service-accounts",
+        payload: { name, role: "member" },
+      });
+    expect((await create("Nightly sync")).statusCode).toBe(200);
+    const other = await create("Weekly sync");
+    expect(other.statusCode).toBe(200);
+
+    const duplicate = await create("Nightly sync");
+    expect(duplicate.statusCode).toBe(409);
+    expect(duplicate.json()).toEqual({
+      error: {
+        message: 'A service account named "Nightly sync" already exists',
+        type: "api_conflict_error",
+      },
+    });
+
+    const rename = await app.inject({
+      method: "PATCH",
+      url: `/api/service-accounts/${other.json().id}`,
+      payload: { name: "Nightly sync" },
+    });
+    expect(rename.statusCode).toBe(409);
+    expect(rename.json().error.type).toBe("api_conflict_error");
+
+    const list = await app.inject({
+      method: "GET",
+      url: "/api/service-accounts",
+    });
+    expect(
+      list
+        .json()
+        .map((item: { name: string }) => item.name)
+        .sort(),
+    ).toEqual(["Nightly sync", "Weekly sync"]);
   });
 
   test("rejects token creation after the service account token limit", async () => {
@@ -500,7 +723,7 @@ describe("service account routes", () => {
     const team = await makeTeam(organizationId, admin.id);
     const member = await makeUser();
     await makeMember(member.id, organizationId, { role: MEMBER_ROLE_NAME });
-    await makeTeamMember(team.id, member.id, { role: "member" });
+    await makeTeamMember(team.id, member.id);
     user = member;
 
     const refused = await app.inject({
@@ -525,7 +748,7 @@ describe("service account routes", () => {
 
     // Promoted to the team's admin, the same member may link it.
     await TeamModel.removeMember(team.id, member.id);
-    await makeTeamMember(team.id, member.id, { role: "admin" });
+    await makeTeamMember(team.id, member.id, { manages: true });
     const linked = await app.inject({
       method: "PATCH",
       url: `/api/service-accounts/${unlinked.json().id}`,
@@ -534,6 +757,81 @@ describe("service account routes", () => {
     expect(linked.statusCode).toBe(200);
     expect(linked.json().teamId).toBe(team.id);
   });
+
+  test("a team manager links an account only to a team whose access they could hand a member", async ({
+    makeUser,
+    makeMember,
+    makeTeam,
+    makeTeamMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    // The account is reached by the grants of the team's ancestors too.
+    const parent = await makeTeam(organizationId, user.id);
+    const team = await TeamModel.create({
+      organizationId,
+      name: "Child team",
+      createdBy: user.id,
+      parentId: parent.id,
+    });
+    await makeAgent({
+      organizationId,
+      agentType: "agent",
+      access: { teams: [parent.id], level: "use" },
+    });
+    const role = await makeCustomRole(organizationId, {
+      permission: {
+        team: ["read", "update"],
+        serviceAccount: ["read", "create"],
+      },
+    });
+    const manager = await makeUser();
+    await makeMember(manager.id, organizationId, { role: role.role });
+    user = manager;
+
+    const refused = await app.inject({
+      method: "POST",
+      url: "/api/service-accounts",
+      payload: { name: "team-bot", role: role.role, teamId: team.id },
+    });
+    expect(refused.statusCode, refused.body).toBe(403);
+
+    const unlinked = await app.inject({
+      method: "POST",
+      url: "/api/service-accounts",
+      payload: { name: "team-bot", role: role.role },
+    });
+    expect(unlinked.statusCode, unlinked.body).toBe(200);
+    const account = `/api/service-accounts/${unlinked.json().id}`;
+    const refusedUpdate = await app.inject({
+      method: "PATCH",
+      url: account,
+      payload: { teamId: team.id },
+    });
+    expect(refusedUpdate.statusCode, refusedUpdate.body).toBe(403);
+
+    // The team's admin decides who is in it, so they may link the account.
+    await makeTeamMember(team.id, manager.id, { manages: true });
+    const linked = await app.inject({
+      method: "PATCH",
+      url: account,
+      payload: { teamId: team.id },
+    });
+    expect(linked.statusCode, linked.body).toBe(200);
+
+    // Keeping the link hands out nothing new, so a later edit needs no more.
+    await TeamModel.removeMember(team.id, manager.id);
+    const renamed = await app.inject({
+      method: "PATCH",
+      url: account,
+      payload: { name: "renamed-bot", teamId: team.id },
+    });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    expect(renamed.json()).toMatchObject({
+      name: "renamed-bot",
+      teamId: team.id,
+    });
+  });
 });
 
 describe("service account API authentication", () => {
@@ -541,9 +839,8 @@ describe("service account API authentication", () => {
 
   beforeEach(async () => {
     app = createFastifyInstance();
-    const { authPlugin: fastifyAuthPlugin } = await import(
-      "@/auth/fastify-plugin"
-    );
+    const { authPlugin: fastifyAuthPlugin } =
+      await import("@/auth/fastify-plugin");
     const { default: serviceAccountRoutes } = await import("./service-account");
     await app.register(fastifyAuthPlugin);
     registerAuditLogHook(app);
@@ -601,38 +898,39 @@ describe("service account API authentication", () => {
     ]);
   });
 
-  test("reuses service account token verification during request authentication", async ({
-    makeCustomRole,
+  test("authorizes a token from the fixed roles on its account", async ({
     makeOrganization,
   }) => {
     const organization = await makeOrganization();
-    const role = await makeCustomRole(organization.id, {
-      permission: { serviceAccount: ["read"] },
-    });
-    const serviceAccount = await ServiceAccountModel.create({
-      organizationId: organization.id,
-      name: "Cached token automation",
-      role: role.role,
-      createdBy: null,
-    });
-    const serviceToken = await ServiceAccountModel.createToken({
-      serviceAccountId: serviceAccount.id,
-      organizationId: organization.id,
-      name: "Route token",
-    });
-    await runScopedResourcePermissionCutover();
-    const verifyTokenSpy = vi.spyOn(ServiceAccountModel, "verifyToken");
+    const tokenFor = async (role: string) => {
+      const account = await ServiceAccountModel.create({
+        organizationId: organization.id,
+        name: role,
+        role,
+        createdBy: null,
+      });
+      const token = await ServiceAccountModel.createToken({
+        serviceAccountId: account.id,
+        organizationId: organization.id,
+        name: "Route token",
+      });
+      return token.token;
+    };
+    const labelKeys = async (role: string) =>
+      app.inject({
+        method: "GET",
+        url: "/api/service-accounts/labels/keys",
+        headers: { authorization: await tokenFor(role) },
+      });
 
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/service-accounts",
-      headers: {
-        authorization: serviceToken.token,
-      },
-    });
-
-    expect(response.statusCode, JSON.stringify(response.json())).toBe(200);
-    expect(verifyTokenSpy).toHaveBeenCalledOnce();
+    expect((await labelKeys("fixed:service-accounts:reader")).statusCode).toBe(
+      200,
+    );
+    expect(
+      (await labelKeys("fixed:agents:reader,fixed:service-accounts:reader"))
+        .statusCode,
+    ).toBe(200);
+    expect((await labelKeys("fixed:agents:reader")).statusCode).toBe(403);
   });
 
   // A service-account token is one indexed lookup by hash. Checking Better
@@ -885,7 +1183,7 @@ describe("service account API authentication", () => {
       agentType: "llm_proxy",
     });
     const role = await makeCustomRole(organization.id, {
-      permission: { llmCost: ["read"] },
+      permission: { usage: ["read"] },
     });
     const account = await ServiceAccountModel.create({
       organizationId: organization.id,
@@ -961,7 +1259,7 @@ describe("service account API authentication", () => {
     });
 
     const ownDataRole = await makeCustomRole(organization.id, {
-      permission: { llmCost: ["read"], log: ["read"] },
+      permission: { usage: ["read"], log: ["read"] },
     });
     const ownDataAccount = await ServiceAccountModel.create({
       organizationId: organization.id,
@@ -977,7 +1275,7 @@ describe("service account API authentication", () => {
 
     const organizationDataRole = await makeCustomRole(organization.id, {
       permission: {
-        llmCost: ["read"],
+        usage: ["read"],
         log: ["read", "admin"],
         member: ["read"],
       },

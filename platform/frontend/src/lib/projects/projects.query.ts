@@ -4,6 +4,7 @@ import {
   MAX_PROJECT_UPLOAD_BYTES,
   MAX_PROJECT_UPLOAD_MB,
 } from "@archestra/shared";
+import { SIDEBAR_PINNED_PROJECTS_QUERY as SEEDED_PINNED_PROJECTS_QUERY } from "@archestra/shared/document-seed";
 import {
   keepPreviousData,
   useMutation,
@@ -28,6 +29,7 @@ import {
   handleApiError,
   throwOnApiError,
 } from "@/lib/utils/api";
+import { fetchAllPages } from "@/lib/utils/fetch-all-pages";
 
 const {
   bulkDeleteProjects,
@@ -85,14 +87,29 @@ export function useProjects(
 }
 
 /**
+ * Every project the viewer can see, read page by page: for a picker with no
+ * server-side search, which would otherwise stop at the first page.
+ */
+export function useAllProjects(options?: { enabled?: boolean }) {
+  const { data: canReadProjects } = useHasPermissions({ project: ["read"] });
+  return useQuery({
+    queryKey: ["projects", "list", "all"],
+    enabled: (options?.enabled ?? true) && !!canReadProjects,
+    queryFn: () =>
+      fetchAllPages(async (page) => {
+        const { data, error } = await getProjects({ query: page });
+        throwOnApiError(error);
+        return { data: data?.data ?? [], total: data?.pagination?.total };
+      }),
+  });
+}
+
+/**
  * The sidebar's read of the pinned projects. The server seeds a full page
  * load of a shell-seeded route with it, under the same key.
  */
-export const SIDEBAR_PINNED_PROJECTS_QUERY = {
-  pinned: true,
-  limit: 100,
-  offset: 0,
-} as const satisfies ProjectListQuery;
+export const SIDEBAR_PINNED_PROJECTS_QUERY =
+  SEEDED_PINNED_PROJECTS_QUERY satisfies ProjectListQuery;
 
 /** The cache key of one page of the projects list. */
 export function projectListQueryKey({
@@ -324,10 +341,11 @@ export function usePinProject() {
       }
       return true;
     },
-    onSuccess: (ok, { id }) => {
+    onSuccess: (ok, { id, pinned }) => {
       if (!ok) return;
       queryClient.invalidateQueries({ queryKey: ["projects", "list"] });
       queryClient.invalidateQueries({ queryKey: ["projects", id] });
+      toast.success(pinned ? "Project pinned" : "Project unpinned");
     },
   });
 }

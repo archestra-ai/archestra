@@ -20,9 +20,10 @@ import {
   predefinedPermissionsMap,
   withDerivedPermissions,
 } from "@archestra/shared/access-control";
+import { type FixedRole, getFixedRole } from "@archestra/shared/fixed-roles";
 import { and, eq, getTableColumns, ilike, inArray, sql } from "drizzle-orm";
 import { LRUCacheManager } from "@/cache-manager";
-import db, { schema } from "@/database";
+import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import logger from "@/logging";
 import type { OrganizationRole } from "@/types";
 import RoleCompositionModel from "./role-composition";
@@ -49,6 +50,25 @@ const generatePredefinedRole = (
   updatedAt: new Date(),
 });
 
+/**
+ * A fixed role as an organization role: code-defined like the predefined
+ * roles, so it reads as `predefined` (immutable) everywhere a role is shown.
+ */
+const generateFixedRole = (
+  fixed: FixedRole,
+  organizationId: string,
+): OrganizationRole => ({
+  id: fixed.role,
+  role: fixed.role,
+  name: fixed.name,
+  description: fixed.description,
+  organizationId,
+  permission: withDerivedPermissions(fixed.permission),
+  predefined: true,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+});
+
 class OrganizationRoleModel {
   static async getPermissionsBatch(params: {
     identifiers: string[];
@@ -57,12 +77,12 @@ class OrganizationRoleModel {
     const permissions: Record<string, Permissions> = Object.create(null);
     const missing: string[] = [];
     for (const identifier of new Set(params.identifiers)) {
-      if (identifier === OWNER_ROLE_NAME) {
-        permissions[identifier] =
-          OrganizationRoleModel.getPredefinedRolePermissions(ADMIN_ROLE_NAME);
-      } else if (OrganizationRoleModel.isPredefinedRole(identifier)) {
+      if (OrganizationRoleModel.isPredefinedRole(identifier)) {
         permissions[identifier] =
           OrganizationRoleModel.getPredefinedRolePermissions(identifier);
+      } else if (getFixedRole(identifier)) {
+        permissions[identifier] =
+          OrganizationRoleModel.getFixedRolePermissions(identifier);
       } else {
         const cached = rolePermissionsCache.get(
           OrganizationRoleModel.getPermissionsCacheKey(
@@ -99,6 +119,15 @@ class OrganizationRoleModel {
           permissions[role.role],
         );
       }
+    }
+    // The same rule as getPermissions: better-auth's legacy creator role
+    // means Admin only while no custom role has taken the name.
+    if (
+      params.identifiers.includes(OWNER_ROLE_NAME) &&
+      !(OWNER_ROLE_NAME in permissions)
+    ) {
+      permissions[OWNER_ROLE_NAME] =
+        OrganizationRoleModel.getPredefinedRolePermissions(ADMIN_ROLE_NAME);
     }
     return permissions;
   }
@@ -154,6 +183,23 @@ class OrganizationRoleModel {
     //   "OrganizationRoleModel.isPredefinedRole: completed",
     // );
     return result;
+  }
+
+  /**
+   * Whether a role is defined in code — predefined or fixed — and therefore
+   * cannot be edited, deleted, or claimed by a custom role.
+   */
+  static isBuiltInRole(roleName: string): boolean {
+    return (
+      OrganizationRoleModel.isPredefinedRole(roleName) ||
+      getFixedRole(roleName) !== undefined
+    );
+  }
+
+  /** Permissions of a fixed role, or none for an unknown identifier. */
+  static getFixedRolePermissions(identifier: string): Permissions {
+    const fixed = getFixedRole(identifier);
+    return fixed ? withDerivedPermissions(fixed.permission) : {};
   }
 
   /**
@@ -226,8 +272,8 @@ class OrganizationRoleModel {
       return { canDelete: false, reason: "Role not found" };
     }
 
-    // Check if it's a predefined role
-    if (OrganizationRoleModel.isPredefinedRole(role.role)) {
+    // Check if it's a built-in (predefined or fixed) role
+    if (OrganizationRoleModel.isBuiltInRole(role.role)) {
       logger.debug(
         { roleId },
         "OrganizationRoleModel.canDelete: cannot delete predefined role",
@@ -331,6 +377,8 @@ class OrganizationRoleModel {
       );
       return generatePredefinedRole(identifier, organizationId);
     }
+    const fixed = getFixedRole(identifier);
+    if (fixed) return generateFixedRole(fixed, organizationId);
 
     const [result] = await db
       .select({
@@ -383,6 +431,9 @@ class OrganizationRoleModel {
       );
       return generatePredefinedRole(roleId, organizationId);
     }
+    // A fixed role's id is its identifier.
+    const fixed = getFixedRole(roleId);
+    if (fixed) return generateFixedRole(fixed, organizationId);
 
     // Query custom role from database by ID
     const [result] = await db
@@ -441,6 +492,9 @@ class OrganizationRoleModel {
     // SPDX-SnippetEnd
     if (OrganizationRoleModel.isPredefinedRole(identifier)) {
       return OrganizationRoleModel.getPredefinedRolePermissions(identifier);
+    }
+    if (getFixedRole(identifier)) {
+      return OrganizationRoleModel.getFixedRolePermissions(identifier);
     }
 
     const cacheKey = OrganizationRoleModel.getPermissionsCacheKey(
@@ -555,25 +609,20 @@ class OrganizationRoleModel {
     limit: number;
     offset: number;
     name?: string;
-    isAdmin: boolean;
+    /** Leave out the built-in roles: only what the organization authored. */
+    customOnly?: boolean;
   }): Promise<{ data: OrganizationRole[]; total: number }> {
-    const { organizationId, limit, offset, name, isAdmin } = params;
+    const { organizationId, limit, offset, name, customOnly } = params;
 
     const normalizedSearch = name?.trim().toLowerCase();
-    const predefinedRoles = OrganizationRoleModel.getPredefinedOnly(
-      organizationId,
-    ).filter((role) => {
-      if (!normalizedSearch) return true;
-      return role.name.toLowerCase().includes(normalizedSearch);
-    });
-
-    if (!isAdmin) {
-      const pagedPredefined = predefinedRoles.slice(offset, offset + limit);
-      return {
-        data: pagedPredefined,
-        total: predefinedRoles.length,
-      };
-    }
+    const predefinedRoles = customOnly
+      ? []
+      : OrganizationRoleModel.getPredefinedOnly(organizationId).filter(
+          (role) => {
+            if (!normalizedSearch) return true;
+            return role.name.toLowerCase().includes(normalizedSearch);
+          },
+        );
 
     const customFilters = [
       eq(schema.organizationRolesTable.organizationId, organizationId),
@@ -643,6 +692,8 @@ class OrganizationRoleModel {
     name: string;
     description?: string | null;
     permission: Permissions;
+    /** Runs in the insert's transaction, e.g. to write the role's labels. */
+    onCreated?: (roleId: string, tx: Transaction) => Promise<void>;
   }): Promise<OrganizationRole> {
     const permission = OrganizationRoleModel.sanitizePermissions(
       params.permission,
@@ -652,17 +703,21 @@ class OrganizationRoleModel {
       "OrganizationRoleModel.create: inserting",
     );
 
-    const [result] = await db
-      .insert(schema.organizationRolesTable)
-      .values({
-        id: crypto.randomUUID(),
-        organizationId: params.organizationId,
-        role: params.role,
-        name: params.name,
-        description: params.description ?? null,
-        permission: JSON.stringify(permission),
-      })
-      .returning();
+    const result = await withDbTransaction(async (tx) => {
+      const [row] = await tx
+        .insert(schema.organizationRolesTable)
+        .values({
+          id: crypto.randomUUID(),
+          organizationId: params.organizationId,
+          role: params.role,
+          name: params.name,
+          description: params.description ?? null,
+          permission: JSON.stringify(permission),
+        })
+        .returning();
+      await params.onCreated?.(row.id, tx);
+      return row;
+    });
 
     return { ...result, permission, predefined: false };
   }

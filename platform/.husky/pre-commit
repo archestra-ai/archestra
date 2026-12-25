@@ -1,7 +1,16 @@
+# With the dev VM (IS_DEV_VM_USED=1, see dev-vm/) this machine has no
+# node_modules to check with: the check runs in the VM. dev-vm sends it what
+# this commit stages, and git there answers as here. The check reads the
+# files as they are in the worktree. It fails closed: a worktree that is not
+# synced refuses the commit.
+if [ -n "${IS_DEV_VM_USED:-}" ]; then
+  cd platform
+  exec dev-vm run pnpm commit:check
+fi
 cd platform
 if ! pnpm commit:check; then
   echo ""
-  echo "💡 Tip: Run 'pnpm lint:fix -- --unsafe && pnpm -r knip --fix' to auto-fix formatting and unused exports."
+  echo "💡 Tip: Run 'pnpm lint:fix:unsafe && pnpm -r knip --fix' to auto-fix formatting and unused exports."
   echo ""
   exit 1
 fi

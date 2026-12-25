@@ -7,9 +7,9 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSettingsAreaAccess } from "@/app/_parts/use-settings-area-access";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { connectorSupportsAutoSync } from "./connector-dialog-config";
 import { CreateConnectorDialog } from "./create-connector-dialog";
 
@@ -60,7 +60,7 @@ Element.prototype.releasePointerCapture = vi.fn();
 const mockMutateAsync = vi.fn();
 
 vi.mock("@/app/_parts/use-settings-area-access");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const mockStartGoogleDriveOAuth = vi.fn();
 const MOCK_VAF_ADD_ON_DOWNLOAD_URL =
@@ -69,7 +69,7 @@ const MOCK_VAF_ADD_ON_DOWNLOAD_URL =
 // Both M-Files gates open by default: the suite exercises the M-Files form,
 // including its Application Account (OAuth) fields. The gate tests flip
 // individual flags through mockUseFeature.
-// biome-ignore lint/suspicious/noExplicitAny: a feature value is a boolean for most flags but an object for some (kbGoogleDriveOAuth)
+// oxlint-disable-next-line typescript/no-explicit-any -- a feature value is a boolean for most flags but an object for some (kbGoogleDriveOAuth)
 const mockUseFeature = vi.fn((_key: string): any => true);
 // Enterprise + auto-sync permission default OFF so the historical org-wide
 // default holds across the suite; the auto-sync-default tests flip them.
@@ -505,9 +505,7 @@ describe("CreateConnectorDialog", () => {
       expect(
         screen.getByLabelText("Labels to Skip (optional)"),
       ).toBeInTheDocument();
-      expect(
-        screen.queryByLabelText("File Types (optional)"),
-      ).not.toBeInTheDocument();
+      expect(screen.getByLabelText("File Types (optional)")).not.toBeVisible();
 
       await user.click(
         screen.getByRole("switch", { name: /Include Repository Files/ }),
@@ -788,12 +786,69 @@ describe("CreateConnectorDialog", () => {
       return { ...result, user };
     }
 
-    it("shows crawl fields and hides credential fields", async () => {
+    it("shows crawl fields and optional basic auth fields", async () => {
       await renderWebCrawlerConfigureStep();
 
       expect(screen.getByLabelText(/^Start URL$/)).toBeInTheDocument();
+      expect(screen.getByLabelText("Username (optional)")).toBeInTheDocument();
+      expect(screen.getByLabelText("Password (optional)")).toBeInTheDocument();
       expect(screen.queryByLabelText(/^Email$/)).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/Token/)).not.toBeInTheDocument();
+    });
+
+    it("submits basic auth as connector credentials", async () => {
+      mockMutateAsync.mockResolvedValue({ id: "connector-1" });
+      const { user } = await renderWebCrawlerConfigureStep();
+
+      fireEvent.change(screen.getByLabelText(/^Name$/), {
+        target: { value: "Intranet" },
+      });
+      fireEvent.change(screen.getByLabelText(/^Start URL$/), {
+        target: { value: "https://intranet.example.com/" },
+      });
+      fireEvent.change(screen.getByLabelText("Username (optional)"), {
+        target: { value: "crawler" },
+      });
+      fireEvent.change(screen.getByLabelText("Password (optional)"), {
+        target: { value: "site-password" },
+      });
+
+      await user.click(
+        screen.getByRole("button", { name: "Create Connector" }),
+      );
+
+      await waitFor(() => {
+        expect(mockMutateAsync).toHaveBeenCalledTimes(1);
+      });
+      const [call] = mockMutateAsync.mock.calls;
+      expect(call[0].credentials).toEqual({
+        email: "crawler",
+        apiToken: "site-password",
+      });
+      expect(call[0].config).not.toHaveProperty("username");
+    });
+
+    it("requires a username when a password is entered", async () => {
+      const { user } = await renderWebCrawlerConfigureStep();
+
+      fireEvent.change(screen.getByLabelText(/^Name$/), {
+        target: { value: "Intranet" },
+      });
+      fireEvent.change(screen.getByLabelText(/^Start URL$/), {
+        target: { value: "https://intranet.example.com/" },
+      });
+      fireEvent.change(screen.getByLabelText("Password (optional)"), {
+        target: { value: "site-password" },
+      });
+
+      await user.click(
+        screen.getByRole("button", { name: "Create Connector" }),
+      );
+
+      expect(
+        await screen.findByText("Enter the username for this password"),
+      ).toBeInTheDocument();
+      expect(mockMutateAsync).not.toHaveBeenCalled();
     });
 
     it("submits crawl config without credentials", async () => {
@@ -1022,7 +1077,7 @@ describe("CreateConnectorDialog", () => {
       ).not.toBeChecked();
     });
 
-    it("shows permission sync with all beta flags off", async () => {
+    it("shows permission sync with all feature flags off", async () => {
       mockUseFeature.mockImplementation(() => false);
       await renderConfigureStep();
       expect(
@@ -1164,7 +1219,7 @@ describe("CreateConnectorDialog", () => {
     async function renderMFilesConfigureStep() {
       const user = userEvent.setup();
       const result = renderDialog();
-      // The M-Files tile appears only after the beta flag arrives with the
+      // The M-Files tile appears only after its flag arrives with the
       // config query, so the first lookup must await it.
       await user.click(await screen.findByText("M-Files"));
       await waitFor(() => {
@@ -1327,7 +1382,7 @@ describe("CreateConnectorDialog", () => {
       const follows = (earlier: Element, later: Element) =>
         Boolean(
           earlier.compareDocumentPosition(later) &
-            Node.DOCUMENT_POSITION_FOLLOWING,
+          Node.DOCUMENT_POSITION_FOLLOWING,
         );
       expect(follows(addOn, vaultGuid)).toBe(true);
       expect(follows(vaultGuid, url)).toBe(true);
@@ -1548,30 +1603,31 @@ describe("CreateConnectorDialog", () => {
       ["M-Files", "Password", "m-files-auto-sync-permissions"],
     ];
 
-    it.each(
-      CREDENTIAL_REQUIREMENTS,
-    )("points %s's %s field at its own setup docs", async (connector, credentialField, docsAnchor) => {
-      const user = userEvent.setup();
-      renderDialog();
-      await user.click(screen.getByText(connector));
-      await waitFor(() => {
-        expect(screen.getByLabelText(/^Name$/)).toBeInTheDocument();
-      });
+    it.each(CREDENTIAL_REQUIREMENTS)(
+      "points %s's %s field at its own setup docs",
+      async (connector, credentialField, docsAnchor) => {
+        const user = userEvent.setup();
+        renderDialog();
+        await user.click(screen.getByText(connector));
+        await waitFor(() => {
+          expect(screen.getByLabelText(/^Name$/)).toBeInTheDocument();
+        });
 
-      const field = screen.getByLabelText(credentialField);
-      const formItem = field.closest('[data-slot="form-item"]');
-      expect(formItem).not.toBeNull();
-      // The dialog header carries a "Learn more" of its own, so the field's
-      // link is found by scoping to the field, and identified by its anchor.
-      expect(
-        within(formItem as HTMLElement).getByRole("link", {
-          name: /Learn more/,
-        }),
-      ).toHaveAttribute(
-        "href",
-        `https://archestra.ai/docs/knowledge/connectors/${docsAnchor.replace("-auto-sync-permissions", "")}#${docsAnchor}`,
-      );
-    });
+        const field = screen.getByLabelText(credentialField);
+        const formItem = field.closest('[data-slot="form-item"]');
+        expect(formItem).not.toBeNull();
+        // The dialog header carries a "Learn more" of its own, so the field's
+        // link is found by scoping to the field, and identified by its anchor.
+        expect(
+          within(formItem as HTMLElement).getByRole("link", {
+            name: /Learn more/,
+          }),
+        ).toHaveAttribute(
+          "href",
+          `https://archestra.ai/docs/knowledge/connectors/${docsAnchor.replace("-auto-sync-permissions", "")}#${docsAnchor}`,
+        );
+      },
+    );
 
     it("drops the requirement when the visibility is not auto-sync", async () => {
       const { user } = await renderConfigureStep(); // Jira defaults to auto-sync

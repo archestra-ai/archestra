@@ -65,7 +65,7 @@ export async function deployGithubWithRoster(params: GithubFixtures) {
 export async function declareGithub(params: GithubFixtures) {
   const { organizationId, userId } = params;
   config.openappa.enabled = true;
-  config.daggerRuntime.enabled = true;
+  config.codeRuntime.enabled = true;
   const catalog = await params.makeInternalMcpCatalog({
     organizationId,
     name: "GitHub prod",

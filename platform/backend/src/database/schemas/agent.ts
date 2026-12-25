@@ -5,13 +5,11 @@ import type {
 } from "@archestra/shared";
 import { type SQL, sql } from "drizzle-orm";
 import {
-  bigint,
   boolean,
   check,
   index,
   integer,
   jsonb,
-  numeric,
   text,
   timestamp,
   uniqueIndex,
@@ -27,12 +25,12 @@ import type {
 import type { AgentActivationSkillMode } from "@/types/agent-activation-skill-policy";
 import type { AgentRuntime } from "@/types/agent-runtime";
 import type { NetworkPolicy } from "@/types/environment";
+import autoRoutersTable from "./auto-router";
 import environmentsTable from "./environment";
 import identityProvidersTable from "./identity-provider";
 import llmProviderApiKeysTable from "./llm-provider-api-key";
 import modelsTable from "./model";
 import modelPoolsTable from "./model-pool";
-import routingScorerVersionsTable from "./routing-scorer-version";
 import secretsTable from "./secret";
 import serviceAccountsTable from "./service-account";
 import { softDeletablePgTable } from "./soft-deletable-table";
@@ -120,27 +118,13 @@ const agentsTable = softDeletablePgTable(
       onDelete: "set null",
     }),
     /**
-     * Auto routing (the org's `llm_proxy` row only). Server-managed: written
-     * under the routing-plan lock, which also bumps `autoRoutingGeneration`.
+     * Runs on this auto router: each session goes to its fast, normal or
+     * smart tier. `llmApiKeyId`, `modelId` and `modelPoolId` are then null.
+     * Never set on Agent Runtime agents. ON DELETE SET NULL.
      */
-    autoRoutingEnabled: boolean("auto_routing_enabled")
-      .notNull()
-      .default(false),
-    autoRoutingBudgetUsdPerDay: numeric("auto_routing_budget_usd_per_day", {
-      precision: 12,
-      scale: 2,
+    autoRouterId: uuid("auto_router_id").references(() => autoRoutersTable.id, {
+      onDelete: "set null",
     }),
-    autoRoutingScorerVersionId: uuid(
-      "auto_routing_scorer_version_id",
-    ).references(() => routingScorerVersionsTable.id),
-    autoRoutingGeneration: bigint("auto_routing_generation", { mode: "number" })
-      .notNull()
-      .default(0),
-    autoRoutingPlannedGeneration: bigint("auto_routing_planned_generation", {
-      mode: "number",
-    })
-      .notNull()
-      .default(0),
 
     /** Optional Identity Provider for JWKS-based JWT validation on MCP Gateway requests */
     identityProviderId: text("identity_provider_id").references(
@@ -149,9 +133,17 @@ const agentsTable = softDeletablePgTable(
     ),
 
     /**
+     * @deprecated Replaced by `agent_identity_bindings`, which ties the
+     * identity to an identity provider. Migration 0641 copied its values
+     * there. Nothing reads or writes it; kept because columns are never
+     * dropped.
+     */
+    entraAgentIdentityId: text("entra_agent_identity_id"),
+
+    /**
      * Optional Environment whose runtime + egress NetworkPolicy this agent's
      * code sandbox runs under. Null = the shared/default runtime. The agent's
-     * Dagger engine is provisioned per-environment and inherits the
+     * sandbox pods run per-environment and inherit the
      * environment's `networkPolicy` (same machinery as MCP server pods).
      * ON DELETE SET NULL — deleting an environment falls the agent back to the
      * default runtime rather than orphaning it.
@@ -271,6 +263,17 @@ const agentsTable = softDeletablePgTable(
       .default(false),
 
     /**
+     * "Progressive subagent loading" for Manual subagents: when on, the
+     * assigned delegation targets are not listed as `agent__…` tools and are
+     * reached through search_tools/run_tool instead. Has no effect while
+     * `accessAllSubagents` is on: that set has no bound, so it is always
+     * loaded progressively.
+     */
+    progressiveSubagentLoading: boolean("progressive_subagent_loading")
+      .notNull()
+      .default(false),
+
+    /**
      * MCP gateways: how incoming requests are load-balanced across the
      * subagents assigned to the gateway, including algorithm, per-subagent
      * weights, and retry/fallback policy for failed subagent requests.
@@ -320,6 +323,9 @@ const agentsTable = softDeletablePgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    // Deleting a secret checks every foreign key to it; without this
+    // index each delete scanned the whole table.
+    index("agents_runtime_secret_id_idx").on(table.runtimeSecretId),
     uniqueIndex("agents_slug_idx")
       .on(table.slug)
       .where(sql`${table.slug} IS NOT NULL AND ${table.deletedAt} IS NULL`),

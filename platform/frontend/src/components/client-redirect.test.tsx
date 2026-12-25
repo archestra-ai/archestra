@@ -4,7 +4,7 @@ import { ClientRedirect } from "./client-redirect";
 
 const { mockReplace } = vi.hoisted(() => ({ mockReplace: vi.fn() }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => ({ replace: mockReplace }),
 }));
 

@@ -15,7 +15,7 @@ import {
   updateRuntimeCredentialDefinition,
 } from "@/services/agent-runtime/runtime-credentials";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
-import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "@/test";
 import { bindOrganizationCredential } from "@/test/openappa-credentials";
 import {
   createGithubApp,
@@ -123,6 +123,27 @@ describe("composing an organization's declarations", () => {
       { batteryName: "claude-code", catalogId: null, status: "active" },
       { batteryName: "coding", catalogId: null, status: "active" },
     ]);
+  });
+
+  test("the shipped default leaves no battery annotator to a model this deployment cannot ask", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+
+    const effective =
+      await openappaBatteriesService.getEffectivePolicy(organizationId);
+
+    const composed = parsePolicyToml(effective.content)?.policy as
+      | { annotator?: { name: string; builtin?: string }[] }
+      | undefined;
+    const builtins = (composed?.annotator ?? []).flatMap(({ name, builtin }) =>
+      builtin === undefined ? [] : [{ name, builtin }],
+    );
+    expect(builtins.length).toBeGreaterThan(0);
+    expect(builtins.filter(({ builtin }) => builtin !== "archestra")).toEqual(
+      [],
+    );
   });
 
   test("recompiles a cached revision-zero policy when the shipped default changes", async ({
@@ -642,33 +663,32 @@ describe("validating against this deployment", () => {
       ["an IPv4-mapped loopback", "http://[::ffff:127.0.0.1]:3000", false],
       ["the IPv6 unspecified address", "http://[::]:3000", false],
       ["a private address", "http://10.0.0.5:3000", true],
-    ] as const)("under %s, the starter composes and names the host only when the organization runs it", async ([
-      ,
-      url,
-      hinted,
-    ], { makeOrganization }) => {
-      config.frontendBaseUrl = url;
-      const organizationId = (await makeOrganization()).id;
-      const starter = (await guardrailsPolicyService.get(organizationId))
-        .content;
-      const resolution = await openappaDeclarations.resolve({
-        organizationId,
-        content: starter,
-      });
-      const composed = await openappaDeclarations.composeForCheck({
-        root: starter,
-        resolution,
-        deployed: await openappaBatteriesService.deployedBatteries({
+    ] as const)(
+      "under %s, the starter composes and names the host only when the organization runs it",
+      async ([, url, hinted], { makeOrganization }) => {
+        config.frontendBaseUrl = url;
+        const organizationId = (await makeOrganization()).id;
+        const starter = (await guardrailsPolicyService.get(organizationId))
+          .content;
+        const resolution = await openappaDeclarations.resolve({
           organizationId,
+          content: starter,
+        });
+        const composed = await openappaDeclarations.composeForCheck({
+          root: starter,
           resolution,
-        }),
-      });
-      expect(composed.errors).toEqual([]);
-      const policy = parsePolicyToml(composed.content ?? "")?.policy as {
-        deployment: { hint?: string };
-      };
-      expect(policy.deployment.hint !== undefined).toBe(hinted);
-    });
+          deployed: await openappaBatteriesService.deployedBatteries({
+            organizationId,
+            resolution,
+          }),
+        });
+        expect(composed.errors).toEqual([]);
+        const policy = parsePolicyToml(composed.content ?? "")?.policy as {
+          deployment: { hint?: string };
+        };
+        expect(policy.deployment.hint !== undefined).toBe(hinted);
+      },
+    );
   });
 
   test("a starter whose archestra battery has no catalog here is refused when it is new, and warned about when it is the current revision", async ({
@@ -799,12 +819,12 @@ describe("validating against this deployment", () => {
 });
 
 describe("a battery with targets", () => {
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   beforeEach(() => {
     config.openappa.enabled = true;
   });
   afterEach(() => {
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   });
 
   test("waits for its multi-user credentials, then deploys that target only while the sandbox runs", async ({
@@ -826,7 +846,7 @@ describe("a battery with targets", () => {
       name: "acme_prod__list",
       rawName: "list",
     });
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     const { entry } = await uploadTargetedAcme({ organizationId, userId });
     await declare({
       organizationId,
@@ -876,12 +896,144 @@ describe("a battery with targets", () => {
       composesBaseRule: true,
     });
 
-    config.daggerRuntime.enabled = false;
+    config.codeRuntime.enabled = false;
     expect(await acme()).toEqual({
       status: "active",
       deploysTarget: false,
       composesBaseRule: true,
     });
+  });
+
+  test("a battery is ready while only the credential it works without is unbound", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    await makeMember(userId, organizationId, { role: ADMIN_ROLE_NAME });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Acme prod",
+    });
+    await makeTool({
+      catalogId: catalog.id,
+      name: "acme_prod__list",
+      rawName: "list",
+    });
+    config.codeRuntime.enabled = true;
+    const { entry } = await uploadTargetedAcme({
+      organizationId,
+      userId,
+      optional: true,
+    });
+    await declare({
+      organizationId,
+      userId,
+      content: root(entry, ["acme_prod"]),
+    });
+    const { batteries } =
+      await openappaBatteriesService.policyDeclarations(organizationId);
+    expect(batteries.find(({ name }) => name === "acme")).toMatchObject({
+      status: "active",
+      composed: true,
+      credentials: [{ variable: ACME_TOKEN, key: null, optional: true }],
+    });
+    const { content, lastError } =
+      await openappaBatteriesService.recompile(organizationId);
+    expect(lastError).toBeNull();
+    // The target's own rule composes, not the base alone.
+    expect(content).toContain("acme.visibility");
+
+    // Once bound, losing its value leaves the battery's rules in force too.
+    await bindOrganizationCredential({
+      organizationId,
+      userId,
+      variable: ACME_TOKEN,
+      key: "acme-token",
+    });
+    await RuntimeCredentialConnectionModel.delete({
+      organizationId,
+      scope: "organization",
+      credentialId: "acme-token",
+    });
+    const after = await openappaBatteriesService.recompile(organizationId);
+    expect(after.content).toContain("acme.visibility");
+    expect(
+      (
+        await openappaBatteriesService.policyDeclarations(organizationId)
+      ).batteries.find(({ name }) => name === "acme"),
+    ).toMatchObject({ status: "active", composed: true });
+  });
+
+  test("Google Drive keeps its rules once the shared key it works without loses its value", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    await makeMember(userId, organizationId, { role: ADMIN_ROLE_NAME });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Drive prod",
+    });
+    await makeTool({
+      catalogId: catalog.id,
+      name: "drive_prod__create_file",
+      rawName: "create_file",
+    });
+    config.codeRuntime.enabled = true;
+    await declare({
+      organizationId,
+      userId,
+      content: `include = ["batteries/google-workspace/appa.toml"]
+[aliases.mcp]
+google-workspace = ["drive_prod"]
+[policy]
+version = 2
+`,
+    });
+    await bindOrganizationCredential({
+      organizationId,
+      userId,
+      variable: "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY",
+      key: "google-key",
+    });
+    const drive = async () => {
+      const { content, lastError } =
+        await openappaBatteriesService.recompile(organizationId);
+      expect(lastError).toBeNull();
+      const { batteries } =
+        await openappaBatteriesService.policyDeclarations(organizationId);
+      const rules = (
+        parsePolicyToml(content)?.policy as
+          | { tool: Array<{ name: string; annotator?: string }> }
+          | undefined
+      )?.tool;
+      return {
+        status: batteries.find(({ name }) => name === "google-workspace")
+          ?.status,
+        // The first rule of a tool decides.
+        checksWrites: rules?.find(({ name }) => name.endsWith("create_file"))
+          ?.annotator,
+      };
+    };
+    const enforced = await drive();
+    expect(enforced).toEqual({
+      status: "active",
+      checksWrites: "google-workspace.drive-readers",
+    });
+    await RuntimeCredentialConnectionModel.delete({
+      organizationId,
+      scope: "organization",
+      credentialId: "google-key",
+    });
+    expect(await drive()).toEqual(enforced);
   });
 
   test("the remedies and audience views read a deployed target's rule in place of the base rule it shadows", async ({
@@ -903,7 +1055,7 @@ describe("a battery with targets", () => {
       name: "acme_prod__list",
       rawName: "list",
     });
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     const { entry } = await uploadTargetedAcme({ organizationId, userId });
     await declare({
       organizationId,
@@ -938,7 +1090,7 @@ describe("a battery with targets", () => {
     };
     expect(await views()).toEqual({ blocks: [], internal: "builtin" });
 
-    config.daggerRuntime.enabled = false;
+    config.codeRuntime.enabled = false;
     expect(await views()).toEqual({
       blocks: [{ kind: "approvals", unservedMarks: ["acme-review"] }],
       internal: "unmapped",
@@ -953,7 +1105,7 @@ describe("a battery with targets", () => {
     const organizationId = (await makeOrganization()).id;
     const userId = (await makeUser()).id;
     await makeMember(userId, organizationId, { role: ADMIN_ROLE_NAME });
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     const { entry } = await uploadTargetedNotary({ organizationId, userId });
     await bindOrganizationCredential({
       organizationId,
@@ -1013,7 +1165,7 @@ describe("a battery with targets", () => {
       name: "github_prod__get_issue",
       rawName: "get_issue",
     });
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     const content = `include = ["batteries/github/appa.toml"]
 
 [aliases.mcp]
@@ -1055,9 +1207,9 @@ readers = { "github:1" = "ana@corp.example" }
 });
 
 describe("the host member roster", () => {
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   afterEach(() => {
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   });
 
   const ANA = GitHubUserIdSchema.parse(1001);
@@ -1464,6 +1616,8 @@ command = ["python3", "check.py"]
 async function uploadTargetedAcme(params: {
   organizationId: string;
   userId: string;
+  /** Whether the target works without its credential. */
+  optional?: boolean;
 }) {
   const empty = "[policy]\nversion = 2\n";
   return openappaBatteriesService.uploadPackage({
@@ -1479,6 +1633,7 @@ policy = "single-user.toml"
 
 [battery.targets.multi-user]
 policy = "multi-user.toml"
+${params.optional ? `optional_credentials = ["${ACME_TOKEN}"]` : ""}
 `,
       },
       {
@@ -1646,3 +1801,128 @@ async function declare(params: {
   }
   await openappaBatteriesService.recompile(organizationId);
 }
+
+describe("a server editor's battery change", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test("is refused for a battery the policy includes as an uploaded package, which the policy check passes only as its bundled entry", async ({
+    makeOrganization,
+    makeInternalMcpCatalog,
+  }) => {
+    config.openappa.enabled = true;
+    const org = await makeOrganization();
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      name: "Docs",
+      serverUrl: "https://learn.microsoft.com/api/mcp",
+    });
+    const uploaded = `batteries/microsoft-learn@sha256-${"a".repeat(64)}/appa.toml`;
+    // The policy includes the uploaded package under the bundled name.
+    vi.spyOn(openappaDeclarations, "resolve").mockResolvedValue({
+      entries: [{ entry: uploaded, name: "microsoft-learn" }],
+      credentials: {},
+    } as never);
+    for (const change of ["attach", "detach"] as const)
+      await expect(
+        openappaBatteriesService.serverChangeContent({
+          organizationId: org.id,
+          content: `include = ["${uploaded}"]\n\n[policy]\nversion = 2\n`,
+          batteryName: "microsoft-learn",
+          catalogId: catalog.id,
+          change,
+        }),
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        message: expect.stringContaining("as an uploaded package"),
+      });
+  });
+
+  test("is refused when another battery the policy includes declares the same namespace, whose servers the change would move too", async ({
+    makeOrganization,
+    makeInternalMcpCatalog,
+  }) => {
+    config.openappa.enabled = true;
+    const org = await makeOrganization();
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      name: "Docs",
+      serverUrl: "https://learn.microsoft.com/api/mcp",
+    });
+    const bundled = "batteries/microsoft-learn/appa.toml";
+    const uploaded = `batteries/learn-extras@sha256-${"a".repeat(64)}/appa.toml`;
+    // An uploaded package declares the bundled battery's namespace too.
+    vi.spyOn(openappaDeclarations, "resolve").mockResolvedValue({
+      entries: [
+        {
+          entry: bundled,
+          name: "microsoft-learn",
+          battery: { namespaces: ["microsoft-learn"] },
+        },
+        {
+          entry: uploaded,
+          name: "learn-extras",
+          battery: { namespaces: ["microsoft-learn"] },
+        },
+      ],
+      aliases: [{ namespace: "microsoft-learn", servers: ["other_docs"] }],
+      credentials: {},
+    } as never);
+    for (const change of ["attach", "detach"] as const)
+      await expect(
+        openappaBatteriesService.serverChangeContent({
+          organizationId: org.id,
+          content: `include = ["${bundled}", "${uploaded}"]\n\n[policy]\nversion = 2\n`,
+          batteryName: "microsoft-learn",
+          catalogId: catalog.id,
+          change,
+        }),
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        message: expect.stringContaining(
+          "also declares the namespace microsoft-learn",
+        ),
+      });
+  });
+
+  test("is refused while another battery the policy includes cannot be read, as the policy check refuses it", async ({
+    makeOrganization,
+    makeInternalMcpCatalog,
+  }) => {
+    config.openappa.enabled = true;
+    const org = await makeOrganization();
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      name: "Docs",
+      serverUrl: "https://learn.microsoft.com/api/mcp",
+    });
+    const bundled = "batteries/microsoft-learn/appa.toml";
+    const missing = `batteries/gone@sha256-${"a".repeat(64)}/appa.toml`;
+    // The uploaded package's stored bytes are gone: nothing answers it.
+    vi.spyOn(openappaDeclarations, "resolve").mockResolvedValue({
+      entries: [
+        {
+          entry: bundled,
+          name: "microsoft-learn",
+          battery: { namespaces: ["microsoft-learn"] },
+        },
+        { entry: missing, name: "gone", battery: null },
+      ],
+      aliases: [{ namespace: "microsoft-learn", servers: ["other_docs"] }],
+      credentials: {},
+    } as never);
+    await expect(
+      openappaBatteriesService.serverChangeContent({
+        organizationId: org.id,
+        content: `include = ["${bundled}", "${missing}"]\n\n[policy]\nversion = 2\n`,
+        batteryName: "microsoft-learn",
+        catalogId: catalog.id,
+        change: "attach",
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining(`${missing}, which cannot be read`),
+    });
+  });
+});

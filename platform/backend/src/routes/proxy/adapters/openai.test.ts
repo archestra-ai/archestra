@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 import type { OpenAi } from "@/types";
+import { azureAdapterFactory } from "./azure";
+import { groqAdapterFactory } from "./groq";
+import { mistralAdapterFactory } from "./mistral";
 import { openaiAdapterFactory, withReplyAudioWithinLimit } from "./openai";
+import { xaiAdapterFactory } from "./xai";
 
 function createMockResponse(
   message: OpenAi.Types.ChatCompletionsResponse["choices"][0]["message"],
@@ -498,29 +502,17 @@ describe("OpenAIRequestAdapter", () => {
   });
 
   describe("isStreaming", () => {
-    test("returns true when stream is true", () => {
+    test.each([
+      { stream: true, expected: true },
+      { stream: false, expected: false },
+      { stream: undefined, expected: false },
+    ])("returns $expected when stream is $stream", ({ stream, expected }) => {
       const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        stream: true,
+        stream,
       });
 
       const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(true);
-    });
-
-    test("returns false when stream is false", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        stream: false,
-      });
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(false);
-    });
-
-    test("returns false when stream is undefined", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }]);
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(false);
+      expect(adapter.isStreaming()).toBe(expected);
     });
   });
 
@@ -911,69 +903,69 @@ describe("openaiAdapterFactory", () => {
 describe("OpenAIStreamAdapter", () => {
   type Chunk = OpenAi.Types.ChatCompletionChunk;
 
-  test.each([
-    false,
-    true,
-  ])("keeps reading until terminal usage with finish-chunk usage=%s", (finishHasUsage) => {
-    const adapter = openaiAdapterFactory.createStreamAdapter({
-      model: "test-model",
-      messages: [{ role: "user", content: "Hello" }],
-      stream: true,
-    });
-    const chunk = (choices: Chunk["choices"], tokens: number): Chunk => ({
-      id: "reply",
-      object: "chat.completion.chunk",
-      created: 1,
-      model: "test-model",
-      choices,
-      usage: {
-        prompt_tokens: tokens,
-        completion_tokens: tokens,
-        total_tokens: tokens * 2,
-      },
-    });
-    // An early usage-only chunk and an empty heartbeat are not terminal.
-    expect(adapter.processChunk(chunk([], 0)).isFinal).toBe(false);
-    expect(
-      adapter.processChunk({ ...chunk([], 0), usage: undefined }).isFinal,
-    ).toBe(false);
-    expect(
-      adapter.processChunk(
-        chunk(
-          [
-            {
-              index: 0,
-              delta: { role: "assistant", content: "Hello" },
-              finish_reason: null,
-            },
-          ],
-          0,
-        ),
-      ).isFinal,
-    ).toBe(false);
-    expect(
-      adapter.processChunk(
-        chunk(
-          [{ index: 0, delta: { content: " world" }, finish_reason: null }],
-          2,
-        ),
-      ).isFinal,
-    ).toBe(false);
-    expect(
-      adapter.processChunk({
-        ...chunk([{ index: 0, delta: {}, finish_reason: "stop" }], 2),
-        usage: finishHasUsage ? chunk([], 2).usage : undefined,
-      }).isFinal,
-    ).toBe(false);
-    expect(adapter.processChunk(chunk([], 7)).isFinal).toBe(true);
-    expect(adapter.toProviderResponse().choices[0].message.content).toBe(
-      "Hello world",
-    );
-    expect(adapter.state.usage).toMatchObject({
-      inputTokens: 7,
-      outputTokens: 7,
-    });
-  });
+  test.each([false, true])(
+    "keeps reading until terminal usage with finish-chunk usage=%s",
+    (finishHasUsage) => {
+      const adapter = openaiAdapterFactory.createStreamAdapter({
+        model: "test-model",
+        messages: [{ role: "user", content: "Hello" }],
+        stream: true,
+      });
+      const chunk = (choices: Chunk["choices"], tokens: number): Chunk => ({
+        id: "reply",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "test-model",
+        choices,
+        usage: {
+          prompt_tokens: tokens,
+          completion_tokens: tokens,
+          total_tokens: tokens * 2,
+        },
+      });
+      // An early usage-only chunk and an empty heartbeat are not terminal.
+      expect(adapter.processChunk(chunk([], 0)).isFinal).toBe(false);
+      expect(
+        adapter.processChunk({ ...chunk([], 0), usage: undefined }).isFinal,
+      ).toBe(false);
+      expect(
+        adapter.processChunk(
+          chunk(
+            [
+              {
+                index: 0,
+                delta: { role: "assistant", content: "Hello" },
+                finish_reason: null,
+              },
+            ],
+            0,
+          ),
+        ).isFinal,
+      ).toBe(false);
+      expect(
+        adapter.processChunk(
+          chunk(
+            [{ index: 0, delta: { content: " world" }, finish_reason: null }],
+            2,
+          ),
+        ).isFinal,
+      ).toBe(false);
+      expect(
+        adapter.processChunk({
+          ...chunk([{ index: 0, delta: {}, finish_reason: "stop" }], 2),
+          usage: finishHasUsage ? chunk([], 2).usage : undefined,
+        }).isFinal,
+      ).toBe(false);
+      expect(adapter.processChunk(chunk([], 7)).isFinal).toBe(true);
+      expect(adapter.toProviderResponse().choices[0].message.content).toBe(
+        "Hello world",
+      );
+      expect(adapter.state.usage).toMatchObject({
+        inputTokens: 7,
+        outputTokens: 7,
+      });
+    },
+  );
 
   function usageOf(endSse: string | Uint8Array): unknown {
     const text =
@@ -1171,6 +1163,41 @@ describe("OpenAIStreamAdapter", () => {
     };
     expect(message.reasoning_content).toBe("weighing it up");
     expect(message.content).toBe("the answer");
+  });
+
+  // Under Structured Outputs a model that refuses streams the refusal in
+  // `delta.refusal`, not `delta.content`. Those chunks were neither forwarded
+  // nor recorded, so the client saw an empty answer ending in "stop".
+  test("forwards streamed refusal deltas and records the refusal", () => {
+    const adapter = openaiAdapterFactory.createStreamAdapter();
+    const chunk = (delta: object, finish_reason: string | null = null) =>
+      ({
+        id: "chatcmpl-refusal",
+        object: "chat.completion.chunk",
+        created: 0,
+        model: "gpt-4o",
+        choices: [{ index: 0, delta, finish_reason }],
+      }) as unknown as Chunk;
+
+    const forwarded = [
+      chunk({ role: "assistant", content: null, refusal: null }),
+      chunk({ refusal: "I'm sorry, " }),
+      chunk({ refusal: "I can't help with that." }),
+      chunk({}, "stop"),
+    ]
+      .map((c) => adapter.processChunk(c).sseData)
+      .filter((sse) => sse !== null)
+      .map((sse) => (typeof sse === "string" ? sse : ""))
+      .join("");
+
+    expect(forwarded).toContain('"refusal":"I\'m sorry, "');
+    expect(forwarded).toContain('"refusal":"I can\'t help with that."');
+    const response = adapter.toProviderResponse();
+    expect(response.choices[0].message.refusal).toBe(
+      "I'm sorry, I can't help with that.",
+    );
+    expect(response.choices[0].message.content).toBeNull();
+    expect(response.choices[0].finish_reason).toBe("stop");
   });
 
   test("carries the trailing usage chunk into the final SSE as gross prompt_tokens with cache detail", () => {
@@ -1661,12 +1688,18 @@ describe("execute custom-tool normalization", () => {
     });
 
     await openaiAdapterFactory.execute(client, request);
-    expect((captured.params?.tools as unknown[])[0]).toEqual(nested);
+    expect((captured.params?.tools as unknown[])?.[0]).toEqual(nested);
   });
 });
 
-describe("OpenAIRequestAdapter replayed tool-call ids", () => {
-  test("fits a Gemini call id after the result update looked it up", () => {
+describe.each([
+  openaiAdapterFactory,
+  azureAdapterFactory,
+  groqAdapterFactory,
+  mistralAdapterFactory,
+  xaiAdapterFactory,
+])("$provider replayed tool-call ids", (factory) => {
+  test("updates the result before shortening or preserving the Gemini call id", () => {
     const geminiCallId = `gemsig-${"s".repeat(450)}.gemini-call-read-1`;
     const request = createMockRequest([
       { role: "user", content: "Read a.txt" },
@@ -1684,7 +1717,8 @@ describe("OpenAIRequestAdapter replayed tool-call ids", () => {
       { role: "tool", tool_call_id: geminiCallId, content: "SECRET" },
     ]);
 
-    const adapter = openaiAdapterFactory.createRequestAdapter(request);
+    const adapter = factory.createRequestAdapter(request);
+    expect(adapter.provider).toBe(factory.provider);
     adapter.applyToolResultUpdates({ [geminiCallId]: "sanitized" });
     const messages = adapter.toProviderRequest().messages;
 
@@ -1695,5 +1729,14 @@ describe("OpenAIRequestAdapter replayed tool-call ids", () => {
     expect(JSON.stringify(messages[2])).toContain("sanitized");
     expect(JSON.stringify(messages)).not.toContain("SECRET");
     expect(adapter.getToolResults()[0].id).toBe(geminiCallId);
+
+    const preserved = adapter.toProviderRequest({ preserveToolCallIds: true });
+    expect(preserved.messages[1]).toMatchObject({
+      tool_calls: [{ id: geminiCallId }],
+    });
+    expect(preserved.messages[2]).toMatchObject({
+      tool_call_id: geminiCallId,
+      content: "sanitized",
+    });
   });
 });

@@ -7,8 +7,8 @@ on:
         description: "Destination registry prefix"
         type: string
         default: ghcr.io/archestra-ai
-      push_to_gcr:
-        description: "Whether to push the built image to GCR"
+      push_image:
+        description: "Whether to push the built image"
         required: true
         type: boolean
       version:
@@ -30,11 +30,6 @@ on:
         required: false
         type: string
         default: ""
-    secrets:
-      GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER:
-        required: false
-      GCP_SERVICE_ACCOUNT_NAME:
-        required: false
 
 permissions: {}
 
@@ -53,7 +48,7 @@ jobs:
       contents: read # Required to checkout the repository and verify the lockfile.
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -81,6 +76,7 @@ jobs:
       contents: read # Required to checkout the repository and build the image.
       packages: write # Publish CI images with the repository token.
       id-token: write # Required for Workload Identity Federation when pushing images.
+      attestations: write # Passed to the image build, which attests CI images.
     uses: $/.github/workflows/build-native-multi-arch-image.yml
     with:
       environment: ${{ inputs.environment }}
@@ -89,11 +85,8 @@ jobs:
       image_name: sandbox-base
       image_registry: ${{ inputs.image_registry }}
       version: ${{ inputs.version }}
-      push_image: ${{ inputs.push_to_gcr }}
-      auth_provider: ${{ startsWith(inputs.image_registry, 'ghcr.io/') && 'ghcr' || 'gar' }}
+      push_image: ${{ inputs.push_image }}
+      auth_provider: ghcr
       checkout_ref: ${{ inputs.checkout_ref }}
       reuse_from_version: ${{ inputs.reuse_from_version }}
       reuse_paths: '["platform/docker_images/sandbox_base", ".github/workflows/build-sandbox-base-docker-image.yml"]'
-    secrets:
-      GCP_SERVICE_ACCOUNT_NAME: ${{ secrets.GCP_SERVICE_ACCOUNT_NAME }}
-      GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

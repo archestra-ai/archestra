@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import vm from "node:vm";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,7 +38,7 @@ vi.mock("@modelcontextprotocol/ext-apps/app-bridge", async (importActual) => ({
     this.sendToolInput = vi.fn().mockReturnValue(Promise.resolve());
     this.sendToolInputPartial = vi.fn().mockReturnValue(Promise.resolve());
     this.sendToolResult = vi.fn().mockReturnValue(Promise.resolve());
-    this.setHostContext = vi.fn();
+    this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
     this.teardownResource = vi.fn().mockReturnValue(Promise.resolve());
   }),
   PostMessageTransport: vi.fn(),
@@ -48,7 +48,7 @@ vi.mock("next-themes", () => ({
   useTheme: () => ({ resolvedTheme: "light" }),
 }));
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({ children, href }: { children: ReactNode; href: string }) => (
     <a href={href}>{children}</a>
   ),
@@ -88,6 +88,24 @@ vi.mock("@/lib/apps/use-app-access", () => ({
   useAppAccess: vi.fn(() => ({ canEdit: true, isPending: false })),
   appActionDisabledReason: ({ access }: { access: { canEdit: boolean } }) =>
     access.canEdit ? undefined : "Only an admin can change this org-wide app",
+}));
+
+// The credential notice opens the registry's dialogs in place. Those have
+// their own tests, and this suite renders without a QueryClient.
+const installOrchestrator = vi.hoisted(() => ({
+  triggerInstallByCatalogId: vi.fn(),
+  triggerReauthByCatalogIdAndServerId: vi.fn(),
+  connectedCatalogIds: new Set<string>(),
+  options: undefined as { onCredentialsSaved?: () => void } | undefined,
+}));
+vi.mock("@/lib/mcp/use-mcp-install-orchestrator", () => ({
+  useMcpInstallOrchestrator: (options: typeof installOrchestrator.options) => {
+    installOrchestrator.options = options;
+    return installOrchestrator;
+  },
+}));
+vi.mock("@/components/chat/mcp-install-dialogs", () => ({
+  McpInstallDialogs: () => null,
 }));
 
 // Stub the inline settings form: it pulls the environment/teams/auth query
@@ -431,10 +449,9 @@ describe("McpAppContainer (via McpAppSection)", () => {
   it("shows close button after switching to fullscreen mode", async () => {
     const user = userEvent.setup();
 
-    const { AppBridge } = await import(
-      "@modelcontextprotocol/ext-apps/app-bridge"
-    );
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    const { AppBridge } =
+      await import("@modelcontextprotocol/ext-apps/app-bridge");
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     (AppBridge as ReturnType<typeof vi.fn>).mockImplementation(function (
       this: Record<string, unknown>,
@@ -460,7 +477,7 @@ describe("McpAppContainer (via McpAppSection)", () => {
       this.sendToolInput = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolInputPartial = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolResult = vi.fn().mockReturnValue(Promise.resolve());
-      this.setHostContext = vi.fn();
+      this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
       this.teardownResource = vi.fn().mockReturnValue(Promise.resolve());
       bridgeInstances.push(this);
     });
@@ -506,10 +523,9 @@ describe("McpAppContainer (via McpAppSection)", () => {
     // out (Escape is swallowed by iframe focus) short of reloading the page.
     const user = userEvent.setup();
 
-    const { AppBridge } = await import(
-      "@modelcontextprotocol/ext-apps/app-bridge"
-    );
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    const { AppBridge } =
+      await import("@modelcontextprotocol/ext-apps/app-bridge");
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     (AppBridge as ReturnType<typeof vi.fn>).mockImplementation(function (
       this: Record<string, unknown>,
@@ -535,7 +551,7 @@ describe("McpAppContainer (via McpAppSection)", () => {
       this.sendToolInput = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolInputPartial = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolResult = vi.fn().mockReturnValue(Promise.resolve());
-      this.setHostContext = vi.fn();
+      this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
       this.teardownResource = vi.fn().mockReturnValue(Promise.resolve());
       bridgeInstances.push(this);
     });
@@ -594,10 +610,9 @@ describe("McpAppContainer inline height (via McpAppSection)", () => {
       configurable: true,
     });
 
-    const { AppBridge } = await import(
-      "@modelcontextprotocol/ext-apps/app-bridge"
-    );
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    const { AppBridge } =
+      await import("@modelcontextprotocol/ext-apps/app-bridge");
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     (AppBridge as ReturnType<typeof vi.fn>).mockImplementation(function (
       this: Record<string, unknown>,
@@ -621,7 +636,7 @@ describe("McpAppContainer inline height (via McpAppSection)", () => {
       this.sendToolInput = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolInputPartial = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolResult = vi.fn().mockReturnValue(Promise.resolve());
-      this.setHostContext = vi.fn();
+      this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
       this.teardownResource = vi.fn().mockReturnValue(Promise.resolve());
       bridgeInstances.push(this);
     });
@@ -653,6 +668,9 @@ describe("McpAppContainer inline height (via McpAppSection)", () => {
     if (typeof bridge?.onsizechange !== "function") {
       throw new Error("onsizechange was not bound after sandbox-ready");
     }
+    await act(async () => {
+      bridge.oninitialized();
+    });
     return bridge;
   }
 
@@ -662,10 +680,13 @@ describe("McpAppContainer inline height (via McpAppSection)", () => {
     return Number.parseFloat(iframe.style.height);
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: reading mock call args
+  // oxlint-disable-next-line typescript/no-explicit-any -- reading mock call args
   function lastGuestContainerDimensions(bridge: any): unknown {
-    const calls = bridge.setHostContext.mock.calls;
-    return calls[calls.length - 1]?.[0]?.containerDimensions;
+    const calls = bridge.sendHostContextChange.mock.calls;
+    return calls.findLast(
+      (call: [{ containerDimensions?: unknown }]) =>
+        call[0].containerDimensions !== undefined,
+    )?.[0]?.containerDimensions;
   }
 
   it("grows the inline app to its reported height", async () => {
@@ -734,9 +755,8 @@ describe("McpAppContainer sandbox timeout recovery", () => {
   });
 
   async function renderTimedApp(connect: () => Promise<void>) {
-    const { AppBridge } = await import(
-      "@modelcontextprotocol/ext-apps/app-bridge"
-    );
+    const { AppBridge } =
+      await import("@modelcontextprotocol/ext-apps/app-bridge");
     await act(async () => {
       render(
         <McpAppSection
@@ -1692,7 +1712,10 @@ describe("McpAppSection owned-app panel chrome", () => {
 
 describe("McpAppRuntime auth banner recovery", () => {
   const AUTH_URL = "http://localhost:3000/mcp/registry?install=cat_test";
+  const REAUTH_URL =
+    "http://localhost:3000/mcp/registry?reauth=cat_test&server=srv_test";
   type CapturedBridge = {
+    onopenlink: ((params: { url: string }) => Promise<unknown>) | null;
     oncalltool:
       | ((
           params: { name: string },
@@ -1735,7 +1758,7 @@ describe("McpAppRuntime auth banner recovery", () => {
       this.sendToolInput = vi.fn().mockResolvedValue(undefined);
       this.sendToolInputPartial = vi.fn().mockResolvedValue(undefined);
       this.sendToolResult = vi.fn().mockResolvedValue(undefined);
-      this.setHostContext = vi.fn();
+      this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
       this.teardownResource = vi.fn().mockResolvedValue(undefined);
       bridges.push(this as CapturedBridge);
     });
@@ -1766,18 +1789,154 @@ describe("McpAppRuntime auth banner recovery", () => {
 
   afterEach(() => restoreFetch());
 
+  it("opens the dialog in place when the app opens the refusal's own link", async () => {
+    const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
+    const bridge = await renderRuntime();
+    await settleToolCall(0, authRequiredResult(), callTool(bridge, "search"));
+
+    await act(async () => {
+      await bridge.onopenlink?.({ url: AUTH_URL });
+    });
+
+    expect(installOrchestrator.triggerInstallByCatalogId).toHaveBeenCalledWith(
+      "cat_test",
+    );
+    expect(openWindow).not.toHaveBeenCalled();
+    openWindow.mockRestore();
+  });
+
+  it("still opens it in place after the notice is dismissed", async () => {
+    const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
+    const bridge = await renderRuntime();
+    await settleToolCall(0, authRequiredResult(), callTool(bridge, "search"));
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    await act(async () => {
+      await bridge.onopenlink?.({ url: AUTH_URL });
+    });
+
+    expect(installOrchestrator.triggerInstallByCatalogId).toHaveBeenCalledWith(
+      "cat_test",
+    );
+    expect(openWindow).not.toHaveBeenCalled();
+    openWindow.mockRestore();
+  });
+
+  it("opens any other link the app asks for in a new tab", async () => {
+    const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
+    const bridge = await renderRuntime();
+    await settleToolCall(0, authRequiredResult(), callTool(bridge, "search"));
+
+    await act(async () => {
+      await bridge.onopenlink?.({ url: "https://docs.example.com/setup" });
+    });
+
+    expect(openWindow).toHaveBeenCalledWith(
+      "https://docs.example.com/setup",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    expect(
+      installOrchestrator.triggerInstallByCatalogId,
+    ).not.toHaveBeenCalled();
+    openWindow.mockRestore();
+  });
+
+  it("reloads the app once new credentials are saved, and closes the notice", async () => {
+    const onReload = vi.fn();
+    const bridge = await renderRuntime({ onReload });
+    await settleToolCall(0, authExpiredResult(), callTool(bridge, "search"));
+
+    await userEvent.click(reauthButton() as HTMLElement);
+    expect(
+      installOrchestrator.triggerReauthByCatalogIdAndServerId,
+    ).toHaveBeenCalledWith("cat_test", "srv_test");
+    expect(onReload).not.toHaveBeenCalled();
+
+    // The registry dialog reports the saved credentials.
+    act(() => installOrchestrator.options?.onCredentialsSaved?.());
+
+    expect(onReload).toHaveBeenCalledOnce();
+    expect(reauthButton()).not.toBeInTheDocument();
+  });
+
+  it("reloads the app once a new connection's credentials are saved", async () => {
+    const onReload = vi.fn();
+    const bridge = await renderRuntime({ onReload });
+    await settleToolCall(0, authRequiredResult(), callTool(bridge, "search"));
+
+    await userEvent.click(setUpButton() as HTMLElement);
+    expect(installOrchestrator.triggerInstallByCatalogId).toHaveBeenCalledWith(
+      "cat_test",
+    );
+
+    act(() => installOrchestrator.options?.onCredentialsSaved?.());
+
+    expect(onReload).toHaveBeenCalledOnce();
+    expect(setUpButton()).not.toBeInTheDocument();
+  });
+
+  it("reloads the app for credentials saved from its own link after Dismiss", async () => {
+    const onReload = vi.fn();
+    const bridge = await renderRuntime({ onReload });
+    await settleToolCall(0, authExpiredResult(), callTool(bridge, "search"));
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await act(async () => {
+      await bridge.onopenlink?.({ url: REAUTH_URL });
+    });
+    expect(
+      installOrchestrator.triggerReauthByCatalogIdAndServerId,
+    ).toHaveBeenCalledWith("cat_test", "srv_test");
+
+    act(() => installOrchestrator.options?.onCredentialsSaved?.());
+
+    expect(onReload).toHaveBeenCalledOnce();
+  });
+
+  it("hands focus to the app when the user dismisses the notice", async () => {
+    const bridge = await renderRuntime();
+    await settleToolCall(0, authRequiredResult(), callTool(bridge, "search"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    expect(setUpButton()).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector("iframe")),
+    );
+  });
+
+  it("says who can fix a credential the user cannot, and clears once it works", async () => {
+    const bridge = await renderRuntime();
+    await settleToolCall(
+      0,
+      unavailableCredentialResult(),
+      callTool(bridge, "search"),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Ask the owner of this connection or an admin to re-authenticate.",
+    );
+    expect(
+      screen.queryByRole("button", { name: /re-authenticate|set up/i }),
+    ).not.toBeInTheDocument();
+
+    await settleToolCall(1, successfulResult(), callTool(bridge, "search"));
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("clears a same-tool auth refusal after a newer success", async () => {
     const bridge = await renderRuntime();
     const authCall = callTool(bridge, "search");
     await settleToolCall(0, authRequiredResult(), authCall);
-    expect(screen.getByRole("link")).toHaveAttribute("href", AUTH_URL);
+    expect(setUpButton()).toBeInTheDocument();
 
     const success = successfulResult();
     const successCall = callTool(bridge, "search");
     const outcome = await settleToolCall(1, success, successCall);
 
     expect(outcome).toStrictEqual(success);
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(setUpButton()).not.toBeInTheDocument();
   });
 
   it("keeps a refusal through ordinary errors and other-tool successes", async () => {
@@ -1787,11 +1946,11 @@ describe("McpAppRuntime auth banner recovery", () => {
 
     const errorCall = callTool(bridge, "search");
     await settleToolCall(1, ordinaryErrorResult(), errorCall);
-    expect(screen.getByRole("link")).toHaveAttribute("href", AUTH_URL);
+    expect(setUpButton()).toBeInTheDocument();
 
     const otherSuccess = callTool(bridge, "other");
     await settleToolCall(2, successfulResult(), otherSuccess);
-    expect(screen.getByRole("link")).toHaveAttribute("href", AUTH_URL);
+    expect(setUpButton()).toBeInTheDocument();
   });
 
   it("does not let newer ordinary failures suppress older auth refusals", async () => {
@@ -1802,7 +1961,7 @@ describe("McpAppRuntime auth banner recovery", () => {
     const newerError = callTool(bridge, "search");
     await settleToolCall(1, ordinaryErrorResult(), newerError);
     await settleToolCall(0, authRequiredResult(), olderAuth);
-    expect(screen.getByRole("link")).toHaveAttribute("href", AUTH_URL);
+    expect(setUpButton()).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     const secondOlderAuth = callTool(bridge, "search");
@@ -1812,23 +1971,25 @@ describe("McpAppRuntime auth banner recovery", () => {
       requestError,
     );
     await settleToolCall(2, authRequiredResult(), secondOlderAuth);
-    expect(screen.getByRole("link")).toHaveAttribute("href", AUTH_URL);
+    expect(setUpButton()).toBeInTheDocument();
   });
 
   it("refreshes identical-refusal ordering without replacing the banner", async () => {
     const bridge = await renderRuntime();
     const firstAuth = callTool(bridge, "search");
     await settleToolCall(0, authRequiredResult(), firstAuth);
-    const firstLink = screen.getByRole("link");
+    const firstButton = setUpButton();
 
     const olderSuccess = callTool(bridge, "search");
     const newerRepeatedAuth = callTool(bridge, "search");
     await settleToolCall(2, authRequiredResult(), newerRepeatedAuth);
-    expect(screen.getByRole("link")).toBe(firstLink);
-    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(setUpButton()).toBe(firstButton);
+    expect(
+      screen.getAllByRole("button", { name: "Set up credentials" }),
+    ).toHaveLength(1);
 
     await settleToolCall(1, successfulResult(), olderSuccess);
-    expect(screen.getByRole("link")).toBe(firstLink);
+    expect(setUpButton()).toBe(firstButton);
   });
 
   it("orders both out-of-order completion directions by call generation", async () => {
@@ -1838,13 +1999,13 @@ describe("McpAppRuntime auth banner recovery", () => {
     const newerSuccess = callTool(bridge, "search");
     await settleToolCall(1, successfulResult(), newerSuccess);
     await settleToolCall(0, authRequiredResult(), olderAuth);
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(setUpButton()).not.toBeInTheDocument();
 
     const olderSuccess = callTool(bridge, "search");
     const newerAuth = callTool(bridge, "search");
     await settleToolCall(3, authRequiredResult(), newerAuth);
     await settleToolCall(2, successfulResult(), olderSuccess);
-    expect(screen.getByRole("link")).toHaveAttribute("href", AUTH_URL);
+    expect(setUpButton()).toBeInTheDocument();
   });
 
   it("ignores a late settlement from a replaced bridge", async () => {
@@ -1858,20 +2019,33 @@ describe("McpAppRuntime auth banner recovery", () => {
     const outcome = await settleToolCall(0, staleResult, staleCall);
 
     expect(outcome).toStrictEqual(staleResult);
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(setUpButton()).not.toBeInTheDocument();
   });
 
-  async function renderRuntime(): Promise<CapturedBridge> {
-    render(runtimeNode("app-1"));
+  // The banner's action: the error names its catalog, so the notice opens the
+  // registry's set-up dialog in place.
+  function setUpButton() {
+    return screen.queryByRole("button", { name: "Set up credentials" });
+  }
+
+  function reauthButton() {
+    return screen.queryByRole("button", { name: "Re-authenticate" });
+  }
+
+  async function renderRuntime(options?: {
+    onReload?: () => void;
+  }): Promise<CapturedBridge> {
+    render(runtimeNode("app-1", options));
     await vi.waitFor(() => expect(bridges).toHaveLength(1));
     return bridges[0];
   }
 
-  function runtimeNode(appId: string) {
+  function runtimeNode(appId: string, options?: { onReload?: () => void }) {
     return (
       <McpAppRuntime
         toolResourceUri="ui://test/app"
         endpoint={{ kind: "app", appId }}
+        onReload={options?.onReload}
         displayMode="inline"
         onDisplayModeChange={vi.fn()}
         onSizeChange={vi.fn()}
@@ -1934,6 +2108,43 @@ describe("McpAppRuntime auth banner recovery", () => {
           catalogId: "cat_test",
           action: "install_mcp_credentials",
           actionUrl: AUTH_URL,
+        },
+      },
+    };
+  }
+
+  // The caller's own connection whose stored credential was refused.
+  function authExpiredResult() {
+    return {
+      isError: true,
+      content: [{ type: "text", text: "Expired / Invalid Authentication" }],
+      _meta: {
+        archestraError: {
+          type: "auth_expired",
+          message: "Expired / Invalid Authentication",
+          catalogName: "Test catalog",
+          catalogId: "cat_test",
+          serverId: "srv_test",
+          reauthUrl: REAUTH_URL,
+        },
+      },
+    };
+  }
+
+  // A connection the user may use but not re-authenticate, such as the
+  // organization's: the error carries no link.
+  function unavailableCredentialResult() {
+    const message =
+      'Expired / Invalid Authentication: Credentials for "Test catalog" have expired or are invalid. Ask the owner of this connection or an admin to re-authenticate.';
+    return {
+      isError: true,
+      content: [{ type: "text", text: message }],
+      _meta: {
+        archestraError: {
+          type: "assigned_credential_unavailable",
+          message,
+          catalogName: "Test catalog",
+          catalogId: "cat_test",
         },
       },
     };
@@ -2017,7 +2228,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
     clearMcpAppGuestState();
   });
 
-  // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+  // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
   function installBridgeCollector(bridgeInstances: any[]) {
     (AppBridge as ReturnType<typeof vi.fn>).mockImplementation(function (
       this: Record<string, unknown>,
@@ -2041,7 +2252,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
       this.sendToolInput = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolInputPartial = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolResult = vi.fn().mockReturnValue(Promise.resolve());
-      this.setHostContext = vi.fn();
+      this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
       this.teardownResource = vi.fn().mockReturnValue(Promise.resolve());
       bridgeInstances.push(this);
     });
@@ -2061,7 +2272,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
 
   it("forwards captured guest filter/parameter state to the new sandbox on top-left Reload app click", async () => {
     const user = userEvent.setup();
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
 
@@ -2154,7 +2365,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
   });
 
   it("preserves guest filter state across remounts of the same app instance without leaking to other tool-call instances or resources", async () => {
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
 
@@ -2712,7 +2923,9 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
             </div>
           );
         }
-        render(<ControlledGuestForm />, { container: reactMount });
+        const guestForm = render(<ControlledGuestForm />, {
+          container: reactMount,
+        });
         (restoreState.controls as Record<string, Record<string, unknown>>)[
           "#react-checkbox"
         ] = {
@@ -2880,6 +3093,8 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
           .filter((o) => o.selected)
           .map((o) => o.value);
         expect(selectedMultiValues).toEqual(["a", "b", "c", "d", "e"]);
+        // The frame's document goes with the frame, so the form leaves first.
+        guestForm.unmount();
       } finally {
         reloadFrame.remove();
       }
@@ -3109,10 +3324,10 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
 
   it("does not send a duplicate sendSandboxResourceReady when reload resources/read returns identical HTML/CSP, and keeps outgoing iframe visible until mcp-apps:guest-ready", async () => {
     const user = userEvent.setup();
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const transportInstances: any[] = [];
     (PostMessageTransport as ReturnType<typeof vi.fn>).mockImplementation(
       function (this: Record<string, unknown>) {
@@ -3255,7 +3470,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
     const user = userEvent.setup({
       advanceTimers: vi.advanceTimersByTime.bind(vi),
     });
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
 
@@ -3396,7 +3611,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
 
   it("exposes the Reload app button on the inline surface and shows progress until guest-ready", async () => {
     const user = userEvent.setup();
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
 
@@ -3445,7 +3660,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
 
   it("buffers intermediate height reductions on the hidden incoming iframe during inline reload and applies the final settled height on mcp-apps:guest-ready", async () => {
     const user = userEvent.setup();
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
 

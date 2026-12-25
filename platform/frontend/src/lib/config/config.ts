@@ -1,6 +1,6 @@
 import { DEFAULT_INTERNAL_API_BASE_URL } from "@archestra/shared/consts";
-import { env } from "next-runtime-env";
 import type { PostHogConfig } from "posthog-js";
+import { readDocumentBoot } from "@/lib/document-boot";
 import {
   REPLAY_BLOCK_SELECTOR,
   sanitizeReplaySnapshots,
@@ -14,31 +14,12 @@ const environment: "development" | "production" =
 export const DEFAULT_BACKEND_URL = DEFAULT_INTERNAL_API_BASE_URL;
 
 /**
- * Get the backend API base URL.
- * Returns the configured URL or defaults to the loopback API for development.
- *
- * Priority:
- * 1. NEXT_PUBLIC_ARCHESTRA_INTERNAL_API_BASE_URL (runtime env var for client/server)
- * 2. ARCHESTRA_INTERNAL_API_BASE_URL (server-side only, for SSR/API routes)
- * 3. Default: {@link DEFAULT_INTERNAL_API_BASE_URL}
+ * The backend's address inside the deployment's network, for showing to
+ * users who connect in-cluster agents. The browser itself calls the API on
+ * its own origin.
  */
-export const getBackendBaseUrl = (): string => {
-  // Try runtime env var first (works in both client and server)
-  const publicUrl = env("NEXT_PUBLIC_ARCHESTRA_INTERNAL_API_BASE_URL");
-  if (publicUrl) {
-    return publicUrl;
-  }
-
-  // Server-side only: try non-public env var (for API routes and SSR)
-  if (
-    typeof window === "undefined" &&
-    process.env.ARCHESTRA_INTERNAL_API_BASE_URL
-  ) {
-    return process.env.ARCHESTRA_INTERNAL_API_BASE_URL;
-  }
-
-  return DEFAULT_BACKEND_URL;
-};
+export const getBackendBaseUrl = (): string =>
+  readDocumentBoot().env.internalApiBaseUrl || DEFAULT_BACKEND_URL;
 
 /**
  * Get the internal proxy URL for in-cluster communication.
@@ -72,47 +53,32 @@ const appendProxySuffix = (baseUrl: string): string => {
 
 /**
  * Get all configured external proxy URLs (with /v1 suffix).
- * Supports comma-separated list in NEXT_PUBLIC_ARCHESTRA_API_BASE_URL.
+ * Supports comma-separated list in ARCHESTRA_API_BASE_URL.
  * Returns array of URLs for UI display when multiple URLs are configured.
  */
 export const getExternalProxyUrls = (): string[] => {
   const configured = getConfiguredExternalProxyUrls();
   if (configured.length === 0) {
-    return typeof window !== "undefined"
-      ? [appendProxySuffix(window.location.origin)]
-      : [];
+    return [appendProxySuffix(window.location.origin)];
   }
   return configured;
 };
 
 /**
  * The external proxy URLs the deployment configures, without the page-origin
- * fallback. A server render that knows the document's origin adds that itself.
+ * fallback.
  */
 export const getConfiguredExternalProxyUrls = (): string[] =>
-  (env("NEXT_PUBLIC_ARCHESTRA_API_BASE_URL") ?? "")
+  (readDocumentBoot().env.apiBaseUrl ?? "")
     .split(",")
     .map((url) => url.trim())
     .filter((url) => url.length > 0)
     .map(appendProxySuffix);
 
-/**
- * Get the WebSocket URL for general communication.
- *
- * Client-side: Uses relative URL that goes through Next.js rewrite (see next.config.ts).
- * This ensures WebSocket works in all deployment scenarios without extra env vars.
- *
- * Server-side: Uses absolute URL derived from ARCHESTRA_INTERNAL_API_BASE_URL.
- */
+/** The WebSocket endpoint, on the page's own origin. */
 export const getWebSocketUrl = (): string => {
-  // Client-side: use relative URL (goes through Next.js rewrite)
-  if (typeof window !== "undefined") {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${protocol}//${window.location.host}/ws`;
-  }
-
-  // Server-side: use absolute URL
-  return `${getBackendBaseUrl().replace(/^http/, "ws")}/ws`;
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}/ws`;
 };
 
 /**
@@ -162,7 +128,7 @@ export const getMcpSandboxBaseUrl = (
   serverPrefix?: string,
 ): { baseUrl: string; hasCrossOrigin: boolean } => {
   // Mode 1: Dedicated subdomain
-  if (mcpSandboxDomain && serverPrefix && typeof window !== "undefined") {
+  if (mcpSandboxDomain && serverPrefix) {
     const hash = hashPrefix(serverPrefix);
     return {
       baseUrl: `${window.location.protocol}//${hash}.${mcpSandboxDomain}`,
@@ -170,35 +136,29 @@ export const getMcpSandboxBaseUrl = (
     };
   }
 
-  if (typeof window !== "undefined") {
-    const browserHost = window.location.hostname;
-
-    // Mode 2: localhost ↔ 127.0.0.1 swap (dev/quickstart, zero-config cross-origin).
-    // Swap the page's OWN origin, not the backend URL, so the sandbox stays on the
-    // port the browser actually reached us on — otherwise it points at the backend
-    // port (e.g. :9000), which is dead behind a tunnel that only forwards the
-    // frontend port (e.g. ssh -L 13000:localhost:3000 → browse localhost:13000).
-    if (browserHost === "localhost" || browserHost === "127.0.0.1") {
-      const swapped = swapLocalhostOrigin(window.location.origin);
-      if (swapped) {
-        return { baseUrl: swapped, hasCrossOrigin: true };
-      }
+  // Mode 2: localhost ↔ 127.0.0.1 swap (dev/quickstart, zero-config cross-origin).
+  // Swap the page's OWN origin, not the backend's internal URL, so the sandbox
+  // stays on the port the browser actually reached us on, which is the only
+  // one a tunnel forwards (e.g. ssh -L 13000:localhost:3000 → browse
+  // localhost:13000).
+  const browserHost = window.location.hostname;
+  if (browserHost === "localhost" || browserHost === "127.0.0.1") {
+    const swapped = swapLocalhostOrigin(window.location.origin);
+    if (swapped) {
+      return { baseUrl: swapped, hasCrossOrigin: true };
     }
-
-    // Mode 3: Production without sandbox domain — use the frontend's own origin.
-    // The /_sandbox/ path is proxied to the backend via Next.js rewrites.
-    // Same origin → opaque origin via sandbox attr (no allow-same-origin).
-    return { baseUrl: window.location.origin, hasCrossOrigin: false };
   }
 
-  // SSR fallback (not reached in browser)
-  return { baseUrl: getBackendBaseUrl(), hasCrossOrigin: false };
+  // Mode 3: Production without sandbox domain — the page's own origin, whose
+  // server answers /_sandbox/. Same origin → opaque origin via sandbox attr
+  // (no allow-same-origin).
+  return { baseUrl: window.location.origin, hasCrossOrigin: false };
 };
 
 /**
- * Configuration object for the frontend application.
- * Use process.env.NEXT_PUBLIC_xxxx to access build-time variables in build-time,
- * and env('NEXT_PUBLIC_xxxx') to access the runtime variables in runtime.
+ * Configuration of the frontend application. Deployment settings come from
+ * the document the backend served (see `readDocumentBoot`), so one build runs
+ * in every deployment.
  */
 export default {
   api: {
@@ -216,7 +176,8 @@ export default {
       return getInternalProxyUrl();
     },
     /**
-     * Base URL for frontend requests (empty to use relative URLs with Next.js rewrites).
+     * Base URL for frontend requests: empty, so requests are relative to the
+     * page's origin, whose server answers the API.
      */
     baseUrl: "",
   },
@@ -289,24 +250,19 @@ export default {
    */
   enterpriseFeatures: {
     get core() {
-      return (
-        env("NEXT_PUBLIC_ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED") === "true"
-      );
+      return readDocumentBoot().env.enterpriseLicenseActivated;
     },
     get fullWhiteLabeling() {
-      return (
-        env("NEXT_PUBLIC_ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING") ===
-        "true"
-      );
+      return readDocumentBoot().env.fullWhiteLabeling;
     },
   },
   sentry: {
     /** The deployment's own Sentry project, when it set one. */
     get dsnOverride() {
-      return env("NEXT_PUBLIC_ARCHESTRA_SENTRY_FRONTEND_DSN");
+      return readDocumentBoot().env.sentryFrontendDsn;
     },
     get environmentOverride() {
-      return env("NEXT_PUBLIC_ARCHESTRA_SENTRY_ENVIRONMENT");
+      return readDocumentBoot().env.sentryEnvironment;
     },
   },
 };

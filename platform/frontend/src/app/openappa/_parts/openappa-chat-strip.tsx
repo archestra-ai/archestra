@@ -13,9 +13,9 @@ import {
   PencilLine,
   ShieldAlert,
 } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppaKeeperIcon } from "@/components/appa-keeper-icon";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {

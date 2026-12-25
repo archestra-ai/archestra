@@ -4,11 +4,11 @@ import { indexFilesIntoKnowledgeBase } from "@/knowledge-base/file-upload/index-
 import {
   KbChunkModel,
   KbDocumentModel,
-  KbFileModel,
   KnowledgeBaseConnectorModel,
   OrganizationModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { createKnowledgeFile } from "@/services/knowledge-file-bytes";
 import type { AclEntry } from "@/types";
 import type { TestFixtures } from "./fixtures";
 
@@ -89,7 +89,7 @@ export async function indexKnowledgeFile(params: {
   published: boolean;
 }) {
   const data = Buffer.from(params.content);
-  const file = await KbFileModel.create({
+  const file = await createKnowledgeFile({
     organizationId: params.organizationId,
     uploadedBy: params.uploadedBy,
     directoryId: null,
@@ -111,6 +111,7 @@ export async function indexKnowledgeFile(params: {
     organizationId: params.organizationId,
     knowledgeBaseId: params.knowledgeBaseId,
     fileIds: [file.id],
+    newConnectorEnvironmentId: null,
   });
   if (result.indexed !== 1) throw new Error(JSON.stringify(result.failures));
   const connectors = await KnowledgeBaseConnectorModel.findByKnowledgeBaseId(

@@ -14,8 +14,9 @@ class OpenAppaOperationModel {
    * Denied tool calls per calendar day over the last `days` days, ending
    * today in `timeZone`, by how each ended: approved when an authority
    * answered one of the denial's offers with `approve`, cleaned when a
-   * sanitizer answered one, blocked when neither did. A call counts once,
-   * as approved before cleaned.
+   * sanitizer answered one, blocked when neither did. An offer that opened
+   * after another was ruled on counts too. A call counts once, as approved
+   * before cleaned.
    */
   static async activityByDay(params: {
     organizationId: string;
@@ -44,18 +45,45 @@ class OpenAppaOperationModel {
           AND COALESCE(o.input->'semantic'->>'event', o.input->>'event') = 'tool_call'
           AND o.decision->>'decision' = 'deny_call'
       ),
-      lifted AS (
-        SELECT b.session_id, b.operation_id,
-          BOOL_OR(c.role = 'authority' AND c.answer->>'ruling' = 'approve') AS approved,
-          BOOL_OR(c.role = 'sanitizer') AS cleaned
-        FROM blocked AS b
-        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.decision->'offers', '[]'::jsonb)) AS offer
-        JOIN ${consults} AS c
-          ON c.organization_id = ${params.organizationId}
+      -- A remedy's receipt holds the offers that opened after its ruling, and
+      -- names the denied call they are for.
+      offering AS (
+        SELECT session_id, operation_id, decision FROM blocked
+        UNION ALL
+        SELECT o.session_id, o.decision->'blocked_call'->>'operation', o.decision
+        FROM ${operations} AS o
+        WHERE o.organization_id = ${params.organizationId}
+          AND o.created_at >= ${since}
+          AND o.status = 'complete'
+          AND o.decision->'blocked_call'->>'operation' IS NOT NULL
+      ),
+      offered AS (
+        SELECT f.session_id, f.operation_id, offer->>'offer_id' AS offer_id
+        FROM offering AS f
+        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(f.decision->'offers', '[]'::jsonb)) AS offer
+        WHERE offer->>'offer_id' <> ''
+      ),
+      rendered_lengths AS (
+        SELECT DISTINCT length(offer_id) AS n FROM offered
+      ),
+      -- Decisions carry the rendered offer id, a prefix of the canonical one a
+      -- consult stores: each consult answers under its prefix of every
+      -- rendered length, so the join is on equality.
+      answered AS (
+        SELECT left(c.offer_id, l.n) AS offer_id, c.role, c.answer
+        FROM ${consults} AS c
+        CROSS JOIN rendered_lengths AS l
+        WHERE c.organization_id = ${params.organizationId}
           AND c.created_at >= ${since}
-          AND c.offer_id = offer->>'offer_id'
           AND c.outcome = 'answered'
-        GROUP BY b.session_id, b.operation_id
+      ),
+      lifted AS (
+        SELECT o.session_id, o.operation_id,
+          BOOL_OR(a.role = 'authority' AND a.answer->>'ruling' = 'approve') AS approved,
+          BOOL_OR(a.role = 'sanitizer') AS cleaned
+        FROM offered AS o
+        JOIN answered AS a ON a.offer_id = o.offer_id
+        GROUP BY o.session_id, o.operation_id
       )
       SELECT d.date,
         COUNT(b.operation_id) FILTER (WHERE NOT COALESCE(l.approved, false) AND NOT COALESCE(l.cleaned, false))::int AS blocked,

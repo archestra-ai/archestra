@@ -21,34 +21,19 @@ import {
   TOOL_UPDATE_KNOWLEDGE_CONNECTOR_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import config from "@/config";
 import {
   buildUserAccessControlList,
-  checkAutoSyncPermissionSyncSupported,
-  checkCanSetAutoSyncPermissionsVisibility,
-  didKnowledgeSourceAclInputsChange,
   findAccessTokensForUserCached,
-  isTeamScopedWithoutTeams,
   knowledgeSourceAccessControlService,
   queryService,
 } from "@/knowledge-base";
-import { supersedePermissionSyncAfterSettingsChange } from "@/knowledge-base/connector-settings-change";
-import { reconcileP4ShimForConnector } from "@/knowledge-base/connectors/perforce/p4-shim-service";
-import { getConnector } from "@/knowledge-base/connectors/registry";
 import { toKnowledgeBaseUserMessage } from "@/knowledge-base/errors";
-import {
-  githubRepositorySettingsWriteError,
-  githubSyncConfigurationChanged,
-} from "@/knowledge-base/github-settings-compatibility";
 import {
   deleteConnector,
   deleteKnowledgeBase,
 } from "@/knowledge-base/knowledge-source-deletion";
-import {
-  mfilesAuthMethodGateViolation,
-  mfilesConnectorGateViolation,
-} from "@/knowledge-base/mfiles-gates";
-import { salesforceAuthPolicyViolation } from "@/knowledge-base/salesforce-auth-policy";
 import logger from "@/logging";
 import {
   AgentConnectorAssignmentModel,
@@ -63,12 +48,17 @@ import {
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import * as metrics from "@/observability/metrics";
 import { assertCanAssignEnvironment } from "@/services/environments/environment";
-import { hiddenKnowledgeConnectorViolation } from "@/services/integration-overrides";
 import { canAccessKnowledgeBase } from "@/services/knowledge-base-access";
+import {
+  CreateConnectorBodySchema,
+  createConnector,
+  UpdateConnectorBodySchema,
+  updateConnector,
+} from "@/services/knowledge-connector";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
+  ApiError,
   type AclEntry,
-  ConnectorTypeSchema,
   InsertKnowledgeBaseConnectorSchema,
   InsertKnowledgeBaseSchema,
   type KbDocumentMetadataFilter,
@@ -79,6 +69,8 @@ import {
   UpdateKnowledgeBaseSchema,
   UuidIdSchema,
 } from "@/types";
+import { utf8Length } from "@/utils/tool-result-cap";
+import { agentAccessDenied } from "./agent-access";
 import { archestraMcpBranding } from "./branding";
 import { dynamicAccessContext } from "./dynamic-tools";
 import { EmptyToolArgsSchema } from "./empty-tool-args-schema";
@@ -97,6 +89,7 @@ import {
   resourceSharedWithToolArg,
   toolAccessSelection,
 } from "./resource-access-tool-arg";
+import { NO_CALLER_MESSAGE } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Constants ===
@@ -884,7 +877,8 @@ async function handleQueryKnowledgeSources(params: {
       data: string;
       mimeType: string;
     }> = [];
-    const wireResults = results.map((result) => {
+    const hits = leadingHitsWithin(results, context.maxResultTextBytes);
+    const wireResults = hits.map((result) => {
       if (!result.media) return result;
       const { media, ...rest } = result;
       if (!context.deliversMediaAsImageParts) {
@@ -903,10 +897,8 @@ async function handleQueryKnowledgeSources(params: {
       return rest;
     });
 
+    // The results go last, so a caller that still cuts the text keeps the rest.
     const output = {
-      results: wireResults,
-      totalChunks: wireResults.length,
-      ...(filterDiagnostic && { filterDiagnostic }),
       ...(config.kb.quoteVerificationEnabled &&
         wireResults.length > 0 && {
           citationInstruction:
@@ -914,8 +906,18 @@ async function handleQueryKnowledgeSources(params: {
               ? `${QUOTE_CITATION_INSTRUCTION} ${MEDIA_CITATION_NOTE}`
               : QUOTE_CITATION_INSTRUCTION,
         }),
+      ...(filterDiagnostic && { filterDiagnostic }),
+      totalChunks: wireResults.length,
+      results: wireResults,
     };
-    const toolResult = structuredSuccessResult(output, JSON.stringify(output));
+    const omitted = results.length - hits.length;
+    // The note is for the model alone, so only the text carries it.
+    const text = JSON.stringify(
+      omitted > 0
+        ? { omittedResults: omittedResultsNote(omitted), ...output }
+        : output,
+    );
+    const toolResult = structuredSuccessResult(output, text);
     toolResult.content.push(...imageParts);
     return toolResult;
   } catch (error) {
@@ -1086,6 +1088,7 @@ async function handleUpdateKnowledgeBase(params: {
         organizationId: context.organizationId,
         userId: context.userId,
         environmentId: args.uploadedFilesEnvironmentId,
+        resource: "knowledgeSource",
       });
       updates.uploadedFilesEnvironmentId = args.uploadedFilesEnvironmentId;
     }
@@ -1104,6 +1107,11 @@ async function handleUpdateKnowledgeBase(params: {
     ) {
       return knowledgeBaseNotFound(args.id);
     }
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "knowledgeBase",
+      ids: [args.id],
+    });
     const kb = await KnowledgeBaseModel.update(args.id, updates);
     if (!kb) {
       return knowledgeBaseNotFound(args.id);
@@ -1143,6 +1151,11 @@ async function handleDeleteKnowledgeBase(params: {
     ) {
       return knowledgeBaseNotFound(args.id);
     }
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "knowledgeBase",
+      ids: [args.id],
+    });
     // Shared service so this MCP path runs the same side-effects (cache
     // invalidation) as the REST route — not a bare model soft-delete.
     await deleteKnowledgeBase(args.id);
@@ -1159,116 +1172,39 @@ async function handleCreateKnowledgeConnector(params: {
   const { args, context } = params;
 
   try {
-    if (!context.organizationId) {
-      return errorResult("Organization context not available");
+    if (!context.organizationId || !context.userId) {
+      return errorResult(NO_CALLER_MESSAGE);
     }
-
-    if (args.sync_permissions_from_source) {
-      // connector_type is a free-form string arg; the gate needs a known type
-      const parsedConnectorType = ConnectorTypeSchema.safeParse(
-        args.connector_type,
-      );
-      if (!parsedConnectorType.success) {
-        return errorResult(`Unknown connector type: ${args.connector_type}`);
-      }
-      // The tool already requires connector create; permission sync adds the
-      // enterprise and connector capability checks.
-      const violation = await checkCanSetAutoSyncPermissionsVisibility({
-        connectorType: parsedConnectorType.data,
-      });
-      if (violation) {
-        return errorResult(violation.message);
-      }
-    }
-
-    // Same M-Files beta gates as the REST create route — this tool is a second
-    // shipped creation path, so a gate skipped here is no gate at all.
-    const mfilesViolation =
-      mfilesConnectorGateViolation(args.connector_type) ??
-      mfilesAuthMethodGateViolation({
-        nextConfig: { type: args.connector_type, ...args.config },
-      });
-    if (mfilesViolation) {
-      return errorResult(mfilesViolation);
-    }
-
-    // Same reason: connector types the organization's admins switched off
-    // must not be creatable through the gateway either.
-    const hiddenTypeViolation = await hiddenKnowledgeConnectorViolation({
-      organizationId: context.organizationId,
-      connectorType: args.connector_type,
-    });
-    if (hiddenTypeViolation) {
-      return errorResult(hiddenTypeViolation);
-    }
-
-    const salesforceViolation = salesforceAuthPolicyViolation({
-      connectorType: args.connector_type,
-      nextConfig: { type: args.connector_type, ...args.config },
-    });
-    if (salesforceViolation) return errorResult(salesforceViolation);
-    if (args.connector_type === "salesforce") {
-      const validation = await getConnector("salesforce").validateConfig({
-        type: args.connector_type,
-        ...args.config,
-      });
-      if (!validation.valid)
-        return errorResult(
-          `Invalid connector configuration: ${validation.error}`,
-        );
-    }
-
-    // Environment isolation: a connector created through a gateway belongs to the
-    // gateway's environment, so the creator can actually use it afterwards.
+    // A connector created through a gateway belongs to the gateway's
+    // environment, so the creator can use it afterwards; the route's
+    // environment check still applies.
     const agentEnvironmentId = await AgentModel.findEnvironmentId(
       context.agent.id,
     );
-
-    if (args.initialGrants?.length && context.userId) {
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.validateInitialGrants({
-        organizationId: context.organizationId,
-        userId: context.userId,
-        resource: "knowledgeConnector",
-        grants: args.initialGrants,
-        target: {
-          id: randomUUID(),
-          name: args.name,
-          authorId: null,
-        },
-      });
-      // SPDX-SnippetEnd
-    }
-    const connector = await KnowledgeBaseConnectorModel.create(
-      InsertKnowledgeBaseConnectorSchema.parse({
-        organizationId: context.organizationId,
+    const { connector, awaitsCredentials } = await createConnector({
+      body: CreateConnectorBodySchema.parse({
         name: args.name,
+        description: args.description ?? null,
+        syncPermissionsFromSource: args.sync_permissions_from_source,
         connectorType: args.connector_type,
         config: { type: args.connector_type, ...args.config },
-        description: args.description ?? null,
-        syncPermissionsFromSource: args.sync_permissions_from_source ?? false,
         environmentId: agentEnvironmentId,
-        // The creator gets full access to the new connector.
-        createdBy: context.userId ?? null,
+        initialGrants: args.initialGrants,
       }),
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      {
-        initialPermissionGrants: args.initialGrants ?? [],
-      },
-      // SPDX-SnippetEnd
-    );
-    // Same lifecycle rule as the REST create route: a Perforce connector that
-    // syncs permissions gets its shim now, not on its first pass.
-    await reconcileP4ShimForConnector(connector.id);
+      organizationId: context.organizationId,
+      userId: context.userId,
+      // Tools never take secret values.
+      credentialsLater: true,
+    });
+    const next = awaitsCredentials
+      ? " It has no credentials yet: add them in the connector's settings, and its first sync starts then."
+      : "";
     return structuredSuccessResult(
       { knowledgeConnector: connector },
-      `Knowledge connector created successfully.\n\n${JSON.stringify(connector, null, 2)}`,
+      `Knowledge connector created successfully.${next}\n\n${JSON.stringify(connector, null, 2)}`,
     );
   } catch (error) {
+    if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, "creating knowledge connector");
   }
 }
@@ -1366,8 +1302,8 @@ async function handleUpdateKnowledgeConnector(params: {
   const { args, context } = params;
 
   try {
-    if (!context.organizationId) {
-      return errorResult("Organization context not available");
+    if (!context.organizationId || !context.userId) {
+      return errorResult(NO_CALLER_MESSAGE);
     }
 
     const rawUpdates: Record<string, unknown> = {};
@@ -1382,152 +1318,36 @@ async function handleUpdateKnowledgeConnector(params: {
       return errorResult("At least one field to update is required");
     }
 
-    const updates =
-      UpdateKnowledgeBaseConnectorSchema.partial().parse(rawUpdates);
-    const [existingConnector, access, agentEnvironmentId] = await Promise.all([
+    // Environment isolation: a gateway cannot change a connector in another
+    // environment. Everything else is the route's update.
+    const [existingConnector, agentEnvironmentId] = await Promise.all([
       KnowledgeBaseConnectorModel.findById(args.id),
-      context.userId
-        ? knowledgeSourceAccessControlService.buildAccessControlContext({
-            userId: context.userId,
-            organizationId: context.organizationId,
-          })
-        : null,
       AgentModel.findEnvironmentId(context.agent.id),
     ]);
     if (
       !existingConnector ||
       existingConnector.organizationId !== context.organizationId ||
-      // Environment isolation: cannot mutate a connector in another environment.
-      existingConnector.environmentId !== agentEnvironmentId ||
-      (access &&
-        !knowledgeSourceAccessControlService.canUpdateConnector(
-          access,
-          existingConnector,
-        ))
+      existingConnector.environmentId !== agentEnvironmentId
     ) {
       return knowledgeConnectorNotFound(args.id);
     }
-    if (
-      existingConnector.config.type === "github" &&
-      updates.config?.type === "github"
-    ) {
-      const compatibilityError = githubRepositorySettingsWriteError(
-        existingConnector.config,
-        updates.config,
-      );
-      if (compatibilityError) return errorResult(compatibilityError);
-    }
-    const nextVisibility = updates.visibility ?? existingConnector.visibility;
-    // The permission-sync switch after this update. The request still names it
-    // through the visibility input; the stored switch is the column.
-    const nextSync =
-      updates.visibility !== undefined
-        ? updates.visibility === "auto-sync-permissions"
-        : existingConnector.syncPermissionsFromSource;
-    const nextTeamIds = updates.teamIds ?? existingConnector.teamIds;
-    if (
-      isTeamScopedWithoutTeams({
-        visibility: nextVisibility,
-        teamIds: nextTeamIds,
-      })
-    ) {
-      return errorResult(
-        "At least one team must be selected for team-scoped connectors",
-      );
-    }
-    if (!existingConnector.syncPermissionsFromSource && nextSync) {
-      // The tool already requires connector update.
-      const violation = await checkCanSetAutoSyncPermissionsVisibility({
-        connectorType: existingConnector.connectorType,
-      });
-      if (violation) {
-        return errorResult(violation.message);
-      }
-    } else if (existingConnector.syncPermissionsFromSource) {
-      if (nextSync) {
-        const unsupported = checkAutoSyncPermissionSyncSupported(
-          existingConnector.connectorType,
-        );
-        if (unsupported) {
-          return errorResult(unsupported.message);
-        }
-      }
-    }
-    // Same Application Account gate as the REST update route, grandfathering a
-    // connector that already uses the method.
-    const mfilesAuthViolation = mfilesAuthMethodGateViolation({
-      nextConfig: updates.config,
-      existingConfig: existingConnector.config,
-    });
-    if (mfilesAuthViolation) {
-      return errorResult(mfilesAuthViolation);
-    }
 
-    const salesforceViolation = salesforceAuthPolicyViolation({
-      connectorType: existingConnector.connectorType,
-      nextConfig: updates.config,
-      existingConfig: existingConnector.config,
+    const connector = await updateConnector({
+      id: args.id,
+      body: UpdateConnectorBodySchema.parse(rawUpdates),
+      organizationId: context.organizationId,
+      userId: context.userId,
     });
-    if (salesforceViolation) return errorResult(salesforceViolation);
-    if (existingConnector.connectorType === "salesforce" && updates.config) {
-      const validation = await getConnector("salesforce").validateConfig(
-        updates.config,
-      );
-      if (!validation.valid)
-        return errorResult(
-          `Invalid connector configuration: ${validation.error}`,
-        );
-    }
-
-    const githubConfigAffectsSync =
-      existingConnector.config.type === "github" &&
-      updates.config?.type === "github" &&
-      githubSyncConfigurationChanged(existingConnector.config, updates.config);
-    const connector = await KnowledgeBaseConnectorModel.update(args.id, {
-      ...updates,
-      ...(githubConfigAffectsSync ? { checkpoint: null } : {}),
-    });
-    if (!connector) {
-      return knowledgeConnectorNotFound(args.id);
-    }
-    if (
-      didKnowledgeSourceAclInputsChange({
-        current: existingConnector,
-        updates: {
-          visibility: updates.visibility,
-          teamIds: updates.teamIds,
-        },
-      })
-    ) {
-      // This rewrites ACLs across every document and chunk for the connector,
-      // so only run it when the connector's actual ACL inputs changed.
-      await knowledgeSourceAccessControlService.refreshConnectorDocumentAccessControlLists(
-        args.id,
-      );
-    }
-    const nextEnabled = updates.enabled ?? existingConnector.enabled;
-    if (
-      existingConnector.syncPermissionsFromSource &&
-      (updates.config !== undefined ||
-        !nextSync ||
-        nextEnabled !== existingConnector.enabled)
-    ) {
-      // Mirrors the REST update route: a pass computed against the settings
-      // this update replaced must not finish against them.
-      await supersedePermissionSyncAfterSettingsChange({
-        connectorId: args.id,
-        syncPermissionsFromSource: nextSync,
-        enabled: nextEnabled,
-      });
-    }
-    // ...and the same shim lifecycle: this row decides whether a Perforce
-    // permission-sync pod exists, whatever wrote it.
-    await reconcileP4ShimForConnector(args.id);
     return structuredSuccessResult(
       { knowledgeConnector: connector },
       `Knowledge connector updated successfully.\n\n${JSON.stringify(connector, null, 2)}`,
     );
   } catch (error) {
+    if (error instanceof ApiError) {
+      return error.statusCode === 404
+        ? knowledgeConnectorNotFound(args.id)
+        : errorResult(error.message);
+    }
     return catchError(error, "updating knowledge connector");
   }
 }
@@ -1566,6 +1386,11 @@ async function handleDeleteKnowledgeConnector(params: {
     ) {
       return knowledgeConnectorNotFound(args.id);
     }
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "knowledgeConnector",
+      ids: [args.id],
+    });
     // Shared service so this MCP path cancels queued syncs + invalidates the
     // cache identically to the REST route (a bare model soft-delete would skip
     // both and orphan the queued syncs). The secret is preserved here too.
@@ -1616,6 +1441,11 @@ async function handleAssignKnowledgeConnectorToKnowledgeBase(params: {
     ) {
       return knowledgeBaseNotFound(args.knowledge_base_id);
     }
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "knowledgeBase",
+      ids: [args.knowledge_base_id],
+    });
     const assigned = await KnowledgeBaseConnectorModel.assignToKnowledgeBase(
       args.connector_id,
       args.knowledge_base_id,
@@ -1649,6 +1479,20 @@ async function handleUnassignKnowledgeConnectorFromKnowledgeBase(params: {
     if (!connector) {
       return knowledgeConnectorNotFound(args.connector_id);
     }
+    // As on the unassign route: the caller must reach the knowledge base too.
+    const knowledgeBase = await KnowledgeBaseModel.findById(
+      args.knowledge_base_id,
+    );
+    if (
+      !knowledgeBase ||
+      !(await canAccessKnowledgeBase({
+        knowledgeBase,
+        organizationId: context.organizationId,
+        userId: context.userId,
+      }))
+    ) {
+      return knowledgeBaseNotFound(args.knowledge_base_id);
+    }
     const kbIds = await KnowledgeBaseConnectorModel.getKnowledgeBaseIds(
       args.connector_id,
     );
@@ -1657,6 +1501,11 @@ async function handleUnassignKnowledgeConnectorFromKnowledgeBase(params: {
         `Knowledge connector ${args.connector_id} is not assigned to knowledge base ${args.knowledge_base_id}`,
       );
     }
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "knowledgeBase",
+      ids: [args.knowledge_base_id],
+    });
     await KnowledgeBaseConnectorModel.unassignFromKnowledgeBase(
       args.connector_id,
       args.knowledge_base_id,
@@ -1682,6 +1531,15 @@ async function handleAssignKnowledgeBaseToAgent(params: {
     if (!context.organizationId) {
       return errorResult("Organization context not available");
     }
+    // The agent id is the caller's claim: linking a knowledge source changes
+    // what that agent can read, so the caller must be able to update it.
+    const denied = await agentAccessDenied({
+      agentId: args.agent_id,
+      context,
+      action: "update",
+      refuseLlmProxy: true,
+    });
+    if (denied) return denied;
     // Resolve the KB in the caller's org first, mirroring the connector
     // handlers: an unknown, out-of-org or soft-deleted KB is a not-found, not a
     // silently-created link.
@@ -1724,6 +1582,15 @@ async function handleUnassignKnowledgeBaseFromAgent(params: {
     if (!context.organizationId) {
       return errorResult("Organization context not available");
     }
+    // The agent id is the caller's claim: linking a knowledge source changes
+    // what that agent can read, so the caller must be able to update it.
+    const denied = await agentAccessDenied({
+      agentId: args.agent_id,
+      context,
+      action: "update",
+      refuseLlmProxy: true,
+    });
+    if (denied) return denied;
     // Same check as assigning: the caller must be able to reach the KB.
     const knowledgeBase = await KnowledgeBaseModel.findById(
       args.knowledge_base_id,
@@ -1768,6 +1635,15 @@ async function handleAssignKnowledgeConnectorToAgent(params: {
     if (!context.organizationId) {
       return errorResult("Organization context not available");
     }
+    // The agent id is the caller's claim: linking a knowledge source changes
+    // what that agent can read, so the caller must be able to update it.
+    const denied = await agentAccessDenied({
+      agentId: args.agent_id,
+      context,
+      action: "update",
+      refuseLlmProxy: true,
+    });
+    if (denied) return denied;
     // Environment isolation: a connector can only be assigned to an agent in the
     // same environment, otherwise the agent could never use it and the binding
     // would cross the environment boundary.
@@ -1813,6 +1689,15 @@ async function handleUnassignKnowledgeConnectorFromAgent(params: {
     if (!context.organizationId) {
       return errorResult("Organization context not available");
     }
+    // The agent id is the caller's claim: linking a knowledge source changes
+    // what that agent can read, so the caller must be able to update it.
+    const denied = await agentAccessDenied({
+      agentId: args.agent_id,
+      context,
+      action: "update",
+      refuseLlmProxy: true,
+    });
+    if (denied) return denied;
     const connector = await findManageableConnector({
       connectorId: args.connector_id,
       organizationId: context.organizationId,
@@ -1919,6 +1804,36 @@ const MEDIA_CITATION_NOTE =
  */
 function toMediaDataUrl(media: { mimeType: string; data: string }): string {
   return `data:${media.mimeType};base64,${media.data}`;
+}
+
+/**
+ * The highest-ranked hits whose JSON fits in `maxBytes` together with the notes
+ * around them; all of them without a limit. The first hit always stays: one that
+ * is over the limit by itself is left for the caller to cut.
+ */
+function leadingHitsWithin<T extends { media?: unknown }>(
+  results: T[],
+  maxBytes: number | undefined,
+): T[] {
+  if (maxBytes === undefined) return results;
+  let bytes = utf8Length(
+    JSON.stringify({
+      omittedResults: omittedResultsNote(results.length),
+      citationInstruction: `${QUOTE_CITATION_INSTRUCTION} ${MEDIA_CITATION_NOTE}`,
+      totalChunks: results.length,
+      results: [],
+    }),
+  );
+  const end = results.findIndex((result, index) => {
+    // An image travels beside the text; the comma separates the hits.
+    bytes += utf8Length(JSON.stringify({ ...result, media: undefined })) + 1;
+    return index > 0 && bytes > maxBytes;
+  });
+  return end === -1 ? results : results.slice(0, end);
+}
+
+function omittedResultsNote(omitted: number): string {
+  return `${omitted} lower-ranked ${omitted === 1 ? "result was" : "results were"} left out to keep this answer within the size limit. Search again with a narrower query to find more.`;
 }
 
 /** At most this many retrieved images ride along as inline image parts. */

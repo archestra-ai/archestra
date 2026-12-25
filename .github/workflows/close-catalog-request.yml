@@ -1,0 +1,58 @@
+name: Close MCP Catalog Request
+run-name: "Close catalog request #${{ inputs.issue_number }}"
+
+# Closes one issue that asks to add an MCP server to the catalog, as not
+# planned and without a comment: Archestra does not take catalog submissions
+# through issues.
+#
+# issue-triage.yml closes most of these by title, before the Issue Triage agent
+# starts. A request that match misses reaches the agent, which dispatches this
+# workflow with the issue's number. The agent's GitHub App can read issues and
+# cannot write to them, on purpose: GitHub has no permission for closing alone,
+# and `issues: write` would also let it comment on, edit and label any issue.
+# This workflow is that one change, and no other, done with the job's own
+# token.
+#
+# Whoever dispatches it supplies a number and nothing else, and it is only
+# matched. The job leaves a pull request, a closed issue and an issue a bot
+# opened as they are (.github/scripts/close-catalog-request.py), and never
+# reads the issue's text. A wrong close is undone by reopening the issue.
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: The open issue to close as not planned, from its URL.
+        type: string
+        required: true
+
+permissions: {}
+
+# One close per issue at a time.
+concurrency:
+  group: close-catalog-request-${{ inputs.issue_number }}
+  cancel-in-progress: false
+
+jobs:
+  close:
+    name: Close the issue as not planned
+    if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read # Check out the script.
+      issues: write # Close the issue.
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      # The number reaches the script through the environment, as data.
+      - name: Close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+        run: python3 .github/scripts/close-catalog-request.py

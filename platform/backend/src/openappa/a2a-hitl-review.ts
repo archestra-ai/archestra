@@ -14,6 +14,7 @@ import {
   reviewSessionFromTrajectory,
   stageHitlReview,
 } from "./hitl-review";
+import type { ReviewScopeItem } from "./review-scope";
 import { loadOfferReview } from "./service";
 
 /**
@@ -39,6 +40,7 @@ export async function remedyCallNeedsHumanReview(params: {
     organizationId: params.organizationId,
     sessionId: offer.sessionId,
     offerId: offer.offerId,
+    presenter: "reviewer",
   });
   return review !== null;
 }
@@ -64,6 +66,8 @@ type HitlReviewDisplay = {
   tool?: string;
   /** The reviewed call's arguments as JSON text. */
   arguments?: string;
+  /** Unknown for an older or joined review, which then shows `text`. */
+  scope?: ReviewScopeItem[];
 };
 
 /**
@@ -87,6 +91,7 @@ export async function attachHitlReviews(params: {
       organizationId: params.organizationId,
       sessionId: offer.sessionId,
       offerId: offer.offerId,
+      presenter: "reviewer",
     });
     if (!review) continue;
     const attached = await A2ATaskApprovalRequestModel.attachOpenappaReview({
@@ -107,6 +112,7 @@ export async function attachHitlReviews(params: {
         text: review.text,
         ...(review.tool ? { tool: review.tool } : {}),
         ...(review.arguments ? { arguments: review.arguments } : {}),
+        ...(review.scope ? { scope: review.scope } : {}),
       });
   }
   return reviews;
@@ -165,6 +171,7 @@ export async function decideChatHitlReview(params: {
     row: recorded,
     ruling,
     userId: params.clickerUserId,
+    answeredBy: "person",
   });
   return { status: "recorded", ruling };
 }
@@ -228,6 +235,7 @@ export async function decideCallerHitlReviews(params: {
       row: recorded,
       ruling,
       userId: params.userId,
+      answeredBy: "client",
     });
     decisions.push({ approvalId: decision.approvalId, approved: true });
   }
@@ -244,6 +252,7 @@ async function handRulingToRemedyCall(params: {
   ruling: "approve" | "deny";
   /** The resumed run's actor. */
   userId: string;
+  answeredBy: "person" | "client";
 }): Promise<void> {
   const { row, ruling } = params;
   const offer = reviewedOffer(row.remedyArguments);
@@ -274,7 +283,14 @@ async function handRulingToRemedyCall(params: {
   if (staged.status !== "staged") {
     throw new Error("Could not record the OpenAPPA ruling");
   }
-  if (!(await recordHitlRuling({ session, offerId: offer.offerId, ruling }))) {
+  if (
+    !(await recordHitlRuling({
+      session,
+      offerId: offer.offerId,
+      ruling,
+      answeredBy: params.answeredBy,
+    }))
+  ) {
     throw new Error("Could not record the OpenAPPA ruling");
   }
   logger.info(

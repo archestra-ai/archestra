@@ -33,15 +33,9 @@ def main():
             subprocess.run(["docker", "buildx", "build", "--network", "none", "--platform", f"linux/{arch}",
                             "--provenance", "mode=min", "--output", f"type=oci,dest={directory / (arch + '.oci.tar')},oci-artifact=false",
                             "--tag", reference, str(context)], check=True)
-            subprocess.run(["skopeo", "copy", "--override-os", "linux", "--override-arch", arch,
-                            "oci-archive:" + str(directory / f"{arch}.oci.tar"),
-                            "docker-archive:" + str(directory / f"{arch}.scan.tar") + ":" + reference], check=True)
-            subprocess.run(["docker", "load", "--input", str(directory / f"{arch}.scan.tar")], check=True)
-            (directory / f"{arch}.scan.tar").unlink()
-            image_id = handoff.command("docker", "image", "inspect", reference, "--format", "{{.Id}}")
-            module("release-candidate").inspect_image(reference, image_id, arch)
-            proof["images"][arch] = {"image_id": image_id, "oci_digest": handoff.digest(directory / f"{arch}.oci.tar"),
-                                     "oci": module("release-oci").inspect(directory / f"{arch}.oci.tar", image_id, arch)}
+            _, oci = module("release-candidate").load_image(directory / f"{arch}.oci.tar", reference, arch)
+            proof["images"][arch] = {"image_id": oci["config"], "oci_digest": handoff.digest(directory / f"{arch}.oci.tar"),
+                                     "oci": oci}
         (directory / "fixture.json").write_text(json.dumps(proof))
     elif mode == "relay":
         repository = os.environ["GITHUB_REPOSITORY"]
@@ -70,13 +64,9 @@ def main():
         for arch in ("amd64", "arm64"):
             image_id = proof["images"][arch]["image_id"]
             reference = f"handoff-fixture:loaded-{arch}"
-            subprocess.run(["skopeo", "copy", "--override-os", "linux", "--override-arch", arch,
-                            "oci-archive:" + str(directory / f"{arch}.oci.tar"),
-                            "docker-archive:" + str(directory / f"{arch}.scan.tar") + ":" + reference], check=True)
-            subprocess.run(["docker", "load", "--input", str(directory / f"{arch}.scan.tar")], check=True)
-            (directory / f"{arch}.scan.tar").unlink()
-            module("release-candidate").inspect_image(reference, image_id, arch)
             oci = directory / f"{arch}.oci.tar"
+            if module("release-candidate").load_image(oci, reference, arch)[1]["config"] != image_id:
+                raise ValueError("Loaded fixture image differs from the proof")
             if handoff.digest(oci) != proof["images"][arch]["oci_digest"]:
                 raise ValueError("OCI fixture payload changed")
             expected = module("release-oci").inspect(oci, image_id, arch)

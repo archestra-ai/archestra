@@ -13,7 +13,6 @@ import { afterEach, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { modelSyncService } from "./model-sync";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper
 const server = useMswServer(
   http.get("https://models.dev/api.json", () => HttpResponse.json({})),
 );

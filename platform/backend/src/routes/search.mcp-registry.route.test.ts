@@ -4,9 +4,12 @@ import {
   canReauthenticateConnection,
   computeMcpServerIssues,
   createMcpServerAlertFingerprint,
+  DEFAULT_RESOURCE_ACCESS_RELATIONS,
   isPermissionActionGranted,
   MAX_BULK_IDS,
   type McpDeploymentStatusEntry,
+  PLAYWRIGHT_MCP_CATALOG_ID,
+  PLAYWRIGHT_MCP_SERVER_NAME,
 } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
@@ -102,6 +105,68 @@ describe("MCP registry list routes", () => {
   // (frontend/src/mocks/registry.ts); a spec that uses it there otherwise
   // passes without any filtering.
   describe("POST /api/internal_mcp_catalog/registry/search", () => {
+    test("lists built-in Playwright as organization-shared without changing registry grants or installs", async ({
+      makeInternalMcpCatalog,
+      makeUser,
+      makeMember,
+    }) => {
+      const member = await makeUser();
+      await makeMember(member.id, ctx.organizationId, { role: "member" });
+      await makeInternalMcpCatalog({
+        id: PLAYWRIGHT_MCP_CATALOG_ID,
+        name: PLAYWRIGHT_MCP_SERVER_NAME,
+        organizationId: null,
+        serverType: "local",
+      });
+      await makeItem(makeInternalMcpCatalog, "shared-docs", { access: "org" });
+      await makeItem(makeInternalMcpCatalog, "member-personal", {
+        access: "personal",
+        authorId: member.id,
+      });
+      await makeItem(makeInternalMcpCatalog, "admin-personal", {
+        access: "personal",
+      });
+      await makeInternalMcpCatalog({
+        name: "other-global",
+        organizationId: null,
+        serverType: "local",
+      });
+
+      const expectedOrgRows = [PLAYWRIGHT_MCP_SERVER_NAME, "shared-docs"];
+      const adminDefault = await search({
+        access: DEFAULT_RESOURCE_ACCESS_RELATIONS,
+      });
+      expect(names(adminDefault)).toEqual([
+        "admin-personal",
+        ...expectedOrgRows,
+      ]);
+      expect(
+        adminDefault.data.find(({ id }) => id === PLAYWRIGHT_MCP_CATALOG_ID)
+          ?.install,
+      ).toEqual({
+        visibleCount: 0,
+        installedForViewer: false,
+        primaryServerId: null,
+      });
+      expect(names(await search({ access: ["others"] }))).toEqual([
+        "member-personal",
+        "other-global",
+      ]);
+      expect(
+        names(await search({ access: ["org"], owner: [ctx.user.id] })),
+      ).toEqual(["shared-docs"]);
+
+      ctx.user = member;
+      expect(
+        names(await search({ access: DEFAULT_RESOURCE_ACCESS_RELATIONS })),
+      ).toEqual(["member-personal", ...expectedOrgRows]);
+      expect(names(await search({ access: ["org"] }))).toEqual(expectedOrgRows);
+      expect(names(await search())).toEqual([
+        "member-personal",
+        ...expectedOrgRows,
+      ]);
+    });
+
     test("resolves the caller's membership, teams and grants once per request", async ({
       makeInternalMcpCatalog,
       makeMcpServer,
@@ -1085,6 +1150,111 @@ describe("MCP registry list routes", () => {
       );
       expect(body.servers[0]).not.toHaveProperty("oauthRefreshErrorMessage");
     });
+
+    // The default list leaves out what an admin reaches only through Admin
+    // access, so the count and the Action required order must too, even an
+    // org connection the admin may renew.
+    test("marks items reached only through Admin access and never ranks them", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+      makeMember,
+    }) => {
+      const member = await makeUser();
+      await makeMember(member.id, ctx.organizationId, { role: "member" });
+      const oauthFailure = {
+        oauthRefreshError: "refresh_failed" as const,
+        oauthRefreshFailedAt: new Date("2026-09-01T00:00:00Z"),
+      };
+      const own = await makeItem(makeInternalMcpCatalog, "own", {
+        access: "personal",
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: own.id,
+        ownerId: ctx.user.id,
+        scope: "personal",
+        ...oauthFailure,
+      });
+      await makeItem(makeInternalMcpCatalog, "org-wide", {
+        access: "org",
+        authorId: member.id,
+      });
+      const theirs = await makeItem(makeInternalMcpCatalog, "theirs", {
+        access: "personal",
+        authorId: member.id,
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: theirs.id,
+        ownerId: member.id,
+        scope: "org",
+        ...oauthFailure,
+      });
+
+      const index = (
+        await ctx.app.inject({
+          method: "GET",
+          url: "/api/internal_mcp_catalog/registry/issue-index",
+        })
+      ).json();
+      expect(
+        Object.fromEntries(
+          index.catalogItems.map(
+            (item: { name: string; adminAccessOnly?: true }) => [
+              item.name,
+              item.adminAccessOnly ?? false,
+            ],
+          ),
+        ),
+      ).toEqual({ own: false, "org-wide": false, theirs: true });
+
+      const page = (await search({ sortBy: "attention" })) as RegistryPage & {
+        attentionTiers?: string[][];
+      };
+      expect(page.attentionTiers).toEqual([[own.id]]);
+    });
+
+    test("ranks the caller's own lapsed sign-in on an item reached only through Admin access", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+      makeMember,
+    }) => {
+      const member = await makeUser();
+      await makeMember(member.id, ctx.organizationId, { role: "member" });
+      const oauthFailure = {
+        oauthRefreshError: "refresh_failed" as const,
+        oauthRefreshFailedAt: new Date("2026-09-01T00:00:00Z"),
+      };
+      const theirs = await makeItem(makeInternalMcpCatalog, "theirs", {
+        access: "personal",
+        authorId: member.id,
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: theirs.id,
+        ownerId: ctx.user.id,
+        scope: "personal",
+        ...oauthFailure,
+      });
+      const orgOnly = await makeItem(makeInternalMcpCatalog, "org-only", {
+        access: "personal",
+        authorId: member.id,
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: orgOnly.id,
+        ownerId: member.id,
+        scope: "org",
+        ...oauthFailure,
+      });
+
+      const page = (await search({ sortBy: "attention" })) as RegistryPage & {
+        attentionTiers?: string[][];
+      };
+      expect(page.attentionTiers).toEqual([[theirs.id]]);
+    });
   });
 
   describe("GET /api/internal_mcp_catalog/:id/icon", () => {
@@ -1474,14 +1644,12 @@ describe("MCP registry list routes", () => {
       const browserTiers = attentionRankTiers(browserIssues);
 
       expect(page.attentionTiers).toEqual(browserTiers);
-      // Every case lands somewhere specific: the viewer's own faults first,
-      // somebody else's next, muted and healthy items unranked.
-      expect(browserTiers[0]).toEqual(
+      // Only the viewer's own faults are ranked, in one tier. Other people's,
+      // muted and healthy items stay informational and follow the actionable
+      // rows.
+      expect(browserTiers).toEqual([
         [ownFailed.id, ownReauth.id, notRunning.id].sort(),
-      );
-      expect(browserTiers[1]).toEqual(
-        [orgFailed.id, orgReauth.id, teamReauth.id].sort(),
-      );
+      ]);
       // Within a tier, by name.
       expect(names(page)).toEqual([
         "a-own-failed",
@@ -1489,9 +1657,9 @@ describe("MCP registry list routes", () => {
         "e-own-not-running",
         "b-org-failed",
         "d-org-reauth",
-        "h-team-reauth",
         "f-own-muted",
         "g-healthy",
+        "h-team-reauth",
       ]);
     });
 
@@ -1581,7 +1749,7 @@ describe("MCP registry list routes", () => {
         };
 
         // A not-created deployment would flag the healthy install too.
-        expect(page.attentionTiers).toEqual([[failed.id], []]);
+        expect(page.attentionTiers).toEqual([[failed.id]]);
       });
 
     test("re-authenticates through direct team memberships only, as the browser's teams list does", async ({

@@ -126,7 +126,7 @@ export function migrateLegacyNewChatDraft(storage: DraftStorage): void {
  */
 export function getConversationDisplayTitle(
   title: string | null,
-  // biome-ignore lint/suspicious/noExplicitAny: UIMessage structure from AI SDK is dynamic
+  // oxlint-disable-next-line typescript/no-explicit-any -- UIMessage structure from AI SDK is dynamic
   messages?: any[],
 ): string {
   if (title) return title;
@@ -147,7 +147,7 @@ export function getConversationDisplayTitle(
  */
 export function isPlaceholderTitle(
   title: string | null | undefined,
-  // biome-ignore lint/suspicious/noExplicitAny: UIMessage structure from AI SDK is dynamic
+  // oxlint-disable-next-line typescript/no-explicit-any -- UIMessage structure from AI SDK is dynamic
   messages?: any[],
 ): boolean {
   if (!title) return false;
@@ -481,7 +481,7 @@ function getObjectMetadata(message: UIMessage): Record<string, unknown> {
 
 /** The verbatim text of the first user message, or "" when there is none. */
 function getFirstUserMessageText(
-  // biome-ignore lint/suspicious/noExplicitAny: UIMessage structure from AI SDK is dynamic
+  // oxlint-disable-next-line typescript/no-explicit-any -- UIMessage structure from AI SDK is dynamic
   messages?: any[],
 ): string {
   if (messages && messages.length > 0) {

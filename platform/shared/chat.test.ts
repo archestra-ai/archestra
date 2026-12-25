@@ -273,6 +273,7 @@ describe("chat file upload helpers", () => {
       "text",
       "image",
       "audio",
+      "decisions",
     ]);
   });
 });

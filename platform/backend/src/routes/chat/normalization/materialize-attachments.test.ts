@@ -40,7 +40,7 @@ function expectPresent<T>(value: T | null | undefined): T {
   return value;
 }
 
-test("rehydrates ref to inline data: URL and adds Anthropic cache_control", async ({
+test("rehydrates ref to inline data: URL without adding cache markers", async ({
   makeAgent,
   makeConversation,
 }) => {
@@ -88,9 +88,7 @@ test("rehydrates ref to inline data: URL and adds Anthropic cache_control", asyn
   );
   expect(filePart.mediaType).toBe("text/plain");
   expect(filePart.filename).toBe("doc.txt");
-  expect(filePart.providerMetadata).toMatchObject({
-    anthropic: { cacheControl: { type: "ephemeral" } },
-  });
+  expect(filePart.providerMetadata).toBeUndefined();
 
   // Input is not mutated.
   expect(expectPresent(inputMessages[0].parts?.[1]).url).toBe(
@@ -98,7 +96,7 @@ test("rehydrates ref to inline data: URL and adds Anthropic cache_control", asyn
   );
 });
 
-test("legacy inline data: URL file parts keep the url but get Anthropic cache_control", async () => {
+test("legacy inline data: URL file parts pass through unchanged", async () => {
   const dataUrl = `data:application/pdf;base64,${Buffer.from("legacy", "utf8").toString("base64")}`;
   const input: ChatMessage[] = [
     {
@@ -118,19 +116,10 @@ test("legacy inline data: URL file parts keep the url but get Anthropic cache_co
     messages: input,
     conversationId: "00000000-0000-4000-8000-000000000000",
   });
-  const filePart = expectPresent(output[0].parts?.[0]);
-  // URL is preserved verbatim — we don't rewrite or re-encode the bytes.
-  expect(filePart.url).toBe(dataUrl);
-  // But cache_control IS applied, so Anthropic prompt-caches across turns.
-  // Without this, same-tab follow-ups (FE stamps persistedMessageId but
-  // keeps the original data: URL in state) would re-bill the full file at
-  // input price on every turn.
-  expect(filePart.providerMetadata).toMatchObject({
-    anthropic: { cacheControl: { type: "ephemeral" } },
-  });
+  expect(output[0].parts?.[0]).toEqual(input[0].parts?.[0]);
 });
 
-test("preserves existing providerMetadata on data: URL file parts when adding cache_control", async () => {
+test("preserves existing providerMetadata on data: URL file parts", async () => {
   const dataUrl = `data:application/pdf;base64,${Buffer.from("x", "utf8").toString("base64")}`;
   const input: ChatMessage[] = [
     {
@@ -151,10 +140,7 @@ test("preserves existing providerMetadata on data: URL file parts when adding ca
     conversationId: "00000000-0000-4000-8000-000000000000",
   });
   const filePart = expectPresent(output[0].parts?.[0]);
-  expect(filePart.providerMetadata).toMatchObject({
-    openai: { detail: "high" },
-    anthropic: { cacheControl: { type: "ephemeral" } },
-  });
+  expect(filePart.providerMetadata).toEqual({ openai: { detail: "high" } });
 });
 
 test("missing or malformed refs do not crash and leave the part as-is", async () => {
@@ -317,7 +303,7 @@ test("references a non-ingestible attachment in the sandbox instead of inlining 
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
 
   const part = expectPresent(output[0].parts?.[0]);
@@ -372,7 +358,7 @@ test("routes an oversized text document to the sandbox instead of inlining it", 
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: new Set(["text/csv"]),
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
 
   const part = expectPresent(output[0].parts?.[0]);
@@ -420,7 +406,7 @@ test("inlines a text document that is within the inline budget", async ({
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: new Set(["text/csv"]),
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   const filePart = expectPresent(output[0].parts?.[0]);
@@ -466,7 +452,7 @@ test("a non-ingestible attachment is NOT pointed at the sandbox when it is unava
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   // The model can't read it inline and has no sandbox — it gets a neutral
@@ -518,7 +504,7 @@ test("keeps an ingestible attachment inlined even when an ingestible set is give
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
 
   const part = expectPresent(output[0].parts?.[0]);
@@ -573,7 +559,7 @@ test("an over-limit non-ingestible attachment is reported as unavailable, not st
       messages: input,
       conversationId: conversation.id,
       ingestibleMimeTypes: INGESTIBLE,
-      sandboxAvailable: true,
+      resolveSandboxAvailable: async () => true,
     });
 
     const part = expectPresent(output[0].parts?.[0]);
@@ -630,7 +616,7 @@ test("a non-ingestible attachment without a sandbox points at the Files panel, n
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   const part = expectPresent(output[0].parts?.[0]);
@@ -683,7 +669,7 @@ test("inlined text-document also gets a sandbox pointer when the sandbox is avai
   const output = await materializeAttachments({
     messages: input,
     conversationId: conversation.id,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
 
   // The bytes are still inlined for in-context reading...
@@ -695,9 +681,7 @@ test("inlined text-document also gets a sandbox pointer when the sandbox is avai
   expect(pointer.type).toBe("text");
   expect(pointer.text).toContain("/home/sandbox/attachments");
   expect(pointer.text).toContain(JSON.stringify(originalName));
-  expect(pointer.text).toContain("run_command");
-  // Distinct from the "can't be shown inline" replacement wording.
-  expect(pointer.text).not.toContain("can't be shown");
+  expect(pointer.text).toContain("process it with archestra__run_command.");
   expect(output[0].parts).toHaveLength(2);
 });
 
@@ -738,145 +722,11 @@ test("inlined text-document gets NO sandbox pointer when the sandbox is unavaila
   const output = await materializeAttachments({
     messages: input,
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   expect(output[0].parts).toHaveLength(1);
   expect(expectPresent(output[0].parts?.[0]).type).toBe("file");
-});
-
-test("applyAnthropicCacheControl=false suppresses cache_control but still inlines the bytes", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const bytes = Buffer.from("payload bytes", "utf8");
-  const row = await ConversationAttachmentModel.create({
-    organizationId: conversation.organizationId,
-    conversationId: conversation.id,
-    uploadedByUserId: conversation.userId,
-    originalName: "doc.txt",
-    mimeType: "text/plain",
-    fileSize: bytes.byteLength,
-    contentHash: ConversationAttachmentModel.computeContentHash(bytes),
-    fileData: bytes,
-  });
-
-  const input: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [
-        {
-          type: "file",
-          url: `/api/chat/attachments/${row.id}/content`,
-          mediaType: "text/plain",
-          filename: "doc.txt",
-        },
-      ],
-    },
-  ];
-
-  const output = await materializeAttachments({
-    messages: input,
-    conversationId: conversation.id,
-    applyAnthropicCacheControl: false,
-  });
-
-  const filePart = expectPresent(output[0].parts?.[0]);
-  // Bytes are still inlined — the data: content is NOT dropped...
-  expect(filePart.url).toBe(
-    `data:text/plain;base64,${bytes.toString("base64")}`,
-  );
-  // ...but the Anthropic-only cache_control marker is suppressed.
-  expect(filePart.providerMetadata).toBeUndefined();
-});
-
-test("applyAnthropicCacheControl=false suppresses cache_control on legacy inline data: parts", async () => {
-  const dataUrl = `data:application/pdf;base64,${Buffer.from("legacy", "utf8").toString("base64")}`;
-  const input: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [
-        {
-          type: "file",
-          url: dataUrl,
-          mediaType: "application/pdf",
-          filename: "legacy.pdf",
-        },
-      ],
-    },
-  ];
-
-  const output = await materializeAttachments({
-    messages: input,
-    conversationId: "00000000-0000-4000-8000-000000000000",
-    applyAnthropicCacheControl: false,
-  });
-  const filePart = expectPresent(output[0].parts?.[0]);
-  expect(filePart.url).toBe(dataUrl);
-  expect(filePart.providerMetadata).toBeUndefined();
-});
-
-test("attachment routing is unchanged when cache_control is suppressed (non-ingestible still sandbox-pointed)", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const bytes = Buffer.from("SQLite header bytes", "utf8");
-  const row = await ConversationAttachmentModel.create({
-    organizationId: conversation.organizationId,
-    conversationId: conversation.id,
-    uploadedByUserId: conversation.userId,
-    originalName: "orders.sqlite",
-    mimeType: "application/octet-stream",
-    fileSize: bytes.byteLength,
-    contentHash: ConversationAttachmentModel.computeContentHash(bytes),
-    fileData: bytes,
-  });
-
-  const input: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [
-        {
-          type: "file",
-          url: `/api/chat/attachments/${row.id}/content`,
-          mediaType: "application/octet-stream",
-          filename: "orders.sqlite",
-        },
-      ],
-    },
-  ];
-
-  // Suppressing cache_control must not add or remove the existing
-  // non-ingestible → sandbox-pointer routing: same result as the cache-on path.
-  const off = await materializeAttachments({
-    messages: input,
-    conversationId: conversation.id,
-    ingestibleMimeTypes: INGESTIBLE,
-    applyAnthropicCacheControl: false,
-    sandboxAvailable: true,
-  });
-  const on = await materializeAttachments({
-    messages: input,
-    conversationId: conversation.id,
-    ingestibleMimeTypes: INGESTIBLE,
-    applyAnthropicCacheControl: true,
-    sandboxAvailable: true,
-  });
-
-  for (const output of [off, on]) {
-    const part = expectPresent(output[0].parts?.[0]);
-    expect(part.type).toBe("text");
-    expect(part.text).toContain("/home/sandbox/attachments");
-    expect(part.text).not.toContain("data:");
-  }
 });
 
 test("reroutes a binary document to the sandbox on a non-native Anthropic endpoint, even when the model could read it inline", async ({
@@ -919,18 +769,16 @@ test("reroutes a binary document to the sandbox on a non-native Anthropic endpoi
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    applyAnthropicCacheControl: true,
     rerouteBinaryDocsToSandbox: true,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
   // Native endpoint: the document block is fine, so it stays inlined.
   const native = await materializeAttachments({
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    applyAnthropicCacheControl: true,
     rerouteBinaryDocsToSandbox: false,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
 
   const rerouted = expectPresent(nonNative[0].parts?.[0]);
@@ -985,9 +833,8 @@ test("keeps an image inlined on a non-native Anthropic endpoint", async ({
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    applyAnthropicCacheControl: true,
     rerouteBinaryDocsToSandbox: true,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
   const part = expectPresent(output[0].parts?.[0]);
   expect(part.type).toBe("file");
@@ -1035,9 +882,8 @@ test("keeps a text-inlineable, model-readable document inlined on a non-native A
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    applyAnthropicCacheControl: true,
     rerouteBinaryDocsToSandbox: true,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
   const part = expectPresent(output[0].parts?.[0]);
   expect(part.type).toBe("file");
@@ -1063,7 +909,6 @@ test("an inline data: binary document is dropped with a notice on a non-native e
   const output = await materializeAttachments({
     messages: input,
     conversationId: "00000000-0000-4000-8000-000000000000",
-    applyAnthropicCacheControl: true,
     rerouteBinaryDocsToSandbox: true,
   });
   const part = expectPresent(output[0].parts?.[0]);
@@ -1117,7 +962,7 @@ test("keeps an attachment over the inline budget out of the request", async ({
     conversationId: conversation.id,
     // The model reads PDFs — size is the only reason to divert this one.
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
     inlineByteLimit: 16 * 1024 * 1024,
   });
 
@@ -1167,7 +1012,7 @@ test("inlines a readable attachment that fits the inline budget", async ({
     ],
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
     inlineByteLimit: 16 * 1024 * 1024,
   });
 
@@ -1228,7 +1073,7 @@ test("reads bytes only for attachments that are actually inlined", async ({
       ],
       conversationId: conversation.id,
       ingestibleMimeTypes: INGESTIBLE,
-      sandboxAvailable: true,
+      resolveSandboxAvailable: async () => true,
     });
 
     expect(withDataSpy).toHaveBeenCalledTimes(1);
@@ -1257,7 +1102,7 @@ test("reads bytes only for attachments that are actually inlined", async ({
       ],
       conversationId: conversation.id,
       ingestibleMimeTypes: INGESTIBLE,
-      sandboxAvailable: true,
+      resolveSandboxAvailable: async () => true,
     });
     expect(withDataSpy).toHaveBeenCalledWith([], null);
   } finally {
@@ -1319,7 +1164,7 @@ test("gzip diagnostics remain downloadable and are readable without a sandbox", 
     messages,
     conversationId: conversation.id,
     ingestibleMimeTypes: new Set(["text/plain"]),
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
   expect(output[0].parts?.[0]).toMatchObject({
     type: "text",
@@ -1344,41 +1189,41 @@ test.for([
   Buffer.from("not gzip"),
   gzipSync("not JSON"),
   gzipSync(Buffer.alloc(33 * 1024 * 1024, 65)),
-])("invalid or oversized gzip contents never enter the model context", async (bytes, {
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const messages: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [
-        {
-          type: "file",
-          mediaType: "application/gzip",
-          filename: "report.json.gz",
-          url: `data:application/gzip;base64,${bytes.toString("base64")}`,
-        },
-      ],
-    },
-  ];
-  await extractInlineAttachments({
-    messages,
-    conversationId: conversation.id,
-    organizationId: conversation.organizationId,
-    uploadedByUserId: conversation.userId,
-  });
-  const output = await materializeAttachments({
-    messages,
-    conversationId: conversation.id,
-    ingestibleMimeTypes: new Set(["text/plain"]),
-    sandboxAvailable: false,
-  });
-  expect(output[0].parts?.[0]).toMatchObject({
-    type: "text",
-    text: expect.stringContaining("can't be read"),
-  });
-});
+])(
+  "invalid or oversized gzip contents never enter the model context",
+  async (bytes, { makeAgent, makeConversation }) => {
+    const agent = await makeAgent();
+    const conversation = await makeConversation(agent.id, {
+      organizationId: agent.organizationId,
+    });
+    const messages: ChatMessage[] = [
+      {
+        role: "user",
+        parts: [
+          {
+            type: "file",
+            mediaType: "application/gzip",
+            filename: "report.json.gz",
+            url: `data:application/gzip;base64,${bytes.toString("base64")}`,
+          },
+        ],
+      },
+    ];
+    await extractInlineAttachments({
+      messages,
+      conversationId: conversation.id,
+      organizationId: conversation.organizationId,
+      uploadedByUserId: conversation.userId,
+    });
+    const output = await materializeAttachments({
+      messages,
+      conversationId: conversation.id,
+      ingestibleMimeTypes: new Set(["text/plain"]),
+      resolveSandboxAvailable: async () => false,
+    });
+    expect(output[0].parts?.[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("can't be read"),
+    });
+  },
+);

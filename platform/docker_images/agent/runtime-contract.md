@@ -72,7 +72,7 @@ Bundled text files are returned as text. A `<skill_file encoding="base64">` cont
 
 ## MCP Startup
 
-In the default TUI mode, the maintained images wait for their native client's gateway catalog before submitting a delegated task. A failed connection, catalog request, or discovery timeout fails the run instead of starting it with only local tools. Claude Code checks its own TUI's registered gateway tools before submitting the prompt. Grok Build waits for its session's own record of the gateway connection, which includes the listed tool count. Kimi Code waits for its gateway bridge's record of the answer to Kimi's own catalog request. Custom clients must also complete gateway discovery before assembling their first model request; checking tool assignments or making a separate preflight connection does not establish that the client's tool catalog is ready.
+In the default TUI mode, the maintained images wait for their native client's gateway catalog before submitting a delegated task. A failed connection, catalog request, or discovery timeout fails the run instead of starting it with only local tools. Claude Code checks its own TUI's registered gateway tools before submitting the prompt. Grok Build waits for its session's own record of the gateway connection, which includes the listed tool count. Kimi Code connects only once the task is sent, so its prompt hook holds the task until its gateway bridge's record of the answer to Kimi's own catalog request shows the catalog loaded. Custom clients must also complete gateway discovery before assembling their first model request; checking tool assignments or making a separate preflight connection does not establish that the client's tool catalog is ready.
 
 The real-client tests in `docker_images/agent/tests/mcp-startup.py` run during image builds. They hold discovery behind a barrier, execute all three OpenAPPA recovery tools, resume a saved conversation, and check discovery errors and timeouts. The MCP and model endpoints are synthetic; the pinned clients, wrappers, tmux sessions, and tool execution paths are real.
 
@@ -161,7 +161,7 @@ Archestra supplies the applicable variables below when launching a run. You do n
 | `ANTHROPIC_BEDROCK_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, `AWS_REGION` | Configure native Bedrock transport for Claude Code using a Bedrock model. |
 | `AWS_BEARER_TOKEN_BEDROCK` | The run’s virtual key for the Bedrock proxy. AWS credentials remain server-side. |
 | `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` | Native client aliases for the Agent-scoped proxy. |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` | Native client aliases for the virtual key on the standard provider path. These are omitted when the official Claude Code image uses its run-scoped subscription token. |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` | Native client aliases for the virtual key on the standard provider path. These are omitted on a Claude subscription run (`ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH=subscription`), which gets `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` instead. |
 | `ARCHESTRA_MCP_GATEWAY_URL`, `ARCHESTRA_MCP_GATEWAY_TOKEN` | Agent-scoped MCP endpoint and the initiating user's bearer token. |
 | `ARCHESTRA_AGENT_RUNTIME_STEER_FIFO` | Turn-boundary steering channel. |
 | `ARCHESTRA_AGENT_RUNTIME_IDLE_TIMEOUT_SECONDS` | How long a completed turn may wait for follow-up work before the run exits. |
@@ -185,7 +185,7 @@ Claude Code, Codex, and OpenCode children retain separate trajectories when the 
 
 Human-review remedies use `ask_user` with the exact signed offer IDs. Runtime reviews appear on the run page. Only the run's user owner can approve or deny them. Native permission settings and plain-text answers do not approve an OpenAPPA offer.
 
-The platform knows a run from its runtime credential, whatever image it runs, and treats it as unattended. With **Human approval** = **Waive in unattended sessions** (one of the Break the glass settings in Guardrails), the LLM Proxy lets a call that waits for human approval through, and the gateway approves a remedy plan's review itself. Each records a yell, and by default the yell also turns Guardrails off for the run's session. With the default, **Human approval** = **Block until approved**, a run without an eligible human reviewer stays blocked.
+The platform knows a run from its runtime credential, whatever image it runs, and treats it as unattended. With **Approvals** = **Automatic in Agent Runtime** in **Settings → Guardrails**, the platform answers the run's approval questions itself; the policy still checks every call. With the default, **Ask the person**, a run without an eligible human reviewer stays blocked.
 
 Pending reviews and rulings expire after ten minutes. They use the platform's shared PostgreSQL-backed cache, whose state can be lost on restart. Expiry or missing state never approves an action; the runtime must request a fresh review for a live exact offer before proceeding.
 
@@ -193,7 +193,7 @@ Protected runtime tools accept only proxy-signed source proofs. Returned text is
 
 To post a file from the workspace to the run's thread, call `post_agent_run_file` with `path`: the file's path relative to `/home/node/workspace`, or absolute under it. The platform reads it from this run's workspace, so its bytes never pass through the model. Copy a file saved elsewhere into the workspace first. Paths that leave the workspace, symlinks, directories, and files over 40 MB are refused.
 
-A session that a person superyelled, whose parent was superyelled, or that started while Guardrails enforcement was off gets no source proof, because Guardrails no longer check it. Its proofless calls to its own runtime tools are accepted. A governed session's proofless calls are refused, including a script that calls the gateway directly: make the call as a tool call from the run's model instead.
+A session that started while Guardrails enforcement was off, or whose parent did, gets no source proof, because Guardrails no longer check it. Its proofless calls to its own runtime tools are accepted. A governed session's proofless calls are refused, including a script that calls the gateway directly: make the call as a tool call from the run's model instead.
 
 Session and parent IDs must be 1 to 512 bytes with no control characters. The proxy rejects a malformed value with HTTP 400; the gateway answers with JSON-RPC error `-32600`.
 
@@ -208,4 +208,4 @@ Guardrails failures:
 
 A blocked tool call is not an HTTP error. The proxy and gateway report it inside the normal response.
 
-Use the injected proxy and gateway endpoints for custom images. Direct connections bypass platform controls. Custom images receive a standard virtual key: send `ARCHESTRA_VIRTUAL_KEY` as the provider API key to `ARCHESTRA_LLM_PROXY_URL`. The maintained Claude Code subscription mode receives a personal passthrough key instead. Its wrapper sends that key in `X-Archestra-Virtual-Key`, its OAuth bearer token in `Authorization`, and model requests to the proxy URL. The passthrough key authenticates the run's user while the bearer token authenticates to Anthropic.
+Use the injected proxy and gateway endpoints for custom images. Direct connections bypass platform controls. Custom images receive a standard virtual key: send `ARCHESTRA_VIRTUAL_KEY` as the provider API key to `ARCHESTRA_LLM_PROXY_URL`. A Claude subscription run, on the maintained Claude Code image or on a custom image whose runtime declares `claudeCode.authentication: subscription`, receives a personal passthrough key instead. Claude Code sends it as `CLAUDE_CODE_OAUTH_TOKEN` in `Authorization` and again in `X-Archestra-Virtual-Key` from `ANTHROPIC_CUSTOM_HEADERS`, to `ANTHROPIC_BASE_URL`. A custom image must pass `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_BASE_URL` through unchanged, and must keep the lines `ANTHROPIC_CUSTOM_HEADERS` holds while appending the session headers and `X-Archestra-Runtime-Binding`, as `archestra-claude-code` does. The passthrough key authenticates the run's user while the bearer token authenticates to Anthropic.

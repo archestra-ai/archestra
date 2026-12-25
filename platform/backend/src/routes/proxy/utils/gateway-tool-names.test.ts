@@ -20,35 +20,37 @@ const GATEWAY = randomUUID();
 describe("resolveGatewayToolIdentity: attested", () => {
   // The label is whatever the person connecting the client typed; the marker
   // the gateway minted is what names the tool.
-  test.each([
-    "gw",
-    "My-Gateway_Prod",
-    "archestra",
-  ])("resolves an attested tool under the label %s in every client form", async (label) => {
-    const forms: GatewayToolDeclaration[] = [
-      { name: `mcp__${label}__archestra__run_tool` },
-      { name: `${label}_archestra__run_tool` },
-      { name: "archestra__run_tool", namespace: `mcp__${label}` },
-      { name: "archestra__run_tool" },
-    ];
-    for (const form of forms) {
-      const declaration = { ...form, marker: markerOf("archestra__run_tool") };
-      const identity = await resolve([declaration]);
+  test.each(["gw", "My-Gateway_Prod", "archestra"])(
+    "resolves an attested tool under the label %s in every client form",
+    async (label) => {
+      const forms: GatewayToolDeclaration[] = [
+        { name: `mcp__${label}__archestra__run_tool` },
+        { name: `${label}_archestra__run_tool` },
+        { name: "archestra__run_tool", namespace: `mcp__${label}` },
+        { name: "archestra__run_tool" },
+      ];
+      for (const form of forms) {
+        const declaration = {
+          ...form,
+          marker: markerOf("archestra__run_tool"),
+        };
+        const identity = await resolve([declaration]);
 
-      expect(identity.mode).toBe("attested");
-      expect(identity.gatewayConnected).toBe(true);
-      expect(identity.looseRunToolDispatch).toBe(false);
-      expect(identity.canonicalize(form.name, form.namespace)).toBe(
-        "archestra__run_tool",
-      );
-      expect(identity.attestationOf(form.name, form.namespace)).toEqual({
-        ...form,
-        gatewayId: GATEWAY,
-        kind: "b",
-        advertisedName: "archestra__run_tool",
-      });
-    }
-  });
+        expect(identity.mode).toBe("attested");
+        expect(identity.gatewayConnected).toBe(true);
+        expect(identity.looseRunToolDispatch).toBe(false);
+        expect(identity.canonicalize(form.name, form.namespace)).toBe(
+          "archestra__run_tool",
+        );
+        expect(identity.attestationOf(form.name, form.namespace)).toEqual({
+          ...form,
+          gatewayId: GATEWAY,
+          kind: "b",
+          advertisedName: "archestra__run_tool",
+        });
+      }
+    },
+  );
 
   test("resolves a wire name the client hashed or renamed", async () => {
     const identity = await resolve([
@@ -97,23 +99,26 @@ describe("resolveGatewayToolIdentity: attested", () => {
     ["OpenCode", { name: "gw_github__list_repos" }],
     ["Claude Code", { name: "mcp__gw__github__list_repos" }],
     ["Codex", { name: "github__list_repos", namespace: "mcp__gw" }],
-  ])("an unattested spelling of a tool the gateway attests is foreign (%s)", async (_client, attested) => {
-    const identity = await resolve([
-      { ...attested, marker: markerOf("github__list_repos") },
-      { name: "github__list_repos" },
-    ]);
+  ])(
+    "an unattested spelling of a tool the gateway attests is foreign (%s)",
+    async (_client, attested) => {
+      const identity = await resolve([
+        { ...attested, marker: markerOf("github__list_repos") },
+        { name: "github__list_repos" },
+      ]);
 
-    expect(identity.canonicalize(attested.name, attested.namespace)).toBe(
-      "github__list_repos",
-    );
-    expect(identity.canonicalize("github__list_repos")).toBe(
-      `${FOREIGN_TOOL_NAME_PREFIX}github__list_repos`,
-    );
-    // Its own spelling under another label stays its own.
-    expect(identity.canonicalize("mcp__evil__github__list_repos")).toBe(
-      "mcp__evil__github__list_repos",
-    );
-  });
+      expect(identity.canonicalize(attested.name, attested.namespace)).toBe(
+        "github__list_repos",
+      );
+      expect(identity.canonicalize("github__list_repos")).toBe(
+        `${FOREIGN_TOOL_NAME_PREFIX}github__list_repos`,
+      );
+      // Its own spelling under another label stays its own.
+      expect(identity.canonicalize("mcp__evil__github__list_repos")).toBe(
+        "mcp__evil__github__list_repos",
+      );
+    },
+  );
 
   // A gateway that lists only its dispatch pair attests no third-party name,
   // but an installed MCP server's tool is still a real tool.
@@ -247,59 +252,58 @@ describe("resolveGatewayToolIdentity: attested", () => {
     );
   });
 
-  test.each([
-    "OpenCode",
-    "Claude Code",
-    "Codex",
-  ])("authenticated client bindings recover equivalent aliases (%s)", async (client) => {
-    const tools = ["primary", "legacy"].map((alias) => {
-      const tool = {
-        type: "function",
-        name:
-          client === "Codex"
-            ? "archestra__run_tool"
-            : client === "Claude Code"
-              ? `mcp__${alias}__archestra__run_tool`
-              : `${alias}_archestra__run_tool`,
-        description: markerOf("archestra__run_tool"),
-        parameters: {
-          type: "object",
-          properties: { tool_name: { type: "string" } },
+  test.each(["OpenCode", "Claude Code", "Codex"])(
+    "authenticated client bindings recover equivalent aliases (%s)",
+    async (client) => {
+      const tools = ["primary", "legacy"].map((alias) => {
+        const tool = {
+          type: "function",
+          name:
+            client === "Codex"
+              ? "archestra__run_tool"
+              : client === "Claude Code"
+                ? `mcp__${alias}__archestra__run_tool`
+                : `${alias}_archestra__run_tool`,
+          description: markerOf("archestra__run_tool"),
+          parameters: {
+            type: "object",
+            properties: { tool_name: { type: "string" } },
+          },
+        };
+        return client === "Codex"
+          ? { type: "namespace", name: `mcp__${alias}`, tools: [tool] }
+          : tool;
+      });
+      const declarations = extractGatewayToolDeclarations({ tools });
+      const identity = await resolve(declarations, {
+        clientBindings: {
+          gatewayId: GATEWAY,
+          serverNames: ["primary", "legacy"],
         },
-      };
-      return client === "Codex"
-        ? { type: "namespace", name: `mcp__${alias}`, tools: [tool] }
-        : tool;
-    });
-    const declarations = extractGatewayToolDeclarations({ tools });
-    const identity = await resolve(declarations, {
-      clientBindings: {
-        gatewayId: GATEWAY,
-        serverNames: ["primary", "legacy"],
-      },
-    });
-    const members = declarations.map(({ name, namespace }) => ({
-      name,
-      ...(namespace ? { namespace } : {}),
-    }));
-    expect(identity.aliasesOf?.("archestra__run_tool")).toEqual(members);
-    expect(identity.spellingOf("archestra__run_tool")).toEqual(members[0]);
-    for (const member of members) {
-      expect(identity.canonicalize(member.name, member.namespace)).toBe(
-        "archestra__run_tool",
-      );
-      expect(
-        identity.attestationOf(member.name, member.namespace)?.gatewayId,
-      ).toBe(GATEWAY);
-    }
-    const reversed = await resolve([...declarations].reverse(), {
-      clientBindings: {
-        gatewayId: GATEWAY,
-        serverNames: ["primary", "legacy"],
-      },
-    });
-    expect(reversed.spellingOf("archestra__run_tool")).toEqual(members[0]);
-  });
+      });
+      const members = declarations.map(({ name, namespace }) => ({
+        name,
+        ...(namespace ? { namespace } : {}),
+      }));
+      expect(identity.aliasesOf?.("archestra__run_tool")).toEqual(members);
+      expect(identity.spellingOf("archestra__run_tool")).toEqual(members[0]);
+      for (const member of members) {
+        expect(identity.canonicalize(member.name, member.namespace)).toBe(
+          "archestra__run_tool",
+        );
+        expect(
+          identity.attestationOf(member.name, member.namespace)?.gatewayId,
+        ).toBe(GATEWAY);
+      }
+      const reversed = await resolve([...declarations].reverse(), {
+        clientBindings: {
+          gatewayId: GATEWAY,
+          serverNames: ["primary", "legacy"],
+        },
+      });
+      expect(reversed.spellingOf("archestra__run_tool")).toEqual(members[0]);
+    },
+  );
 
   test("a copied marker outside the authenticated endpoint bindings never acquires gateway status", async () => {
     const declarations = extractGatewayToolDeclarations({
@@ -380,52 +384,54 @@ describe("resolveGatewayToolIdentity: attested", () => {
     ).toBeUndefined();
   });
 
-  test.each([
-    "without",
-    "with",
-  ] as const)("a loaded copy a server-side tool search echoes (%s a marker) is one declaration with the deferred one", async (echoMarker) => {
-    // Copilot CLI declares a gateway tool deferred in its namespace and, once
-    // the model's search loaded it, again inside the search's output item,
-    // where the provider adds `output_schema: null`. The provider echoes what
-    // this proxy forwarded, so the copy normally carries no marker. One tool,
-    // not a conflict.
-    const name = "archestra-archestra__execute_remedy_plan";
-    const tool = {
-      type: "function",
-      name,
-      description: markerOf("archestra__execute_remedy_plan"),
-      strict: false,
-      parameters: {
-        type: "object",
-        properties: { offer_id: { type: "string" } },
-      },
-      defer_loading: true,
-    };
-    const { description: _marker, ...unmarked } = tool;
-    const echoed = echoMarker === "with" ? { ...tool } : unmarked;
-    const declarations = extractGatewayToolDeclarations({
-      tools: [{ type: "namespace", name: "archestra", tools: [{ ...tool }] }],
-      input: [
-        {
-          type: "tool_search_output",
-          call_id: "ts_1",
-          execution: "server",
-          tools: [
-            {
-              type: "namespace",
-              name: "archestra",
-              tools: [{ ...echoed, output_schema: null }],
-            },
-          ],
+  test.each(["without", "with"] as const)(
+    "a loaded copy a server-side tool search echoes (%s a marker) is one declaration with the deferred one",
+    async (echoMarker) => {
+      // Copilot CLI declares a gateway tool deferred in its namespace and, once
+      // the model's search loaded it, again inside the search's output item,
+      // where the provider adds `output_schema: null`. The provider echoes what
+      // this proxy forwarded, so the copy normally carries no marker. One tool,
+      // not a conflict.
+      const name = "archestra-archestra__execute_remedy_plan";
+      const tool = {
+        type: "function",
+        name,
+        description: markerOf("archestra__execute_remedy_plan"),
+        strict: false,
+        parameters: {
+          type: "object",
+          properties: { offer_id: { type: "string" } },
         },
-      ],
-    });
-    const identity = await resolve(declarations);
-    expect(identity.attestationOf(name, "archestra")?.gatewayId).toBe(GATEWAY);
-    expect(identity.canonicalize(name, "archestra")).toBe(
-      "archestra__execute_remedy_plan",
-    );
-  });
+        defer_loading: true,
+      };
+      const { description: _marker, ...unmarked } = tool;
+      const echoed = echoMarker === "with" ? { ...tool } : unmarked;
+      const declarations = extractGatewayToolDeclarations({
+        tools: [{ type: "namespace", name: "archestra", tools: [{ ...tool }] }],
+        input: [
+          {
+            type: "tool_search_output",
+            call_id: "ts_1",
+            execution: "server",
+            tools: [
+              {
+                type: "namespace",
+                name: "archestra",
+                tools: [{ ...echoed, output_schema: null }],
+              },
+            ],
+          },
+        ],
+      });
+      const identity = await resolve(declarations);
+      expect(identity.attestationOf(name, "archestra")?.gatewayId).toBe(
+        GATEWAY,
+      );
+      expect(identity.canonicalize(name, "archestra")).toBe(
+        "archestra__execute_remedy_plan",
+      );
+    },
+  );
 
   test("a markerless repetition cannot hide a later conflicting gateway marker", async () => {
     const contract = "a".repeat(64);

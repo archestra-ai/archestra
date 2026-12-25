@@ -27,22 +27,25 @@ test.each([
   "[42]",
   '["bad\\nname"]',
   JSON.stringify(Array.from({ length: 65 }, (_, index) => `alias${index}`)),
-])("private evidence is consumed before forwarding, including malformed values: %s", (aliases) => {
-  const headers: Record<string, unknown> = {
-    "X-Archestra-Client-Runtime-Token": "example-private-runtime-capability",
-    "x-archestra-mcp-aliases": aliases,
-    authorization: "Bearer example-inference-credential",
-    "content-type": "application/json",
-  };
-  const evidence = takeClientRuntimeEvidence(headers);
-  expect(headers).toEqual({
-    authorization: "Bearer example-inference-credential",
-    "content-type": "application/json",
-  });
-  if (aliases.startsWith('["primary"'))
-    expect(evidence?.serverNames).toEqual(["primary", "legacy"]);
-  else expect(evidence).toBeUndefined();
-});
+])(
+  "private evidence is consumed before forwarding, including malformed values: %s",
+  (aliases) => {
+    const headers: Record<string, unknown> = {
+      "X-Archestra-Client-Runtime-Token": "example-private-runtime-capability",
+      "x-archestra-mcp-aliases": aliases,
+      authorization: "Bearer example-inference-credential",
+      "content-type": "application/json",
+    };
+    const evidence = takeClientRuntimeEvidence(headers);
+    expect(headers).toEqual({
+      authorization: "Bearer example-inference-credential",
+      "content-type": "application/json",
+    });
+    if (aliases.startsWith('["primary"'))
+      expect(evidence?.serverNames).toEqual(["primary", "legacy"]);
+    else expect(evidence).toBeUndefined();
+  },
+);
 
 test("only a live installed connection in the request organization can endorse gateway aliases", async ({
   makeUser,

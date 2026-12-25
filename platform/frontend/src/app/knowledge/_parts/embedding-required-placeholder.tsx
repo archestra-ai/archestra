@@ -2,9 +2,9 @@
 
 import { DocsPage, getDocsUrl } from "@archestra/shared";
 import { ArrowUpRight, Database, Settings } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 
 export function EmbeddingRequiredPlaceholder() {
   const router = useRouter();

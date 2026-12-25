@@ -10,6 +10,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { creatorInitials, creatorLabel } from "@/lib/creator-label";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -74,8 +75,9 @@ export function CreatedByCell({
       </span>
       {isServiceAccount && showServiceAccountBadge && (
         <Badge
+          size="xs"
           variant="outline"
-          className="h-4 shrink-0 rounded px-1 py-0 text-[10px] font-normal leading-none text-muted-foreground"
+          className="h-4 shrink-0 rounded px-1 font-normal leading-none text-muted-foreground"
         >
           Service account
         </Badge>
@@ -86,7 +88,7 @@ export function CreatedByCell({
   return (
     <Tooltip>
       <TooltipTrigger asChild>{content}</TooltipTrigger>
-      <TooltipContent>
+      <TooltipContent className="max-w-64 break-words">
         {isServiceAccount || label === detail ? detail : `${label} · ${detail}`}
       </TooltipContent>
     </Tooltip>
@@ -123,7 +125,7 @@ export function createdByFact(
  * The creator's initials, or a bot glyph for a service account, in a small
  * avatar, so every surface that names a creator draws them the same way.
  */
-export function CreatorAvatar({
+function CreatorAvatar({
   createdBy,
   className,
   fallbackClassName,
@@ -138,22 +140,9 @@ export function CreatorAvatar({
         {createdBy.type === "service_account" ? (
           <Bot className="size-3.5" aria-hidden="true" />
         ) : (
-          getInitials(creatorLabel(createdBy))
+          creatorInitials(createdBy)
         )}
       </AvatarFallback>
     </Avatar>
   );
-}
-
-export function creatorLabel(createdBy: CreatedBy): string {
-  return createdBy.name || createdBy.email || "Unknown user";
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "U";
-  return parts
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("");
 }

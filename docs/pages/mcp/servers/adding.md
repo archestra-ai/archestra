@@ -2,10 +2,10 @@
 title: Add a Server
 description: Configure a remote or self-hosted MCP server and test its connection
 order: 1
-lastUpdated: 2026-10-05
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Add any MCP server: paste its URL, or give Archestra a package or image to run. For a well-known server, pick it from the **Online Catalog**, and Archestra fills in its settings.
 
@@ -13,17 +13,21 @@ You set it up once: where it runs, how it signs in, and who can find it. Everyon
 
 You need [`mcpRegistry:create`](/docs/reference/permissions#mcpRegistry:create).
 
+For an MCP server that runs on each person's own device, see [Desktop MCP Servers](/docs/mcp/servers/desktop).
+
 ## Add a Remote Server
 
 For a server someone else runs, such as GitHub's or Linear's.
 
 1. Go to **MCP Registry** and click **Add MCP Server**.
 2. Click **Start from scratch**. To copy a known server's settings, click **Select from Online Catalog** instead.
-3. Enter a name, pick **Remote**, and enter the server's MCP URL.
+3. Enter a name, pick **Remote**, and enter the server's MCP URL. A name is unique among the shared servers in one environment, and among your own personal servers there. The same name is free in another environment.
 4. Pick how it signs in. See the table below.
 5. Open **Advanced**. Under permissions, choose who can find it. To keep it in one [environment](/docs/admin/environments), pick that too.
 6. Click **Add Server**. On **Test Connection**, install it to see the tools it offers.
 7. Cover the new tools in your [Guardrails policy](/docs/agents/guardrails/policies).
+
+**Clone** on a server's page copies its settings into this form. The copy's name ends in `-copy`. Put the copy in another environment and it can keep the original name, and the same tool names, because each environment routes its own calls.
 
 ![Adding a remote server with OAuth 2.1 sign-in](/docs/automated_screenshots/mcp-servers-adding_remote.webp)
 
@@ -57,4 +61,5 @@ Most servers need none of these. Use them when the server's docs ask for them.
 
 - **Additional Headers:** fixed values sent with every call, such as an API version or a tenant ID. A gateway's [Custom Headers](/docs/mcp/gateway#custom-headers) are different: they pass on headers from the client.
 - **OAuth endpoints and scopes:** leave them empty if the server publishes its OAuth settings. Fill them only when sign-in fails without them.
+- **Client ID:** leave it empty. Archestra registers itself, or for servers like YouTrack uses its Client ID Metadata Document. That needs an HTTPS [`ARCHESTRA_FRONTEND_URL`](/docs/admin/deployment/configuration#ARCHESTRA_FRONTEND_URL) the server can reach. In a private network, publish the document at a public URL and set [`ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL`](/docs/admin/deployment/configuration#ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL).
 - **Protected Resource:** the resource ID your OAuth provider expects, such as `api://<client-id>`.

@@ -26,9 +26,13 @@ import {
 } from "fastify-type-provider-zod";
 import { vi } from "vitest";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
-import { internalCallHeader } from "@/clients/internal-call";
+import {
+  guardrailCallHeader,
+  internalCallHeader,
+} from "@/clients/internal-call";
 import db, { schema } from "@/database";
 import {
+  ConnectionSetupModel,
   InteractionModel,
   LlmProviderApiKeyModel,
   ModelModel,
@@ -36,6 +40,10 @@ import {
   VirtualApiKeyModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import {
+  exchangeArchestraCliToken,
+  issueArchestraCliGrantForSetups,
+} from "@/services/archestra-cli-grant";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   type AnthropicStubOptions,
@@ -243,131 +251,133 @@ describe("LLM Proxy Handler Prometheus Metrics", () => {
         origin: "archestra",
         status: 429,
       },
-    ])("exports one final outcome ($failure, stream=$stream)", async ({
-      stream,
-      failure,
-      outcome,
-      origin,
-      status,
-    }) => {
-      const emit = vi.fn();
-      vi.spyOn(logs, "getLogger").mockReturnValue({
-        emit,
-        enabled: () => true,
-      });
-      const error = Object.assign(new Error("private provider error detail"), {
-        status: 429,
-        headers: new Headers(),
-        error: { type: "rate_limit_error" },
-      });
-      if (failure === "internal") {
-        vi.spyOn(virtualKeyRateLimiter, "check").mockRejectedValue(
-          new ApiError(429, "private throttle detail"),
+    ])(
+      "exports one final outcome ($failure, stream=$stream)",
+      async ({ stream, failure, outcome, origin, status }) => {
+        const emit = vi.fn();
+        vi.spyOn(logs, "getLogger").mockReturnValue({
+          emit,
+          enabled: () => true,
+        });
+        const error = Object.assign(
+          new Error("private provider error detail"),
+          {
+            status: 429,
+            headers: new Headers(),
+            error: { type: "rate_limit_error" },
+          },
         );
-      } else if (failure === "provider") {
-        const client = createOpenAiTestClient();
-        const create = client.chat.completions.create;
-        client.chat.completions.create = async (params) => {
-          if (!params.stream) throw error;
-          const chunks = (await create(params)) as AsyncIterable<unknown>;
-          return {
-            async *[Symbol.asyncIterator]() {
-              for await (const chunk of chunks) {
-                yield chunk;
-                throw error;
-              }
-            },
-          } as never;
-        };
-        vi.mocked(openaiAdapterFactory.createClient).mockReturnValue(
-          client as never,
-        );
-      }
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/openai/${testAgent.id}/chat/completions`,
-        headers: {
-          authorization: "Bearer test-key",
-          "x-archestra-virtual-key": platformCredential,
-        },
-        payload: {
-          model: "gpt-4o",
-          messages: [{ role: "user", content: "private prompt" }],
-          stream,
-        },
-      });
-      expect(response.statusCode).toBe(status);
-      const events = emit.mock.calls
-        .map(([record]) => record)
-        .filter((record) => record.eventName === "archestra.llm_proxy.request");
-      expect(events).toHaveLength(1);
-      expect(events[0].attributes).toMatchObject({
-        "archestra.proxy.outcome": outcome,
-        "archestra.proxy.error_origin": origin,
-        "http.response.status_code": status,
-        "gen_ai.request.streaming": stream,
-      });
-      expect(JSON.stringify(events[0])).not.toMatch(/private|test-key/);
-    });
+        if (failure === "internal") {
+          vi.spyOn(virtualKeyRateLimiter, "check").mockRejectedValue(
+            new ApiError(429, "private throttle detail"),
+          );
+        } else if (failure === "provider") {
+          const client = createOpenAiTestClient();
+          const create = client.chat.completions.create;
+          client.chat.completions.create = async (params) => {
+            if (!params.stream) throw error;
+            const chunks = (await create(params)) as AsyncIterable<unknown>;
+            return {
+              async *[Symbol.asyncIterator]() {
+                for await (const chunk of chunks) {
+                  yield chunk;
+                  throw error;
+                }
+              },
+            } as never;
+          };
+          vi.mocked(openaiAdapterFactory.createClient).mockReturnValue(
+            client as never,
+          );
+        }
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/openai/${testAgent.id}/chat/completions`,
+          headers: {
+            authorization: "Bearer test-key",
+            "x-archestra-virtual-key": platformCredential,
+          },
+          payload: {
+            model: "gpt-4o",
+            messages: [{ role: "user", content: "private prompt" }],
+            stream,
+          },
+        });
+        expect(response.statusCode).toBe(status);
+        const events = emit.mock.calls
+          .map(([record]) => record)
+          .filter(
+            (record) => record.eventName === "archestra.llm_proxy.request",
+          );
+        expect(events).toHaveLength(1);
+        expect(events[0].attributes).toMatchObject({
+          "archestra.proxy.outcome": outcome,
+          "archestra.proxy.error_origin": origin,
+          "http.response.status_code": status,
+          "gen_ai.request.streaming": stream,
+        });
+        expect(JSON.stringify(events[0])).not.toMatch(/private|test-key/);
+      },
+    );
 
     test.each([
       { stream: false, fail: false },
       { stream: true, fail: false },
       { stream: false, fail: true },
       { stream: true, fail: true },
-    ])("persists total latency (stream=$stream, fail=$fail)", async ({
-      stream,
-      fail,
-    }) => {
-      let now = Date.now();
-      vi.spyOn(Date, "now").mockImplementation(() => now);
-      const client = createOpenAiTestClient();
-      const create = client.chat.completions.create;
-      client.chat.completions.create = async (params) => {
-        now += 250;
-        if (!params.stream) {
-          if (fail) throw new Error("Upstream request failed");
-          return create(params);
-        }
-        const result = await create(params);
-        const chunks = result as AsyncIterable<unknown>;
-        return {
-          async *[Symbol.asyncIterator]() {
-            for await (const chunk of chunks) {
-              yield chunk;
-              now += 100;
-              if (fail) throw new Error("Upstream stream failed");
-            }
+    ])(
+      "persists total latency (stream=$stream, fail=$fail)",
+      async ({ stream, fail }) => {
+        let now = Date.now();
+        vi.spyOn(Date, "now").mockImplementation(() => now);
+        const client = createOpenAiTestClient();
+        const create = client.chat.completions.create;
+        client.chat.completions.create = async (params) => {
+          now += 250;
+          if (!params.stream) {
+            if (fail) throw new Error("Upstream request failed");
+            return create(params);
+          }
+          const result = await create(params);
+          const chunks = result as AsyncIterable<unknown>;
+          return {
+            async *[Symbol.asyncIterator]() {
+              for await (const chunk of chunks) {
+                yield chunk;
+                now += 100;
+                if (fail) throw new Error("Upstream stream failed");
+              }
+            },
+          } as typeof result;
+        };
+        vi.mocked(openaiAdapterFactory.createClient).mockReturnValue(
+          client as never,
+        );
+
+        await app.inject({
+          method: "POST",
+          url: `/v1/openai/${testAgent.id}/chat/completions`,
+          headers: {
+            authorization: "Bearer test-key",
+            "x-archestra-virtual-key": platformCredential,
+            "content-type": "application/json",
           },
-        } as typeof result;
-      };
-      vi.mocked(openaiAdapterFactory.createClient).mockReturnValue(
-        client as never,
-      );
+          payload: {
+            model: "gpt-4o",
+            messages: [{ role: "user", content: "Hello" }],
+            stream,
+          },
+        });
 
-      await app.inject({
-        method: "POST",
-        url: `/v1/openai/${testAgent.id}/chat/completions`,
-        headers: {
-          authorization: "Bearer test-key",
-          "x-archestra-virtual-key": platformCredential,
-          "content-type": "application/json",
-        },
-        payload: {
-          model: "gpt-4o",
-          messages: [{ role: "user", content: "Hello" }],
-          stream,
-        },
-      });
-
-      const rows = await InteractionModel.getAllInteractionsForProfile(
-        testAgent.id,
-      );
-      expect(rows).toHaveLength(1);
-      // Four streamed chunks each add 100 ms after yielding; normal EOF
-      // includes the final interval while a failure stops after the first.
-      expect(rows[0].durationMs).toBe(stream ? (fail ? 350 : 650) : 250);
-    });
+        const rows = await InteractionModel.getAllInteractionsForProfile(
+          testAgent.id,
+        );
+        expect(rows).toHaveLength(1);
+        // Four streamed chunks each add 100 ms after yielding; normal EOF
+        // includes the final interval while a failure stops after the first.
+        expect(rows[0].durationMs).toBe(stream ? (fail ? 350 : 650) : 250);
+      },
+    );
 
     test("streaming request increments token and cost metrics", async () => {
       const response = await app.inject({
@@ -798,6 +808,53 @@ describe("LLM Proxy Handler Prometheus Metrics", () => {
       );
       expect(filtered.pagination.total).toBe(1);
     });
+
+    test.each([
+      ["an external client", "api", () => ({}), true],
+      ["another in-process caller", "api", () => internalCallHeader(), true],
+      [
+        "the platform's guardrail call",
+        "guardrail:sanitizer",
+        () => guardrailCallHeader(),
+        false,
+      ],
+    ] as const)(
+      "the sanitizer source from %s is logged as %s",
+      async (_caller, source, proof, storesContent) => {
+        // A guardrail sanitizer's rows keep no content, so only the guardrail
+        // call may claim that source; anyone else is logged as api, with content.
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/openai/${testAgent.id}/chat/completions`,
+          headers: {
+            "content-type": "application/json",
+            authorization: "Bearer test-key",
+            "x-archestra-virtual-key": platformCredential,
+            [SOURCE_HEADER]: "guardrail:sanitizer",
+            ...proof(),
+          },
+          payload: {
+            model: "gpt-4o",
+            messages: [
+              { role: "user", content: "the-sanitizer-source-prompt" },
+            ],
+          },
+        });
+
+        expect(response.statusCode).toBe(200);
+        const rows = await db
+          .select()
+          .from(schema.interactionsTable)
+          .where(eq(schema.interactionsTable.profileId, testAgent.id));
+        expect(rows).toHaveLength(1);
+        expect(rows[0].source).toBe(source);
+        expect(
+          JSON.stringify(rows[0].request).includes(
+            "the-sanitizer-source-prompt",
+          ),
+        ).toBe(storesContent);
+      },
+    );
 
     test("persists OpenCode main, title, and child-session sources", async () => {
       const run = (params: {
@@ -1748,7 +1805,7 @@ describe("LLM Proxy Handler — recordBlockedToolSpans", () => {
       expect(texts).toEqual([
         "Let me check.",
         "Then I will summarise.",
-        "Tool get_weather is not enabled here",
+        "\n\nTool get_weather is not enabled here",
       ]);
       expect(final.content.some((block) => block.type === "tool_use")).toBe(
         false,
@@ -1841,7 +1898,7 @@ describe("LLM Proxy Handler — recordBlockedToolSpans", () => {
       };
       expect(logged.content.map((block) => block.text)).toEqual([
         "Let me check.Then I will summarise.",
-        "Tool get_weather is not enabled here",
+        "\n\nTool get_weather is not enabled here",
       ]);
       // The blocked call was never delivered, so it stays out of the record.
       expect(logged.content.some((block) => block.type === "tool_use")).toBe(
@@ -1928,43 +1985,41 @@ describe("LLM Proxy Handler — recordBlockedToolSpans", () => {
       ["sk-ant-oat-token", "subscription", true],
       ["sk-ant-api-token", "metered", false],
       ["sk-ant-api-token", "metered", true],
-    ] as const)("a %s credential persists and exports billing_mode %s (stream=%s)", async ([
-      key,
-      expected,
-      stream,
-    ]) => {
-      await app.inject({
-        method: "POST",
-        url: `/v1/anthropic/${testAgent.id}/v1/messages`,
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": key,
-          "x-archestra-virtual-key": platformCredential,
-          "anthropic-version": "2023-06-01",
-        },
-        payload: {
-          model: "claude-3-5-sonnet-20241022",
-          max_tokens: 1024,
-          stream,
-          messages: [{ role: "user", content: "Hello" }],
-        },
-      });
+    ] as const)(
+      "a %s credential persists and exports billing_mode %s (stream=%s)",
+      async ([key, expected, stream]) => {
+        await app.inject({
+          method: "POST",
+          url: `/v1/anthropic/${testAgent.id}/v1/messages`,
+          headers: {
+            "content-type": "application/json",
+            "x-api-key": key,
+            "x-archestra-virtual-key": platformCredential,
+            "anthropic-version": "2023-06-01",
+          },
+          payload: {
+            model: "claude-3-5-sonnet-20241022",
+            max_tokens: 1024,
+            stream,
+            messages: [{ role: "user", content: "Hello" }],
+          },
+        });
 
-      const interactions = await InteractionModel.getAllInteractionsForProfile(
-        testAgent.id,
-      );
-      expect(interactions).toHaveLength(1);
-      expect(interactions[0].billingMode).toBe(expected);
-      expect(counterInc).toHaveBeenCalledWith(
-        expect.objectContaining({
-          labels: expect.objectContaining({
-            billing_mode: expected,
-            auth_method: interactions[0].authMethod,
+        const interactions =
+          await InteractionModel.getAllInteractionsForProfile(testAgent.id);
+        expect(interactions).toHaveLength(1);
+        expect(interactions[0].billingMode).toBe(expected);
+        expect(counterInc).toHaveBeenCalledWith(
+          expect.objectContaining({
+            labels: expect.objectContaining({
+              billing_mode: expected,
+              auth_method: interactions[0].authMethod,
+            }),
+            value: expect.closeTo(Number(interactions[0].cost), 10),
           }),
-          value: expect.closeTo(Number(interactions[0].cost), 10),
-        }),
-      );
-    });
+        );
+      },
+    );
 
     test("attributes a Claude subscription request and its usage to the run", async ({
       makeUser,
@@ -2015,6 +2070,61 @@ describe("LLM Proxy Handler — recordBlockedToolSpans", () => {
         billingMode: "subscription",
         inputTokens: 12,
         outputTokens: 10,
+      });
+    });
+
+    test("accepts a CLI exchange token as identity beside a Claude subscription credential", async ({
+      makeUser,
+      makeMember,
+    }) => {
+      const owner = await makeUser();
+      await makeMember(owner.id, testAgent.organizationId);
+      const { setup } = await ConnectionSetupModel.create({
+        organizationId: testAgent.organizationId,
+        userId: owner.id,
+        clientId: "claude-code",
+        platform: "linux",
+        baseUrl: "http://localhost:3000/v1",
+        expiresAt: new Date(Date.now() + 600_000),
+      });
+      const grant = await issueArchestraCliGrantForSetups([setup]);
+      const exchanged = await exchangeArchestraCliToken({
+        clientId: "archestra-cli",
+        subjectToken: grant.access_token,
+        subjectTokenType: "urn:ietf:params:oauth:token-type:access_token",
+        scope: "llm:proxy",
+        tokenEndpointOrigin: "http://localhost:3000",
+      });
+      if (!exchanged.ok) throw new Error(JSON.stringify(exchanged.body));
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/anthropic/${testAgent.id}/v1/messages`,
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer sk-ant-oat01-test-subscription",
+          "anthropic-version": "2023-06-01",
+          "anthropic-beta": "oauth-2025-04-20",
+          "x-archestra-virtual-key": `Bearer ${exchanged.body.access_token}`,
+        },
+        payload: {
+          model: "claude-3-5-sonnet-20241022",
+          max_tokens: 64,
+          messages: [{ role: "user", content: "Hello" }],
+          stream: true,
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const interactions = await InteractionModel.getAllInteractionsForProfile(
+        testAgent.id,
+      );
+      expect(interactions).toHaveLength(1);
+      expect(interactions[0]).toMatchObject({
+        userId: owner.id,
+        authMethod: "oauth_user",
+        passthroughVirtualKeyId: null,
+        billingMode: "subscription",
       });
     });
 
@@ -2698,10 +2808,12 @@ describe("LLM Proxy Handler — per-user provider connect required", () => {
   test("returns an actionable provider_auth_required 401 when the acting user's Copilot credential is missing", async ({
     makeOrganization,
     makeUser,
+    makeMember,
     makeAgent,
   }) => {
     const org = await makeOrganization();
     const user = await makeUser();
+    await makeMember(user.id, org.id);
     const agent = await makeAgent({
       name: "Copilot Proxy Agent",
       organizationId: org.id,

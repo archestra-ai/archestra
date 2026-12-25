@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -28,7 +28,6 @@ import {
   isValidK8sCpuQuantity,
   isValidK8sMemoryQuantity,
   type LogContentMode,
-  LogContentModeSchema,
   MAX_CHUNK_SIZE_TOKENS,
   MAX_CONTEXT_EXPANSION_RADIUS,
   MCP_ORCHESTRATOR_DEFAULTS,
@@ -40,6 +39,7 @@ import {
   type ReleaseImageDigests,
   type SupportedProvider,
   SupportedProviders,
+  FILESYSTEM_BLOB_PROVIDER_VOLUME,
 } from "@archestra/shared";
 import {
   isAnalyticsEnabled,
@@ -50,12 +50,17 @@ import type { OTLPExporterNodeConfigBase } from "@opentelemetry/otlp-exporter-ba
 import dotenv from "dotenv";
 import { getAppVersion } from "@/app-version";
 import logger from "@/logging";
+import { parseLogContentMode as parseApplicationLogContentMode } from "@/logging/content-mode";
 import { SKILL_MARKETPLACE_PREFIX } from "@/routes/route-paths";
 import {
   type EmailProviderType,
   EmailProviderTypeSchema,
 } from "@/types/email-provider-type";
 import { isValidCidr } from "@/utils/network";
+import {
+  type PrivateDestinationAllowlist,
+  parsePrivateDestinationAllowlist,
+} from "@/utils/private-destination-allowlist";
 
 type ProcessType = "web" | "worker" | "all";
 type FileStorageProviderType = "db" | "filesystem" | "s3";
@@ -143,6 +148,27 @@ const frontendBaseUrl = parseFrontendBaseUrl(
   process.env.ARCHESTRA_FRONTEND_URL,
 );
 
+/**
+ * Parse `ARCHESTRA_AGENT_IDENTITY_SPIFFE_TRUST_DOMAIN`, the SPIFFE trust domain
+ * agents' SPIFFE IDs live in (`spiffe://<trust domain>/agent/<id>`). Defaults
+ * to the frontend's hostname. A trust domain is lowercase letters, digits,
+ * dots, dashes and underscores (SPIFFE ID standard, section 2.1).
+ * @public — exported for testability
+ */
+export function parseSpiffeTrustDomain(params: {
+  rawValue: string | undefined;
+  frontendBaseUrl: string;
+}): string {
+  const trustDomain =
+    params.rawValue?.trim() || new URL(params.frontendBaseUrl).hostname;
+  if (!/^[a-z0-9._-]+$/.test(trustDomain)) {
+    throw new Error(
+      `ARCHESTRA_AGENT_IDENTITY_SPIFFE_TRUST_DOMAIN must be a SPIFFE trust domain: lowercase letters, digits, dots, dashes and underscores (got "${trustDomain}")`,
+    );
+  }
+  return trustDomain;
+}
+
 /** @public — validates an operator-provided webhook base URL. */
 export function parseChatopsWebhookBaseUrl(rawValue: string | undefined) {
   const trimmed = rawValue?.trim();
@@ -160,6 +186,64 @@ export function parseChatopsWebhookBaseUrl(rawValue: string | undefined) {
     );
   }
   return url.toString().replace(/\/+$/, "");
+}
+
+/**
+ * Parse `ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL`, a public URL at which this
+ * instance's OAuth Client ID Metadata Document can be fetched. It becomes the
+ * `client_id` Archestra presents to remote MCP authorization servers, so it
+ * must be a valid client ID URL (draft-ietf-oauth-client-id-metadata-document,
+ * section 3): HTTPS, a path, and no fragment, credentials or dot segments.
+ * Plain HTTP is accepted on loopback hosts, for a local authorization server.
+ *
+ * The value is kept exactly as written: the authorization server compares the
+ * document's `client_id` with the URL it fetched, byte for byte.
+ * @public — exported for testability
+ */
+export function parseMcpOAuthClientMetadataUrl(
+  rawValue: string | undefined,
+): string | undefined {
+  const trimmed = rawValue?.trim();
+  if (!trimmed) return undefined;
+  const fail = (reason: string): never => {
+    throw new Error(
+      `ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL must be a public HTTPS URL of the client metadata document: ${reason} (got "${trimmed}")`,
+    );
+  };
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return fail("it is not a URL");
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    fail("it does not use https");
+  }
+  if (url.username || url.password) fail("it contains credentials");
+  if (url.hash || trimmed.includes("#")) fail("it contains a fragment");
+  if (url.pathname === "/") fail("it has no path");
+  // The URL parser resolves dot segments, so look for them in the raw value.
+  const rawPath = trimmed
+    .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "")
+    .split(/[?#]/)[0];
+  if (
+    rawPath.split("/").some((segment) => segment === "." || segment === "..")
+  ) {
+    fail('its path contains a "." or ".." segment');
+  }
+  return trimmed;
+}
+
+/**
+ * Parse `ARCHESTRA_MCP_OAUTH_CLIENT_NAME`, the `client_name` of this
+ * instance's Client ID Metadata Document. Unset keeps the instance's brand.
+ * @public — exported for testability
+ */
+export function parseMcpOAuthClientName(
+  rawValue: string | undefined,
+): string | undefined {
+  return rawValue?.trim() || undefined;
 }
 
 const DEFAULT_POSTHOG_KEY = "phc_FFZO7LacnsvX2exKFWehLDAVaXLBfoBaJypdOuYoTk7";
@@ -256,24 +340,95 @@ export const getDatabaseUrl = (): string => {
   return databaseUrl;
 };
 
+/** The port the server listens on when ARCHESTRA_PORT is not set. */
+const DEFAULT_LISTEN_PORT = 3000;
+
 /**
- * Parse port from ARCHESTRA_INTERNAL_API_BASE_URL if provided
+ * The ports the server listens on.
+ *
+ * `port` answers the web app and the API: 3000, or ARCHESTRA_PORT.
+ *
+ * `deprecatedPorts` are further ports the same server answers on, so that a
+ * deployment set up when the API had a port of its own keeps working: the
+ * port named by ARCHESTRA_DEPRECATED_API_PORT (the container image sets
+ * 9000, the API's former port), and the port in
+ * ARCHESTRA_INTERNAL_API_BASE_URL, which used to decide the API's port. See
+ * `server/deprecated-port.ts`.
+ * @public — exported for testability
  */
-const getPortFromUrl = (): number => {
-  const url = process.env.ARCHESTRA_INTERNAL_API_BASE_URL;
-  const defaultPort = 9000;
+export function parseListenPorts(env: {
+  port: string | undefined;
+  deprecatedApiPort: string | undefined;
+  internalApiBaseUrl: string | undefined;
+}): { port: number; deprecatedPorts: number[] } {
+  const port = parsePort("ARCHESTRA_PORT", env.port) ?? DEFAULT_LISTEN_PORT;
+  const candidates = [
+    parsePort("ARCHESTRA_DEPRECATED_API_PORT", env.deprecatedApiPort),
+    portOfUrl(env.internalApiBaseUrl),
+  ];
+  const deprecatedPorts = [
+    ...new Set(
+      candidates.filter(
+        (candidate): candidate is number =>
+          candidate !== undefined && candidate !== port,
+      ),
+    ),
+  ];
+  return { port, deprecatedPorts };
+}
 
-  if (!url) {
-    return defaultPort;
+/**
+ * The prefix of the auth cookie names (`<prefix>.session_token` etc.).
+ *
+ * Browsers scope a cookie to its host and ignore the port. Two servers on one
+ * host that use the same cookie names therefore end each other's sessions:
+ * a sign-in to one replaces the cookie of the other.
+ *
+ * ARCHESTRA_AUTH_COOKIE_PREFIX always wins. Without it, a development run
+ * that listens on a port other than the default one gets a prefix with its
+ * port, so that local stacks side by side never share a cookie name. A
+ * production run keeps the default prefix on every port: a new name would
+ * sign every person out once at the upgrade.
+ * @public — exported for testability
+ */
+export function resolveAuthCookiePrefix(params: {
+  configured: string | undefined;
+  port: number;
+  production: boolean;
+}): string {
+  const configured = params.configured?.trim();
+  if (configured) return configured;
+  if (params.production || params.port === DEFAULT_LISTEN_PORT) {
+    return DEFAULT_AUTH_COOKIE_PREFIX;
   }
+  return `${DEFAULT_AUTH_COOKIE_PREFIX}_${params.port}`;
+}
 
+function parsePort(name: string, rawValue: string | undefined) {
+  const trimmed = rawValue?.trim();
+  if (!trimmed) return undefined;
+  const port = Number(trimmed);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`${name} must be a port number, got "${rawValue}"`);
+  }
+  return port;
+}
+
+function portOfUrl(rawValue: string | undefined): number | undefined {
+  if (!rawValue?.trim()) return undefined;
   try {
-    const parsedUrl = new URL(url);
-    return parsedUrl.port ? Number.parseInt(parsedUrl.port, 10) : defaultPort;
+    const { port } = new URL(rawValue);
+    return port ? Number.parseInt(port, 10) : undefined;
   } catch {
-    return defaultPort;
+    return undefined;
   }
-};
+}
+
+const listenPorts = parseListenPorts({
+  port: process.env.ARCHESTRA_PORT,
+  deprecatedApiPort: process.env.ARCHESTRA_DEPRECATED_API_PORT,
+  internalApiBaseUrl: process.env.ARCHESTRA_INTERNAL_API_BASE_URL,
+});
 
 /**
  * Networking & Origin Validation Strategy
@@ -467,8 +622,8 @@ export const parseBodyLimit = (
  * network, frequent enough to interrupt long agent sessions.
  *
  * Only a positive integer is honoured. Zero cannot express "never close" here
- * (Fastify coerces a falsy `keepAliveTimeout` back to its own default, and the
- * Next.js standalone server likewise ignores `0`), so any non-positive or
+ * (Fastify coerces a falsy `keepAliveTimeout` back to its own default), so any
+ * non-positive or
  * unparsable value falls back to the default rather than silently producing a
  * different timeout than the operator asked for.
  *
@@ -522,8 +677,7 @@ export const parseKeepAliveTimeoutMs = (
 const DEFAULT_BODY_LIMIT = 70 * 1024 * 1024;
 
 /**
- * Idle keep-alive window for every HTTP server we run (the Fastify API and, via
- * `KEEP_ALIVE_TIMEOUT`, the Next.js server).
+ * Idle keep-alive window for the HTTP server, on every port it listens on.
  *
  * Node's own default is 5s and Fastify's is 72s — both below the keep-alive
  * timeout used by common load balancers, which is what makes the reuse race
@@ -768,14 +922,9 @@ export const parseLogFormat = (
 export const parseLogContentMode = (
   envValue?: string | undefined,
 ): LogContentMode => {
-  const value = envValue?.toLowerCase().trim();
-  if (!value) return "full";
-  const parsed = LogContentModeSchema.safeParse(value);
-  if (parsed.success) return parsed.data;
-  logger.warn(
-    `Invalid ARCHESTRA_LOGS_CONTENT_MODE value "${envValue}", storing metadata only`,
-  );
-  return "metadata_only";
+  return parseApplicationLogContentMode(envValue, () => {
+    logger.warn("Invalid ARCHESTRA_LOGS_CONTENT_MODE, storing metadata only");
+  });
 };
 
 /** @public — exported for testability */
@@ -808,6 +957,17 @@ function parsePoolSize(params: {
 
   return parsed;
 }
+
+/** @public — exported for testability */
+export const isChatMaxOutputTokensConfigured = (envValue?: string): boolean => {
+  if (!envValue?.trim()) return false;
+  const parsed = Number(envValue.trim());
+  return (
+    Number.isInteger(parsed) &&
+    parsed >= 1 &&
+    parsed <= MAX_CHAT_MAX_OUTPUT_TOKENS
+  );
+};
 
 /** @public — exported for testability */
 export const parseChatMaxOutputTokens = (
@@ -843,11 +1003,7 @@ const parseOutputTokenCeiling = (params: {
   // Number() (not parseInt) so trailing garbage ("32768abc") and fractions
   // ("1.5") are rejected rather than silently truncated to a tiny cap.
   const parsed = Number(value);
-  if (
-    !Number.isInteger(parsed) ||
-    parsed < 1 ||
-    parsed > MAX_CHAT_MAX_OUTPUT_TOKENS
-  ) {
+  if (!isChatMaxOutputTokensConfigured(value)) {
     logger.warn(
       `Invalid ${envName} value "${value}", using default ${fallback}`,
     );
@@ -918,11 +1074,11 @@ export const parseAnthropicWifConfig = (env: {
 
   const anySet = Boolean(
     federationRuleId ||
-      organizationId ||
-      serviceAccountId ||
-      workspaceId ||
-      identityTokenFile ||
-      identityToken,
+    organizationId ||
+    serviceAccountId ||
+    workspaceId ||
+    identityTokenFile ||
+    identityToken,
   );
   if (!anySet) {
     return null;
@@ -1252,7 +1408,6 @@ function getMcpIdleHibernationConfig() {
 
   return {
     ...parsed,
-    betaEnabled: process.env.ARCHESTRA_BETA === "true",
     lastUsedRefreshIntervalMs: acceleratedE2eTiming ? 1_000 : 30_000,
     demandHeartbeatIntervalMs: acceleratedE2eTiming ? 500 : 15_000,
   };
@@ -1297,10 +1452,8 @@ export function parseActiveChatRunPollIntervalMs(params: {
  * headers are trusted. Always contains the frontend origin (`frontendBaseUrl`,
  * which defaults to http://localhost:3000 when ARCHESTRA_FRONTEND_URL is
  * unset) plus every URL in `ARCHESTRA_API_BASE_URL` — the same
- * comma-separated list the frontend's `getExternalProxyUrls` reads (after
- * supervisord re-exports it as `NEXT_PUBLIC_ARCHESTRA_API_BASE_URL` for the
- * Next.js process). The backend inherits the canonical `ARCHESTRA_API_BASE_URL`
- * directly, so we read that here.
+ * comma-separated list the frontend's `getExternalProxyUrls` reads from the
+ * document this server writes.
  *
  * Returned as a set of normalized `host` strings (lowercased; default ports
  * stripped — i.e. matching what `new URL(...).host` produces).
@@ -1341,8 +1494,8 @@ export const getConnectionBaseUrlSources = (): string[] => {
  *     so a public entry is preferred over a cluster-internal one.
  *  2. Any `ARCHESTRA_API_BASE_URL` entry.
  *  3. `frontendBaseUrl` (`ARCHESTRA_FRONTEND_URL`) — the origin the browser
- *     actually loads the app on, and whose Next.js rewrite proxies `/_sandbox/*`
- *     to the backend. Falling back here (rather than to a loopback API origin)
+ *     actually loads the app on, which also answers `/_sandbox/*`. Falling
+ *     back here (rather than to a loopback API origin)
  *     keeps the assets same-origin with the page, so the browser's Private
  *     Network Access policy never blocks them when the app is served over a
  *     tunnel or any public origin. The old loopback fallback only ever loaded
@@ -1397,7 +1550,7 @@ export const getMCPGatewayOauthPublicHostSchemes = (): Map<string, string> =>
   parsePublicHostSchemes([
     frontendBaseUrl,
 
-    // In local development the Next.js dev server always serves on
+    // In local development the app is served on
     // http://localhost:3000, even when ARCHESTRA_FRONTEND_URL points elsewhere
     // (e.g. an ngrok tunnel configured for webhooks). Allow-list it so an MCP
     // client connecting to the local origin can still complete the gateway
@@ -1459,13 +1612,20 @@ export function parseFileStorageProvider(
   return "db";
 }
 
-/** @public — exported for testability */
-export function parseFileStorageFilesystemRoot(params: {
+/**
+ * The directory filesystem blob providers store files in: the fixed volume
+ * path, or the deprecated ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT while
+ * ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem, validated (required + absolute)
+ * so a misconfigured deployment fails boot loudly.
+ *
+ * @public — exported for testability
+ */
+export function parseFilesystemBlobProviderVolume(params: {
   provider: FileStorageProviderType;
   value: string | undefined;
 }): string {
+  if (params.provider !== "filesystem") return FILESYSTEM_BLOB_PROVIDER_VOLUME;
   const root = params.value?.trim() ?? "";
-  if (params.provider !== "filesystem") return root;
   if (!root) {
     throw new Error(
       "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT is required when ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem",
@@ -1476,7 +1636,7 @@ export function parseFileStorageFilesystemRoot(params: {
       "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT must be an absolute path",
     );
   }
-  return root;
+  return path.resolve(root);
 }
 
 /** @public — exported for testability */
@@ -1538,6 +1698,23 @@ export function parseConnectorSyncMaxDuration(
   return seconds;
 }
 
+/**
+ * How the Nocturne's curator agent is confined. `process`: an env-scrubbed
+ * child whose only way out is the relay socket. `sandbox`: the same inside
+ * bubblewrap (Linux), which must work or the run fails. A typo must not
+ * quietly weaken the confinement, so other values stop startup.
+ * @public — exported for testability
+ */
+export function parseNocturneCuratorIsolation(
+  value: string | undefined,
+): "process" | "sandbox" {
+  const normalized = value?.trim().toLowerCase() || "process";
+  if (normalized === "process" || normalized === "sandbox") return normalized;
+  throw new Error(
+    `ARCHESTRA_NOCTURNE_CURATOR_ISOLATION must be "process" or "sandbox", got "${value}"`,
+  );
+}
+
 /** @public — exported for testability */
 export function parseProcessType(value: string | undefined): ProcessType {
   const normalized = value?.toLowerCase();
@@ -1546,6 +1723,19 @@ export function parseProcessType(value: string | undefined): ProcessType {
   }
   return "all";
 }
+
+/** Parses `ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE`: `all` or `in-use`. */
+const parseAgentImagePrefetchScope = (
+  value: string | undefined,
+): "all" | "in-use" => {
+  const scope = value?.trim().toLowerCase();
+  if (!scope || scope === "all") return "all";
+  if (scope === "in-use") return "in-use";
+  logger.warn(
+    `Invalid ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE value "${value}", using "all"`,
+  );
+  return "all";
+};
 
 /**
  * Parse a `*_RETENTION_DAYS` env var into a non-negative integer.
@@ -1633,14 +1823,17 @@ export function parseCommaSeparatedList(value: string): string[] {
 export const getAnalyticsConfig = () => {
   return {
     // Analytics (PostHog product analytics, instance heartbeats, and error
-    // reports to Archestra's Sentry) defaults to on only in production builds.
-    // Local dev and test runs (bare `pnpm dev`, vitest — where NODE_ENV isn't
-    // "production") stay silent unless ARCHESTRA_ANALYTICS is explicitly set,
+    // reports to Archestra's Sentry) defaults to on only in production builds
+    // without an activated enterprise license. Local dev and test runs (bare
+    // `pnpm dev`, vitest — where NODE_ENV isn't "production") and enterprise
+    // deployments stay silent unless ARCHESTRA_ANALYTICS is explicitly set,
     // which always wins in both directions ("disabled" → off, any other value
     // → on). Evaluated at call time so tests can exercise both environments.
     enabled: isAnalyticsEnabled({
       analytics: process.env.ARCHESTRA_ANALYTICS,
       nodeEnv: process.env.NODE_ENV,
+      enterpriseLicenseActivated:
+        process.env.ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED === "true",
     }),
     posthog: {
       key:
@@ -1696,6 +1889,33 @@ export function parseReleaseImageDigests(params: {
     );
   }
   return parsed.version === params.appVersion ? parsed : null;
+}
+
+/**
+ * Parse `ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP`: a JSON array of service
+ * accounts to create on startup (the Helm chart renders it from
+ * `archestra.bootstrap.serviceAccounts`). Only the JSON shape is checked here;
+ * the bootstrap validates each entry against the service account schemas.
+ * Unset or `[]` declares nothing. A malformed value fails startup.
+ * @public — exported for testability
+ */
+export function parseServiceAccountBootstrap(
+  rawValue: string | undefined,
+): unknown[] | null {
+  const raw = rawValue?.trim();
+  if (!raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP must be JSON");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error(
+      "ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP must be a JSON array of service accounts",
+    );
+  }
+  return parsed.length > 0 ? parsed : null;
 }
 
 const releaseImageDigests = parseReleaseImageDigests({
@@ -1779,10 +1999,10 @@ const MCP_IMAGE_PREPULL_DEFAULTS = {
  * the container registry.
  *
  * `enabled` is a KILL SWITCH, not a feature gate — pre-pulling follows idle
- * hibernation (beta flag + enterprise licence + organization toggle), and this
- * only lets an operator turn the extra per-node pod off while keeping
- * hibernation on. Hence default-on and an explicit `"false"` to disable, the
- * mirror of the hibernation flag's default-off shape.
+ * hibernation (operator kill switch + enterprise licence + organization
+ * toggle), and this only lets an operator turn the extra per-node pod off
+ * while keeping hibernation on. Hence default-on and an explicit `"false"` to
+ * disable.
  *
  * `priorityClassName` is unset by default (the namespace default applies).
  * Point it at a low or negative-priority class so warming a cache can never
@@ -1888,49 +2108,62 @@ export const parseHelmReleaseName = (
 // SPDX-SnippetEnd
 
 /**
- * resolves the Dagger runner host. A misconfigured host returns `undefined`
- * (and logs) rather than throwing — config is built at module import, so a
- * throw here would crash the whole backend over one optional feature.
+ * Parses an optional workload namespace setting such as
+ * ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE. A value that is not a valid Kubernetes
+ * namespace name (a DNS-1123 label) is ignored with a warning, so workloads
+ * keep their namespace instead of failing on every launch.
  *
  * @public — exported for testability
  */
-export const parseCodeRuntimeDaggerRunnerHost = (
+export const parseOptionalNamespace = (
   envValue: string | undefined,
+  envName: string,
 ): string | undefined => {
-  const runnerHost = envValue?.trim();
-
-  // No host configured is the normal "this deployment runs no code sandbox"
-  // case, not a misconfiguration — stay silent and leave the sandbox off.
-  if (!runnerHost) {
-    return undefined;
-  }
-
-  // A host that's set but malformed is a genuine misconfiguration (unlike an
-  // absent host, which just means "no sandbox here") — surface it loudly.
-  if (!isSupportedDaggerRunnerHost(runnerHost)) {
-    logger.error(
-      "ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST must use tcp:// or kube-pod:// — code runtime disabled",
+  const namespace = envValue?.trim();
+  if (!namespace) return undefined;
+  if (
+    namespace.length > 63 ||
+    !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(namespace)
+  ) {
+    logger.warn(
+      `Ignoring ${envName} "${namespace}": not a valid Kubernetes namespace name (lowercase alphanumerics and "-", at most 63 characters)`,
     );
     return undefined;
   }
-
-  return runnerHost;
+  return namespace;
 };
 
-const isSupportedDaggerRunnerHost = (runnerHost: string): boolean =>
-  runnerHost.startsWith("tcp://") || runnerHost.startsWith("kube-pod://");
-
 /**
- * Extra IPv4 CIDRs an unrestricted engine may not reach. A malformed entry would
- * be rejected by the Kubernetes API when the egress NetworkPolicy is applied —
- * and because the engine StatefulSet is created before its policy, that would
- * leave a privileged engine running with no egress policy at all. Drop the bad
- * entries loudly instead: the engine still gets its built-in RFC1918,
- * link-local and metadata denials, and the operator sees what was ignored.
+ * Private hosts and CIDRs that MCP OAuth may reach while
+ * ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION is on. Bad entries are
+ * dropped loudly; the rest still apply.
  *
  * @public — exported for testability
  */
-export const parseEngineDeniedCidrs = (
+export const parseMcpOAuthAllowedPrivateDestinations = (
+  envValue: string | undefined,
+): PrivateDestinationAllowlist => {
+  const { allowlist, invalid } = parsePrivateDestinationAllowlist(
+    parseCommaSeparatedList(envValue ?? ""),
+  );
+  if (invalid.length > 0) {
+    logger.error(
+      `ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS ignoring entries that are not a hostname, *.domain or CIDR: ${invalid.join(", ")}`,
+    );
+  }
+  return allowlist;
+};
+
+/**
+ * Extra IPv4 CIDRs an unrestricted code sandbox may not reach. A malformed
+ * entry would be rejected by the Kubernetes API when the egress NetworkPolicy
+ * is applied, so drop the bad entries loudly instead: the sandbox still gets its
+ * built-in RFC1918, link-local and metadata denials, and the operator sees
+ * what was ignored.
+ *
+ * @public — exported for testability
+ */
+export const parseSandboxDeniedCidrs = (
   envValue: string | undefined,
 ): string[] => {
   const entries = parseCommaSeparatedList(envValue ?? "");
@@ -1938,7 +2171,7 @@ export const parseEngineDeniedCidrs = (
   const invalid = entries.filter((entry) => !IPV4_CIDR.test(entry));
   if (invalid.length > 0) {
     logger.error(
-      `ARCHESTRA_DAGGER_RUNTIME_ENGINE_ADDITIONAL_DENIED_CIDRS ignoring invalid IPv4 CIDRs: ${invalid.join(", ")}`,
+      `ARCHESTRA_CODE_RUNTIME_ADDITIONAL_DENIED_CIDRS ignoring invalid IPv4 CIDRs: ${invalid.join(", ")}`,
     );
   }
   return valid;
@@ -2042,46 +2275,6 @@ export const k8sMemoryQuantityToBytes = (
   return Math.floor(Number(match[1]) * (match[2] ? multipliers[match[2]] : 1));
 };
 
-const DEFAULT_ENGINE_SANDBOX_MEMORY_MAX_BYTES = 5 * 1024 ** 3;
-
-/**
- * The sandbox memory ceiling, checked against the engine's memory request.
- *
- * The sandboxes are charged to a cgroup the scheduler cannot see, so the
- * request is the only thing reserving node capacity for them. A ceiling at or
- * above the request means the engine can hold more than it reserved and the
- * shortfall lands on whatever else the node is running. Lowering the request
- * alone is enough to get there, so say so rather than let it pass silently.
- *
- * @public — exported for testability
- */
-export const parseSandboxMemoryMaxBytes = (
-  envValue: string | undefined,
-  memoryRequest: string,
-): number => {
-  let bytes = DEFAULT_ENGINE_SANDBOX_MEMORY_MAX_BYTES;
-  const configured = envValue?.trim();
-  if (configured) {
-    const parsed = k8sMemoryQuantityToBytes(configured);
-    // Falling back beats honouring a half-understood value: a ceiling read as a
-    // handful of bytes would kill every sandbox the moment it allocated.
-    if (parsed === undefined || parsed <= 0) {
-      logger.error(
-        `ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX is not a Kubernetes quantity (${configured}); using the default`,
-      );
-    } else {
-      bytes = parsed;
-    }
-  }
-  const requestBytes = k8sMemoryQuantityToBytes(memoryRequest);
-  if (requestBytes !== undefined && bytes >= requestBytes) {
-    logger.error(
-      `ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX (${configured ?? "default"}) is not below ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST (${memoryRequest}): the engine can hold more memory than it reserves on the node`,
-    );
-  }
-  return bytes;
-};
-
 /**
  * Parse a `key=value,key2=value2` label selector into matchLabels. A malformed
  * entry falls back to the default rather than silently producing a selector
@@ -2117,22 +2310,10 @@ const IPV4_CIDR =
   /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\/(3[0-2]|[12]?\d)$/;
 
 /**
- * Whether the code execution sandbox is enabled.
- *
- * - `ARCHESTRA_CODE_RUNTIME_ENABLED=false` is the documented kill switch and
- *   wins over everything, including an operator-supplied runner host.
- * - Otherwise an explicit Dagger runner host turns it on and no engine is
- *   provisioned in code. Whether that needs Kubernetes depends on the scheme: a
- *   `kube-pod://` host is reached by exec'ing into a pod (the quickstart image
- *   does this against its embedded cluster), while a `tcp://` host needs no
- *   Kubernetes at all and is the only way to run the sandbox without it.
- * - Otherwise `ARCHESTRA_CODE_RUNTIME_ENABLED=true` plus a configured
- *   orchestrator turns it on, and the backend provisions a per-organization
- *   engine in code. Kubernetes is required because that mode has to create
- *   StatefulSets and reach them over `kube-pod://`; without it no engine can
- *   exist, so the runtime would report ready and then fail on the first command.
- *   Requiring the explicit flag also keeps an orchestrator configured purely for
- *   MCP server pods from silently provisioning privileged Dagger engines.
+ * Whether the code execution sandbox is enabled: `ARCHESTRA_CODE_RUNTIME_ENABLED`
+ * is `true` and the orchestrator (Kubernetes) is configured, since every
+ * sandbox is a pod. Requiring the explicit flag keeps an orchestrator set up
+ * only for MCP server pods from starting sandboxes.
  *
  * The K8s-configured test mirrors `isK8sConfigured()` (`k8s/shared.ts`) but is
  * computed from raw env here: `k8s/shared.ts` imports this config module at load,
@@ -2141,49 +2322,22 @@ const IPV4_CIDR =
  * @public — exported for testability
  */
 export const isCodeRuntimeEnabled = ({
-  runnerHost,
-  runnerHostEnv,
   codeRuntimeEnabledEnv,
   kubeconfig,
   loadKubeconfigFromCurrentCluster,
+  orchestratorEnabledEnv,
 }: {
-  runnerHost: string | undefined;
-  runnerHostEnv: string | undefined;
   codeRuntimeEnabledEnv: string | undefined;
   kubeconfig: string | undefined;
   loadKubeconfigFromCurrentCluster: string | undefined;
+  orchestratorEnabledEnv?: string | undefined;
 }): boolean => {
-  if (codeRuntimeEnabledEnv === "false") return false;
-  if (runnerHost !== undefined) return true;
-  // A runner host that was set but rejected by the parser reaches here as
-  // `undefined`, indistinguishable from "unset" without the raw value. Falling
-  // through would provision code-managed engines an operator who named a runner
-  // never asked for, contradicting the parser's own "code runtime disabled" log.
-  const runnerHostRejected = (runnerHostEnv?.trim().length ?? 0) > 0;
-  if (runnerHostRejected) return false;
   const k8sConfigured =
-    loadKubeconfigFromCurrentCluster === "true" ||
-    (kubeconfig?.trim().length ?? 0) > 0;
+    orchestratorEnabledEnv !== "false" &&
+    (loadKubeconfigFromCurrentCluster === "true" ||
+      (kubeconfig?.trim().length ?? 0) > 0);
   return codeRuntimeEnabledEnv === "true" && k8sConfigured;
 };
-
-/**
- * Resolve an off-by-default `ARCHESTRA_*_ENABLED` feature gate with the
- * `ARCHESTRA_BETA` master switch as the fallback. An explicit per-flag value
- * always wins (`"true"`/`"false"`); a blank or unset value falls back to
- * `ARCHESTRA_BETA`, so `ARCHESTRA_BETA=true` turns on every gate wired through
- * this helper while a per-feature flag keeps its own opt-out. Backs *product*
- * features only, never credential/auth-mode toggles (e.g. Bedrock IAM,
- * Azure/Vertex Entra).
- *
- * @public — the shared gate for a product feature that ships off by default; also exported for testability
- */
-export function betaFeatureEnabled(envValue: string | undefined): boolean {
-  if (envValue === undefined || envValue === "") {
-    return process.env.ARCHESTRA_BETA === "true";
-  }
-  return envValue === "true";
-}
 
 const LLM_PROXY_PLUGIN_NAMES = ["appa"] as const;
 type LlmProxyPluginName = (typeof LLM_PROXY_PLUGIN_NAMES)[number];
@@ -2224,18 +2378,24 @@ export function parseOpenAppaConfig({
   yellForwardingEnabled,
   offerSigningSecret,
   postgresMaxConnections,
+  cacheMaxBytes,
   reviewSummaryProvider,
   reviewSummaryModel,
   authSecret,
   humanApprovalMode,
-  softBlockMode,
+  policyCheckName,
+  selfService,
+  selfServiceAutoMerge,
 }: {
   humanApprovalMode?: string;
-  softBlockMode?: string;
+  policyCheckName?: string;
+  selfService?: string;
+  selfServiceAutoMerge?: string;
   yellEnabled?: string;
   yellForwardingEnabled?: string;
   offerSigningSecret?: string;
   postgresMaxConnections?: string;
+  cacheMaxBytes?: string;
   reviewSummaryProvider?: string;
   reviewSummaryModel?: string;
   authSecret?: string;
@@ -2263,44 +2423,67 @@ export function parseOpenAppaConfig({
       "OpenAPPA is enabled without a signing key. Signed delegation, history-based trajectory recovery, and peer inbox calls are unavailable. Set ARCHESTRA_OPENAPPA_OFFER_SIGNING_SECRET or configure an auth secret to use those paths.",
     );
   }
-  // Release 1.4 sets these two Break the glass settings only here. While one
-  // is set it overrides the stored setting, so a cluster upgraded from 1.4
-  // keeps the behaviour it was configured for.
-  const breakTheGlassOverrides = {
-    ...optionalChoice(
-      "humanApprovalMode",
-      "ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE",
-      humanApprovalMode,
-      ["block", "unattended", "everywhere"] as const,
-    ),
-    ...optionalChoice(
-      "unapprovableBlockMode",
-      "ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE",
-      softBlockMode,
-      ["refuse", "allow"] as const,
-    ),
-  };
+  // Release 1.4 sets the person approval only here. While set it overrides
+  // the stored setting, so a cluster upgraded from 1.4 keeps the behaviour it
+  // was configured for.
+  const humanApprovalModeOverride = optionalChoice(
+    "humanApprovalModeOverride",
+    OPENAPPA_HUMAN_APPROVAL_MODE_VARIABLE,
+    humanApprovalMode,
+    ["block", "unattended", "everywhere"] as const,
+  );
   const reviewSummary = parseOpenAppaReviewSummary({
     provider: reviewSummaryProvider,
     model: reviewSummaryModel,
   });
+  // Whether an MCP server's editors change its own Guardrails rules through
+  // Git sync. Release 1.4 sets it only here; from 1.5 on, while it is set it
+  // overrides the setting saved with the Git sync source, so a cluster
+  // upgraded from 1.4 keeps the behaviour it was configured for.
+  const selfServiceOverride = optionalChoice(
+    "selfService",
+    OPENAPPA_SELF_SERVICE_VARIABLE,
+    selfService,
+    ["enabled", "disabled"] as const,
+  );
+  // Whether the GitHub App merges a self-served rules pull request once its
+  // policy check passes. While set, it overrides the saved setting.
+  const selfServiceAutoMergeOverride = optionalChoice(
+    "selfServiceAutoMerge",
+    OPENAPPA_SELF_SERVICE_AUTO_MERGE_VARIABLE,
+    selfServiceAutoMerge,
+    ["enabled", "disabled"] as const,
+  );
   return {
     enabled: true,
+    policyCheckName: parseOpenAppaPolicyCheckName(policyCheckName),
+    ...humanApprovalModeOverride,
+    ...selfServiceOverride,
+    ...selfServiceAutoMergeOverride,
     yellEnabled: (yellEnabled ?? "true") === "true",
     // External diagnostic delivery requires its own opt-in in every environment.
     yellForwardingEnabled: forwarding === "true",
     offerSigningSecret: secret,
+    cacheMaxBytes: parseOpenAppaCacheMaxBytes(cacheMaxBytes),
     postgresMaxConnections: parseOpenAppaPostgresMaxConnections(
       postgresMaxConnections,
     ),
     // Omitted (not `undefined`) when disabled so exact-shape consumers and
     // tests do not observe a key for a feature that is off.
     ...(reviewSummary ? { reviewSummary } : {}),
-    ...(Object.keys(breakTheGlassOverrides).length > 0
-      ? { breakTheGlassOverrides }
-      : {}),
   };
 }
+
+/** The variable that overrides the deployment's person approval while set. */
+export const OPENAPPA_HUMAN_APPROVAL_MODE_VARIABLE =
+  "ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE";
+
+/** The variable that turns self-service Guardrails on or off for the deployment. */
+export const OPENAPPA_SELF_SERVICE_VARIABLE = "ARCHESTRA_OPENAPPA_SELF_SERVICE";
+
+/** The variable that turns auto-merge of self-served pull requests on or off. */
+export const OPENAPPA_SELF_SERVICE_AUTO_MERGE_VARIABLE =
+  "ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE";
 
 /** An unset or empty variable sets nothing; any other value must be a choice. */
 function optionalChoice<
@@ -2327,8 +2510,22 @@ function deriveOfferSigningSecret(authSecret: string | undefined): string {
     .digest("base64url");
 }
 
-const DEFAULT_OPENAPPA_POSTGRES_MAX_CONNECTIONS = 4;
+const DEFAULT_OPENAPPA_POSTGRES_MAX_CONNECTIONS = 12;
 const MAX_OPENAPPA_POSTGRES_MAX_CONNECTIONS = 64;
+
+function parseOpenAppaCacheMaxBytes(value?: string): number {
+  const defaultBytes = 256 * 1024 * 1024;
+  const trimmed = value?.trim();
+  if (!trimmed) return defaultBytes;
+
+  const bytes = Number(trimmed);
+  if (/^\d+$/.test(trimmed) && bytes <= 0xffff_ffff) return bytes;
+
+  logger.warn(
+    `Invalid ARCHESTRA_OPENAPPA_CACHE_MAX_BYTES, using default ${defaultBytes}`,
+  );
+  return defaultBytes;
+}
 
 function parseOpenAppaPostgresMaxConnections(envValue?: string): number {
   return parsePoolSize({
@@ -2340,6 +2537,11 @@ function parseOpenAppaPostgresMaxConnections(envValue?: string): number {
 }
 
 /**
+ * @deprecated Removed in 1.6.0; the review summary model is picked in
+ * Guardrails settings, which wins over these variables. At startup the pair is
+ * saved there when an organization key serves the model
+ * (migrateReviewSummaryEnvSelection).
+ *
  * Explicit opt-in model for OpenAPPA review summaries. Both variables must be
  * set together; both blank keeps summaries disabled. The provider must be a
  * chat-capable supported provider, and its credentials come from the existing
@@ -2347,6 +2549,22 @@ function parseOpenAppaPostgresMaxConnections(envValue?: string): number {
  * from the organization's default provider. Validation errors name variables
  * only, never credential values.
  */
+/**
+ * The name of the check Archestra posts on the policy repository's pull
+ * requests, and of the branch ruleset that requires it. Carries no product
+ * name by default, so a white-labeled deployment shows its users none.
+ * @public — exported for testability
+ */
+export function parseOpenAppaPolicyCheckName(value?: string): string {
+  const name = value?.trim() ?? "";
+  if (name === "") return "Check OpenAPPA Guardrails";
+  if (name.length > 100)
+    throw new Error(
+      "ARCHESTRA_OPENAPPA_POLICY_CHECK_NAME must be at most 100 characters",
+    );
+  return name;
+}
+
 function parseOpenAppaReviewSummary({
   provider,
   model,
@@ -2379,44 +2597,21 @@ function parseOpenAppaReviewSummary({
 }
 
 // The code execution sandbox (run_command / upload_file / download_file, plus
-// skill activation-mounts) runs on a Dagger engine. Two ways it turns on:
-//   1. An explicit ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST — an operator-
-//      supplied engine (BYO tcp:// or external kube-pod://). When set it both
-//      enables the sandbox and serves as the process-default engine.
-//   2. ARCHESTRA_CODE_RUNTIME_ENABLED=true with the orchestrator (Kubernetes)
-//      configured — the backend then provisions a per-organization engine in
-//      code and routes each unbound run to its org's engine.
-// It is independent of the skills *read* feature — skills can be listed/
-// activated/read with the sandbox off.
-const skillsSandboxDaggerRunnerHost = parseCodeRuntimeDaggerRunnerHost(
-  process.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST,
-);
-const skillsSandboxEnabled = isCodeRuntimeEnabled({
-  runnerHost: skillsSandboxDaggerRunnerHost,
-  runnerHostEnv: process.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST,
+// skill activation-mounts) runs each sandbox as a pod. It is independent of the
+// skills *read* feature: skills can be listed/activated/read with it off.
+const codeRuntimeEnabled = isCodeRuntimeEnabled({
   codeRuntimeEnabledEnv: process.env.ARCHESTRA_CODE_RUNTIME_ENABLED,
   kubeconfig: process.env.ARCHESTRA_ORCHESTRATOR_KUBECONFIG,
   loadKubeconfigFromCurrentCluster:
     process.env.ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER,
+  orchestratorEnabledEnv: process.env.ARCHESTRA_ORCHESTRATOR_ENABLED,
 });
-// the Dagger runtime fronts the sandbox; enabling the sandbox lights it up.
-// runnerHost is the optional process-default/BYO engine — unset in the
-// code-managed per-organization mode, where each run carries its own target.
-// Read before the config object so the sandbox ceiling can be checked against it.
-const daggerEngineMemoryRequest =
-  process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST || "6Gi";
-const daggerRuntimeRunnerHost = skillsSandboxDaggerRunnerHost;
-const daggerRuntimeEnabled = skillsSandboxEnabled;
 
-// persistent "My Files" byte storage backend; the root is validated (required +
-// absolute) eagerly so a misconfigured filesystem provider fails boot loudly.
+// Deprecated ARCHESTRA_FILE_STORAGE_* selection, read only to create a blob
+// provider from it at startup.
 const fileStorageProvider = parseFileStorageProvider(
   process.env.ARCHESTRA_FILE_STORAGE_PROVIDER,
 );
-const fileStorageFilesystemRoot = parseFileStorageFilesystemRoot({
-  provider: fileStorageProvider,
-  value: process.env.ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT,
-});
 const fileStorageS3Config = parseFileStorageS3Config({
   provider: fileStorageProvider,
   env: {
@@ -2437,11 +2632,14 @@ const authSessionSecret =
 const openappa = parseOpenAppaConfig({
   yellEnabled: process.env.ARCHESTRA_OPENAPPA_YELL_ENABLED,
   humanApprovalMode: process.env.ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE,
-  softBlockMode: process.env.ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE,
+  policyCheckName: process.env.ARCHESTRA_OPENAPPA_POLICY_CHECK_NAME,
+  selfService: process.env.ARCHESTRA_OPENAPPA_SELF_SERVICE,
+  selfServiceAutoMerge: process.env.ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE,
   yellForwardingEnabled: process.env.ARCHESTRA_OPENAPPA_YELL_FORWARDING_ENABLED,
   offerSigningSecret: process.env.ARCHESTRA_OPENAPPA_OFFER_SIGNING_SECRET,
   postgresMaxConnections:
     process.env.ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS,
+  cacheMaxBytes: process.env.ARCHESTRA_OPENAPPA_CACHE_MAX_BYTES,
   reviewSummaryProvider: process.env.ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER,
   reviewSummaryModel: process.env.ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL,
   authSecret: authSessionSecret,
@@ -2510,9 +2708,17 @@ const config = {
   },
   openappa,
   frontendBaseUrl,
+  agentIdentity: {
+    spiffeTrustDomain: parseSpiffeTrustDomain({
+      rawValue: process.env.ARCHESTRA_AGENT_IDENTITY_SPIFFE_TRUST_DOMAIN,
+      frontendBaseUrl,
+    }),
+  },
   api: {
     host: isDevelopment ? "127.0.0.1" : "0.0.0.0",
-    port: getPortFromUrl(),
+    /** See {@link parseListenPorts}. */
+    port: listenPorts.port,
+    deprecatedPorts: listenPorts.deprecatedPorts,
     name: DEFAULT_APP_NAME,
     version: normalizeVersion(appVersion),
     corsOrigins: getCorsOrigins(),
@@ -2532,9 +2738,7 @@ const config = {
      * How long an idle keep-alive connection is held open before the server
      * closes it. Must stay above the keep-alive timeout of anything proxying
      * this server — see {@link parseKeepAliveTimeoutMs}. Configurable via
-     * ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS, which also drives the Next.js
-     * server (mapped to KEEP_ALIVE_TIMEOUT in the container's supervisord
-     * config) so both processes share one setting.
+     * ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS.
      */
     keepAliveTimeoutMs: parseKeepAliveTimeoutMs(
       process.env.ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS,
@@ -2559,6 +2763,22 @@ const config = {
     // Deployment-operator opt-in; compatibility must remain the default.
     enforceOutboundValidation:
       process.env.ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION === "true",
+    // Private destinations the enforced mode may still reach; unused without it.
+    allowedPrivateDestinations: parseMcpOAuthAllowedPrivateDestinations(
+      process.env.ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS,
+    ),
+    /**
+     * Public URL of this instance's Client ID Metadata Document, for an
+     * instance whose frontend URL authorization servers cannot reach. Unset:
+     * the document's own URL under the frontend URL.
+     */
+    clientMetadataUrl: parseMcpOAuthClientMetadataUrl(
+      process.env.ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL,
+    ),
+    /** `client_name` of the document. Unset: the instance's brand name. */
+    clientName: parseMcpOAuthClientName(
+      process.env.ARCHESTRA_MCP_OAUTH_CLIENT_NAME,
+    ),
   },
   mcpGateway: {
     endpoint: "/v1/mcp",
@@ -2613,13 +2833,38 @@ const config = {
       process.env.ARCHESTRA_MCP_GATEWAY_SUBSCRIPTION_MAX_DURATION_MS,
       0,
     ),
+  },
+  mcpBridge: {
     /**
-     * Both directions of the draft MCP Skills extension: publishing local
-     * Skills through gateways and projecting external Skills from installed
-     * servers. Deployment-global; follows the ARCHESTRA_BETA master switch,
-     * with no flag of its own.
+     * Longest time (ms) a tunnel client's poll is held open while its queue is
+     * empty. Keep it below the timeout of the load balancer in front of the
+     * API, or the load balancer cuts every idle poll.
      */
-    skillsEnabled: process.env.ARCHESTRA_BETA === "true",
+    pollMaxWaitMs: parsePositiveInt(
+      process.env.ARCHESTRA_MCP_BRIDGE_POLL_MAX_WAIT_MS,
+      8000,
+    ),
+  },
+  archestraCli: {
+    /**
+     * Folder with the `archestra` programs the Connect page offers for
+     * download, one file per target named `archestra-<target>` (for example
+     * `archestra-darwin-arm64`, or `archestra-windows-x86_64.exe` on Windows),
+     * and `manifest.json` with their version. The default is where the
+     * platform image puts them; a deployment that runs outside the image (a
+     * dev stack) has no such folder and offers no download.
+     */
+    downloadDir: process.env.ARCHESTRA_CLI_DIR?.trim() || "/app/archestra-cli",
+    /**
+     * Serve the newest `archestra-desktop-v*` release on GitHub instead of
+     * the one the image pins, as soon as it is published. For an internal
+     * deployment that tracks main (staging); a customer deployment keeps the
+     * pinned release, which works without GitHub. A release older than the
+     * pinned one is never served.
+     */
+    followLatestRelease:
+      process.env.ARCHESTRA_CLI_FOLLOW_LATEST_RELEASE?.trim().toLowerCase() ===
+      "true",
   },
   mcpServer: {
     /**
@@ -2648,9 +2893,19 @@ const config = {
   /**
    * Agent Runtime: delegated Agent tasks run in one Kubernetes pod each and
    * remain attachable and steerable while they run. Available whenever the
-   * cluster serves the Agent Sandbox API (see `k8s/agent-runtime/sandbox-api`).
+   * orchestrator's cluster answers (see `k8s/agent-runtime/sandbox-api`).
    */
   agentRuntime: {
+    /**
+     * Namespace for Agent Runtime pods whose Agent's Environment sets none,
+     * so runs can live apart from MCP servers. An Environment's own namespace
+     * still wins; unset falls back to the organization's default Environment
+     * namespace, then ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE.
+     */
+    namespace: parseOptionalNamespace(
+      process.env.ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE,
+      "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE",
+    ),
     /** Ready spare workspaces per compatible runtime configuration. */
     warmPoolSize: parseNonNegativeInt(
       process.env.ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE,
@@ -2686,13 +2941,21 @@ const config = {
       ]),
     ) as ReturnType<typeof getAgentCatalogImages>,
     /**
-     * Pre-pull the whole catalog onto every runtime node at startup and on
+     * Pre-pull catalog images onto every runtime node at startup and on
      * each platform version, so a cold-started Agent does not wait on a
-     * multi-GB pull. Off in local development (Tilt), where it would pull
-     * every image for every release onto a laptop.
+     * multi-GB pull. See `imagePrefetchScope` for which images.
      */
     imagePrefetchEnabled:
       process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_ENABLED !== "false",
+    /**
+     * Which catalog images the prefetch pulls: `all` (the default) pulls the
+     * whole catalog, so a first run of any template starts warm; `in-use`
+     * pulls only the catalog images some Agent launches, which keeps a
+     * single-node cluster (Tilt) from pulling eight multi-GB images.
+     */
+    imagePrefetchScope: parseAgentImagePrefetchScope(
+      process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE,
+    ),
     /** Fallback lifetime cap for Agent Runtime runs whose agent sets none. */
     defaultTtlHours: parsePositiveInt(
       process.env.ARCHESTRA_AGENT_RUNTIME_DEFAULT_TTL_HOURS,
@@ -2701,12 +2964,22 @@ const config = {
     /**
      * Fallback idle stop for Agent Runtime runs whose agent sets none. An idle run is
      * stopped rather than scaled to zero: its in-memory session state cannot
-     * survive the pod, so the loss is made explicit instead of silent.
+     * survive the pod, so the loss is made explicit instead of silent. The
+     * workspace volume stays, so continuing the run starts a pod on the same
+     * files; a short default gives an idle run's CPU and memory back soon.
      */
     defaultIdleTimeoutMinutes: parsePositiveInt(
       process.env.ARCHESTRA_AGENT_RUNTIME_DEFAULT_IDLE_TIMEOUT_MINUTES,
-      60,
+      15,
     ),
+    /**
+     * Continue a turn whose pod was lost (a node reclaimed or drained, an
+     * eviction) with a new turn in the same workspace, instead of leaving the
+     * run failed until someone continues it. See `auto-continue.ts`.
+     */
+    autoContinueInterruptedTurns:
+      process.env.ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS ===
+      "true",
     // `workspaceStorageSize` (the quantity a volume claim takes) and
     // `workspaceStorageGiB` (the same size in GiB, which runs and the tier
     // settings are told): the volume of a run whose tier sets none.
@@ -2754,11 +3027,24 @@ const config = {
       "ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR",
     ),
     /**
-     * RuntimeClass for unprivileged Agent Runtime pods, such as `gvisor` on a
-     * GKE Sandbox node pool, so a run's processes do not share the node's
-     * kernel. Privileged runtimes never receive it: gVisor cannot host a
-     * privileged container, and their nested Docker needs one. Unset runs
-     * with the cluster's default runtime.
+     * Node pool for privileged Agent Runtime pods only, in the same key=value
+     * form as `nodeSelector` (each pair also becomes a NoSchedule
+     * toleration). Docker-in-Docker runs have node-level access, so a
+     * dedicated tainted pool keeps them away from unprivileged runs and other
+     * workloads. Empty (the default) places privileged runs with `nodeSelector`.
+     */
+    privilegedNodeSelector: parseLabelSelector(
+      process.env.ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR,
+      {},
+      "ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR",
+    ),
+    /**
+     * RuntimeClass for Agent Runtime pods, such as `gvisor` on a GKE Sandbox
+     * node pool or a Kata Containers class, so a run's processes do not share
+     * the node's kernel. Privileged runs keep it too, except on gVisor, which
+     * cannot host the privileged container their nested Docker needs (see
+     * resolveAgentRuntimeClassName). Unset runs with the cluster's default
+     * runtime.
      */
     runtimeClassName:
       process.env.ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME?.trim() ||
@@ -2846,15 +3132,19 @@ const config = {
       process.env[DEFAULT_ADMIN_PASSWORD_ENV_VAR_NAME] ||
       DEFAULT_ADMIN_PASSWORD,
     cookieDomain: process.env.ARCHESTRA_AUTH_COOKIE_DOMAIN,
+    /** Service accounts to create on startup; see parseServiceAccountBootstrap. */
+    serviceAccountBootstrap: parseServiceAccountBootstrap(
+      process.env.ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP,
+    ),
     /**
-     * Prefix for auth cookie names (`<prefix>.session_token` etc.). Browsers
-     * scope cookies to the host without the port, so parallel local instances
-     * on different localhost ports clobber each other's sessions unless each
-     * uses a distinct prefix.
+     * Prefix for auth cookie names (`<prefix>.session_token` etc.): see
+     * `resolveAuthCookiePrefix`.
      */
-    cookiePrefix:
-      process.env.ARCHESTRA_AUTH_COOKIE_PREFIX?.trim() ||
-      DEFAULT_AUTH_COOKIE_PREFIX,
+    cookiePrefix: resolveAuthCookiePrefix({
+      configured: process.env.ARCHESTRA_AUTH_COOKIE_PREFIX,
+      port: listenPorts.port,
+      production: isProduction,
+    }),
     disableBasicAuth: process.env.ARCHESTRA_AUTH_DISABLE_BASIC_AUTH === "true",
     disableInvitations:
       process.env.ARCHESTRA_AUTH_DISABLE_INVITATIONS === "true",
@@ -2893,11 +3183,13 @@ const config = {
       process.env.ARCHESTRA_DATABASE_STATEMENT_TIMEOUT_MILLIS,
     ),
     iamAuthEnabled: process.env.ARCHESTRA_DATABASE_IAM_AUTH_ENABLED === "true",
+    entraAuthEnabled:
+      process.env.ARCHESTRA_DATABASE_ENTRA_AUTH_ENABLED === "true",
     awsRegion: process.env.ARCHESTRA_DATABASE_AWS_REGION?.trim() || "",
   },
   // Cost/billing behavior for LLM interactions. Kept separate from `llm` (which
   // is a per-provider config map iterated as provider descriptors).
-  llmCost: {
+  usage: {
     // When on (default), traffic robustly attributed to a Claude client AND
     // forwarding an OAuth Bearer token (Claude Code/Desktop on a Max/Pro
     // subscription) is classified `subscription` and reported as $0 billed spend
@@ -2906,6 +3198,17 @@ const config = {
     // billing-mode override. See resolveInteractionBillingMode.
     subscriptionAutodetect:
       process.env.ARCHESTRA_LLM_COST_SUBSCRIPTION_AUTODETECT !== "false",
+  },
+  // The automatic keys of keyless providers (Vertex AI, Entra ID, IAM). Kept
+  // out of `llm` for the same reason as `usage`.
+  llmSystemKeys: {
+    // On (default): this deployment deletes a provider's system key once the
+    // provider is no longer enabled in its environment. Off: it never deletes
+    // one. For deployments sharing a database, where a provider enabled in
+    // only one of them would otherwise lose its key, virtual key mappings and
+    // model pool members whenever another one starts.
+    autoDeleteEnabled:
+      process.env.ARCHESTRA_LLM_SYSTEM_KEYS_AUTO_DELETE_ENABLED !== "false",
   },
   llm: {
     openai: {
@@ -3010,6 +3313,16 @@ const config = {
         // If not set, uses default ADC (Workload Identity, attached service account, etc.)
         credentialsFile:
           process.env.ARCHESTRA_GEMINI_VERTEX_AI_CREDENTIALS_FILE || "",
+        /**
+         * The token a connection that names a workload identity provider
+         * exchanges for Google Cloud credentials: an OIDC token in a file the
+         * platform keeps current, such as a Kubernetes projected service
+         * account token. Set by the deployment, never by a connection, so a
+         * connection cannot send any other file to Google.
+         */
+        workloadIdentityTokenFile:
+          process.env.ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE?.trim() ||
+          "",
       },
     },
     cohere: {
@@ -3337,6 +3650,11 @@ const config = {
     ),
     secretScanEnabled:
       process.env.ARCHESTRA_CHAT_SECRET_SCAN_ENABLED !== "false",
+    // Nova high cannot send maxTokens. Distinguish the automatic default from
+    // an operator's explicit cap without adding another configuration option.
+    maxOutputTokensExplicitlyConfigured: isChatMaxOutputTokensConfigured(
+      process.env.ARCHESTRA_CHAT_MAX_OUTPUT_TOKENS,
+    ),
     maxOutputTokensCeiling: parseChatMaxOutputTokens(
       process.env.ARCHESTRA_CHAT_MAX_OUTPUT_TOKENS,
     ),
@@ -3365,6 +3683,34 @@ const config = {
       DEFAULT_CHAT_ATTACHMENT_INLINE_BYTES,
     ),
   },
+  /**
+   * The frontend this server serves (see `server/spa`). A deployment serves
+   * the built files in `distDir`. In development, `devServerUrl` names the
+   * frontend's dev server instead: the browser still talks to this server,
+   * which fetches the app's files from the dev server, and the page list
+   * comes from the source folder. `devServerStartCommand` is a shell
+   * command that starts that dev server: with it, the dev server is started
+   * by the first request for a page instead of beside this server.
+   */
+  frontend: {
+    /**
+     * `false` starts a process that serves the API only: no pages and no
+     * built files. For a harness that never opens the app.
+     */
+    enabled: process.env.ARCHESTRA_FRONTEND_ENABLED !== "false",
+    distDir:
+      process.env.ARCHESTRA_FRONTEND_DIST_DIR?.trim() ||
+      path.resolve(process.cwd(), "../frontend/dist"),
+    devServerUrl:
+      process.env.ARCHESTRA_FRONTEND_DEV_SERVER_URL?.trim().replace(
+        /\/+$/,
+        "",
+      ) || undefined,
+    devServerStartCommand:
+      process.env.ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND?.trim() ||
+      undefined,
+    sourceDir: path.resolve(process.cwd(), "../frontend"),
+  },
   enterpriseFeatures: {
     core: process.env.ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED === "true",
     knowledgeBase:
@@ -3380,6 +3726,14 @@ const config = {
    */
   codegenMode: process.env.CODEGEN === "true",
   orchestrator: {
+    /**
+     * `ARCHESTRA_ORCHESTRATOR_ENABLED=false` turns the Kubernetes orchestrator
+     * off: no kubeconfig is loaded (not even the in-cluster service account)
+     * and nothing in the cluster is created, changed or deleted. For an
+     * install that shares its database with another install that owns the
+     * workloads.
+     */
+    enabled: process.env.ARCHESTRA_ORCHESTRATOR_ENABLED !== "false",
     mcpServerBaseImage,
     mcpServerResources,
     /**
@@ -3421,12 +3775,9 @@ const config = {
      * The OPERATOR half of idle hibernation: `windowSeconds` is how long an
      * MCP server must sit unused before it is scaled to zero (default 30 min,
      * floored at 120 s), `hardDisabled` is the kill switch set by an explicit
-     * `…MCP_IDLE_HIBERNATION_SECONDS=0`, and `betaEnabled` is the BETA gate
-     * the whole feature ships behind — off by default, a blank value falling
-     * back to the ARCHESTRA_BETA master switch (see betaFeatureEnabled).
-     * Whether hibernation runs at all is decided together with the enterprise
-     * licence and the organization's own toggle — see
-     * `k8s/mcp-server-runtime/hibernation.ee`.
+     * `…MCP_IDLE_HIBERNATION_SECONDS=0`. Whether hibernation runs at all is
+     * decided together with the enterprise licence and the organization's own
+     * toggle — see `k8s/mcp-server-runtime/hibernation.ee`.
      */
     mcpIdleHibernation: getMcpIdleHibernationConfig(),
     /**
@@ -3475,6 +3826,12 @@ const config = {
       environmentNamespaces: parseCommaSeparatedList(
         process.env.ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES ?? "",
       ),
+      // Namespaces workloads ran in before a namespace change (Helm
+      // rbac.retiredNamespaces). The platform removes what it left there and
+      // lets Agent Runtime sessions finish, then logs that it is done.
+      retiredNamespaces: parseCommaSeparatedList(
+        process.env.ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES ?? "",
+      ),
     },
   },
   /**
@@ -3491,11 +3848,6 @@ const config = {
     ),
   },
   /**
-   * code execution sandbox runtime — the per-conversation Dagger container that
-   * runs commands, holds uploaded files, and materializes activated skills.
-   * On when a Dagger runner host is configured, or `ARCHESTRA_CODE_RUNTIME_ENABLED`
-   * is set with the orchestrator (Kubernetes) configured.   */
-  /**
    * Knowledge file repository. Uploads are held as Postgres bytea, so the cap
    * bounds a single request's memory as well as row size.
    */
@@ -3511,7 +3863,7 @@ const config = {
     ),
   },
   skillsSandbox: {
-    enabled: skillsSandboxEnabled,
+    enabled: codeRuntimeEnabled,
     cpuLimit: parsePositiveInt(
       process.env.ARCHESTRA_SKILLS_SANDBOX_CPU_LIMIT_SECONDS,
       30,
@@ -3555,86 +3907,134 @@ const config = {
    * and the chip read-gate all key off it.
    */
   hooks: {
-    enabled: skillsSandboxEnabled,
+    enabled: codeRuntimeEnabled,
   },
   /**
-   * unified Dagger runtime — a per-target pool of pre-warmed base-container
-   * sessions that host the code execution sandbox commands. The Rust crate
-   * (`@archestra/sandbox-rs`) owns the sessions; this block only carries
-   * enable + connection knobs. `runnerHost` is the optional process-default
-   * engine; it is unset in the code-managed per-organization mode.
+   * The code execution sandbox: one unprivileged Kubernetes pod per sandbox,
+   * running commands, holding uploaded files and mounting activated skills.
    */
-  daggerRuntime: {
-    enabled: daggerRuntimeEnabled,
-    runnerHost: daggerRuntimeRunnerHost,
-    cliBin:
-      process.env.ARCHESTRA_DAGGER_RUNTIME_CLI_BIN ||
-      process.env.ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN ||
-      undefined,
+  codeRuntime: {
+    enabled: codeRuntimeEnabled,
+    /**
+     * Image of a sandbox pod. It must be the baked sandbox base: a pod runs as
+     * an unprivileged user, so nothing can be installed into it at start. It
+     * ships with each release, at the platform's version.
+     */
+    image:
+      process.env.ARCHESTRA_CODE_RUNTIME_IMAGE?.trim() ||
+      pinReleaseImage({
+        image: `ghcr.io/archestra-ai/sandbox-base:${appVersion}`,
+        digests: releaseImageDigests,
+      }),
+    /**
+     * Spare pods kept running per environment, so a new sandbox takes one
+     * without waiting for a pod to start. 0 starts every pod on demand.
+     */
+    warmPoolSize: parseNonNegativeInt(
+      process.env.ARCHESTRA_CODE_RUNTIME_WARM_POOL_SIZE,
+      1,
+    ),
+    /**
+     * How long a sandbox's pod waits for its next command before it exits.
+     * The next command after that starts a new pod from the sandbox's
+     * snapshot. Pods that sit idle reserve little, and the idlest give way
+     * when a node is full.
+     */
+    idleTimeoutMinutes: parsePositiveInt(
+      process.env.ARCHESTRA_CODE_RUNTIME_IDLE_TIMEOUT_MINUTES,
+      60,
+    ),
+    /**
+     * What each sandbox pod reserves on its node. A sandbox sits idle between
+     * commands for up to its idle timeout, so the default is small:
+     * reservations, not use, decide how many sandboxes a node takes.
+     */
+    cpuRequest: process.env.ARCHESTRA_CODE_RUNTIME_CPU_REQUEST?.trim() || "10m",
+    memoryRequest:
+      process.env.ARCHESTRA_CODE_RUNTIME_MEMORY_REQUEST?.trim() || "64Mi",
+    /**
+     * Each namespace's snapshot store: what a sandbox's commands changed,
+     * kept so a sandbox that loses its pod comes back without running any of
+     * them again.
+     */
+    snapshots: {
+      /** The store's disk. The least recently used sandboxes go when full. */
+      storageSize:
+        process.env.ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE?.trim() ||
+        "20Gi",
+      storageClass:
+        process.env.ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_CLASS?.trim() ||
+        undefined,
+      /** A sandbox unused this long loses its snapshot. */
+      retentionDays: parsePositiveInt(
+        process.env.ARCHESTRA_CODE_RUNTIME_SNAPSHOT_RETENTION_DAYS,
+        7,
+      ),
+      /** What one command may change and still be kept, uncompressed. */
+      maxLayerBytes: parsePositiveInt(
+        process.env.ARCHESTRA_CODE_RUNTIME_SNAPSHOT_MAX_LAYER_BYTES,
+        4 * 1024 * 1024 * 1024,
+      ),
+    },
+    /**
+     * Namespace for every sandbox pod and snapshot store, apart from MCP
+     * servers. Each Environment still gets its own egress policy. Unset keeps
+     * sandboxes in their Environment's namespace (or the orchestrator's).
+     */
+    namespace: parseOptionalNamespace(
+      process.env.ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE,
+      "ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE",
+    ),
     maxConcurrent: parsePositiveInt(
-      process.env.ARCHESTRA_DAGGER_RUNTIME_MAX_CONCURRENT,
+      process.env.ARCHESTRA_CODE_RUNTIME_MAX_CONCURRENT,
       10,
     ),
     maxQueueLength: parsePositiveInt(
-      process.env.ARCHESTRA_DAGGER_RUNTIME_MAX_QUEUE_LENGTH,
+      process.env.ARCHESTRA_CODE_RUNTIME_MAX_QUEUE_LENGTH,
       50,
     ),
-    // Resource requests/limits for a code-managed engine StatefulSet (K8s
-    // quantity strings). Two separate budgets, because the workloads live in
-    // two separate cgroups: the pod's request/limit cover the buildkit daemon,
-    // while `sandboxMemoryMaxBytes` caps the sandbox containers buildkit runs
-    // beside it. The memory request is sized to hold node capacity for both,
-    // since the sandbox cgroup sits outside the pod's accounting and the
-    // scheduler cannot see it; the limit tracks the request because Kubernetes
-    // requires `request <= limit`, and it stays far above the daemon's own
-    // footprint so ordinary sandbox load can never OOM-kill the engine.
-    engine: {
-      cpuRequest:
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_CPU_REQUEST || "2",
-      memoryRequest: daggerEngineMemoryRequest,
-      memoryLimit:
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_LIMIT || "6Gi",
-      cacheStorage:
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_CACHE_STORAGE || "50Gi",
-      // Ceiling on everything the sandboxes hold at once. Without it nothing
-      // bounds them: the per-run cap is an RLIMIT_AS, which the kernel applies
-      // per process, so one run that spawns N processes holds N times it. It is
-      // an engine-wide ceiling rather than a per-run allowance, so
-      // `maxConcurrent` runs each at the per-run limit can reach it; raise this
-      // and `memoryRequest` together, or lower `maxConcurrent`, for deployments
-      // that sustain that. Resolved to bytes because it lands in a cgroup.
-      sandboxMemoryMaxBytes: parseSandboxMemoryMaxBytes(
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX,
-        daggerEngineMemoryRequest,
-      ),
-      // Extra IPv4 CIDRs to block from an unrestricted engine's public-egress
-      // floor (on top of the built-in RFC1918/link-local/metadata ranges). Set
-      // to the cluster's Service/Pod CIDRs when they fall outside RFC1918 so
-      // sandboxed code can't reach in-cluster ClusterIP services.
-      additionalDeniedCidrs: parseEngineDeniedCidrs(
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_ADDITIONAL_DENIED_CIDRS,
-      ),
-      // Steers engines onto a dedicated node pool: a key=value list that
-      // becomes each engine's nodeSelector, plus one matching NoSchedule
-      // toleration per entry. Empty (the default) inherits the platform pod's
-      // nodeSelector and tolerations, like MCP server pods.
-      nodeSelector: parseLabelSelector(
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_NODE_SELECTOR,
-        {},
-        "ARCHESTRA_DAGGER_RUNTIME_ENGINE_NODE_SELECTOR",
-      ),
-    },
+    /**
+     * Extra IPv4 CIDRs an unrestricted sandbox may not reach, on top of the
+     * built-in RFC1918, link-local and metadata ranges. Set to the cluster's
+     * Service and Pod CIDRs when they fall outside RFC1918, so sandboxed code
+     * cannot reach in-cluster ClusterIP services.
+     */
+    additionalDeniedCidrs: parseSandboxDeniedCidrs(
+      process.env.ARCHESTRA_CODE_RUNTIME_ADDITIONAL_DENIED_CIDRS,
+    ),
+    /**
+     * Steers sandbox pods onto a dedicated node pool: a key=value list that
+     * becomes each pod's nodeSelector, plus one matching NoSchedule
+     * toleration per entry. Empty (the default) inherits the platform pod's
+     * nodeSelector and tolerations, like MCP server pods.
+     */
+    nodeSelector: parseLabelSelector(
+      process.env.ARCHESTRA_CODE_RUNTIME_NODE_SELECTOR,
+      {},
+      "ARCHESTRA_CODE_RUNTIME_NODE_SELECTOR",
+    ),
+  },
+  blobProviders: {
+    /**
+     * The directory filesystem blob providers store files in: where the
+     * deployment mounts a volume. Fixed, so no admin can point Archestra at
+     * other files on the pod. While the deprecated
+     * ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT is set it takes its place, so a
+     * volume mounted elsewhere keeps working until it is removed in 1.7.0.
+     */
+    filesystemVolume: parseFilesystemBlobProviderVolume({
+      provider: fileStorageProvider,
+      value: process.env.ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT,
+    }),
   },
   /**
-   * Persistent "My Files" byte storage backend. `db` (Postgres bytea, the
-   * default) and `filesystem` (a mounted volume / PVC) are co-equal: the active
-   * provider is used for new writes while reads dispatch per row, so a
-   * deployment can hold a mix. `filesystemRoot` is the absolute mount path,
-   * required + validated when `provider === "filesystem"`.
+   * @deprecated Removed in 1.7.0. Uploaded files are stored in the blob
+   * provider an organization picks in its settings. At startup a deployment
+   * that sets these variables gets a blob provider created from them
+   * (`migrateFileStorageEnvToBlobProvider`); nothing else reads them.
    */
   fileStorage: {
     provider: fileStorageProvider,
-    filesystemRoot: fileStorageFilesystemRoot,
     s3: fileStorageS3Config,
   },
   vault: {
@@ -3686,6 +4086,15 @@ const config = {
         1.0,
       ),
       verboseTracing: process.env.ARCHESTRA_OTEL_VERBOSE_TRACING === "true",
+      /**
+       * Whether traces and logs are exported over OTLP: only when an endpoint
+       * is configured. Without one, spans for the OTLP pipeline are not
+       * recorded and nothing is sent; trace IDs still exist for log
+       * correlation.
+       */
+      exportEnabled: Boolean(
+        process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT?.trim(),
+      ),
       traceExporter: {
         url: getOtelExporterOtlpEndpoint(),
         headers: getOtlpAuthHeaders(),
@@ -3765,13 +4174,6 @@ const config = {
   production: isProduction,
   environment,
   llmProxy: {
-    // BETA gate for model pools: hides the page and its API, and keeps the
-    // proxy and the Unified Model API from resolving a model name to a pool. Off
-    // by default; a blank value falls back to the ARCHESTRA_BETA master switch
-    // (see betaFeatureEnabled).
-    modelPoolsEnabled: betaFeatureEnabled(
-      process.env.ARCHESTRA_LLM_MODEL_POOLS_ENABLED,
-    ),
     plugins: llmProxyPlugins,
     maxVirtualKeysPerApiKey: parsePositiveInt(
       process.env.ARCHESTRA_LLM_PROXY_MAX_VIRTUAL_KEYS,
@@ -3792,9 +4194,11 @@ const config = {
     ),
   },
   autoRouting: {
-    /** ALPHA gate for the Unified Model API's "auto" model; off by default, follows ARCHESTRA_BETA when blank. */
-    enabled: betaFeatureEnabled(process.env.ARCHESTRA_AUTO_ROUTING_ENABLED),
-    /** Budget (ms) for one session-scoring call before the router falls back. */
+    /**
+     * Budget (ms) for one session-scoring call before the router falls back.
+     * A keyless Azure decision key's Microsoft Entra ID token, fetched only
+     * when none is cached, gets a budget of its own.
+     */
     scorerTimeoutMs: parsePositiveInt(
       process.env.ARCHESTRA_AUTO_ROUTING_SCORER_TIMEOUT_MS,
       2000,
@@ -3811,15 +4215,11 @@ const config = {
       undefined,
     // BETA gate for the M-Files connector: hides the connector type in the
     // frontend, rejects creating connectors of the type, and disables the VAF
-    // Add On distribution endpoints. Off by default; a blank value falls back
-    // to the ARCHESTRA_BETA master switch (see betaFeatureEnabled).
-    mfilesConnectorEnabled: betaFeatureEnabled(
-      process.env.ARCHESTRA_KNOWLEDGE_BASE_MFILES_CONNECTOR_ENABLED,
-    ),
+    // Add On distribution endpoints. Off unless set to "true".
+    mfilesConnectorEnabled:
+      process.env.ARCHESTRA_KNOWLEDGE_BASE_MFILES_CONNECTOR_ENABLED === "true",
     // Gate for the M-Files Application Account (OAuth client-credentials)
-    // auth method. Deliberately NOT wired through betaFeatureEnabled: the
-    // method stays hidden until this flag is set explicitly, even on
-    // deployments running with the ARCHESTRA_BETA master switch on.
+    // auth method. The method stays hidden until this flag is set explicitly.
     // Intentionally undocumented while the method is being validated.
     mfilesOauthEnabled:
       process.env.ARCHESTRA_KNOWLEDGE_BASE_MFILES_OAUTH_ENABLED === "true",
@@ -3842,18 +4242,18 @@ const config = {
         x64: {
           url:
             process.env.ARCHESTRA_KNOWLEDGE_BASE_PERFORCE_P4_URL_AMD64 ||
-            "https://cdist2.perforce.com/perforce/r25.2/bin.linux26x86_64/p4",
+            "https://ftp.perforce.com/perforce/r25.2/bin.linux26x86_64/p4",
           sha256:
             process.env.ARCHESTRA_KNOWLEDGE_BASE_PERFORCE_P4_SHA256_AMD64 ||
-            "ba4b931bd37a1fd073785c3194a608906934f62b52d407178121a8184bee8ae6",
+            "8fdaee81e28b5a46e0c241acd97ddeceea388af374cadd57221c2e01b4cb0489",
         },
         arm64: {
           url:
             process.env.ARCHESTRA_KNOWLEDGE_BASE_PERFORCE_P4_URL_ARM64 ||
-            "https://cdist2.perforce.com/perforce/r25.2/bin.linux26aarch64/p4",
+            "https://ftp.perforce.com/perforce/r25.2/bin.linux26aarch64/p4",
           sha256:
             process.env.ARCHESTRA_KNOWLEDGE_BASE_PERFORCE_P4_SHA256_ARM64 ||
-            "a67bcae67dd810fdc099525289457ab6af6f647f6e3aceadc0260f42d19cbc93",
+            "b533066632ba80a7a39699d698b89e114af86805c4f3a6c6b40242c5afabdbe3",
         },
       },
     },
@@ -4077,8 +4477,8 @@ const config = {
      * platform/Dockerfile). The backend serves the install script and the
      * connector form's download from it, with no GitHub dependency. The
      * default matches where the image puts it; deployments running outside
-     * the image (dev stacks) simply have no such directory and fall back to
-     * the newest add-on release.
+     * the image (dev stacks) have no such directory, and the installer then
+     * compiles the add-on from source.
      */
     mfilesVafAddOnPackageDir:
       process.env.ARCHESTRA_KNOWLEDGE_BASE_MFILES_VAF_ADD_ON_PACKAGE_DIR?.trim() ||
@@ -4193,12 +4593,6 @@ const config = {
     process.env.ARCHESTRA_AUTH_RATE_LIMIT_DISABLED === "true",
   isQuickstart: process.env.ARCHESTRA_QUICKSTART === "true",
   /**
-   * ARCHESTRA_BETA master switch (the same flag betaFeatureEnabled() falls back
-   * to). Surfaced to the frontend via /api/config so beta-gated UI — e.g. making
-   * the new connection page the default Connect destination — can key off it.
-   */
-  beta: process.env.ARCHESTRA_BETA === "true",
-  /**
    * Internal UI feedback overlay for the team's own deployments: pin a comment
    * on an element and post it, with a screenshot and an optional screen clip,
    * to a Slack channel. Slack is the only storage. It posts as a chatops
@@ -4206,6 +4600,46 @@ const config = {
    */
   devFeedback: {
     enabled: process.env.ARCHESTRA_DEV_FEEDBACK_ENABLED === "true",
+  },
+  /**
+   * Rooms: feeds of messages and files that coding sessions of several people
+   * share, read and written through `/api/rooms` by a client on each machine.
+   * Files are held as Postgres bytea,
+   * so the cap bounds a single request's memory as well as row size.
+   */
+  rooms: {
+    maxFileBytes: parsePositiveInt(
+      process.env.ARCHESTRA_ROOMS_MAX_FILE_BYTES,
+      25 * 1024 * 1024,
+    ),
+  },
+  /**
+   * Nocturne: each person's CLI sends a record of each of their coding
+   * sessions to `/api/nocturne`, and people read and rate what the nocturne job
+   * finds in them.
+   */
+  nocturne: {
+    /**
+     * The emails of the people who see every insight and proposal, with all
+     * their entries, as if each were shared. Comma separated.
+     */
+    admins: (process.env.ARCHESTRA_NOCTURNE_ADMIN ?? "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
+    curatorIsolation: parseNocturneCuratorIsolation(
+      process.env.ARCHESTRA_NOCTURNE_CURATOR_ISOLATION,
+    ),
+    /**
+     * Where the curator's read-only repository checkouts are cached, one per
+     * (repo, commit). Must be writable: the chart's /tmp emptyDir by default.
+     */
+    repoCacheDir: path.join(tmpdir(), "archestra-nocturne-repos"),
+    /**
+     * The most bytes the cached checkouts may hold. Past it, the least
+     * recently used checkouts no scope is reading are removed.
+     */
+    repoCacheMaxBytes: 5 * 1024 ** 3,
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok
@@ -4284,6 +4718,17 @@ const config = {
     chatConversationsDays: parseRetentionDays(
       "ARCHESTRA_CHAT_CONVERSATIONS_RETENTION_DAYS",
       process.env.ARCHESTRA_CHAT_CONVERSATIONS_RETENTION_DAYS,
+    ),
+  },
+  // Log archive (enterprise; log-archive/archive.ee.ts): the content of LLM
+  // and MCP logs older than this many days moves to the blob provider each
+  // organization picks in Settings > LLM. 0 (the default) turns it off; with
+  // no provider picked, an organization's logs stay where they are. Checked
+  // at boot with the retention windows (data-retention/license-gate.ee.ts).
+  logArchive: {
+    afterDays: parseRetentionDays(
+      "ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS",
+      process.env.ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS,
     ),
   },
 };

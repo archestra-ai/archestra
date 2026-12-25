@@ -1,9 +1,7 @@
-import { instrumentDrizzleClient } from "@kubiks/otel-drizzle";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import config from "@/config";
 import logger from "@/logging";
-import { infrastructureSpansEnabled } from "@/observability/tracing/infrastructure-spans";
 import { buildPgConnectionConfig } from "./rds-iam";
 import {
   installDbErrorSafetyNet,
@@ -183,9 +181,10 @@ async function doInitializeDatabase(): Promise<void> {
       schema,
     });
 
-    // Query spans are infrastructure spans, like the pg instrumentation.
-    if (infrastructureSpansEnabled())
-      instrumentDrizzleClient(newDb, { dbSystem: "postgresql" });
+    // Query spans come from the pg auto-instrumentation, which names each
+    // span after its SQL. A drizzle wrapper span would add nothing but a
+    // parent named "drizzle.query" for every raw sql`` query, which Sentry
+    // reads as one query repeated (a false N+1).
     installDbErrorSafetyNet();
 
     nativeDatabaseConnectionString = config.database.url;
@@ -199,6 +198,23 @@ async function doInitializeDatabase(): Promise<void> {
     { poolMax: config.database.poolMax },
     "Database connection pool initialized",
   );
+}
+
+/**
+ * No JIT compilation: it adds hundreds of milliseconds to every query whose
+ * estimated cost passes jit_above_cost (cost statistics over usage rows, most
+ * of all), and the queries here are short-lived.
+ *
+ * The pool awaits this before it hands a new client out. Sent from a "connect"
+ * listener instead, the statement is still running when the first caller's
+ * query arrives, and node-postgres warns about a query on a busy client.
+ */
+async function turnOffJit(client: pg.ClientBase): Promise<void> {
+  try {
+    await client.query("SET jit = off");
+  } catch (err) {
+    logger.warn({ err }, "Could not turn off JIT for a database connection");
+  }
 }
 
 /**
@@ -217,7 +233,7 @@ async function doInitializeDatabase(): Promise<void> {
  * - statement_timeout: ARCHESTRA_DATABASE_STATEMENT_TIMEOUT_MILLIS (default 30s);
  *   kills runaway queries so a single slow query can't hang a connection forever.
  *
- * - jit: off for every connection (see the "connect" handler).
+ * - jit: off for every connection (see turnOffJit).
  *
  * Connection keepalive configuration:
  * - keepAlive: true (enable TCP keepalive probes)
@@ -242,9 +258,11 @@ function createPool(connectionString: string): pg.Pool {
         // Keepalive configuration to prevent "Connection terminated unexpectedly"
         keepAlive: true,
         keepAliveInitialDelayMillis: 10000,
+        onConnect: turnOffJit,
       },
       {
         iamAuthEnabled: config.database.iamAuthEnabled,
+        entraAuthEnabled: config.database.entraAuthEnabled,
         awsRegion: config.database.awsRegion || undefined,
       },
     ),
@@ -258,16 +276,6 @@ function createPool(connectionString: string): pg.Pool {
    */
   newPool.on("error", (err) => {
     logger.error({ err }, "Unexpected error on idle database client");
-  });
-
-  // No JIT compilation: it adds hundreds of milliseconds to every query whose
-  // estimated cost passes jit_above_cost (cost statistics over usage rows,
-  // most of all), and the queries here are short-lived. Queued before the
-  // client's first query.
-  newPool.on("connect", (client) => {
-    client.query("SET jit = off").catch((err) => {
-      logger.warn({ err }, "Could not turn off JIT for a database connection");
-    });
   });
 
   /**

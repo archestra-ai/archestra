@@ -16,6 +16,122 @@ import { describe, expect, test } from "@/test";
 import { ResourcePermissions } from "./resource-permissions";
 
 describe("resource permissions", () => {
+  test("a service account manages the sharing of a project it owns, granted or not, until disabled", async ({
+    makeOrganization,
+    makeServiceAccount,
+    makeUser,
+    makeMember,
+  }) => {
+    const org = await makeOrganization();
+    const owner = await makeServiceAccount(org.id);
+    const other = await makeServiceAccount(org.id);
+    const reader = await makeUser();
+    await makeMember(reader.id, org.id, { role: "member" });
+    const [project] = await db
+      .insert(schema.projectsTable)
+      .values({
+        organizationId: org.id,
+        ownerServiceAccountId: owner.id,
+        name: "made-by-terraform",
+        slug: "made-by-terraform",
+      })
+      .returning();
+    const key = {
+      organizationId: org.id,
+      resource: "project" as const,
+      scope: project.id,
+    };
+    // Terraform declares the sharing, which replaces the creator's grant.
+    await ResourcePermissionPolicyModel.replace({
+      ...key,
+      revision: 0,
+      grants: [{ subject: { type: "role", id: "admin" }, actions: ["read"] }],
+    });
+    const asOwner = { ...key, userId: `service-account:${owner.id}` };
+
+    const policy = await ResourcePermissions.getPolicy(asOwner);
+    await ResourcePermissions.updatePolicy({
+      ...asOwner,
+      revision: policy.revision,
+      grants: [
+        { subject: { type: "role", id: "admin" }, actions: ["read"] },
+        { subject: { type: "user", id: reader.id }, actions: ["read"] },
+      ],
+    });
+    expect(
+      (await ResourcePermissionPolicyModel.find(key))?.grants,
+    ).toHaveLength(2);
+
+    await expect(
+      ResourcePermissions.getPolicy({
+        ...key,
+        userId: `service-account:${other.id}`,
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+
+    await db
+      .update(schema.serviceAccountsTable)
+      .set({ disabled: true })
+      .where(eq(schema.serviceAccountsTable.id, owner.id));
+    await expect(ResourcePermissions.getPolicy(asOwner)).rejects.toMatchObject({
+      statusCode: 403,
+    });
+  });
+
+  test("a request's shared lookups read only the resources asked for, each set once", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeSkill,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "member" });
+    const agent = await makeAgent({
+      organizationId: org.id,
+      authorId: user.id,
+      agentType: "agent",
+      access: "personal",
+    });
+    const skill = await makeSkill(org.id, { authorId: user.id });
+    const context = { organizationId: org.id, userId: user.id };
+    const memo = new Map<string, Promise<unknown>>();
+    const lookups = {
+      principal: (params: { userId: string; organizationId: string }) =>
+        ResourcePermissionSubjectModel.resolvePrincipal(params),
+      memo: <T>(key: string, load: () => Promise<T>) => {
+        if (!memo.has(key)) memo.set(key, load());
+        return memo.get(key) as Promise<T>;
+      },
+    };
+    const read = (resources?: Array<"agent" | "skill">) =>
+      ResourcePermissions.resolveAll({ ...context, lookups, resources });
+
+    const agents = await read(["agent"]);
+    expect(agents.every((grant) => grant.resource === "agent")).toBe(true);
+    expect(agents.some((grant) => grant.scope === agent.id)).toBe(true);
+    // A later question about another resource is not answered from the first.
+    const skills = await read(["skill"]);
+    expect(skills.some((grant) => grant.scope === skill.id)).toBe(true);
+    expect(skills.every((grant) => grant.resource === "skill")).toBe(true);
+    // Same answers as an unshared read, and a repeat is served from the memo.
+    expect(skills).toEqual(
+      await ResourcePermissions.resolveAll({
+        ...context,
+        resources: ["skill"],
+      }),
+    );
+    const sizeBefore = memo.size;
+    agents.length = 0;
+    expect(await read(["agent"])).not.toHaveLength(0);
+    expect(memo.size).toBe(sizeBefore);
+    // Every resource still has its own entry.
+    const all = await read();
+    expect(all.some((grant) => grant.scope === agent.id)).toBe(true);
+    expect(all.some((grant) => grant.scope === skill.id)).toBe(true);
+  });
+
   test("resource-filtered capabilities retain user, team, role and wildcard grants without crossing organizations", async ({
     makeOrganization,
     makeUser,

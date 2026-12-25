@@ -1,6 +1,5 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -15,6 +14,7 @@ import {
 } from "@/components/filter-bar";
 import { PageLayout } from "@/components/page-layout";
 import { useLogsLayoutConfig } from "@/lib/audit-log/use-logs-layout-config";
+import { usePathname } from "@/lib/navigation";
 
 /**
  * The shared "Logs" header — title, description and the LLM Proxy / MCP

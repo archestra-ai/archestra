@@ -26,11 +26,10 @@ function countDigits(text: string): number {
   return text.replace(/\D/g, "").length;
 }
 
-interface GroupedNumberInputProps
-  extends Omit<
-    React.ComponentProps<typeof Input>,
-    "value" | "onChange" | "type"
-  > {
+interface GroupedNumberInputProps extends Omit<
+  React.ComponentProps<typeof Input>,
+  "value" | "onChange" | "type"
+> {
   /**
    * Digits only, without separators — the canonical form, and what callers
    * store. The separators exist for reading and are never part of the value.

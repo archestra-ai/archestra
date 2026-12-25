@@ -1,9 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { DocsPage, getDocsUrl } from "@archestra/shared";
+import {
+  DocsPage,
+  getDocsUrl,
+  getModelReadableMimeTypes,
+} from "@archestra/shared";
 import type { FastifyReply } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { type A2AActor, A2AError, A2AErrorKind } from "@/agents/a2a/a2a-base";
+import { resolveInboundFileParts } from "@/agents/a2a/a2a-file-parts";
 import { A2AManager } from "@/agents/a2a/a2a-manager";
 import {
   type A2AProtocolCancelTaskRequest,
@@ -34,7 +39,12 @@ import {
 import { a2aTaskEventNotifier } from "@/agents/a2a/a2a-task-event-notifier";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
-import { AgentModel } from "@/models";
+import { AgentModel, ModelModel } from "@/models";
+import { productAnalytics } from "@/observability/product-analytics";
+import {
+  type CallerTraceContext,
+  readCallerTraceContext,
+} from "@/observability/tracing";
 import {
   extractBearerToken,
   resolveTokenOrganizationId,
@@ -42,6 +52,7 @@ import {
 } from "@/routes/mcp-gateway/utils";
 import { preflightAgentRuntimeModelCompatibility } from "@/services/agent-runtime/model-compatibility";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
+import { FileBytesMissingError } from "@/skills-sandbox/file-storage";
 import { type Agent, ApiError, UuidIdSchema } from "@/types";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
 import { clientErrorMessage } from "@/utils/db";
@@ -103,11 +114,12 @@ const A2AAgentCardSchema = z.object({
 });
 
 /**
- * Media types the agent accepts and produces. `text/plain` is listed first
+ * Media types every agent accepts and produces. `text/plain` is listed first
  * because the protocol's text parts are the primary shape; `application/json`
- * covers structured `data` parts.
+ * covers structured `data` parts. The card adds the file types the agent's
+ * model reads on top of the input list (see {@link resolveAgentInputModes}).
  */
-const A2A_DEFAULT_INPUT_MODES = ["text/plain", "application/json"];
+const A2A_TEXT_INPUT_MODES = ["text/plain", "application/json"];
 const A2A_DEFAULT_OUTPUT_MODES = ["text/plain", "application/json"];
 
 const A2AJsonRpcRequestSchema = z.object({
@@ -190,9 +202,16 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
       );
 
       const baseUrl = resolveA2ABaseUrl(request);
-      const agents = permitted
-        .filter((agent) => agent !== null)
-        .map((agent) => buildAgentCard({ agent, baseUrl, endpoint }));
+      const listed = permitted.filter((agent) => agent !== null);
+      const inputModes = await resolveAgentInputModes(listed);
+      const agents = listed.map((agent) =>
+        buildAgentCard({
+          agent,
+          baseUrl,
+          endpoint,
+          inputModes: inputModes.get(agent.id) ?? A2A_TEXT_INPUT_MODES,
+        }),
+      );
 
       // Per-principal output, so any cache must be private. Short-lived
       // because the set changes with team membership, not just card content.
@@ -256,10 +275,12 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(401, "Invalid or unauthorized token");
       }
 
+      const inputModes = await resolveAgentInputModes([agent]);
       const card = buildAgentCard({
         agent,
         baseUrl: resolveA2ABaseUrl(request),
         endpoint,
+        inputModes: inputModes.get(agent.id) ?? A2A_TEXT_INPUT_MODES,
       });
 
       // Cards are cheap to recompute but clients poll them; a weak validator
@@ -272,6 +293,78 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
       }
 
       return reply.send(card);
+    },
+  );
+
+  // A file a task delivered: the target of the `url` file parts in the task's
+  // response artifact. Same bearer credential as the JSON-RPC endpoint; a
+  // caller who may read the task may download exactly the files it produced.
+  fastify.get(
+    `${endpoint}/:agentId/tasks/:taskId/files/:fileId`,
+    {
+      schema: {
+        description:
+          "Download a file an A2A task delivered as a file part of its response artifact",
+        tags: ["A2A"],
+        params: z.object({
+          agentId: UuidIdSchema,
+          taskId: UuidIdSchema,
+          fileId: UuidIdSchema,
+        }),
+        // No `response` schema: the body is the file's bytes, not JSON. The
+        // global error handler still formats 4xx/5xx as JSON.
+      },
+    },
+    async (request, reply) => {
+      const token = extractBearerToken(request);
+      if (!token) {
+        reply.header("WWW-Authenticate", 'Bearer realm="a2a"');
+        throw new ApiError(
+          401,
+          "Authorization header required. Use: Bearer <platform_token>",
+        );
+      }
+
+      let file: Awaited<ReturnType<A2AV2Router["getTaskFile"]>>;
+      try {
+        file = await router.getTaskFile({ ...request.params, token });
+      } catch (error) {
+        if (
+          error instanceof A2AV2RouterError &&
+          error.kind === A2AV2RouterErrorKind.FailedToResolveActor
+        ) {
+          reply.header(
+            "WWW-Authenticate",
+            'Bearer realm="a2a", error="invalid_token"',
+          );
+          throw new ApiError(401, "Invalid or unauthorized token");
+        }
+        // An unknown agent, a task this caller cannot read, and bytes that
+        // are gone all answer the same 404.
+        if (
+          error instanceof A2AV2RouterError ||
+          (error instanceof A2AError &&
+            error.kind === A2AErrorKind.TaskNotFound) ||
+          error instanceof FileBytesMissingError
+        ) {
+          throw new ApiError(404, "File not found");
+        }
+        throw error;
+      }
+      if (!file) {
+        throw new ApiError(404, "File not found");
+      }
+
+      // Always a download: `nosniff` and a sandboxing CSP keep a file whose
+      // stored type is HTML or SVG from ever running on this origin.
+      return reply
+        .header("Content-Type", file.mimeType)
+        .header("Content-Length", String(file.data.byteLength))
+        .header("Content-Disposition", attachmentDisposition(file.filename))
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .header("Cache-Control", "private, no-store")
+        .send(file.data);
     },
   );
 
@@ -321,6 +414,10 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
         );
       }
 
+      // What the caller asks to have continued. Whether it is honored is the
+      // authenticated client's setting, decided where the run starts.
+      const callerTraceContext = readCallerTraceContext(request.headers);
+
       // The streaming methods return an SSE stream (text/event-stream) rather
       // than a single buffered JSON-RPC reply; hand off to the dedicated
       // handler. Pre-flight failures there still surface as a normal JSON-RPC
@@ -333,11 +430,17 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
           body: request.body,
           version,
           reply,
+          callerTraceContext,
         });
       }
 
       try {
-        const result = await router.request(agentId, token, request.body);
+        const result = await router.request(
+          agentId,
+          token,
+          request.body,
+          callerTraceContext,
+        );
         return reply.send({
           jsonrpc: "2.0" as const,
           id,
@@ -391,6 +494,7 @@ async function streamA2AResponse(params: {
   body: { id: A2AJsonRpcId };
   version: A2AProtocolVersion;
   reply: FastifyReply;
+  callerTraceContext: CallerTraceContext | null;
 }): Promise<FastifyReply | undefined> {
   const { router, agentId, token, body, version, reply } = params;
   const { id } = body;
@@ -480,6 +584,7 @@ async function streamA2AResponse(params: {
       actor: prepared.actor,
       agentId: prepared.agentId,
       request: sendRequest,
+      callerTraceContext: params.callerTraceContext,
       onDetachedTaskRun: (info) => {
         detachedRun = info;
       },
@@ -719,8 +824,10 @@ function buildAgentCard(params: {
   >;
   baseUrl: string;
   endpoint: string;
+  /** From {@link resolveAgentInputModes}. */
+  inputModes: string[];
 }) {
-  const { agent, baseUrl, endpoint } = params;
+  const { agent, baseUrl, endpoint, inputModes } = params;
   const securitySchemes = buildA2ASecuritySchemes();
 
   // A single skill representing the agent. `tags` is REQUIRED by the spec and
@@ -767,7 +874,7 @@ function buildAgentCard(params: {
     securityRequirements: Object.keys(securitySchemes).map((name) => ({
       [name]: [],
     })),
-    defaultInputModes: A2A_DEFAULT_INPUT_MODES,
+    defaultInputModes: inputModes,
     defaultOutputModes: A2A_DEFAULT_OUTPUT_MODES,
     skills: [
       {
@@ -776,11 +883,45 @@ function buildAgentCard(params: {
         description: agent.description || agent.systemPrompt || agent.name,
         tags: buildSkillTags(agent.name),
         examples: [`Ask ${agent.name} a question and read the reply.`],
-        inputModes: A2A_DEFAULT_INPUT_MODES,
+        inputModes,
         outputModes: A2A_DEFAULT_OUTPUT_MODES,
       },
     ],
   };
+}
+
+/**
+ * Media types each agent accepts as input: text and structured data, then the
+ * file types its model reads directly (images, PDF, audio or video where the
+ * model has them), so a client can tell before sending whether a screenshot
+ * will be looked at. An agent with no pinned model (a pool, a router, the
+ * deployment default) advertises the common readable set. A file of any other
+ * type is still accepted — it is handed to the agent's sandbox when it has one
+ * — so this lists what the model sees, not what the endpoint refuses.
+ *
+ * One model query for the whole list, whatever its length.
+ */
+async function resolveAgentInputModes(
+  agents: Pick<Agent, "id" | "modelId">[],
+): Promise<Map<string, string[]>> {
+  const modelIds = [
+    ...new Set(
+      agents.map((agent) => agent.modelId).filter((id) => id !== null),
+    ),
+  ];
+  const models = new Map(
+    (await ModelModel.findByIds(modelIds)).map((model) => [model.id, model]),
+  );
+  return new Map(
+    agents.map((agent) => {
+      const model = agent.modelId ? models.get(agent.modelId) : undefined;
+      const readable = getModelReadableMimeTypes(
+        model?.inputModalities ?? null,
+        model?.provider ?? null,
+      );
+      return [agent.id, [...new Set([...A2A_TEXT_INPUT_MODES, ...readable])]];
+    }),
+  );
 }
 
 /**
@@ -820,7 +961,7 @@ function buildA2ASecuritySchemes() {
 function resolveA2ABaseUrl(request: {
   headers: Record<string, string | string[] | undefined>;
 }): string {
-  const host = (request.headers.host as string) || "localhost:9000";
+  const host = (request.headers.host as string) || "localhost:3000";
   const forwarded = request.headers["x-forwarded-proto"];
   const proto = Array.isArray(forwarded) ? forwarded[0] : forwarded;
   if (proto) {
@@ -931,12 +1072,14 @@ const A2A_V2_ROUTER_ERRORS = {
 };
 
 class A2AV2RouterError extends Error {
+  public readonly kind: A2AV2RouterErrorKind;
   public readonly code: number;
   public readonly message: string;
 
   constructor(kind: A2AV2RouterErrorKind, details?: string) {
     const baseError = A2A_V2_ROUTER_ERRORS[kind];
     super(details ? `${baseError.message}: ${details}` : baseError.message);
+    this.kind = kind;
     this.code = baseError.code;
     this.message = details
       ? `${baseError.message}: ${details}`
@@ -959,6 +1102,7 @@ type A2ARouteFunc = (params: {
   actor: A2AActor;
   agentId: string;
   request: A2ARouteRequest;
+  callerTraceContext?: CallerTraceContext | null;
 }) => Promise<unknown>;
 
 /** A validated SSE request: a streaming send, or a task subscription. */
@@ -993,7 +1137,12 @@ class A2AV2Router {
     });
   }
 
-  async request(agentId: string, token: string, request: unknown) {
+  async request(
+    agentId: string,
+    token: string,
+    request: unknown,
+    callerTraceContext?: CallerTraceContext | null,
+  ) {
     const { method, params } = A2AJsonRpcRequestSchema.parse(request);
     const agent = await this.getAgentById(agentId);
     const actor = await this.resolveActor(agentId, token);
@@ -1008,6 +1157,7 @@ class A2AV2Router {
     // always worked this way.
     const parsed = schema.parse(params) as A2ARouteRequest;
     if (method === "SendMessage") {
+      await this.resolveFileParts(parsed as A2AProtocolSendMessageRequest);
       await this.preflightDetachedAgentRuntime({
         agent,
         actor,
@@ -1017,9 +1167,15 @@ class A2AV2Router {
             ?.returnImmediately,
         ),
       });
+      captureMessageReceived({ actor, streaming: false });
     }
 
-    return await func({ actor, agentId: agent.id, request: parsed });
+    return await func({
+      actor,
+      agentId: agent.id,
+      request: parsed,
+      callerTraceContext,
+    });
   }
 
   /**
@@ -1052,6 +1208,7 @@ class A2AV2Router {
     }
 
     const parsed = A2AProtocolSendMessageRequestSchema.parse(params);
+    await this.resolveFileParts(parsed);
     await this.preflightDetachedAgentRuntime({
       agent,
       actor,
@@ -1070,14 +1227,33 @@ class A2AV2Router {
     actor: A2AActor;
     agentId: string;
     request: A2AProtocolSendMessageRequest;
+    callerTraceContext?: CallerTraceContext | null;
     onDetachedTaskRun: (info: {
       taskId: string;
       followFromSeq: number;
     }) => void;
   }) {
+    captureMessageReceived({ actor: params.actor, streaming: true });
     return this.manager.sendMessage({
       ...params,
       taskRun: { createTask: true, detached: true },
+    });
+  }
+
+  /** A file a task delivered, for the task file download route. */
+  async getTaskFile(params: {
+    agentId: string;
+    taskId: string;
+    fileId: string;
+    token: string;
+  }) {
+    const agent = await this.getAgentById(params.agentId);
+    const actor = await this.resolveActor(agent.id, params.token);
+    return this.manager.getTaskFile({
+      actor,
+      agentId: agent.id,
+      taskId: params.taskId,
+      fileId: params.fileId,
     });
   }
 
@@ -1097,6 +1273,20 @@ class A2AV2Router {
       agentId: params.agentId,
       request: { id: params.taskId },
     });
+  }
+
+  /**
+   * Give every file part of a send its bytes (downloading `url` parts) before
+   * a run or an SSE stream starts, so a bad file is an ordinary JSON-RPC error.
+   * Runs only after the caller is authenticated: the server never fetches a
+   * URL for an unknown caller.
+   */
+  private async resolveFileParts(
+    request: A2AProtocolSendMessageRequest,
+  ): Promise<void> {
+    request.message.parts = await resolveInboundFileParts(
+      request.message.parts,
+    );
   }
 
   private async preflightDetachedAgentRuntime(params: {
@@ -1119,6 +1309,7 @@ class A2AV2Router {
       await preflightAgentRuntimeModelCompatibility({
         runtime,
         agent: params.agent,
+        agentId: params.agent.id,
         organizationId: params.actor.organizationId,
         userId: params.actor.kind === "user" ? params.actor.id : "system",
       });
@@ -1140,7 +1331,9 @@ class A2AV2Router {
           func: async (params) => {
             const request = params.request as A2AProtocolSendMessageRequest;
             return this.manager.sendMessage({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
+              callerTraceContext: params.callerTraceContext,
               request,
               // `return_immediately` (A2A v1.0): hand back the task the
               // moment it exists and run detached; the default (blocking)
@@ -1162,7 +1355,8 @@ class A2AV2Router {
         GetTask: {
           func: async (params) =>
             this.manager.getTask({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request: params.request as A2AProtocolGetTaskRequest,
             }),
           schema: A2AProtocolGetTaskRequestSchema,
@@ -1170,7 +1364,8 @@ class A2AV2Router {
         CancelTask: {
           func: async (params) =>
             this.manager.cancelTask({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request: params.request as A2AProtocolCancelTaskRequest,
             }),
           schema: A2AProtocolCancelTaskRequestSchema,
@@ -1178,7 +1373,8 @@ class A2AV2Router {
         ListTasks: {
           func: async (params) =>
             this.manager.listTasks({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request: params.request as A2AProtocolListTasksRequest,
             }),
           schema: A2AProtocolListTasksRequestSchema,
@@ -1186,7 +1382,8 @@ class A2AV2Router {
         CreateTaskPushNotificationConfig: {
           func: async (params) =>
             this.manager.createTaskPushNotificationConfig({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request: params.request as A2AProtocolTaskPushNotificationConfig,
             }),
           schema: A2AProtocolTaskPushNotificationConfigSchema,
@@ -1194,7 +1391,8 @@ class A2AV2Router {
         GetTaskPushNotificationConfig: {
           func: async (params) =>
             this.manager.getTaskPushNotificationConfig({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request:
                 params.request as A2AProtocolGetTaskPushNotificationConfigRequest,
             }),
@@ -1203,7 +1401,8 @@ class A2AV2Router {
         ListTaskPushNotificationConfigs: {
           func: async (params) =>
             this.manager.listTaskPushNotificationConfigs({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request:
                 params.request as A2AProtocolListTaskPushNotificationConfigsRequest,
             }),
@@ -1212,7 +1411,8 @@ class A2AV2Router {
         DeleteTaskPushNotificationConfig: {
           func: async (params) =>
             this.manager.deleteTaskPushNotificationConfig({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request:
                 params.request as A2AProtocolDeleteTaskPushNotificationConfigRequest,
             }),
@@ -1253,3 +1453,31 @@ class A2AV2Router {
 }
 
 export default a2aRoutes;
+
+function captureMessageReceived(params: {
+  actor: A2AActor;
+  streaming: boolean;
+}): void {
+  productAnalytics.capture("a2a_message_received", {
+    userId: params.actor.kind === "user" ? params.actor.id : null,
+    properties: {
+      api_version: "v2",
+      streaming: params.streaming,
+      actor_kind: params.actor.kind,
+    },
+  });
+}
+
+/**
+ * `Content-Disposition` for a download: an ASCII `filename` every client can
+ * parse, plus the exact name as RFC 6266 `filename*` for those that read it.
+ */
+function attachmentDisposition(filename: string): string {
+  const ascii = filename.replace(/[^A-Za-z0-9._\- ]/g, "_") || "file";
+  // RFC 5987 `attr-char` leaves out ' ( ) *, which encodeURIComponent keeps.
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}

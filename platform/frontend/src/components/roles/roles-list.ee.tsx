@@ -7,9 +7,7 @@ import {
 } from "@archestra/shared";
 
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
-import { Download, Pencil, Plus, Trash2 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Download, Layers, Pencil, Plus, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useSetSettingsAction } from "@/app/settings/layout";
@@ -23,8 +21,9 @@ import {
   FilterBar,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { LabelTags } from "@/components/label-tags";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
-import { RoleTypeIcon } from "@/components/role-type-icon";
 import { SearchInput } from "@/components/search-input";
 import {
   type TableRowAction,
@@ -34,27 +33,104 @@ import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { DataTable } from "@/components/ui/data-table";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
+import { useRouter } from "@/lib/navigation";
+import {
   useAllMatchingRoles,
   useBulkDeleteRoles,
   useDeleteRole,
+  useRoles,
   useRolesPaginated,
 } from "@/lib/role.query";
+import { BuiltInRolesDialog } from "./built-in-roles-dialog.ee";
 import { downloadRoleAsJson } from "./role-export";
 
 type Role = archestraApiTypes.GetRoleResponses["200"];
 
 /**
- * Enterprise Edition roles list. Every role opens on its own page; custom
- * roles are created, edited and deleted there, predefined ones are read-only.
+ * Enterprise Edition roles page: the custom roles an organization authored,
+ * which are the only ones it manages. Built-in roles (the presets and the
+ * granular roles access is composed from) cannot be edited, so they stay out
+ * of the table and are read in a dialog the page header links to.
  */
 export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
   const router = useRouter();
   const setActionButton = useSetSettingsAction();
+  const { data: roles, isPending } = useRoles();
+  const hasCustomRoles = (roles ?? []).some((role) => !role.predefined);
+
+  useEffect(() => {
+    setActionButton(
+      <PermissionButton
+        permissions={{ ac: ["create"] }}
+        size="sm"
+        onClick={() => router.push("/settings/roles/new")}
+      >
+        <Plus className="h-4 w-4" />
+        Create Custom Role
+      </PermissionButton>,
+    );
+
+    return () => setActionButton(null);
+  }, [setActionButton, router]);
+
+  return (
+    <>
+      {!isPending && !hasCustomRoles ? (
+        <Empty className="border">
+          <EmptyHeader className="max-w-md">
+            <EmptyMedia variant="icon">
+              <Layers />
+            </EmptyMedia>
+            <EmptyTitle>No custom roles yet</EmptyTitle>
+            <EmptyDescription>
+              Most access can be composed from the built-in roles. Create a
+              custom role for a set of permissions none of them matches.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent className="max-w-md flex-col gap-2 sm:flex-row sm:justify-center">
+            <PermissionButton
+              permissions={{ ac: ["create"] }}
+              size="sm"
+              className="w-full sm:w-auto"
+              onClick={() => router.push("/settings/roles/new")}
+            >
+              <Plus className="size-4" />
+              <span>Create Custom Role</span>
+            </PermissionButton>
+            {headerAction && <div className="contents">{headerAction}</div>}
+          </EmptyContent>
+        </Empty>
+      ) : (
+        <RolesTable headerAction={headerAction} />
+      )}
+      <BuiltInRolesDialog />
+    </>
+  );
+}
+
+/**
+ * The organization's custom roles. Each opens on its own page, and is
+ * edited, exported and deleted from here. Built-in roles are not listed:
+ * the API is asked for custom roles only, so paging counts just them.
+ */
+export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
+  const router = useRouter();
   const {
     pageIndex,
     pageSize,
@@ -73,6 +149,7 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
     limit: pageSize,
     offset,
     name: nameFilter,
+    kind: "custom",
   });
   const deleteMutation = useDeleteRole();
   const bulkDelete = useBulkDeleteRoles();
@@ -93,21 +170,6 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
     );
 
   const [roleToDelete, setRoleToDelete] = useState<Role | null>(null);
-
-  useEffect(() => {
-    setActionButton(
-      <PermissionButton
-        permissions={{ ac: ["create"] }}
-        size="sm"
-        onClick={() => router.push("/settings/roles/new")}
-      >
-        <Plus className="h-4 w-4" />
-        Create Custom Role
-      </PermissionButton>,
-    );
-
-    return () => setActionButton(null);
-  }, [setActionButton, router]);
 
   // Sort: predefined first, then custom
   const allRoles = [...(rolesResponse?.data ?? [])].sort((a, b) => {
@@ -141,6 +203,7 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
     ? allMatchingRoles.filter((role) => !role.predefined).length
     : Math.max(total - (allRoles.length - selectableOnPage.length), 0);
 
+  const iacManagedLabel = useIacManagedLabel();
   const columns: ColumnDef<Role>[] = [
     createSelectColumn<Role>({
       rowLabel: (role) => `Select ${role.name}`,
@@ -150,17 +213,6 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
       canSelect: (role) => !role.predefined,
       disabledReason: () => "Predefined roles cannot be deleted",
     }),
-    {
-      id: "icon",
-      size: 24,
-      enableSorting: false,
-      header: "",
-      cell: ({ row }) => (
-        <div className="flex items-center justify-center">
-          <RoleTypeIcon predefined={row.original.predefined} withTooltip />
-        </div>
-      ),
-    },
     {
       id: "name",
       accessorKey: "name",
@@ -175,14 +227,17 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
         const description = role.description || predefinedDescription;
         return (
           <div>
-            <RowClickShield className="contents">
-              <Link
-                href={`/settings/roles/${role.id}`}
-                className="font-medium capitalize"
-              >
-                {role.name}
-              </Link>
-            </RowClickShield>
+            <div className="flex min-w-0 items-center gap-2">
+              <RowClickShield className="contents">
+                <Link
+                  href={`/settings/roles/${role.id}`}
+                  className="font-medium capitalize"
+                >
+                  {role.name}
+                </Link>
+                <LabelTags labels={role.labels} />
+              </RowClickShield>
+            </div>
             {description && (
               <div className="text-xs text-muted-foreground">{description}</div>
             )}
@@ -203,6 +258,10 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
         };
         // The row itself opens the role, so there is no View here; Edit and
         // Delete exist only for custom roles.
+        const lockedReason = iacManagedLockReason(role.labels, iacManagedLabel);
+        const locked = lockedReason
+          ? { disabled: true, disabledTooltip: lockedReason }
+          : {};
         const actions: TableRowAction[] = role.predefined
           ? [exportRole]
           : [
@@ -210,13 +269,16 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
                 icon: <Pencil className="h-4 w-4" />,
                 label: "Edit role",
                 permissions: { ac: ["update"] },
-                onClick: () => router.push(`/settings/roles/${role.id}/edit`),
+                ...locked,
+                onClick: () =>
+                  router.push(`/settings/roles/${role.id}/edit?from=list`),
               },
               exportRole,
               {
                 icon: <Trash2 className="h-4 w-4" />,
                 label: "Delete role",
                 permissions: { ac: ["delete"] },
+                ...locked,
                 variant: "destructive",
                 onClick: () => setRoleToDelete(role),
               },

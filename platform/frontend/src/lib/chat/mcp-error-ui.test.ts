@@ -1,11 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
+  desktopAddPromptCopy,
   extractCatalogIdFromInstallUrl,
   extractIdsFromReauthUrl,
   hasToolPartsWithAuthErrors,
-  isAuthInstructionText,
+  isInstallAuthAction,
   isInstallAuthResolved,
+  isNoDeviceError,
+  noDevicePromptCopy,
   parseAuthRequired,
   parseExpiredAuth,
   resolveAssistantTextAuthState,
@@ -436,23 +439,20 @@ describe("resolveMcpAppToolCallAuthState", () => {
     });
   });
 
-  it("falls back to parsing the auth prose in text content blocks", () => {
+  // The text comes from the app's own server, which could name another
+  // connection's link; only the platform sets the structured error.
+  it("ignores refusal text without the platform's structured error", () => {
     expect(
       resolveMcpAppToolCallAuthState({
         isError: true,
         content: [
           {
             type: "text",
-            text: 'Authentication required for "Slack"\n\nNo credentials were found for your account.\nTo set up your credentials, visit this URL: http://localhost:3000/mcp/registry?install=cat_slack\nOnce you have completed authentication, retry this tool call.',
+            text: 'Expired or invalid authentication for "GitHub". To re-authenticate, visit: http://localhost:3000/mcp/registry?reauth=cat_github&server=srv_other',
           },
         ],
       }),
-    ).toMatchObject({
-      kind: "auth-required",
-      catalogName: "Slack",
-      actionUrl: "http://localhost:3000/mcp/registry?install=cat_slack",
-      catalogId: "cat_slack",
-    });
+    ).toBeNull();
   });
 
   it("ignores successful results even when they carry auth-like content", () => {
@@ -468,6 +468,28 @@ describe("resolveMcpAppToolCallAuthState", () => {
         content: [{ type: "text", text: authRequiredError.message }],
       }),
     ).toBeNull();
+  });
+
+  it("keeps a credential refusal the user cannot fix, which has no link", () => {
+    const unavailable = {
+      type: "assigned_credential_unavailable",
+      message: 'Credentials for "Board" have expired or are invalid.',
+      catalogId: "cat_board",
+      catalogName: "Board",
+    };
+
+    expect(
+      resolveMcpAppToolCallAuthState({
+        isError: true,
+        content: [{ type: "text", text: unavailable.message }],
+        _meta: { archestraError: unavailable },
+      }),
+    ).toEqual({
+      kind: "assigned-credential-unavailable",
+      catalogName: "Board",
+      message: unavailable.message,
+      catalogId: "cat_board",
+    });
   });
 
   it("returns null for non-auth tool errors", () => {
@@ -543,28 +565,6 @@ describe("hasToolPartsWithAuthErrors", () => {
   });
 });
 
-describe("isAuthInstructionText", () => {
-  it("returns true for auth install instructions", () => {
-    expect(
-      isAuthInstructionText(
-        'Authentication required for "github-remote". Visit this URL: http://localhost:3000/mcp/registry?install=cat_abc',
-      ),
-    ).toBe(true);
-  });
-
-  it("returns false for unrelated text", () => {
-    expect(isAuthInstructionText("hello world")).toBe(false);
-  });
-
-  it("returns true for credential-assignment guidance", () => {
-    expect(
-      isAuthInstructionText(
-        'Expired / Invalid Authentication: credentials for "github" have expired or are invalid. Re-authenticate to continue using this tool. Ask the agent owner or an admin to re-authenticate.',
-      ),
-    ).toBe(true);
-  });
-});
-
 describe("extractIdsFromReauthUrl", () => {
   it("extracts catalog ID and server ID from a manage URL", () => {
     expect(
@@ -593,6 +593,92 @@ describe("extractIdsFromReauthUrl", () => {
       catalogId: null,
       serverId: null,
     });
+  });
+});
+
+describe("a desktop MCP server that is not on the caller's computer", () => {
+  const url = "http://localhost:3000/mcp/registry?install=cat_desktop";
+  // The text the backend sends for a desktop MCP tool the caller has not added.
+  const text = `"MATLAB" is not on your computer.\n\n"MATLAB" runs on your own computer, and you have not added it yet.\nTo add "MATLAB" to your computer, visit this URL: ${url}\n\nIMPORTANT: You MUST display the URL above to the user exactly as shown, in your reply text, never inside a question form. Do NOT omit it or paraphrase it.\n\nOnce "MATLAB" is on your computer, retry this tool call.`;
+
+  it("is read from the structured error with its own action", () => {
+    expect(
+      resolveToolAuthState({
+        rawOutput: {
+          _meta: {
+            archestraError: {
+              type: "auth_required",
+              message: text,
+              catalogId: "cat_desktop",
+              catalogName: "MATLAB",
+              action: "add_desktop_mcp_server",
+              actionUrl: url,
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      kind: "auth-required",
+      catalogName: "MATLAB",
+      actionUrl: url,
+      action: "add_desktop_mcp_server",
+      providerId: null,
+      catalogId: "cat_desktop",
+    });
+  });
+
+  it("is read from the text alone, as adding to a computer and not as credentials", () => {
+    expect(parseAuthRequired(text)).toEqual({
+      catalogName: "MATLAB",
+      actionUrl: url,
+      action: "add_desktop_mcp_server",
+      providerId: null,
+    });
+    expect(resolveAssistantTextAuthState(text)).toMatchObject({
+      kind: "auth-required",
+      action: "add_desktop_mcp_server",
+      catalogId: "cat_desktop",
+    });
+  });
+
+  it("opens the chat's own dialog, and is resolved once the server is added", () => {
+    expect(isInstallAuthAction("add_desktop_mcp_server")).toBe(true);
+    expect(isInstallAuthAction("install_mcp_credentials")).toBe(true);
+    expect(isInstallAuthAction("connect_identity_provider")).toBe(false);
+    const authState = resolveAssistantTextAuthState(text);
+    expect(
+      isInstallAuthResolved({
+        authState,
+        connectedCatalogIds: new Set(["cat_desktop"]),
+      }),
+    ).toBe(true);
+    expect(
+      isInstallAuthResolved({ authState, connectedCatalogIds: new Set() }),
+    ).toBe(false);
+  });
+
+  it("is worded with the desktop vocabulary", () => {
+    const prompt = desktopAddPromptCopy({
+      catalogName: "MATLAB",
+      resolved: false,
+    });
+    expect(prompt).toEqual({
+      title: "Not connected from your device",
+      description:
+        "\u201cMATLAB\u201d runs on your linked device. Connect it to use this tool.",
+      buttonText: "Connect from my device",
+    });
+    const added = desktopAddPromptCopy({
+      catalogName: "MATLAB",
+      resolved: true,
+    });
+    expect(added.title).toBe("Connected from your device");
+    expect(added.buttonText).toBeUndefined();
+    for (const copy of [prompt, added]) {
+      expect(`${copy.title} ${copy.description}`).not.toMatch(
+        /install|credential|authenticat/i,
+      );
+    }
   });
 });
 
@@ -693,5 +779,45 @@ describe("auth parsers on unrelated text", () => {
       },
     });
     expect(parseAuthRequired(envelope)?.catalogName).toBe("GitHub");
+  });
+});
+
+describe("a tool call that finds no device with the MCP bridge", () => {
+  it("is read from the error text, in the current and the older wording", () => {
+    expect(
+      isNoDeviceError({
+        errorText:
+          "MCP error -32603: No device is linked. Set up the MCP bridge on your device from the Device tab of Personal Settings and try again.",
+      }),
+    ).toBe(true);
+    expect(
+      isNoDeviceError({
+        errorText:
+          "MCP error -32603: No device is connected. Start the MCP bridge on your computer from the Connect page and try again.",
+      }),
+    ).toBe(true);
+    expect(
+      isNoDeviceError({ rawOutput: "No device is linked. Set up ..." }),
+    ).toBe(true);
+  });
+
+  it("is not a device that is linked but offline", () => {
+    expect(
+      isNoDeviceError({
+        errorText:
+          'Device "MBP" is offline. Start the MCP bridge on that device and try again.',
+      }),
+    ).toBe(false);
+    expect(isNoDeviceError({})).toBe(false);
+  });
+
+  it("offers the MCP bridge setup until a device is linked", () => {
+    expect(noDevicePromptCopy({ linked: false }).buttonText).toBe(
+      "Set up the MCP bridge",
+    );
+    expect(noDevicePromptCopy({ linked: true })).toEqual({
+      title: "Device linked",
+      description: "Your device is linked. Try again.",
+    });
   });
 });

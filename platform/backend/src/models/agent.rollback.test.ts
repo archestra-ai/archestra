@@ -10,7 +10,7 @@ import {
   TOOL_SEARCH_TOOLS_FULL_NAME,
   TOOL_TODO_WRITE_FULL_NAME,
 } from "@archestra/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { accessGrants, describe, expect, test } from "@/test";
 import type { InteractionRequest, InteractionResponse } from "@/types";
@@ -86,6 +86,44 @@ describe("AgentModel", () => {
       expect(listed?.resolvedLlmProvider).toBe("github-copilot");
       expect(listed?.resolvedLlmProviderKeyName).toBe("GitHub Copilot");
       expect(listed?.llmProviderRequiresPerUserCredential).toBe(true);
+    });
+
+    test("a pinned organization GitHub App Copilot key is shared: the flag is false", async ({
+      makeOrganization,
+      makeAgent,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await makeOrganization();
+      const appKey = await makeLlmProviderApiKey(org.id, null, {
+        name: "Enterprise Copilot",
+        provider: "github-copilot",
+      });
+      await db
+        .update(schema.llmProviderApiKeysTable)
+        .set({ credentialKind: "github_app" })
+        .where(eq(schema.llmProviderApiKeysTable.id, appKey.id));
+      const copilotModel = await ModelModel.create({
+        externalId: "github-copilot/gpt-4.1",
+        provider: "github-copilot",
+        modelId: "gpt-4.1",
+        inputModalities: null,
+        outputModalities: null,
+      });
+      const agent = await makeAgent({
+        name: "Enterprise Copilot Agent",
+        organizationId: org.id,
+        llmApiKeyId: appKey.id,
+        modelId: copilotModel.id,
+      });
+
+      const fetched = await AgentModel.findById(agent.id);
+      expect(fetched?.resolvedLlmProvider).toBe("github-copilot");
+      expect(fetched?.llmProviderRequiresPerUserCredential).toBe(false);
+
+      const listed = (await AgentModel.findAll()).find(
+        (a) => a.id === agent.id,
+      );
+      expect(listed?.llmProviderRequiresPerUserCredential).toBe(false);
     });
 
     test("falls back to the pinned model's provider with the flag false", async ({
@@ -756,7 +794,13 @@ describe("AgentModel", () => {
         true,
       );
       expect(fields).not.toBeNull();
-      expect(fields).toEqual({ llmApiKeyId: null, modelId: null });
+      expect(fields).toEqual({
+        llmApiKeyId: null,
+        modelId: null,
+        modelPoolId: null,
+        autoRouterId: null,
+        runtime: null,
+      });
     });
 
     test("findLlmSelectionFieldsById returns selection fields for a user in an assigned team", async ({
@@ -3409,6 +3453,65 @@ describe("AgentModel", () => {
       expect(stillGatewayA?.id).toBe(gatewayA?.id);
       expect(stillGatewayB?.id).toBe(gatewayB?.id);
     });
+
+    // One INSERT for this many members overflows the stack while Drizzle
+    // builds it, and then no member gets a gateway.
+    test("creates a gateway for every member of a large organization", async ({
+      makeOrganization,
+    }) => {
+      const org = await makeOrganization();
+      // Without the exclusion pre-fill, which its own test covers.
+      await db
+        .update(schema.organizationsTable)
+        .set({ defaultPersonalAgentAccessAllTools: false })
+        .where(eq(schema.organizationsTable.id, org.id));
+      await seedMembers(org.id, 5_000);
+
+      expect(
+        await AgentModel.bulkBackfillPersonalMcpGateways(),
+      ).toBeGreaterThanOrEqual(5_000);
+      expect(await AgentModel.bulkBackfillPersonalMcpGateways()).toBe(0);
+    });
+
+    test("pre-fills the exclusions of hundreds of gateways", async ({
+      makeOrganization,
+    }) => {
+      await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+      const org = await makeOrganization();
+      await seedMembers(org.id, 600);
+
+      expect(
+        await AgentModel.bulkBackfillPersonalMcpGateways(),
+      ).toBeGreaterThanOrEqual(600);
+
+      const perGateway = await db
+        .select({
+          agentId: schema.agentsTable.id,
+          excluded: sql<number>`count(${schema.agentExcludedToolsTable.toolId})::int`,
+        })
+        .from(schema.agentsTable)
+        .leftJoin(
+          schema.agentExcludedToolsTable,
+          eq(schema.agentExcludedToolsTable.agentId, schema.agentsTable.id),
+        )
+        .where(eq(schema.agentsTable.organizationId, org.id))
+        .groupBy(schema.agentsTable.id);
+      expect(perGateway).toHaveLength(600);
+      // Every gateway has the same exclusions, the last batch's too.
+      expect(new Set(perGateway.map((row) => row.excluded)).size).toBe(1);
+      expect(perGateway[0].excluded).toBeGreaterThan(0);
+    });
+
+    async function seedMembers(organizationId: string, count: number) {
+      await db.execute(sql`
+        INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
+        SELECT 'bulk-' || g, 'Bulk member ' || g, 'bulk-' || g || '@example.com', true, now(), now()
+        FROM generate_series(1, ${count}::int) g`);
+      await db.execute(sql`
+        INSERT INTO member (id, organization_id, user_id, role, created_at)
+        SELECT 'bulk-member-' || g, ${organizationId}, 'bulk-' || g, 'member', now()
+        FROM generate_series(1, ${count}::int) g`);
+    }
   });
 
   describe("getDeploymentLlmProxy", () => {

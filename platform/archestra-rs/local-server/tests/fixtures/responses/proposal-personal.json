@@ -1,0 +1,102 @@
+{
+  "id": "00000000-0000-4000-8000-000000000006",
+  "runId": "00000000-0000-4000-8000-000000000001",
+  "changeKind": "rule",
+  "scope": "personal",
+  "repo": "github.com/acme/nocturne-demo",
+  "target": "~/.claude/CLAUDE.md",
+  "body": {
+    "rationale": "Both sessions reran the suite in strict mode by hand.",
+    "to": {
+      "scope": "personal",
+      "path": "~/.claude/CLAUDE.md",
+      "destination": "personal:me:~/.claude/CLAUDE.md"
+    },
+    "edits": [
+      {
+        "old": "",
+        "new": "- Before a rerun, set `DEMO_STRICT_MODE=1` in your shell.\n"
+      }
+    ],
+    "additional_files": [],
+    "grounding": [
+      {
+        "kind": "env",
+        "value": "DEMO_STRICT_MODE"
+      }
+    ],
+    "weight": 0.5697159968434247,
+    "budget_tokens": 1290,
+    "fit": {
+      "changed_tokens": 15,
+      "net_tokens": 15,
+      "allowed_growth_tokens": 161,
+      "base_tokens": 2
+    },
+    "handoff": null,
+    "basis": {
+      "pipeline": "5d0b29db3625",
+      "base": "365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee",
+      "entries": {
+        "00000000-0000-4000-8000-000000000005": 2
+      }
+    },
+    "new_skill": null
+  },
+  "supportPieces": 2,
+  "corpusPieces": 2,
+  "peopleCount": 1,
+  "fromViewer": true,
+  "label": null,
+  "sink": "archestra_cli",
+  "apply": null,
+  "insights": [
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "title": "strict mode is set by hand",
+      "entries": [
+        {
+          "recordId": "00000000-0000-4000-8000-000000000003",
+          "entryId": "p1",
+          "kind": "problem",
+          "text": "reran by hand after flaky mocks",
+          "quote": "the mocks are flaky",
+          "skill": null,
+          "needed": "DEMO_STRICT_MODE in the shell",
+          "steps": null,
+          "sessionId": "nocturne-demo-b",
+          "title": "run the tests",
+          "day": "2026-12-16",
+          "repo": "github.com/acme/nocturne-demo",
+          "userId": "me",
+          "userName": "You"
+        },
+        {
+          "recordId": "00000000-0000-4000-8000-000000000002",
+          "entryId": "p1",
+          "kind": "problem",
+          "text": "reran by hand after flaky mocks",
+          "quote": "the mocks are flaky",
+          "skill": null,
+          "needed": "DEMO_STRICT_MODE in the shell",
+          "steps": null,
+          "sessionId": "nocturne-demo-a",
+          "title": "run the tests",
+          "day": "2026-12-17",
+          "repo": "github.com/acme/nocturne-demo",
+          "userId": "me",
+          "userName": "You"
+        }
+      ]
+    }
+  ],
+  "people": [
+    {
+      "userId": "me",
+      "name": "You"
+    }
+  ],
+  "repos": [
+    "github.com/acme/nocturne-demo"
+  ]
+}

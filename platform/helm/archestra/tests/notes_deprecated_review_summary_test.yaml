@@ -1,0 +1,28 @@
+suite: NOTES flags the deprecated ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_* values
+templates:
+  - templates/NOTES.txt
+release:
+  name: archestra-platform
+  namespace: archestra
+tests:
+  - it: lists each review summary variable set in archestra.env
+    set:
+      archestra.env:
+        ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER: "openai"
+        ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL: "gpt-4o-mini"
+    asserts:
+      - matchRegexRaw:
+          pattern: "Deprecated review summary variables:\n  - archestra.env.ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER\n  - archestra.env.ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL\n  These are removed in 1.6.0."
+
+  - it: ignores empty values
+    set:
+      archestra.env:
+        ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER: ""
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Deprecated review summary variables
+
+  - it: says nothing when neither is set
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Deprecated review summary variables

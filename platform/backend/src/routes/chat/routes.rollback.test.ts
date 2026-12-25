@@ -605,7 +605,7 @@ describe("buildModelMessagesForProvider", () => {
       {
         provider: "openai",
         conversationId,
-        sandboxAvailable: false,
+        resolveSandboxAvailable: async () => false,
         messages: [
           { role: "user", parts: [{ type: "text", text: "hi" }] },
           {
@@ -632,7 +632,7 @@ describe("buildModelMessagesForProvider", () => {
       {
         provider: "openai",
         conversationId,
-        sandboxAvailable: false,
+        resolveSandboxAvailable: async () => false,
         messages: [
           { role: "user", parts: [{ type: "text", text: "search please" }] },
           {

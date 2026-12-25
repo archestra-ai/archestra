@@ -16,8 +16,7 @@ import {
   subscriptionKindForProvider,
 } from "@archestra/shared";
 import { CheckCircle2, Trash2 } from "lucide-react";
-import Link from "next/link";
-import { type Ref, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useMemo, useRef } from "react";
 import { type UseFormReturn, useFieldArray } from "react-hook-form";
 import { AdvancedSection } from "@/components/advanced-section";
 import {
@@ -26,6 +25,7 @@ import {
   type ProfileLabelsRef,
 } from "@/components/agent-labels";
 import type { InitialPermissionGrant } from "@/components/initial-resource-permissions";
+import Link from "@/components/link";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { SubscriptionSignIn } from "@/components/subscription-sign-in";
 import { FieldDescription } from "@/components/ui/field-description";
@@ -64,6 +64,25 @@ export type LlmProviderApiKeyFormValues = {
   inferenceBaseUrl: string | null;
   /** Edited as an array of rows; serialized to Record<string, string> on submit. */
   extraHeaders: Array<{ name: string; value: string }>;
+  /**
+   * Azure AI Foundry only: the Microsoft Entra identity a connection without
+   * an API key signs in as. Empty strings mean "use the deployment's own".
+   */
+  azureIdentity?: {
+    tenantId: string;
+    clientId: string;
+    subscriptionId: string;
+  };
+  /**
+   * Gemini on Vertex AI only: the project, location and Google Cloud identity
+   * a connection uses. Empty strings mean "use the deployment's own".
+   */
+  vertexAiSettings?: {
+    project: string;
+    location: string;
+    workloadIdentityProvider: string;
+    serviceAccount: string;
+  };
   /**
    * API ownership metadata: ordinary new keys have no owner and use grants.
    * Existing personal keys and subscription credentials retain their owner.
@@ -105,6 +124,161 @@ export function serializeExtraHeaders(
   }
   return result;
 }
+
+type AzureIdentityBody = NonNullable<
+  CreateLlmProviderApiKeyBody["azureIdentity"]
+>;
+
+/**
+ * The identity to send for a connection, or null when it names none or cannot
+ * use one: only an Azure AI Foundry connection without an API key signs in
+ * with Microsoft Entra ID.
+ */
+export function serializeAzureIdentity(
+  values: Pick<
+    LlmProviderApiKeyFormValues,
+    "provider" | "apiKey" | "azureIdentity"
+  >,
+): AzureIdentityBody | null {
+  if (values.provider !== "azure" || values.apiKey) return null;
+  const tenantId = values.azureIdentity?.tenantId?.trim();
+  const clientId = values.azureIdentity?.clientId?.trim();
+  const subscriptionId = values.azureIdentity?.subscriptionId?.trim();
+  if (!tenantId && !clientId && !subscriptionId) return null;
+  return {
+    ...(tenantId ? { tenantId } : {}),
+    ...(clientId ? { clientId } : {}),
+    ...(subscriptionId ? { subscriptionId } : {}),
+  };
+}
+
+/** The form's shape for a stored identity, used when editing an existing key. */
+export function deserializeAzureIdentity(
+  identity: AzureIdentityBody | null | undefined,
+): NonNullable<LlmProviderApiKeyFormValues["azureIdentity"]> {
+  return {
+    tenantId: identity?.tenantId ?? "",
+    clientId: identity?.clientId ?? "",
+    subscriptionId: identity?.subscriptionId ?? "",
+  };
+}
+
+type VertexAiSettingsBody = NonNullable<
+  CreateLlmProviderApiKeyBody["vertexAiSettings"]
+>;
+
+/**
+ * The Vertex AI settings to send for a connection, or null when it names none
+ * or cannot use them: only a Gemini connection without an API key on a
+ * deployment that runs Gemini on Vertex AI.
+ */
+export function serializeVertexAiSettings(
+  values: Pick<
+    LlmProviderApiKeyFormValues,
+    "provider" | "apiKey" | "vertexAiSettings"
+  >,
+): VertexAiSettingsBody | null {
+  if (values.provider !== "gemini" || values.apiKey) return null;
+  const settings: VertexAiSettingsBody = {};
+  for (const field of VERTEX_AI_SETTINGS_FIELDS) {
+    const value = values.vertexAiSettings?.[field.name]?.trim();
+    if (value) settings[field.name] = value;
+  }
+  return Object.keys(settings).length > 0 ? settings : null;
+}
+
+/** The form's shape for stored Vertex AI settings, used when editing a key. */
+export function deserializeVertexAiSettings(
+  settings: VertexAiSettingsBody | null | undefined,
+): NonNullable<LlmProviderApiKeyFormValues["vertexAiSettings"]> {
+  return {
+    project: settings?.project ?? "",
+    location: settings?.location ?? "",
+    workloadIdentityProvider: settings?.workloadIdentityProvider ?? "",
+    serviceAccount: settings?.serviceAccount ?? "",
+  };
+}
+
+/** Shown in place of the API key field for Gemini on Vertex AI. */
+const GEMINI_VERTEX_AI_KEYLESS_DESCRIPTION =
+  "Signs in to Vertex AI with Google Cloud credentials, so there is no API key. Under Advanced, optionally set this connection's own project, location and Workload Identity Federation.";
+
+const VERTEX_AI_SETTINGS_FIELDS = [
+  {
+    name: "project",
+    label: "Project ID",
+    description:
+      "Google Cloud project this connection's requests run in and bill to, when it is not the deployment's own.",
+    placeholder: "my-project-123",
+    pattern: /^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$/,
+    message: "Enter a Google Cloud project ID, such as my-project-123",
+  },
+  {
+    name: "location",
+    label: "Location",
+    description:
+      "Vertex AI location, such as us-central1, europe-west4, us, eu or global.",
+    placeholder: "us-central1",
+    pattern: /^[a-z][a-z0-9-]{0,38}[a-z0-9]$/,
+    message: "Enter a Vertex AI location, such as us-central1 or global",
+  },
+  {
+    name: "workloadIdentityProvider",
+    label: "Workload identity provider",
+    description:
+      "Signs in through Workload Identity Federation with the deployment's workload identity token, such as a Kubernetes service account token. Leave empty to use the deployment's own Google Cloud credentials.",
+    placeholder:
+      "//iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/my-pool/providers/my-provider",
+    pattern:
+      /^(?:\/\/iam\.googleapis\.com\/)?projects\/[0-9]{1,20}\/locations\/global\/workloadIdentityPools\/[a-z0-9-]{4,32}\/providers\/[a-z0-9-]{4,32}$/,
+    message:
+      "Enter the provider's full name: //iam.googleapis.com/projects/<project number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>",
+  },
+  {
+    name: "serviceAccount",
+    label: "Service account",
+    description:
+      "Service account the federated identity impersonates. Leave empty when the identity is granted access directly.",
+    placeholder: "vertex@my-project.iam.gserviceaccount.com",
+    pattern:
+      /^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\.gserviceaccount\.com$/,
+    message:
+      "Enter a service account email, such as vertex@my-project.iam.gserviceaccount.com",
+  },
+] as const;
+
+const AZURE_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function validateAzureId(value: string | undefined): true | string {
+  return !value?.trim() || AZURE_ID_PATTERN.test(value.trim())
+    ? true
+    : "Enter an ID like 00000000-0000-0000-0000-000000000000";
+}
+
+/** Shown under the API key field where a connection may sign in without one. */
+const AZURE_KEYLESS_API_KEY_DESCRIPTION =
+  "Leave empty to sign in with Microsoft Entra ID. Under Advanced, set your Azure OpenAI or Foundry URL as the Base URL, and optionally the tenant and managed identity to sign in as.";
+
+const AZURE_IDENTITY_FIELDS = [
+  {
+    name: "tenantId",
+    label: "Tenant ID",
+    description:
+      "Microsoft Entra tenant of this Foundry resource, when it is not the deployment's own tenant.",
+  },
+  {
+    name: "clientId",
+    label: "Managed identity client ID",
+    description:
+      "Identity this connection signs in as. It must trust the deployment's service account.",
+  },
+  {
+    name: "subscriptionId",
+    label: "Subscription ID",
+    description: "Limits deployment discovery to this subscription.",
+  },
+] as const;
 
 /** Convert a Record back into the form's array shape, used when editing an existing key. */
 export function deserializeExtraHeaders(
@@ -489,6 +663,8 @@ interface LlmProviderApiKeyFormProps {
   credentialMode?: "api-key" | "subscription";
   /** Hide optional API-key fields behind an Advanced disclosure. */
   progressive?: boolean;
+  /** Host content placed after the primary fields, above Advanced. */
+  beforeAdvanced?: ReactNode;
   /** Called when a subscription sign-in returns a credential. */
   onSubscriptionCredential?: (credential: string) => void | Promise<void>;
   labels?: ProfileLabel[];
@@ -514,6 +690,7 @@ export function LlmProviderApiKeyForm({
   allowPersonalSubscriptions = true,
   credentialMode,
   progressive = false,
+  beforeAdvanced,
   onSubscriptionCredential,
   labels,
   onLabelsChange,
@@ -573,9 +750,11 @@ export function LlmProviderApiKeyForm({
    */
   const providerLabel = providerCatalog.label(provider);
   const providerBlurb =
-    typeof providerConfig.description === "function"
-      ? providerConfig.description(providerLabel)
-      : providerConfig.description;
+    provider === "azure" && azureOpenAiEntraIdEnabled === true
+      ? AZURE_KEYLESS_API_KEY_DESCRIPTION
+      : typeof providerConfig.description === "function"
+        ? providerConfig.description(providerLabel)
+        : providerConfig.description;
   // The auto-filled key name follows the selected credential type, so choosing
   // ChatGPT Subscription renames the key from "OpenAI" to "ChatGPT Subscription".
   const defaultKeyName =
@@ -595,6 +774,9 @@ export function LlmProviderApiKeyForm({
    */
   const showBaseUrlUpFront =
     !isBedrock && (isBaseUrlRequired || isSelfHostedProvider(provider));
+  // Gemini on Vertex AI takes no API key and no Base URL: a connection names
+  // its project, location and identity instead.
+  const isGeminiOnVertexAi = provider === "gemini" && geminiVertexAiEnabled;
 
   // Bedrock's effective region, in the same precedence order the backend's
   // getBedrockRegion applies: this key's own endpoint, then the server-wide
@@ -698,16 +880,21 @@ export function LlmProviderApiKeyForm({
               key as CreateLlmProviderApiKeyBody["provider"],
             ),
         )
-        // Providers the admins turned off are not offered. The one already
-        // selected stays in the list even when hidden, so an existing key's
-        // disabled trigger still renders its own provider.
-        .filter(
-          ([key]) =>
-            key === provider ||
-            !providerCatalog.isHidden(
-              key as CreateLlmProviderApiKeyBody["provider"],
-            ),
-        )
+        // Providers the admins turned off are not offered, and neither is a
+        // provider whose credential kind this form adds is off: its API keys,
+        // or its personal subscription. The one already selected stays in the
+        // list even when hidden, so an existing key's disabled trigger still
+        // renders its own provider.
+        .filter(([key]) => {
+          const candidate = key as CreateLlmProviderApiKeyBody["provider"];
+          if (candidate === provider) return true;
+          if (isSubscriptionFlow) {
+            return providerCatalog.canAddPersonalSubscription(candidate);
+          }
+          return allowPersonalSubscriptions
+            ? providerCatalog.canAddKey(candidate)
+            : providerCatalog.canAddApiKey(candidate);
+        })
         .map(([key, config]) => {
           const providerKey = key as CreateLlmProviderApiKeyBody["provider"];
           return {
@@ -721,7 +908,9 @@ export function LlmProviderApiKeyForm({
         })
         .sort((a, b) => a.name.localeCompare(b.name))
         .map(({ providerKey, config, name }) => {
-          const isGeminiDisabledByVertexAi =
+          // Gemini on Vertex AI is offered as a keyless connection: the
+          // subtext and badge say why it needs no API key.
+          const isOptionGeminiOnVertexAi =
             providerKey === "gemini" && geminiVertexAiEnabled;
           const isBedrockDisabledByIamAuth =
             providerKey === "bedrock" && bedrockIamAuthEnabled;
@@ -731,7 +920,7 @@ export function LlmProviderApiKeyForm({
           // The embedding restriction takes precedence when both apply.
           const subtext = isEmbeddingUnsupported
             ? "Not supported for embeddings"
-            : isGeminiDisabledByVertexAi
+            : isOptionGeminiOnVertexAi
               ? "Uses Vertex AI. No API key needed."
               : isBedrockDisabledByIamAuth
                 ? "Uses AWS IAM. No API key needed."
@@ -747,7 +936,6 @@ export function LlmProviderApiKeyForm({
             disabled:
               !allowedProviderSet.has(providerKey) ||
               !config.enabled ||
-              isGeminiDisabledByVertexAi ||
               isBedrockDisabledByIamAuth ||
               isEmbeddingUnsupported,
             content: (
@@ -756,7 +944,7 @@ export function LlmProviderApiKeyForm({
                 name={name}
                 subtext={subtext}
                 showComingSoon={!config.enabled}
-                showGeminiVertexAiBadge={isGeminiDisabledByVertexAi}
+                showGeminiVertexAiBadge={isOptionGeminiOnVertexAi}
                 showBedrockIamBadge={isBedrockDisabledByIamAuth}
               />
             ),
@@ -775,12 +963,30 @@ export function LlmProviderApiKeyForm({
       forEmbedding,
       geminiVertexAiEnabled,
       hideUnavailableProviders,
+      isSubscriptionFlow,
       ollamaListedTransport,
       provider,
       providerCatalog,
     ],
   );
   const showConfiguredStyling = isEditMode && !hasApiKeyChanged;
+
+  // Which auth-mode tabs a credential-level subscription provider (OpenAI,
+  // xAI) offers: each needs its own switch on. An existing key keeps the tab
+  // of the credential it already holds.
+  const apiKeyModeOffered =
+    providerCatalog.canAddApiKey(provider) ||
+    (isEditMode && !existingKey?.subscriptionKind);
+  const subscriptionModeOffered =
+    providerCatalog.canAddPersonalSubscription(provider) ||
+    (isEditMode && !!existingKey?.subscriptionKind);
+  const showAuthMethodTabs =
+    isCredentialLevelSubscriptionProvider(provider) &&
+    !!providerSubscriptionKind &&
+    allowPersonalSubscriptions &&
+    credentialMode === undefined &&
+    apiKeyModeOffered &&
+    subscriptionModeOffered;
 
   const existingPrimaryKey = useMemo(() => {
     if (!existingKeys) {
@@ -924,6 +1130,8 @@ export function LlmProviderApiKeyForm({
     form.setValue("baseUrl", null);
     form.setValue("inferenceBaseUrl", null);
     form.setValue("extraHeaders", []);
+    form.setValue("azureIdentity", deserializeAzureIdentity(null));
+    form.setValue("vertexAiSettings", deserializeVertexAiSettings(null));
     form.setValue("awsAccessKeyId", null);
     form.setValue("awsSecretAccessKey", null);
     form.setValue("awsSessionToken", null);
@@ -934,6 +1142,40 @@ export function LlmProviderApiKeyForm({
     // hide the API key field after switching providers.
     form.setValue("authMethod", "api-key");
   }, [form, isEditMode, provider]);
+
+  // With only one auth mode on for a credential-level subscription provider,
+  // the form opens on that mode: a provider with API keys off and its personal
+  // subscription on signs in, and the reverse takes an API key.
+  useEffect(() => {
+    if (
+      isEditMode ||
+      credentialMode !== undefined ||
+      !allowPersonalSubscriptions ||
+      !isCredentialLevelSubscriptionProvider(provider)
+    )
+      return;
+    if (
+      authMethod === "api-key" &&
+      !apiKeyModeOffered &&
+      subscriptionModeOffered
+    )
+      form.setValue("authMethod", "subscription");
+    else if (
+      authMethod === "subscription" &&
+      !subscriptionModeOffered &&
+      apiKeyModeOffered
+    )
+      form.setValue("authMethod", "api-key");
+  }, [
+    allowPersonalSubscriptions,
+    apiKeyModeOffered,
+    authMethod,
+    credentialMode,
+    form,
+    isEditMode,
+    provider,
+    subscriptionModeOffered,
+  ]);
 
   // Rendered either above "Advanced" or inside it, depending on
   // `showBaseUrlUpFront`, so the field itself is defined once.
@@ -1050,7 +1292,51 @@ export function LlmProviderApiKeyForm({
       {!isSubscriptionFlow &&
         !showBaseUrlUpFront &&
         hasAdvancedSettings &&
+        !isGeminiOnVertexAi &&
         baseUrlField}
+
+      {!isSubscriptionFlow &&
+        hasAdvancedSettings &&
+        isGeminiOnVertexAi &&
+        VERTEX_AI_SETTINGS_FIELDS.map((field) => {
+          const id = `llm-provider-api-key-vertex-${field.name}`;
+          const error = form.formState.errors.vertexAiSettings?.[field.name];
+          return (
+            <div className="space-y-2" key={field.name}>
+              <Label htmlFor={id}>
+                {field.label}{" "}
+                <span className="font-normal text-muted-foreground">
+                  (optional)
+                </span>
+              </Label>
+              <FieldDescription>{field.description}</FieldDescription>
+              <Input
+                id={id}
+                placeholder={field.placeholder}
+                autoComplete="off"
+                disabled={isPending}
+                {...form.register(`vertexAiSettings.${field.name}` as const, {
+                  validate: (value, values) => {
+                    const trimmed = value?.trim();
+                    if (
+                      field.name === "serviceAccount" &&
+                      trimmed &&
+                      !values.vertexAiSettings?.workloadIdentityProvider?.trim()
+                    ) {
+                      return "A service account to impersonate needs a workload identity provider";
+                    }
+                    return !trimmed || field.pattern.test(trimmed)
+                      ? true
+                      : field.message;
+                  },
+                })}
+              />
+              {error && (
+                <p className="text-xs text-destructive">{error.message}</p>
+              )}
+            </div>
+          );
+        })}
 
       {!isSubscriptionFlow && hasAdvancedSettings && provider === "azure" && (
         <div className="space-y-2">
@@ -1092,6 +1378,39 @@ export function LlmProviderApiKeyForm({
           )}
         </div>
       )}
+
+      {!isSubscriptionFlow &&
+        hasAdvancedSettings &&
+        provider === "azure" &&
+        azureOpenAiEntraIdEnabled === true &&
+        !apiKey &&
+        AZURE_IDENTITY_FIELDS.map((field) => {
+          const id = `llm-provider-api-key-azure-${field.name}`;
+          const error = form.formState.errors.azureIdentity?.[field.name];
+          return (
+            <div className="space-y-2" key={field.name}>
+              <Label htmlFor={id}>
+                {field.label}{" "}
+                <span className="font-normal text-muted-foreground">
+                  (optional)
+                </span>
+              </Label>
+              <FieldDescription>{field.description}</FieldDescription>
+              <Input
+                id={id}
+                placeholder="00000000-0000-0000-0000-000000000000"
+                autoComplete="off"
+                disabled={isPending}
+                {...form.register(`azureIdentity.${field.name}` as const, {
+                  validate: validateAzureId,
+                })}
+              />
+              {error && (
+                <p className="text-xs text-destructive">{error.message}</p>
+              )}
+            </div>
+          );
+        })}
 
       {!isSubscriptionFlow && hasAdvancedSettings && (
         <div className="space-y-2">
@@ -1156,7 +1475,9 @@ export function LlmProviderApiKeyForm({
         </div>
       )}
 
-      {!isSubscriptionFlow && hasLabelsEditor && (
+      {/* Connecting a subscription sets no labels; managing one keeps them
+          editable. */}
+      {(!isSubscriptionFlow || isEditMode) && hasLabelsEditor && (
         <ProfileLabels
           ref={labelsRef}
           labels={labels}
@@ -1170,11 +1491,13 @@ export function LlmProviderApiKeyForm({
     <div data-testid={E2eTestId.ChatApiKeyForm}>
       <div className="space-y-4">
         <div className="space-y-4">
-          {!isSubscriptionFlow && (
+          {/* Connecting a subscription names it after the subscription;
+              managing one keeps its name editable. */}
+          {(!isSubscriptionFlow || isEditMode) && (
             <div
               className={
                 mode === "full" && showProviderField
-                  ? "grid grid-cols-2 gap-4"
+                  ? "grid gap-4 sm:grid-cols-2"
                   : ""
               }
             >
@@ -1332,7 +1655,7 @@ export function LlmProviderApiKeyForm({
                       </p>
                     </div>
                   ) : (
-                    <InlineNotice className="flex-col items-start gap-y-2">
+                    <InlineNotice>
                       <span className="font-medium">
                         Not enabled on this server
                       </span>
@@ -1363,43 +1686,44 @@ export function LlmProviderApiKeyForm({
                 </div>
               )}
 
-              {isCredentialLevelSubscriptionProvider(provider) &&
-                providerSubscriptionKind &&
-                allowPersonalSubscriptions &&
-                credentialMode === undefined && (
-                  <Tabs
-                    value={authMethod}
-                    onValueChange={(value) => {
-                      form.setValue(
-                        "authMethod",
-                        value as "api-key" | "subscription",
-                        { shouldDirty: true },
-                      );
-                      // Clear any credential carried over from the other auth mode:
-                      // a typed API key must not leak into subscription mode
-                      // (false "connected" card / submit-before-sign-in), and an
-                      // OAuth credential must not surface in the visible API Key
-                      // field when switching back. Fires only on user interaction,
-                      // so it never wipes prefilled defaults.
-                      form.setValue("apiKey", null, { shouldDirty: true });
-                    }}
-                  >
-                    <TabsList className="grid w-full grid-cols-2">
-                      <TabsTrigger value="api-key" disabled={isPending}>
-                        API Key
-                      </TabsTrigger>
-                      <TabsTrigger value="subscription" disabled={isPending}>
-                        {
-                          SUBSCRIPTION_CREDENTIALS[providerSubscriptionKind]
-                            .label
-                        }
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                )}
+              {showAuthMethodTabs && providerSubscriptionKind && (
+                <Tabs
+                  value={authMethod}
+                  onValueChange={(value) => {
+                    form.setValue(
+                      "authMethod",
+                      value as "api-key" | "subscription",
+                      { shouldDirty: true },
+                    );
+                    // Clear any credential carried over from the other auth mode:
+                    // a typed API key must not leak into subscription mode
+                    // (false "connected" card / submit-before-sign-in), and an
+                    // OAuth credential must not surface in the visible API Key
+                    // field when switching back. Fires only on user interaction,
+                    // so it never wipes prefilled defaults.
+                    form.setValue("apiKey", null, { shouldDirty: true });
+                  }}
+                >
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="api-key" disabled={isPending}>
+                      API Key
+                    </TabsTrigger>
+                    <TabsTrigger value="subscription" disabled={isPending}>
+                      {providerCatalog.personalSubscriptionLabel(provider)}
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+              )}
+
+              {isGeminiOnVertexAi && (
+                <FieldDescription>
+                  {GEMINI_VERTEX_AI_KEYLESS_DESCRIPTION}
+                </FieldDescription>
+              )}
 
               {!isBedrockSigV4 &&
                 bedrockAuthMethod !== "iam" &&
+                !isGeminiOnVertexAi &&
                 (activeSubscriptionKind && connectCopy ? (
                   <>
                     {!isSubscriptionFlow && (
@@ -1582,6 +1906,7 @@ export function LlmProviderApiKeyForm({
               <ResourceAccessSection
                 resource="llmProviderApiKey"
                 id={existingKey.id}
+                labels={existingKey.labels}
               />
             )}
 
@@ -1652,6 +1977,7 @@ export function LlmProviderApiKeyForm({
 
           {!isSubscriptionFlow && showBaseUrlUpFront && baseUrlField}
         </div>
+        {beforeAdvanced}
         {progressive
           ? (hasAdvancedSettings || (existingKey && hasLabelsEditor)) && (
               <AdvancedSection>{advancedFields}</AdvancedSection>

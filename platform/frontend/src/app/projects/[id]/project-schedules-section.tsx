@@ -8,10 +8,12 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { runHref } from "@/app/projects/[id]/schedules/[triggerId]/run-row.utils";
+import { ButtonWithTooltip } from "@/components/button-with-tooltip";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import { KebabItem } from "@/components/kebab-item";
+import { LabelTags } from "@/components/label-tags";
 import { ScheduleDialog } from "@/components/scheduled-tasks/schedule-dialog";
 import { useResolveRunChat } from "@/components/scheduled-tasks/use-resolve-run-chat";
 import { useStartScheduleRun } from "@/components/scheduled-tasks/use-start-schedule-run";
@@ -29,6 +31,8 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type ScheduleTrigger,
   useDeleteScheduleTrigger,
@@ -230,13 +234,17 @@ function ScheduleRow({
   /** Why this person may not start the schedule now, or null when they may. */
   runBlockedReason: string | null;
 }) {
-  const enableSchedule = useEnableScheduleTrigger();
   const disableSchedule = useDisableScheduleTrigger();
+  const enableSchedule = useEnableScheduleTrigger();
   const deleteSchedule = useDeleteScheduleTrigger();
-  const runNow = useStartScheduleRun(schedule.id);
+  const runNow = useStartScheduleRun(schedule.id, schedule);
   const router = useRouter();
   const { resolve, isResolving } = useResolveRunChat();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const paused = !schedule.enabled;
+  // Managed as code: its edit, pause and delete are locked; Run now is not.
+  const lockedReason = useIacManagedLockReason(schedule.labels);
+  const cadence = `${formatCronSchedule(schedule.cronExpression)} · ${schedule.timezone}`;
   const { data: runs, isPending: loadingRuns } = useScheduleTriggerRuns(
     schedule.id,
     {
@@ -257,21 +265,24 @@ function ScheduleRow({
         <span
           className={cn(
             "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10",
-            !schedule.enabled && "bg-muted",
+            paused && "bg-muted",
           )}
         >
           <CalendarClock className="size-4 text-muted-foreground" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <span
-              className="truncate text-sm font-medium"
-              title={schedule.name}
-            >
-              {schedule.name}
-            </span>
-            <Badge variant="outline" className="shrink-0 text-[10px]">
-              {schedule.enabled ? "Active" : "Paused"}
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className="truncate text-sm font-medium"
+                title={schedule.name}
+              >
+                {schedule.name}
+              </span>
+              <LabelTags labels={schedule.labels ?? []} />
+            </div>
+            <Badge size="xs" variant="outline" className="shrink-0">
+              {paused ? "Paused" : "Active"}
             </Badge>
           </div>
           <p className="truncate text-xs text-muted-foreground">
@@ -279,9 +290,9 @@ function ScheduleRow({
           </p>
           <p
             className="mt-1 truncate text-xs text-muted-foreground"
-            title={`${formatCronSchedule(schedule.cronExpression)} · ${schedule.timezone}`}
+            title={cadence}
           >
-            {formatCronSchedule(schedule.cronExpression)} · {schedule.timezone}
+            {cadence}
           </p>
         </div>
       </div>
@@ -296,34 +307,39 @@ function ScheduleRow({
           Runs
         </Button>
         {canEdit && (
-          <Button
+          <ButtonWithTooltip
             variant="ghost"
             size="xs"
+            disabled={!!lockedReason}
+            disabledText={lockedReason}
             onClick={() => onEdit(schedule)}
             aria-label={`Edit ${schedule.name}`}
           >
             Edit
-          </Button>
+          </ButtonWithTooltip>
         )}
         {canEdit && (
-          <Button
+          <ButtonWithTooltip
             variant="ghost"
             size="xs"
-            disabled={enableSchedule.isPending || disableSchedule.isPending}
-            onClick={() =>
-              (schedule.enabled ? disableSchedule : enableSchedule).mutate(
-                schedule.id,
-              )
+            disabledText={lockedReason}
+            disabled={
+              !!lockedReason ||
+              enableSchedule.isPending ||
+              disableSchedule.isPending
             }
-            aria-label={`${schedule.enabled ? "Pause" : "Resume"} ${schedule.name}`}
+            onClick={() =>
+              (paused ? enableSchedule : disableSchedule).mutate(schedule.id)
+            }
+            aria-label={`${paused ? "Resume" : "Pause"} ${schedule.name}`}
           >
-            {schedule.enabled ? (
-              <Pause className="size-3.5" />
-            ) : (
+            {paused ? (
               <Play className="size-3.5" />
+            ) : (
+              <Pause className="size-3.5" />
             )}
-            <span>{schedule.enabled ? "Pause" : "Resume"}</span>
-          </Button>
+            <span>{paused ? "Resume" : "Pause"}</span>
+          </ButtonWithTooltip>
         )}
         <div className="ml-auto" />
         <DropdownMenu>
@@ -355,14 +371,14 @@ function ScheduleRow({
               )}
             </DropdownMenuItem>
             {canDelete && (
-              <DropdownMenuItem
+              <KebabItem
                 variant="destructive"
-                disabled={deleteSchedule.isPending}
+                icon={<Trash2 className="h-4 w-4" />}
+                label="Delete schedule"
+                reason={lockedReason}
+                isBusy={deleteSchedule.isPending}
                 onSelect={() => setDeleteOpen(true)}
-              >
-                <Trash2 className="h-4 w-4" />
-                Delete schedule
-              </DropdownMenuItem>
+              />
             )}
           </DropdownMenuContent>
         </DropdownMenu>

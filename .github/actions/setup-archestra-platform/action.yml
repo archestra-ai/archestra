@@ -37,7 +37,7 @@ inputs:
     required: false
     default: "false"
   helm-chart-ref:
-    description: "Helm chart reference - either a local path or OCI registry URL (e.g., oci://europe-west1-docker.pkg.dev/.../archestra-platform)"
+    description: "Helm chart reference - either a local path or OCI registry URL (e.g., oci://ghcr.io/archestra-ai/helm-charts/archestra-platform)"
     required: false
     default: ""
   helm-chart-version:
@@ -157,6 +157,11 @@ runs:
         path: /tmp/mcp-id-jag-server.tar
         key: mcp-id-jag-server-ghcr-0.0.4-${{ runner.arch }}
 
+    # `retry <command...>` for the registry pulls below: transfers fail now
+    # and then with a connection reset or a header timeout.
+    - name: Set up retry
+      uses: archestra-ai/.github/actions/retry@8a50e04a391b58b54f5e3c896efb56e9b0d69d3d # v1.53.1
+
     # Fetch all three MCP dependency images concurrently. On a cache hit we
     # `docker load` the tarball; on a miss we pull from the registry. These
     # pulls previously ran as three serial steps (~45s wall-clock on a cold
@@ -183,7 +188,7 @@ runs:
             docker load < "${tarball}"
           else
             echo "Pulling image ${image}..."
-            docker pull "${image}"
+            retry docker pull "${image}"
           fi
         }
 
@@ -336,6 +341,20 @@ runs:
       run: |
         PIDS=()
 
+        # load_image <image>: with an in-cluster pull the Kind node pulls the
+        # image itself from the public registry. `kind load` streams the
+        # host's copy into containerd with --all-platforms, which fails
+        # ("content digest ... not found") when the host Docker uses the
+        # containerd image store (GCE runners, Docker 29): it keeps only the
+        # host platform's layers of a multi-platform image.
+        load_image() {
+          if [ "${IN_CLUSTER_PULL}" = "true" ]; then
+            retry docker exec "${KIND_CLUSTER_NAME}-control-plane" crictl pull "$1" >/dev/null
+          else
+            kind load docker-image "$1" --name "${KIND_CLUSTER_NAME}"
+          fi
+        }
+
         if [ "${IN_CLUSTER_PULL}" = "true" ]; then
           # The Kind node pulls the platform image straight from the public
           # registry when the pod schedules — no host copy to stream into
@@ -349,7 +368,7 @@ runs:
 
         if [ -n "${MCP_SERVER_BASE_IMAGE_TAG}" ]; then
           echo "Loading MCP server base image into Kind..."
-          kind load docker-image "${MCP_SERVER_BASE_IMAGE_TAG}" --name "${KIND_CLUSTER_NAME}" &
+          load_image "${MCP_SERVER_BASE_IMAGE_TAG}" &
           PIDS+=($!)
         fi
 
@@ -361,15 +380,15 @@ runs:
           MCP_ID_JAG_IMAGE="ghcr.io/archestra-ai/ci/mcp-server-id-jag:0.0.4"
 
           echo "Loading MCP example OAuth server image into Kind..."
-          kind load docker-image "${MCP_OAUTH_IMAGE}" --name "${KIND_CLUSTER_NAME}" &
+          load_image "${MCP_OAUTH_IMAGE}" &
           PIDS+=($!)
 
           echo "Loading MCP JWKS server image into Kind..."
-          kind load docker-image "${MCP_JWKS_IMAGE}" --name "${KIND_CLUSTER_NAME}" &
+          load_image "${MCP_JWKS_IMAGE}" &
           PIDS+=($!)
 
           echo "Loading MCP ID-JAG server image into Kind..."
-          kind load docker-image "${MCP_ID_JAG_IMAGE}" --name "${KIND_CLUSTER_NAME}" &
+          load_image "${MCP_ID_JAG_IMAGE}" &
           PIDS+=($!)
         fi
 

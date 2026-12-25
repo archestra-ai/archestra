@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import { userHasPermission } from "@/auth";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
+import UserModel from "@/models/user";
 import { declaredCredentials } from "@/openappa/battery-target";
 import {
   addedGrants,
   openappaDeclarations,
   type PolicyResolution,
 } from "@/openappa/declarations";
+import { policyChangeBranch, withRequester } from "@/openappa/policy-text";
 import {
   guardrailsPolicyService,
   requireGrantPermission,
@@ -21,6 +24,11 @@ import {
   resolveOpenAppaGithubAccess,
   resolveOpenAppaGitlabAccess,
 } from "@/services/openappa-github-access";
+import {
+  autoMergeActive,
+  checkAppaPullRequestsSoon,
+  POLICY_CHECK_NAME,
+} from "@/services/openappa-github-sync";
 import { openappaGitlab } from "@/services/openappa-gitlab";
 import { getOpenAppaPolicyTests } from "@/services/openappa-policy-tests";
 import { ApiError } from "@/types";
@@ -170,6 +178,12 @@ export async function publishOpenAppaPolicyChange(params: ChangeRequest) {
       "GitHub has changed since the last policy sync. Sync the policy, then review the new revision.",
     );
 
+  // The commit names the person who asked, in a trailer GitHub's signature
+  // for the App covers; an author of its own would leave the commit unsigned.
+  const requester = await UserModel.getById(params.userId);
+  const message = requester
+    ? withRequester(params.title, requester.email)
+    : params.title;
   let head: string;
   if (params.validationChanges) {
     await assertValidationSource(params);
@@ -227,7 +241,7 @@ export async function publishOpenAppaPolicyChange(params: ChangeRequest) {
       token,
       errors: githubPolicyChangeErrors,
       body: {
-        message: params.title,
+        message,
         tree: checkedSha(tree.sha),
         parents: [baseSha],
       },
@@ -235,7 +249,7 @@ export async function publishOpenAppaPolicyChange(params: ChangeRequest) {
     const commitSha = checkedSha(commitResult.sha);
     await assertPublishSource({ params, source });
     await assertBranchUnchanged({ base, branch, baseSha, token });
-    head = `archestra/openappa-${randomUUID()}`;
+    head = policyChangeBranch(randomUUID());
     await githubJson({
       method: "POST",
       url: `${base}/git/refs`,
@@ -256,7 +270,7 @@ export async function publishOpenAppaPolicyChange(params: ChangeRequest) {
     await assertPublishSource({ params, source });
     await assertBranchUnchanged({ base, branch, baseSha, token });
 
-    head = `archestra/openappa-${randomUUID()}`;
+    head = policyChangeBranch(randomUUID());
     await githubJson({
       method: "POST",
       url: `${base}/git/refs`,
@@ -270,7 +284,7 @@ export async function publishOpenAppaPolicyChange(params: ChangeRequest) {
       token,
       errors: githubPolicyChangeErrors,
       body: {
-        message: params.title,
+        message,
         content: Buffer.from(content).toString("base64"),
         sha: file.sha,
         branch: head,
@@ -295,6 +309,10 @@ export async function publishOpenAppaPolicyChange(params: ChangeRequest) {
     repo: source.repo,
     number: pull.number,
   });
+  // Under auto-merge it is checked and merged now, not at the next minute's
+  // round of checks.
+  const autoMerge = autoMergeActive(source);
+  if (autoMerge) void checkAppaPullRequestsSoon(params.organizationId);
   return {
     delivery: "pull_request" as const,
     number: pull.number,
@@ -304,6 +322,10 @@ export async function publishOpenAppaPolicyChange(params: ChangeRequest) {
     warnings: validation.warnings,
     before: before.content,
     after: content,
+    autoMerge,
+    instruction: autoMerge
+      ? `Give the user the link. The pull request merges by itself once its ${POLICY_CHECK_NAME} check and the repository's other checks pass; nobody needs to merge it, and Git sync then applies it. Follow it now: call get_guardrails_policy_change_status with this number and wait=true; on each later call also pass the phase the last call returned as since. Tell the user each change in one short sentence, and keep calling until done is true. Then say whether the change is in force, or what went wrong and what to do.`
+      : "Give the user the link. The change applies once someone with write access merges it on GitHub and Git sync pulls it.",
   };
 }
 
@@ -328,13 +350,15 @@ export async function getOpenAppaPolicyChangeStatus(params: {
     ))
   )
     throw new ApiError(403, "GitHub credential read permission is required");
+  const repo = source.repo;
   if (source.gitlabTokenId) {
+    const access = await resolveOpenAppaGitlabAccess({
+      organizationId: params.organizationId,
+      gitlabTokenId: source.gitlabTokenId,
+    });
     const request = await openappaGitlab.changeStatus({
-      access: await resolveOpenAppaGitlabAccess({
-        organizationId: params.organizationId,
-        gitlabTokenId: source.gitlabTokenId,
-      }),
-      repo: source.repo,
+      access,
+      repo,
       iid: params.number,
     });
     return {
@@ -342,6 +366,16 @@ export async function getOpenAppaPolicyChangeStatus(params: {
       url: request.webUrl,
       state: request.state,
       mergeable: request.mergeable,
+      ...(request.state === "merged"
+        ? await mergedChangeSync({
+            organizationId: params.organizationId,
+            source,
+            mergeCommit: request.mergeCommitSha,
+            mergedAt: request.mergedAt,
+            contains: (commit, ancestor) =>
+              openappaGitlab.contains({ access, repo, commit, ancestor }),
+          })
+        : {}),
       sync: {
         sourceCommit: source.sourceCommit,
         lastSyncedAt: source.lastSyncedAt,
@@ -355,10 +389,12 @@ export async function getOpenAppaPolicyChangeStatus(params: {
     html_url: string;
     state: "open" | "closed";
     merged: boolean;
+    merged_at?: string | null;
+    merge_commit_sha?: string | null;
     mergeable: boolean | null;
     head: { ref: string };
   }>({
-    url: `${api}/repos/${source.repo}/pulls/${params.number}`,
+    url: `${api}/repos/${repo}/pulls/${params.number}`,
     token,
     errors: githubPolicyChangeErrors,
   });
@@ -369,16 +405,90 @@ export async function getOpenAppaPolicyChangeStatus(params: {
     url: checkedPullUrl({
       url: pull.html_url,
       web,
-      repo: source.repo,
+      repo,
       number: pull.number,
     }),
     state: pull.merged ? "merged" : pull.state,
     mergeable: pull.mergeable,
+    ...(pull.merged
+      ? await mergedChangeSync({
+          organizationId: params.organizationId,
+          source,
+          mergeCommit: pull.merge_commit_sha ?? null,
+          mergedAt: pull.merged_at ?? null,
+          contains: async (commit, ancestor) =>
+            commit === ancestor ||
+            ["ahead", "identical"].includes(
+              (
+                await githubJson<{ status?: string }>({
+                  url: `${api}/repos/${repo}/compare/${ancestor}...${commit}`,
+                  token,
+                  errors: githubPolicyChangeErrors,
+                })
+              ).status ?? "",
+            ),
+        })
+      : {}),
     sync: {
       sourceCommit: source.sourceCommit,
       lastSyncedAt: source.lastSyncedAt,
       lastSyncError: source.lastSyncError,
     },
+  };
+}
+
+/**
+ * Whether Git sync applied a merged change: the accepted commit contains its
+ * merge. Until it does, a pull is queued rather than left to the schedule,
+ * unless a pull since the merge failed: nothing applies until that is put
+ * right, so the failure is the answer.
+ */
+async function mergedChangeSync(params: {
+  organizationId: string;
+  source: {
+    sourceCommit: string | null;
+    lastSyncedAt: Date | null;
+    lastSyncError: string | null;
+  };
+  /** The commit the merge left on the branch; null when the host gives none. */
+  mergeCommit: string | null;
+  mergedAt: string | null;
+  contains: (commit: string, ancestor: string) => Promise<boolean>;
+}): Promise<{
+  applied: boolean;
+  syncQueued?: boolean;
+  syncFailed?: { reason: string };
+  instruction: string;
+}> {
+  const { source } = params;
+  if (
+    source.sourceCommit &&
+    params.mergeCommit &&
+    (await params.contains(source.sourceCommit, params.mergeCommit))
+  )
+    return {
+      applied: true,
+      instruction:
+        "Git sync applied the merged change: the policy it carries is the one in force.",
+    };
+  const mergedAt = params.mergedAt ? Date.parse(params.mergedAt) : Number.NaN;
+  if (
+    source.lastSyncError &&
+    source.lastSyncedAt &&
+    (Number.isNaN(mergedAt) || source.lastSyncedAt.getTime() > mergedAt)
+  )
+    return {
+      applied: false,
+      syncFailed: { reason: source.lastSyncError },
+      instruction:
+        "The change merged, but Git sync failed since: say why, from syncFailed.reason. The merged policy is not in force until that is fixed.",
+    };
+  await OpenAppaGithubSyncModel.enqueue(params.organizationId);
+  return {
+    applied: false,
+    syncQueued: true,
+    instruction:
+      "The change merged and Git sync is applying it now. Check again in a minute before you say it is in force.",
   };
 }
 
@@ -540,10 +650,14 @@ async function resolveWriteToken(source: {
   organizationId: string;
   githubPatId: string | null;
   githubAppConfigId: string | null;
+  repo: string | null;
 }) {
   if (!source.githubPatId && !source.githubAppConfigId)
     throw new ApiError(409, "A GitHub write credential is required");
-  const access = await resolveOpenAppaGithubAccess(source);
+  const access = await resolveOpenAppaGithubAccess(source, {
+    contents: "write",
+    pull_requests: "write",
+  });
   return { ...access, token: access.token as string };
 }
 
@@ -557,7 +671,7 @@ async function assertValidationSource(params: ChangeRequest) {
     );
   if (
     !PolicyTestFilesSchema.safeParse(changes.upsert).success ||
-    changes.delete.length > 32
+    changes.delete.length > OPENAPPA_VALIDATIONS_MAX
   )
     throw new ApiError(
       400,

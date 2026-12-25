@@ -1,8 +1,8 @@
 "use client";
 
 import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
 import type { MouseEventHandler, ReactNode } from "react";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { useListReturnHref } from "@/lib/hooks/use-list-return-url";
 

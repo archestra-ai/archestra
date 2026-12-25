@@ -29,131 +29,139 @@ import { expect, test } from "../api-fixtures";
 test.describe.configure({ mode: "default" });
 
 test.describe("LLM Proxy - External IdP JWKS Authentication", () => {
-  test("should authenticate with external IdP JWT and get model response", {
-    tag: "@needs-keycloak",
-  }, async ({
-    request,
-    createIdentityProvider,
-    deleteIdentityProvider,
-    makeApiRequest,
-  }) => {
-    test.slow();
-
-    // STEP 1: Get a test JWT from Keycloak
-    const jwt = await getKeycloakJwt();
-    expect(jwt).toBeTruthy();
-    expect(jwt.split(".")).toHaveLength(3);
-
-    // STEP 2: Create identity provider with Keycloak OIDC config
-    const providerName = `LlmProxyJwks${Date.now()}`;
-    const identityProviderId = await createIdentityProvider(
+  test(
+    "should authenticate with external IdP JWT and get model response",
+    {
+      tag: "@needs-keycloak",
+    },
+    async ({
       request,
-      providerName,
-    );
+      createIdentityProvider,
+      deleteIdentityProvider,
+      makeApiRequest,
+    }) => {
+      test.slow();
 
-    try {
-      // STEP 3: Bind the IdP to the org's singleton LLM Proxy
-      const patchResponse = await makeApiRequest({
+      // STEP 1: Get a test JWT from Keycloak
+      const jwt = await getKeycloakJwt();
+      expect(jwt).toBeTruthy();
+      expect(jwt.split(".")).toHaveLength(3);
+
+      // STEP 2: Create identity provider with Keycloak OIDC config
+      const providerName = `LlmProxyJwks${Date.now()}`;
+      const identityProviderId = await createIdentityProvider(
         request,
-        method: "patch",
-        urlSuffix: "/api/llm-proxy",
-        data: { identityProviderId },
-      });
-      const proxy = (await patchResponse.json()) as {
-        id: string;
-        identityProviderId: string | null;
-      };
-      expect(proxy.identityProviderId).toBe(identityProviderId);
-
-      // STEP 4: Call the id-less OpenAI proxy endpoint with the JWT as Bearer
-      const response = await request.post(
-        `${API_BASE_URL}/v1/openai/chat/completions`,
-        {
-          headers: {
-            Authorization: `Bearer ${jwt}`,
-            "Content-Type": "application/json",
-          },
-          data: {
-            model: "gpt-4",
-            messages: [{ role: "user", content: "Hello" }],
-          },
-        },
+        providerName,
       );
 
-      // Read the body FIRST so we can include it in the assertion error message
-      const body = await response.json();
-      expect(
-        response.status(),
-        `Expected 200 but got ${response.status()}. Response body: ${JSON.stringify(body)}`,
-      ).toBe(200);
-      expect(body.choices).toBeDefined();
-      expect(body.choices.length).toBeGreaterThan(0);
-    } finally {
-      // The singleton proxy is shared state — unbind the IdP for other specs.
-      await makeApiRequest({
-        request,
-        method: "patch",
-        urlSuffix: "/api/llm-proxy",
-        data: { identityProviderId: null },
-      });
-      await deleteIdentityProvider(request, identityProviderId);
-    }
-  });
+      try {
+        // STEP 3: Bind the IdP to the org's singleton LLM Proxy
+        const patchResponse = await makeApiRequest({
+          request,
+          method: "patch",
+          urlSuffix: "/api/llm-proxy",
+          data: { identityProviderId },
+        });
+        const proxy = (await patchResponse.json()) as {
+          id: string;
+          identityProviderId: string | null;
+        };
+        expect(proxy.identityProviderId).toBe(identityProviderId);
 
-  test("should reject invalid JWT with 401", {
-    tag: "@needs-keycloak",
-  }, async ({
-    request,
-    createIdentityProvider,
-    deleteIdentityProvider,
-    makeApiRequest,
-  }) => {
-    // Create an identity provider and bind it to the singleton LLM Proxy
-    const providerName = `LlmProxyJwksReject${Date.now()}`;
-    const identityProviderId = await createIdentityProvider(
+        // STEP 4: Call the id-less OpenAI proxy endpoint with the JWT as Bearer
+        const response = await request.post(
+          `${API_BASE_URL}/v1/openai/chat/completions`,
+          {
+            headers: {
+              Authorization: `Bearer ${jwt}`,
+              "Content-Type": "application/json",
+            },
+            data: {
+              model: "gpt-4",
+              messages: [{ role: "user", content: "Hello" }],
+            },
+          },
+        );
+
+        // Read the body FIRST so we can include it in the assertion error message
+        const body = await response.json();
+        expect(
+          response.status(),
+          `Expected 200 but got ${response.status()}. Response body: ${JSON.stringify(body)}`,
+        ).toBe(200);
+        expect(body.choices).toBeDefined();
+        expect(body.choices.length).toBeGreaterThan(0);
+      } finally {
+        // The singleton proxy is shared state — unbind the IdP for other specs.
+        await makeApiRequest({
+          request,
+          method: "patch",
+          urlSuffix: "/api/llm-proxy",
+          data: { identityProviderId: null },
+        });
+        await deleteIdentityProvider(request, identityProviderId);
+      }
+    },
+  );
+
+  test(
+    "should reject invalid JWT with 401",
+    {
+      tag: "@needs-keycloak",
+    },
+    async ({
       request,
-      providerName,
-    );
-
-    try {
-      await makeApiRequest({
+      createIdentityProvider,
+      deleteIdentityProvider,
+      makeApiRequest,
+    }) => {
+      // Create an identity provider and bind it to the singleton LLM Proxy
+      const providerName = `LlmProxyJwksReject${Date.now()}`;
+      const identityProviderId = await createIdentityProvider(
         request,
-        method: "patch",
-        urlSuffix: "/api/llm-proxy",
-        data: { identityProviderId },
-      });
-
-      // Call with an invalid (but JWT-shaped) token
-      const response = await request.post(
-        `${API_BASE_URL}/v1/openai/chat/completions`,
-        {
-          headers: {
-            Authorization: "Bearer invalid.jwt.token",
-            "Content-Type": "application/json",
-          },
-          data: {
-            model: "gpt-4",
-            messages: [{ role: "user", content: "Hello" }],
-          },
-        },
+        providerName,
       );
 
-      // Read the body FIRST so we can include it in the assertion error message
-      const body = await response.json();
-      expect(
-        response.status(),
-        `Expected 401 but got ${response.status()}. Response body: ${JSON.stringify(body)}`,
-      ).toBe(401);
-    } finally {
-      await makeApiRequest({
-        request,
-        method: "patch",
-        urlSuffix: "/api/llm-proxy",
-        data: { identityProviderId: null },
-      });
-      await deleteIdentityProvider(request, identityProviderId);
-    }
-  });
+      try {
+        await makeApiRequest({
+          request,
+          method: "patch",
+          urlSuffix: "/api/llm-proxy",
+          data: { identityProviderId },
+        });
+
+        // Call with an invalid (but JWT-shaped) token
+        const response = await request.post(
+          `${API_BASE_URL}/v1/openai/chat/completions`,
+          {
+            headers: {
+              Authorization: "Bearer invalid.jwt.token",
+              "Content-Type": "application/json",
+            },
+            data: {
+              model: "gpt-4",
+              messages: [{ role: "user", content: "Hello" }],
+            },
+          },
+        );
+
+        // Read the body FIRST so we can include it in the assertion error message
+        const body = await response.json();
+        expect(
+          response.status(),
+          `Expected 401 but got ${response.status()}. Response body: ${JSON.stringify(body)}`,
+        ).toBe(401);
+      } finally {
+        await makeApiRequest({
+          request,
+          method: "patch",
+          urlSuffix: "/api/llm-proxy",
+          data: { identityProviderId: null },
+        });
+        await deleteIdentityProvider(request, identityProviderId);
+      }
+    },
+  );
 
   test("should fall through to provider API key when no IdP is bound", async ({
     request,

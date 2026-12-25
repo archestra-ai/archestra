@@ -1,19 +1,22 @@
 import { TOOL_LOAD_SKILL_FULL_NAME } from "@archestra/shared";
-import { NoSuchToolError, type UIMessage } from "ai";
+import { InvalidToolInputError, NoSuchToolError, type UIMessage } from "ai";
 import { describe, vi } from "vitest";
 import { MIN_IMAGE_ATTACHMENT_SIZE } from "@/agents/incoming-email/constants";
 import { REPEAT_CALL_TERMINATION_CEILING } from "@/clients/tool-call-repeat-tracker";
 import ModelModel from "@/models/model";
+import { fileStore } from "@/skills-sandbox/file-store";
 import { expect, test } from "@/test";
+import { ensureAutoRouter } from "@/test/auto-routing";
 import type { A2AAttachment } from "@/types/a2a-attachment";
-import type { StageResult } from "./a2a/stage-attachments";
 import {
   buildUserContent,
   createLiveSubagentToolCallEmitter,
   emitSubagentToolCalls,
   executeA2AMessage,
 } from "./a2a-executor";
+import type { StageResult } from "./a2a/stage-attachments";
 import { TOOL_DENIAL_INSTRUCTION } from "./agent-system-prompt";
+import { GeneratedImageSink } from "./generated-images";
 
 const {
   mockStreamText,
@@ -859,12 +862,14 @@ describe("executeA2AMessage current turn assembly", () => {
     const org = await makeOrganization();
     const actor = await makeUser();
     await makeMember(actor.id, org.id);
+    const router = await ensureAutoRouter(org.id);
     const agent = await makeAgent({
       organizationId: org.id,
       agentType: "agent",
       systemPrompt: "Handle the task.",
+      autoRouterId: router.id,
     });
-    const routable: Record<string, boolean> = {};
+    const routed: Record<string, string | null | undefined> = {};
     for (const tier of [undefined, "normal", "fast", "smart"] as const) {
       primeStreamMocks();
       mockCreateLLMModelForAgent.mockClear();
@@ -878,15 +883,15 @@ describe("executeA2AMessage current turn assembly", () => {
         selfFork: true,
         tier,
       });
-      routable[tier ?? "omitted"] =
-        mockCreateLLMModelForAgent.mock.calls[0]?.[0].autoRoutable;
+      routed[tier ?? "omitted"] =
+        mockCreateLLMModelForAgent.mock.calls[0]?.[0].autoRouterId;
     }
 
-    expect(routable).toEqual({
-      omitted: true,
-      normal: true,
-      fast: false,
-      smart: false,
+    expect(routed).toEqual({
+      omitted: router.id,
+      normal: router.id,
+      fast: null,
+      smart: null,
     });
   });
 
@@ -1091,11 +1096,14 @@ describe("executeA2AMessage model selection", () => {
 
     expect(mockResolveForkParentSelection).toHaveBeenCalledWith({
       agent: {
+        autoRouterId: null,
         llmApiKeyId: null,
         modelId: null,
       },
       organizationId: org.id,
       userId: user.id,
+      allowAutoModel: true,
+      parentLlm: undefined,
     });
     expect(mockCreateLLMModelForAgent).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1110,6 +1118,120 @@ describe("executeA2AMessage model selection", () => {
         agentLlmApiKeyId: "org-key",
       }),
     );
+  });
+});
+
+describe("executeA2AMessage generated images", () => {
+  test("asks a Gemini image model for images without tools, keeps what it draws and tells the delegating agent", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeAgent({
+      organizationId: org.id,
+      agentType: "agent",
+      name: "Nano Banana",
+      systemPrompt: "Draw what you are asked for.",
+    });
+
+    mockResolveForkParentSelection.mockResolvedValue({
+      chatApiKeyId: "org-key",
+      selectedModel: "gemini-nano-banana-2.1",
+      selectedProvider: "gemini",
+    });
+    // The image model takes no tools; the provider rejects a turn with them.
+    mockGetChatMcpTools.mockResolvedValue({ some_tool: {} });
+    await ModelModel.upsert({
+      externalId: "gemini/gemini-nano-banana-2.1",
+      provider: "gemini",
+      modelId: "gemini-nano-banana-2.1",
+      description: "Nano Banana 2.1",
+      contextLength: 32768,
+      outputLength: 32768,
+      inputModalities: ["text", "image"],
+      outputModalities: ["text", "image"],
+      supportsToolCalling: false,
+      promptPricePerToken: null,
+      completionPricePerToken: null,
+      lastSyncedAt: new Date(),
+    });
+    mockCreateLLMModelForAgent.mockResolvedValue({
+      model: { provider: "mock" },
+      provider: "gemini",
+      apiKeySource: "org",
+    });
+    const png = Buffer.from("not really a png, but bytes");
+    const responseMessage: UIMessage = {
+      id: "msg-1",
+      role: "assistant",
+      parts: [
+        { type: "text", text: "Here is a banana." },
+        {
+          type: "file",
+          mediaType: "image/png",
+          url: `data:image/png;base64,${png.toString("base64")}`,
+        },
+      ],
+    };
+    mockStreamText.mockReturnValue({
+      toUIMessageStream: vi.fn((options) => {
+        options?.onFinish?.({
+          messages: [responseMessage],
+          isContinuation: false,
+          isAborted: false,
+          responseMessage,
+          finishReason: "stop",
+        });
+        return new ReadableStream({
+          start(controller) {
+            controller.close();
+          },
+        });
+      }),
+      fullStream: renderableFullStream(),
+      text: Promise.resolve("Here is a banana."),
+      usage: Promise.resolve(undefined),
+      finishReason: Promise.resolve("stop"),
+    });
+    const sink = new GeneratedImageSink();
+
+    const result = await executeA2AMessage({
+      agentId: agent.id,
+      message: "Draw a banana",
+      organizationId: org.id,
+      userId: user.id,
+      parentDelegationChain: "agent-parent",
+      generatedImages: sink,
+    });
+
+    expect(mockStreamText.mock.calls.at(-1)?.[0].providerOptions).toEqual({
+      google: { responseModalities: ["TEXT", "IMAGE"] },
+    });
+    expect(mockStreamText.mock.calls.at(-1)?.[0]).not.toHaveProperty("tools");
+    const [image] = sink.list();
+    expect(image).toMatchObject({
+      organizationId: org.id,
+      userId: user.id,
+      mimeType: "image/png",
+    });
+    expect(image.filename).toMatch(/^nano-banana-[0-9a-f]{8}\.png$/);
+    expect(image.data.equals(png)).toBe(true);
+    const saved = await fileStore.get({
+      ref: image.fileId,
+      organizationId: org.id,
+      userId: user.id,
+    });
+    expect(saved?.data.equals(png)).toBe(true);
+    // The delegating agent reads only the text, so it learns of the image.
+    expect(result.text).toContain(`[The image ${image.filename} is attached`);
+    // The bytes leave the message, which is stored and replayed.
+    expect(
+      result.responseUiMessage.parts.some((part) => part.type === "file"),
+    ).toBe(false);
   });
 });
 
@@ -1338,6 +1460,122 @@ describe("executeA2AMessage unavailable tool errors", () => {
   });
 });
 
+describe("executeA2AMessage invalid tool input", () => {
+  test("reports unrepairable tool arguments to the model instead of failing the run", async ({
+    makeOrganization,
+    makeAgent,
+    makeUser,
+    makeMember,
+  }) => {
+    const org = await makeOrganization();
+    const actor = await makeUser();
+    await makeMember(actor.id, org.id);
+    const agent = await makeAgent({
+      organizationId: org.id,
+      agentType: "agent",
+      systemPrompt: "Handle the task.",
+    });
+
+    mockResolveForkParentSelection.mockResolvedValue({
+      chatApiKeyId: "org-key",
+      selectedModel: "claude-sonnet-4-6",
+      selectedProvider: "anthropic",
+    });
+    mockGetChatMcpTools.mockResolvedValue({});
+    mockCreateLLMModelForAgent.mockResolvedValue({
+      model: { provider: "mock" },
+      provider: "anthropic",
+      apiKeySource: "org",
+    });
+
+    let capturedOnError: ((error: unknown) => string) | undefined;
+    mockStreamText.mockReturnValue({
+      toUIMessageStream: vi.fn((options) => {
+        capturedOnError = options?.onError;
+        const responseMessage = {
+          id: "msg-1",
+          role: "assistant",
+          parts: [{ type: "text", text: "Recovered response" }],
+        };
+        options?.onFinish?.({
+          messages: [responseMessage],
+          isContinuation: false,
+          isAborted: false,
+          responseMessage,
+          finishReason: "stop",
+        });
+        return new ReadableStream({
+          start(controller) {
+            controller.close();
+          },
+        });
+      }),
+      fullStream: renderableFullStream(),
+      text: Promise.resolve("Recovered response"),
+      usage: Promise.resolve(undefined),
+      finishReason: Promise.resolve("stop"),
+    });
+
+    await executeA2AMessage({
+      agentId: agent.id,
+      message: "Handle this",
+      organizationId: org.id,
+      userId: actor.id,
+      conversationId: "conv-1",
+    });
+
+    // Arguments cut off mid-object: no repair can complete them.
+    const invalid = new InvalidToolInputError({
+      toolName: "archestra__save_file",
+      toolInput: '{"filename":"report.md".',
+      cause: new Error("Expected ',' or '}' after property value"),
+    });
+    const transform = mockStreamText.mock.calls[0]?.[0]?.experimental_transform;
+    expect(transform).toBeTypeOf("function");
+    const passed: Array<{ type: string; error?: unknown }> = [];
+    const writer = transform({ tools: {}, stopStream: () => {} });
+    const reader = writer.readable.getReader();
+    const writing = (async () => {
+      const w = writer.writable.getWriter();
+      await w.write({
+        type: "tool-call",
+        toolCallId: "call-1",
+        toolName: "archestra__save_file",
+        input: '{"filename":"report.md".',
+        invalid: true,
+        error: invalid,
+      });
+      await w.write({
+        type: "tool-error",
+        toolCallId: "call-1",
+        toolName: "archestra__save_file",
+        input: '{"filename":"report.md".',
+        error: invalid.message,
+      });
+      await w.close();
+    })();
+    for (
+      let next = await reader.read();
+      !next.done;
+      next = await reader.read()
+    ) {
+      passed.push(next.value);
+    }
+    await writing;
+
+    expect(capturedOnError).toBeDefined();
+    // Both the invalid call and its tool-error part come back as tool errors.
+    expect(capturedOnError?.(passed[0]?.error)).toContain(
+      "Invalid input for tool archestra__save_file",
+    );
+    expect(capturedOnError?.(passed[1]?.error)).toContain(
+      "Invalid input for tool archestra__save_file",
+    );
+    // Unrelated stream errors keep failing the run.
+    expect(() => capturedOnError?.(new Error("boom"))).toThrow("boom");
+  });
+});
+
 describe("executeA2AMessage skill catalog", () => {
   function primeMocks(tools: Record<string, unknown>) {
     mockStreamText.mockClear();
@@ -1421,6 +1659,7 @@ describe("executeA2AMessage skill catalog", () => {
       userId: actor.id,
       agentId: agent.id,
       catalogSkills: [],
+      promptBudget: { canSearchCatalog: false },
     });
     const system = mockStreamText.mock.calls[0]?.[0].system;
     expect(system).toContain("Handle the task.");

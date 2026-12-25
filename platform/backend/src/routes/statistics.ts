@@ -1,112 +1,71 @@
-import {
-  createPaginatedResponseSchema,
-  PaginationQuerySchema,
-  RouteId,
-  StatisticsTimeFrameSchema,
-} from "@archestra/shared";
+import { createPaginatedResponseSchema, RouteId } from "@archestra/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { hasPermission } from "@/auth";
-import { getSkillPermissionChecker } from "@/auth/skill-permissions";
-import config from "@/config";
-import {
-  AppAccessModel,
-  SkillTeamModel,
-  StatisticsModel,
-  UsageStatisticsModel,
-} from "@/models";
-import { callerIsAppAdmin } from "@/services/apps/app-authorization";
+import { StatisticsModel } from "@/models";
 import { getCostAccess } from "@/services/cost-access";
 import {
+  DEFAULT_LLM_USAGE_GROUP_BY,
+  getLlmUsage,
+  llmUsageQuerySchema,
+} from "@/services/llm-usage";
+import {
+  AppStatisticsQuerySchema,
+  AppUsageFilters,
+  getAgentStatistics,
+  getAgentUsage,
+  getAppStatistics,
+  getAppUsage,
+  getCostStatistics,
+  getMcpToolCallUsage,
+  getModelUsage,
+  getMyUsageBreakdown,
+  getOverviewStatistics,
+  getProxyCostStatistics,
+  getSkillStatistics,
+  getSkillUsage,
+  getUserStatistics,
+  McpToolCallUsageFilters,
+  modelUsageQuerySchema,
+  ownUsageScope,
+  ProxyCostStatisticsQuerySchema,
+  SkillStatisticsQuerySchema,
+  SkillUsageFilters,
+  StatisticsQuerySchema,
+  TeamCostQuerySchema,
+  type UsageCaller,
+  UsageQuerySchema,
+  UserStatisticsQuerySchema,
+} from "@/services/usage-reports";
+import {
   AgentStatisticsSchema,
-  APP_STATISTICS_SORT_BY,
   APP_USAGE_DIMENSIONS,
-  ApiError,
   AppStatisticsSchema,
+  AGENT_USAGE_DIMENSIONS,
+  AgentUsageResponseSchema,
   AppUsageResponseSchema,
   ChatCostBaselineSchema,
   CostSavingsStatisticsSchema,
   CostStatisticsSchema,
   constructResponseSchema,
-  createSortingQuerySchema,
   LLM_USAGE_DIMENSIONS,
   LlmUsageResponseSchema,
   MCP_TOOL_CALL_USAGE_DIMENSIONS,
+  MCP_TOOL_CALL_USAGE_MAX_LIMIT,
   McpToolCallUsageResponseSchema,
   ModelStatisticsSchema,
-  ModelUsageQuerySchema,
   ModelUsageRowSchema,
   MyStatisticsSchema,
   MyUsageBreakdownSchema,
   OverviewStatisticsSchema,
-  ProxyCostQuerySchema,
   ProxyCostStatisticsSchema,
-  SKILL_STATISTICS_SORT_BY,
   SKILL_USAGE_DIMENSIONS,
   SkillStatisticsSchema,
   SkillUsageResponseSchema,
   TeamStatisticsSchema,
-  USER_STATISTICS_SORT_BY,
   UserStatisticsSchema,
 } from "@/types";
-
-const StatisticsQuerySchema = z.object({
-  timeframe: StatisticsTimeFrameSchema.optional().default("24h"),
-});
-
-const TeamCostQuerySchema = StatisticsQuerySchema.extend({
-  teamId: z
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "Only requests charged to this team: those billed to it or a sub-team, and those its members made through agents shared with it.",
-    ),
-});
-
-const AppStatisticsQuerySchema = StatisticsQuerySchema.merge(
-  PaginationQuerySchema,
-).merge(createSortingQuerySchema(APP_STATISTICS_SORT_BY));
-
-const SkillStatisticsQuerySchema = StatisticsQuerySchema.merge(
-  PaginationQuerySchema,
-).merge(createSortingQuerySchema(SKILL_STATISTICS_SORT_BY));
-
-const UserStatisticsQuerySchema = StatisticsQuerySchema.extend({
-  includeTimeSeries: z
-    .stringbool()
-    .optional()
-    .default(false)
-    .describe(
-      "Include a per-user cost time series. Off by default: it multiplies the response by the number of time buckets.",
-    ),
-  includeModels: z
-    .stringbool()
-    .optional()
-    .default(false)
-    .describe(
-      "Include each user's per-model usage breakdown. Off by default: it costs an extra aggregation.",
-    ),
-  includeModelTimeSeries: z
-    .stringbool()
-    .optional()
-    .default(false)
-    .describe(
-      "Include usage time series for each user's models. Implies includeModels. Off by default: it multiplies the response by models and time buckets.",
-    ),
-})
-  .merge(PaginationQuerySchema)
-  .merge(createSortingQuerySchema(USER_STATISTICS_SORT_BY));
-
-/**
- * How many of the caller's costliest sessions the breakdown names.
- *
- * Fixed rather than a query parameter: the point of the list is that agentic
- * spend concentrates in a few sessions, and a page that can be widened to
- * hundreds is a log view — which already exists, filterable, at /llm/logs.
- */
-const TOP_SESSION_LIMIT = 8;
 
 const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.get(
@@ -117,27 +76,15 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         description:
           "LLM Proxy usage by authentication method and credential, including legacy proxy profiles. Each request is counted once. Billed spend excludes subscription-covered list-price estimates. Credential details are paginated; totals and time series cover the entire filtered result. Null credential IDs mean unavailable or not applicable; provider secrets are never returned. Callers without `member:read` see only their own usage. With labelKey, also return separately paginated label groups. Labels are captured at request admission: authenticated virtual-key or OAuth-client labels override labels on its billing team. Caller metadata cannot override these labels. Label edits and deletions do not rewrite history; requests without a snapshot value form the null/unassigned group. All totals, trends and groupings apply the same label filters. With includeProviderKeys or includeModelPools, also return usage grouped by the provider key that served each call or the model pool it went through; null groups are calls with no recorded key or no pool. A request a model pool failed over writes one row per attempt: failed attempts count as requests at zero cost and tokens, and failedOverAttempts counts them.",
         tags: ["Statistics"],
-        querystring: StatisticsQuerySchema.merge(ProxyCostQuerySchema).merge(
-          PaginationQuerySchema,
-        ),
+        querystring: ProxyCostStatisticsQuerySchema,
         response: constructResponseSchema(ProxyCostStatisticsSchema),
       },
     },
-    async (request) => {
-      const { query, organizationId } = request;
-      if ((query.labelValue || query.labelUnassigned) && !query.labelKey)
-        throw new ApiError(400, "A label key is required for a label filter");
-      if (query.labelValue && query.labelUnassigned)
-        throw new ApiError(400, "Choose a label value or unassigned, not both");
-      return StatisticsModel.getProxyCostStatistics({
-        ...query,
-        // Pools are a beta feature; while it is off there is nothing to group.
-        includeModelPools:
-          query.includeModelPools && config.llmProxy.modelPoolsEnabled,
-        organizationId,
-        ...(await ownProxyUsageScope(request)),
-      });
-    },
+    async (request) =>
+      getProxyCostStatistics({
+        query: request.query,
+        caller: await usageCaller(request),
+      }),
   );
 
   fastify.get(
@@ -146,7 +93,7 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetTeamStatistics,
         description:
-          "Get usage statistics for every team in the active organization. A caller without `llmCost:read` who administers a team gets only the teams they administer and their sub-teams; each request then counts for the teams whose spend limits it charges. Filtering by `teamId` does the same for one team.",
+          "Get usage statistics for every team in the active organization. A caller without `usage:read` who administers a team gets only the teams they administer and their sub-teams; each request then counts for the teams whose spend limits it charges. Filtering by `teamId` does the same for one team.",
         tags: ["Statistics"],
         querystring: TeamCostQuerySchema,
         response: constructResponseSchema(z.array(TeamStatisticsSchema)),
@@ -181,10 +128,9 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       return reply.send(
-        await StatisticsModel.getAgentStatistics({
+        await getAgentStatistics({
           timeframe: request.query.timeframe,
-          organizationId: request.organizationId,
-          ...(await ownUsageScope(request)),
+          caller: await usageCaller(request),
         }),
       );
     },
@@ -226,50 +172,13 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ),
       },
     },
-    async (
-      {
-        query: {
-          timeframe,
-          includeTimeSeries,
-          includeModels,
-          includeModelTimeSeries,
-          limit,
-          offset,
-          sortBy,
-          sortDirection,
-        },
-        user,
-        organizationId,
-        headers,
-        serviceAccount,
-      },
-      reply,
-    ) => {
-      // Seeing other people's usage implies seeing the roster, so it is gated
-      // on the same permission that gates the full member list. Without it the
-      // model narrows results to the caller's own usage.
-      const { success: canReadAllUsers } = await hasPermission(
-        { member: ["read"] },
-        headers,
-        serviceAccount,
-        { userId: user.id, organizationId },
-      );
-
-      return reply.send(
-        await StatisticsModel.getUserStatistics({
-          timeframe,
-          organizationId,
-          pagination: { limit, offset },
-          sortBy: sortBy ?? "totalTokens",
-          sortDirection,
-          includeTimeSeries,
-          includeModels,
-          includeModelTimeSeries,
-          requestingUserId: user.id,
-          canReadAllUsers,
+    async (request, reply) =>
+      reply.send(
+        await getUserStatistics({
+          query: request.query,
+          caller: await usageCaller(request),
         }),
-      );
-    },
+      ),
   );
 
   fastify.get(
@@ -308,11 +217,10 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async ({ query: { timeframe }, user, organizationId }, reply) =>
       reply.send(
-        await StatisticsModel.getMyUsageBreakdown({
+        await getMyUsageBreakdown({
           timeframe,
           userId: user.id,
           organizationId,
-          sessionLimit: TOP_SESSION_LIMIT,
         }),
       ),
   );
@@ -333,37 +241,13 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ),
       },
     },
-    async (
-      {
-        query: { timeframe, limit, offset, sortBy, sortDirection },
-        user,
-        organizationId,
-      },
-      reply,
-    ) => {
-      // App visibility is the same model the Apps page uses: scope on the
-      // backing catalog, with an `app:admin` bypass. Reusing it keeps cost
-      // reporting from becoming a listing of apps the caller cannot otherwise
-      // see.
-      const isAppAdmin = await callerIsAppAdmin(user.id, organizationId);
-      const accessibleAppIds = isAppAdmin
-        ? undefined
-        : await AppAccessModel.getUserAccessibleAppIds({
-            organizationId,
-            userId: user.id,
-          });
-
-      return reply.send(
-        await StatisticsModel.getAppStatistics({
-          timeframe,
-          organizationId,
-          pagination: { limit, offset },
-          sortBy: sortBy ?? "totalCost",
-          sortDirection,
-          accessibleAppIds,
+    async (request, reply) =>
+      reply.send(
+        await getAppStatistics({
+          query: request.query,
+          caller: await usageCaller(request),
         }),
-      );
-    },
+      ),
   );
 
   fastify.get(
@@ -380,36 +264,13 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ),
       },
     },
-    async (
-      {
-        query: { timeframe, limit, offset, sortBy, sortDirection },
-        user,
-        organizationId,
-      },
-      reply,
-    ) => {
-      const checker = await getSkillPermissionChecker({
-        userId: user.id,
-        organizationId,
-      });
-      const accessibleSkillIds = checker.isAdmin
-        ? undefined
-        : await SkillTeamModel.getUserAccessibleSkillIds({
-            organizationId,
-            userId: user.id,
-          });
-
-      return reply.send(
-        await StatisticsModel.getSkillStatistics({
-          timeframe,
-          organizationId,
-          pagination: { limit, offset },
-          sortBy: sortBy ?? "contextTokens",
-          sortDirection,
-          accessibleSkillIds,
+    async (request, reply) =>
+      reply.send(
+        await getSkillStatistics({
+          query: request.query,
+          caller: await usageCaller(request),
         }),
-      );
-    },
+      ),
   );
 
   fastify.get(
@@ -426,10 +287,9 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       return reply.send(
-        await StatisticsModel.getOverviewStatistics({
+        await getOverviewStatistics({
           timeframe: request.query.timeframe,
-          organizationId: request.organizationId,
-          topAgentScope: await ownUsageScope(request),
+          caller: await usageCaller(request),
         }),
       );
     },
@@ -441,38 +301,18 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetCostStatistics,
         description:
-          "Get the Costs overview and model chart from shared aggregates. Active user counts are self-scoped without member:read; no user identities are returned. A caller without `llmCost:read` who administers a team gets only the requests charged to the teams they administer and their sub-teams, with active users counted within them. Filtering by `teamId` does the same for one team.",
+          "Get the Costs overview and model chart from shared aggregates. Active user counts are self-scoped without member:read; no user identities are returned. A caller without `usage:read` who administers a team gets only the requests charged to the teams they administer and their sub-teams, with active users counted within them. Filtering by `teamId` does the same for one team.",
         tags: ["Statistics"],
         querystring: TeamCostQuerySchema,
         response: constructResponseSchema(CostStatisticsSchema),
       },
     },
-    async (request) => {
-      const {
-        query: { timeframe, teamId },
-        organizationId,
-        user,
-        headers,
-        serviceAccount,
-      } = request;
-      const { teamIds, teamAdmin } = await getCostAccess(request, teamId);
-      // A team admin may count who is active within their own teams.
-      const canReadAllUsers =
-        teamAdmin ||
-        (
-          await hasPermission({ member: ["read"] }, headers, serviceAccount, {
-            userId: user.id,
-            organizationId,
-          })
-        ).success;
-      return StatisticsModel.getCostStatistics({
-        timeframe,
-        organizationId,
-        requestingUserId: user.id,
-        canReadAllUsers,
-        teamIds,
-      });
-    },
+    async (request) =>
+      getCostStatistics({
+        timeframe: request.query.timeframe,
+        caller: await usageCaller(request),
+        costAccess: await getCostAccess(request, request.query.teamId),
+      }),
   );
 
   fastify.get(
@@ -506,32 +346,28 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Get MCP tool-call counts grouped by any combination of `day`, `mcpServerName`, `toolName`, `userId`, `agentId` and `appId` — one row per group, with its call and error counts. Group by `day` (UTC calendar days) for a daily series, e.g. `groupBy=day,toolName`. Counts `tools/call` requests made by agents, gateways and apps. Callers without `member:read` see only their own calls.",
         tags: ["Statistics"],
         querystring: UsageQuerySchema.extend({
+          limit: z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(MCP_TOOL_CALL_USAGE_MAX_LIMIT)
+            .default(20),
           groupBy: groupByQuerySchema(MCP_TOOL_CALL_USAGE_DIMENSIONS, [
             "mcpServerName",
             "toolName",
           ]),
-          agentId: z.string().uuid().optional(),
-          appId: z.string().uuid().optional(),
-          mcpServerName: z.string().min(1).max(255).optional(),
-          toolName: z.string().min(1).max(255).optional(),
+          ...McpToolCallUsageFilters,
         }),
         response: constructResponseSchema(McpToolCallUsageResponseSchema),
       },
     },
-    async (request, reply) => {
-      const {
-        query: { limit, offset, ...filters },
-        organizationId,
-      } = request;
-      return reply.send(
-        await UsageStatisticsModel.getMcpToolCallUsage({
-          ...filters,
-          pagination: { limit, offset },
-          ...(await usageScope(request)),
-          organizationId,
+    async (request, reply) =>
+      reply.send(
+        await getMcpToolCallUsage({
+          query: request.query,
+          caller: await usageCaller(request),
         }),
-      );
-    },
+      ),
   );
 
   fastify.get(
@@ -540,60 +376,46 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetLlmUsage,
         description:
-          "Get LLM requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider` and `model` — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without `member:read` see only their own usage.",
+          "Get LLM requests, failed requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider`, `model`, `source` (what sent the requests: chat, the API, a messaging channel, a schedule and so on), `reasoningEffort` (the effort level each request asked for), `invocation` (`delegated` for requests an agent made as a subagent of another agent, otherwise `direct`), `parentAgentId` (the agent that delegated) and `rootAgentId` (the agent that started the run, which rolls subagent usage up into it) — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, `groupBy=parentAgentId,agentId&invocation=delegated` what each agent's subagents used across sessions, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without `member:read` see only their own usage.",
         tags: ["Statistics"],
-        querystring: StatisticsQuerySchema.merge(PaginationQuerySchema).extend({
-          groupBy: groupByQuerySchema(LLM_USAGE_DIMENSIONS, [
-            "teamId",
-            "provider",
-            "model",
-          ]),
-          teamId: z
-            .string()
-            .min(1)
-            .optional()
-            .describe("Only this team's usage."),
-          credentialId: z
-            .string()
-            .min(1)
-            .optional()
-            .describe(
-              "Only this virtual key, passthrough key or OAuth client.",
-            ),
-          provider: z
-            .string()
-            .min(1)
-            .optional()
-            .describe("Only this provider, e.g. anthropic."),
-          model: z
-            .string()
-            .min(1)
-            .optional()
-            .describe("Only this billed model."),
-        }),
+        querystring: llmUsageQuerySchema(
+          groupByQuerySchema(LLM_USAGE_DIMENSIONS, DEFAULT_LLM_USAGE_GROUP_BY),
+        ),
         response: constructResponseSchema(LlmUsageResponseSchema),
       },
     },
     async (request, reply) => {
-      const {
-        query: { limit, offset, ...filters },
-        organizationId,
-      } = request;
-      // Per-person and per-credential rows can expose one member's activity,
-      // and the agent view is already scoped this way on its own endpoint.
-      const ownUsageOnly =
-        filters.groupBy.some((dimension) =>
-          ["credentialId", "agentId", "userId"].includes(dimension),
-        ) || filters.credentialId !== undefined;
       return reply.send(
-        await UsageStatisticsModel.getLlmUsage({
-          ...filters,
-          pagination: { limit, offset },
-          organizationId,
-          ...(ownUsageOnly ? await ownUsageScope(request) : {}),
+        await getLlmUsage({
+          query: request.query,
+          organizationId: request.organizationId,
+          ownUsageScope: async () => ownUsageScope(await usageCaller(request)),
         }),
       );
     },
+  );
+
+  fastify.get(
+    "/api/statistics/agent-usage",
+    {
+      schema: {
+        operationId: RouteId.GetAgentUsage,
+        description:
+          "Get how much agents are used: LLM requests, failed requests, tokens, spend and MCP tool calls, grouped by any combination of `day`, `agent`, `kind`, `source` and `userId` — one row per group. `agent` is an agent built in the app or a connected client such as Claude Code or Cursor, and `kind` tells the two apart. Client traffic is what members' own clients send through LLM proxies and MCP gateways. Callers without `member:read` see only their own usage.",
+        tags: ["Statistics"],
+        querystring: StatisticsQuerySchema.extend({
+          groupBy: groupByQuerySchema(AGENT_USAGE_DIMENSIONS, ["agent"]),
+        }),
+        response: constructResponseSchema(AgentUsageResponseSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await getAgentUsage({
+          query: request.query,
+          caller: await usageCaller(request),
+        }),
+      ),
   );
 
   fastify.get(
@@ -606,33 +428,18 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         tags: ["Statistics"],
         querystring: UsageQuerySchema.extend({
           groupBy: groupByQuerySchema(APP_USAGE_DIMENSIONS, ["appId"]),
-          appId: z.string().uuid().optional(),
+          ...AppUsageFilters,
         }),
         response: constructResponseSchema(AppUsageResponseSchema),
       },
     },
-    async (request, reply) => {
-      const {
-        query: { limit, offset, ...filters },
-        organizationId,
-        user,
-      } = request;
-      const accessibleAppIds = (await callerIsAppAdmin(user.id, organizationId))
-        ? undefined
-        : await AppAccessModel.getUserAccessibleAppIds({
-            organizationId,
-            userId: user.id,
-          });
-      return reply.send(
-        await UsageStatisticsModel.getAppUsage({
-          ...filters,
-          pagination: { limit, offset },
-          ...(await usageScope(request)),
-          organizationId,
-          accessibleAppIds,
+    async (request, reply) =>
+      reply.send(
+        await getAppUsage({
+          query: request.query,
+          caller: await usageCaller(request),
         }),
-      );
-    },
+      ),
   );
 
   fastify.get(
@@ -645,37 +452,18 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         tags: ["Statistics"],
         querystring: UsageQuerySchema.extend({
           groupBy: groupByQuerySchema(SKILL_USAGE_DIMENSIONS, ["skillId"]),
-          skillId: z.string().uuid().optional(),
+          ...SkillUsageFilters,
         }),
         response: constructResponseSchema(SkillUsageResponseSchema),
       },
     },
-    async (request, reply) => {
-      const {
-        query: { limit, offset, ...filters },
-        organizationId,
-        user,
-      } = request;
-      const checker = await getSkillPermissionChecker({
-        userId: user.id,
-        organizationId,
-      });
-      const accessibleSkillIds = checker.isAdmin
-        ? undefined
-        : await SkillTeamModel.getUserAccessibleSkillIds({
-            organizationId,
-            userId: user.id,
-          });
-      return reply.send(
-        await UsageStatisticsModel.getSkillUsage({
-          ...filters,
-          pagination: { limit, offset },
-          ...(await usageScope(request)),
-          organizationId,
-          accessibleSkillIds,
+    async (request, reply) =>
+      reply.send(
+        await getSkillUsage({
+          query: request.query,
+          caller: await usageCaller(request),
         }),
-      );
-    },
+      ),
   );
 
   // Preserve existing OpenAPI schema references when registering these new routes.
@@ -688,31 +476,18 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           description:
             "Break down one model's recorded usage by person, credential, agent or client. Totals and timelines use the same model and timeframe. Unattributed usage remains visible. The personal endpoint always reports only the caller's activity. Callers without `member:read` see only their own usage, since a key or agent can be someone's personal one.",
           tags: ["Statistics"],
-          querystring: StatisticsQuerySchema.merge(
-            ModelUsageQuerySchema.extend({
-              groupBy: ModelUsageQuerySchema.shape.groupBy.default(
-                own ? "client" : "person",
-              ),
-            }),
-          ).merge(PaginationQuerySchema),
+          querystring: modelUsageQuerySchema(own),
           response: constructResponseSchema(
             createPaginatedResponseSchema(ModelUsageRowSchema),
           ),
         },
       },
-      async (request) => {
-        const { query, user, organizationId } = request;
-        if (own && query.groupBy !== "client")
-          throw new ApiError(
-            400,
-            "Personal model usage can be grouped by client.",
-          );
-        return StatisticsModel.getModelUsage({
-          ...query,
-          organizationId,
-          ...(own ? { userId: user.id } : await ownUsageScope(request)),
-        });
-      },
+      async (request) =>
+        getModelUsage({
+          query: request.query,
+          own,
+          caller: await usageCaller(request),
+        }),
     );
   }
 };
@@ -720,16 +495,6 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
 export default statisticsRoutes;
 
 // ===== Internal =====
-
-/** Filters shared by the grouped usage endpoints. */
-const UsageQuerySchema = StatisticsQuerySchema.extend({
-  userId: z.string().min(1).optional().describe("Only this person's usage."),
-  teamId: z
-    .string()
-    .min(1)
-    .optional()
-    .describe("Only usage by direct members of this team."),
-}).merge(PaginationQuerySchema);
 
 /** A comma-separated `groupBy` list of the endpoint's dimensions. */
 function groupByQuerySchema<const D extends readonly [string, ...string[]]>(
@@ -750,54 +515,25 @@ function groupByQuerySchema<const D extends readonly [string, ...string[]]>(
 }
 
 /**
- * Seeing other people's usage implies seeing the roster, so — as for
- * per-user statistics — it requires `member:read`; without it the results
- * narrow to the caller's own usage.
+ * Who a request asks as. Seeing other people's usage implies seeing the
+ * roster, so the reports narrow to the caller's own usage without `member:read`.
  */
-async function usageScope({
+async function usageCaller({
   user,
   organizationId,
   headers,
   serviceAccount,
-}: FastifyRequest): Promise<{ restrictToUserId?: string }> {
-  const { success: canReadAllUsers } = await hasPermission(
+}: FastifyRequest): Promise<UsageCaller> {
+  const { success: canReadMembers } = await hasPermission(
     { member: ["read"] },
     headers,
     serviceAccount,
     { userId: user.id, organizationId },
   );
-  return canReadAllUsers ? {} : { restrictToUserId: user.id };
-}
-
-/**
- * Narrows a breakdown to the caller's own usage when they lack `member:read`;
- * empty when they may see everyone's. Breakdowns by agent or credential count
- * here too: an agent or virtual key can be one person's own, and its row would
- * then be that person's spend. A service account's own usage is recorded
- * against the account, not a user, so it is matched by account.
- */
-async function ownUsageScope({
-  user,
-  organizationId,
-  headers,
-  serviceAccount,
-}: FastifyRequest): Promise<{ userId?: string; serviceAccountId?: string }> {
-  const { success } = await hasPermission(
-    { member: ["read"] },
-    headers,
-    serviceAccount,
-    { userId: user.id, organizationId },
-  );
-  if (success) return {};
-  return serviceAccount
-    ? { serviceAccountId: serviceAccount.id }
-    : { userId: user.id };
-}
-
-/** {@link ownUsageScope}, keeping the proxy query's own `serviceAccountId` filter. */
-async function ownProxyUsageScope(
-  request: FastifyRequest,
-): Promise<{ userId?: string; ownServiceAccountId?: string }> {
-  const { userId, serviceAccountId } = await ownUsageScope(request);
-  return { userId, ownServiceAccountId: serviceAccountId };
+  return {
+    userId: user.id,
+    organizationId,
+    serviceAccountId: serviceAccount?.id,
+    canReadMembers,
+  };
 }

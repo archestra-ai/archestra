@@ -3,8 +3,7 @@ import { CacheControlSchema } from "./messages";
 
 export const FunctionDefinitionParametersSchema = z
   .record(z.string(), z.unknown())
-  .optional()
-  .describe(`
+  .optional().describe(`
     https://github.com/openai/openai-node/blob/master/src/resources/shared.ts#L217
 
     The parameters the functions accepts, described as a JSON Schema object. See the
@@ -37,58 +36,10 @@ const FunctionToolSchema = z
     `https://github.com/openai/openai-node/blob/v6.0.0/src/resources/chat/completions/completions.ts#L988`,
   );
 
-const CustomToolSchema = z
-  .object({
-    cache_control: CacheControlSchema.optional(),
-    type: z.enum(["custom"]),
-    custom: z.object({
-      name: z
-        .string()
-        .describe(
-          "The name of the custom tool, used to identify it in tool calls",
-        ),
-      description: z
-        .string()
-        .optional()
-        .describe(
-          "Optional description of the custom tool, used to provide more context",
-        ),
-      format: z
-        .union([
-          z
-            .object({
-              type: z
-                .enum(["text"])
-                .describe("Unconstrained text format. Always `text`"),
-            })
-            .describe("Unconstrained free-form text"),
-          z.object({
-            type: z.enum(["grammar"]),
-            grammar: z
-              .object({
-                definition: z.string().describe("The grammar definition"),
-                syntax: z
-                  .enum(["lark", "regex"])
-                  .describe("The syntax of the grammar definition"),
-              })
-              .describe("Your chosen grammar"),
-          }),
-        ])
-        .optional()
-        .describe(
-          "The input format for the custom tool. Default is unconstrained text.",
-        ),
-    }),
-  })
-  .describe(`
-  Specifies a tool the model should use. Use to force the model to call a specific custom tool.
-
-  https://github.com/openai/openai-node/blob/v6.0.0/src/resources/chat/completions/completions.ts#L1229-L1236
-  `);
-
-const ResponsesStyleCustomToolSchema = z
-  .object({
-    type: z.enum(["custom"]),
+const CustomToolSchema = z.object({
+  cache_control: CacheControlSchema.optional(),
+  type: z.enum(["custom"]),
+  custom: z.object({
     name: z
       .string()
       .describe(
@@ -111,18 +62,60 @@ const ResponsesStyleCustomToolSchema = z
           .describe("Unconstrained free-form text"),
         z.object({
           type: z.enum(["grammar"]),
-          definition: z.string().describe("The grammar definition"),
-          syntax: z
-            .enum(["lark", "regex"])
-            .describe("The syntax of the grammar definition"),
+          grammar: z
+            .object({
+              definition: z.string().describe("The grammar definition"),
+              syntax: z
+                .enum(["lark", "regex"])
+                .describe("The syntax of the grammar definition"),
+            })
+            .describe("Your chosen grammar"),
         }),
       ])
       .optional()
       .describe(
         "The input format for the custom tool. Default is unconstrained text.",
       ),
-  })
-  .describe(`
+  }),
+}).describe(`
+  Specifies a tool the model should use. Use to force the model to call a specific custom tool.
+
+  https://github.com/openai/openai-node/blob/v6.0.0/src/resources/chat/completions/completions.ts#L1229-L1236
+  `);
+
+const ResponsesStyleCustomToolSchema = z.object({
+  type: z.enum(["custom"]),
+  name: z
+    .string()
+    .describe("The name of the custom tool, used to identify it in tool calls"),
+  description: z
+    .string()
+    .optional()
+    .describe(
+      "Optional description of the custom tool, used to provide more context",
+    ),
+  format: z
+    .union([
+      z
+        .object({
+          type: z
+            .enum(["text"])
+            .describe("Unconstrained text format. Always `text`"),
+        })
+        .describe("Unconstrained free-form text"),
+      z.object({
+        type: z.enum(["grammar"]),
+        definition: z.string().describe("The grammar definition"),
+        syntax: z
+          .enum(["lark", "regex"])
+          .describe("The syntax of the grammar definition"),
+      }),
+    ])
+    .optional()
+    .describe(
+      "The input format for the custom tool. Default is unconstrained text.",
+    ),
+}).describe(`
   A custom tool in the flat Responses-API shape ('name'/'format' at the top
   level, grammar fields inlined) rather than Chat Completions' nested 'custom'
   wrapper. Some clients (e.g. Cursor's ApplyPatch tool) send this shape to
@@ -151,33 +144,31 @@ const AllowedToolsSchema = z
     `https://github.com/openai/openai-node/blob/v6.0.0/src/resources/chat/completions/completions.ts#L1455`,
   );
 
-const AllowedToolChoiceSchema = z
-  .object({
-    type: z.enum(["allowed_tools"]),
-    allowed_tools: AllowedToolsSchema,
-  })
-  .describe(`
+const AllowedToolChoiceSchema = z.object({
+  type: z.enum(["allowed_tools"]),
+  allowed_tools: AllowedToolsSchema,
+}).describe(`
   Constrains the tools available to the model to a pre-defined set.
 
   https://github.com/openai/openai-node/blob/v6.0.0/src/resources/chat/completions/completions.ts#L359
   `);
 
-const NamedToolChoiceSchema = z
-  .object({
-    type: z.enum(["function"]),
-    function: z.object({
-      name: z.string(),
-    }),
-  })
-  .describe(`
+const NamedToolChoiceSchema = z.object({
+  type: z.enum(["function"]),
+  function: z.object({
+    name: z.string(),
+  }),
+}).describe(`
   Specifies a tool the model should use. Use to force the model to call a specific function.
 
   https://github.com/openai/openai-node/blob/v6.0.0/src/resources/chat/completions/completions.ts#L1207-L1214
   `);
 
-export const ToolSchema = z
-  .union([FunctionToolSchema, CustomToolSchema, ResponsesStyleCustomToolSchema])
-  .describe(`
+export const ToolSchema = z.union([
+  FunctionToolSchema,
+  CustomToolSchema,
+  ResponsesStyleCustomToolSchema,
+]).describe(`
   A function tool that can be used to generate a response.
 
   https://github.com/openai/openai-node/blob/v6.0.0/src/resources/chat/completions/completions.ts#L1392

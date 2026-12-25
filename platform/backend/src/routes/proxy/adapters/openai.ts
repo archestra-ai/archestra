@@ -57,6 +57,7 @@ import {
 } from "../utils/mcp-image";
 import { stripBrowserToolsResults } from "../utils/summarize-tool-results";
 import { withOpenAiChatToolCallIds } from "../utils/tool-call-ids";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import { createOpenAiCodexClient } from "./openai-codex-client";
 import { toOpenAiStreamUsageWithCache } from "./openai-sse-chunk";
@@ -82,6 +83,8 @@ type OpenAiEmbeddingResponse = OpenAi.Types.EmbeddingResponse;
 type OpenAiAdapterOptions = {
   provider?: SupportedProvider;
   reasoningOutsideCompletion?: boolean;
+  /** The model the client asked for, for a response that names none. */
+  requestedModel?: string;
 };
 
 type OpenAiToolResultImageBlock = {
@@ -107,9 +110,10 @@ type OpenAiToolResultContent = string | OpenAiToolResultContentBlock[];
 // EMBEDDING REQUEST ADAPTER
 // =============================================================================
 
-export class OpenAIEmbeddingRequestAdapter
-  implements LLMRequestAdapter<OpenAiEmbeddingRequest, OpenAiMessages>
-{
+export class OpenAIEmbeddingRequestAdapter implements LLMRequestAdapter<
+  OpenAiEmbeddingRequest,
+  OpenAiMessages
+> {
   readonly provider: SupportedProvider;
   private request: OpenAiEmbeddingRequest;
   private modifiedModel: string | null = null;
@@ -190,9 +194,7 @@ export class OpenAIEmbeddingRequestAdapter
 // EMBEDDING RESPONSE ADAPTER
 // =============================================================================
 
-export class OpenAIEmbeddingResponseAdapter
-  implements LLMResponseAdapter<OpenAiEmbeddingResponse>
-{
+export class OpenAIEmbeddingResponseAdapter implements LLMResponseAdapter<OpenAiEmbeddingResponse> {
   readonly provider: SupportedProvider;
   private response: OpenAiEmbeddingResponse;
 
@@ -246,9 +248,10 @@ export class OpenAIEmbeddingResponseAdapter
   }
 }
 
-export class OpenAIEmbeddingStreamAdapter
-  implements LLMStreamAdapter<never, OpenAiEmbeddingResponse>
-{
+export class OpenAIEmbeddingStreamAdapter implements LLMStreamAdapter<
+  never,
+  OpenAiEmbeddingResponse
+> {
   readonly provider: SupportedProvider;
   readonly state: StreamAccumulatorState = {
     responseId: "",
@@ -304,8 +307,7 @@ export class OpenAIEmbeddingStreamAdapter
 // Exported for reuse by OpenAI-compatible providers (Mistral, etc.)
 export class OpenAIRequestAdapter<
   TRequest extends Omit<OpenAiRequest, "response_format"> = OpenAiRequest,
-> implements LLMRequestAdapter<TRequest, OpenAiMessages>
-{
+> implements LLMRequestAdapter<TRequest, OpenAiMessages> {
   readonly provider: SupportedProvider;
   private request: TRequest;
   private modifiedModel: string | null = null;
@@ -887,9 +889,7 @@ export function stripImageBlocksFromContent(content: unknown): string {
 // =============================================================================
 
 // Exported for reuse by OpenAI-compatible providers (Mistral, etc.)
-export class OpenAIResponseAdapter
-  implements LLMResponseAdapter<OpenAiResponse>
-{
+export class OpenAIResponseAdapter implements LLMResponseAdapter<OpenAiResponse> {
   readonly provider: SupportedProvider;
   private response: OpenAiResponse;
   private readonly reasoningOutsideCompletion: boolean;
@@ -899,10 +899,24 @@ export class OpenAIResponseAdapter
     {
       provider = "openai",
       reasoningOutsideCompletion = false,
+      requestedModel,
     }: OpenAiAdapterOptions = {},
   ) {
     assertResponseHasChoices(response, provider);
-    this.response = response;
+    // Some OpenAI-compatible servers leave `created` or `model` out. The
+    // route's response schema requires both and pricing reads the model, so
+    // the client would get a 500 for a completion that succeeded.
+    this.response = {
+      ...response,
+      created:
+        typeof response.created === "number"
+          ? response.created
+          : Math.floor(Date.now() / 1000),
+      model:
+        typeof response.model === "string"
+          ? response.model
+          : (requestedModel ?? ""),
+    };
     this.provider = provider;
     this.reasoningOutsideCompletion = reasoningOutsideCompletion;
   }
@@ -1075,9 +1089,10 @@ type OpenAiStreamUsageRequest = {
   stream_options?: { include_usage?: boolean | null } | null;
 };
 
-export class OpenAIStreamAdapter
-  implements LLMStreamAdapter<OpenAiStreamChunk, OpenAiResponse>
-{
+export class OpenAIStreamAdapter implements LLMStreamAdapter<
+  OpenAiStreamChunk,
+  OpenAiResponse
+> {
   readonly provider: SupportedProvider;
   readonly state: StreamAccumulatorState;
   private currentToolCallIndices = new Map<number, number>();
@@ -1115,6 +1130,13 @@ export class OpenAIStreamAdapter
    * impossible to review afterwards.
    */
   private reasoningText = "";
+
+  /**
+   * A refusal under Structured Outputs streams in `delta.refusal`, not in
+   * `delta.content`. It is relayed as it arrives and recorded here, so the
+   * turn carries `message.refusal` as the client received it.
+   */
+  private refusalText = "";
 
   /**
    * A spoken reply (`gpt-audio`) streams in `delta.audio`: base64 audio and
@@ -1261,8 +1283,14 @@ export class OpenAIStreamAdapter
     if (delta.content) {
       this.state.text += delta.content;
     }
-    if (delta.content || hasReasoning) {
-      const outbound = delta.tool_calls ? withoutToolCallDeltas(chunk) : chunk;
+    const refusal = delta.refusal;
+    if (refusal) {
+      this.refusalText += refusal;
+    }
+    if (delta.content || hasReasoning || refusal) {
+      const outbound = delta.tool_calls
+        ? withoutToolCallDeltas(chunk)
+        : withoutFinishReason(chunk);
       let prefixSse = "";
       if (delta.content && !this.textPrefixIssued && this.getTextSuffix) {
         const prefix = this.resolveTextPrefix(delta.content);
@@ -1282,10 +1310,11 @@ export class OpenAIStreamAdapter
       delta.role &&
       !delta.content &&
       !hasReasoning &&
+      !refusal &&
       !delta.tool_calls &&
       !audio
     ) {
-      sseData = `data: ${JSON.stringify(chunk)}\n\n`;
+      sseData = `data: ${JSON.stringify(withoutFinishReason(chunk))}\n\n`;
       isResponsePreamble = true;
     }
 
@@ -1293,7 +1322,9 @@ export class OpenAIStreamAdapter
     // arrives, like text. Tool calls riding the same chunk wait for policy
     // evaluation, as they do beside text.
     if (audio && sseData === null) {
-      const outbound = delta.tool_calls ? withoutToolCallDeltas(chunk) : chunk;
+      const outbound = delta.tool_calls
+        ? withoutToolCallDeltas(chunk)
+        : withoutFinishReason(chunk);
       sseData = `data: ${JSON.stringify(outbound)}\n\n`;
     }
 
@@ -1393,6 +1424,7 @@ export class OpenAIStreamAdapter
     this.state.rawToolCallEvents = [];
     this.state.stopReason = "stop";
     this.reasoningText = "";
+    this.refusalText = "";
     this.currentToolCallIndices.clear();
   }
 
@@ -1518,7 +1550,7 @@ export class OpenAIStreamAdapter
             ...(this.reasoningText
               ? { reasoning_content: this.reasoningText }
               : {}),
-            refusal: null,
+            refusal: this.refusalText || null,
             tool_calls: toolCalls,
             ...(this.audioReply && !this.responseReplacedWithText
               ? { audio: this.audioReply }
@@ -1716,8 +1748,11 @@ export const openaiAdapterFactory: LLMProvider<
 
   createResponseAdapter(
     response: OpenAiResponse,
+    request?: OpenAiRequest,
   ): LLMResponseAdapter<OpenAiResponse> {
-    return new OpenAIResponseAdapter(response);
+    return new OpenAIResponseAdapter(response, {
+      requestedModel: request?.model,
+    });
   },
 
   createStreamAdapter(
@@ -1776,6 +1811,7 @@ export const openaiAdapterFactory: LLMProvider<
         innerFetch: baseFetch,
       });
     }
+    assertProviderApiKey(apiKey, "openai");
 
     // Wrap fetch to normalize non-OpenAI error responses (e.g. LiteLLM/vLLM)
     // into OpenAI-compatible format so the SDK surfaces the real error message
@@ -2013,8 +2049,25 @@ export const openAiEmbeddingsAdapterFactory: OpenAiEmbeddingsProvider =
 function withoutToolCallDeltas(chunk: OpenAiStreamChunk): OpenAiStreamChunk {
   const [choice] = chunk.choices;
   const { tool_calls: _toolCalls, ...delta } = choice.delta;
-  // The turn is not over while its calls are held: formatEndSSE finishes it.
-  return { ...chunk, choices: [{ ...choice, delta, finish_reason: null }] };
+  return withoutFinishReason({ ...chunk, choices: [{ ...choice, delta }] });
+}
+
+/**
+ * An upstream chunk relayed as it arrives, minus its finish_reason. Tool calls
+ * are held for policy evaluation and released after the stream drains, so an
+ * upstream finish relayed early would end the turn before them (Copilot's
+ * Gemini models put `role` on the finish chunk, which reads as a preamble).
+ * formatEndSSE always sends the one terminal finish_reason.
+ */
+function withoutFinishReason(chunk: OpenAiStreamChunk): OpenAiStreamChunk {
+  if (!chunk.choices.some((choice) => choice.finish_reason)) return chunk;
+  return {
+    ...chunk,
+    choices: chunk.choices.map((choice) => ({
+      ...choice,
+      finish_reason: null,
+    })),
+  };
 }
 
 /** The tool call portion of a combined chunk waiting for policy evaluation. */

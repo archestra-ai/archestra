@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { RuntimeCredentialsSection } from "./runtime-credentials-section";
+
+vi.mock("@/lib/organization.query");
 
 global.ResizeObserver = class {
   observe() {}
@@ -43,7 +45,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/app/settings/layout", () => ({
   useSetSettingsAction: () => mocks.setActionButton,
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/components/agent-icon-picker", () => ({
   AgentIconPicker: () => <button type="button">Choose icon</button>,
@@ -69,7 +71,7 @@ vi.mock("@/lib/auth/auth.query", () => ({
 }));
 vi.mock("@/lib/config/config.query", () => ({ useFeature: () => false }));
 // The type-wide Permissions menu and the access section have their own tests.
-vi.mock("@/components/resource-list-actions", () => ({
+vi.mock("@/components/kit/access/resource-list-actions", () => ({
   ResourceListActions: () => null,
 }));
 vi.mock("@/components/resource-access-section", () => ({

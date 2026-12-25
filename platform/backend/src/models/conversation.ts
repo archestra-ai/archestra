@@ -15,9 +15,9 @@ import {
 } from "drizzle-orm";
 import { alias, union } from "drizzle-orm/pg-core";
 import { type GatedCaller, hiddenAgentsAmong } from "@/auth/permission-gated";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; no-ops when the feature is off
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; no-ops when the feature is off
 import { isContentEncryptionEnabled } from "@/content-encryption/index.ee";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; no-ops when the feature is off
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; no-ops when the feature is off
 import { decryptMessageRow } from "@/content-encryption/rows.ee";
 import db, { schema, type Transaction } from "@/database";
 import { notDeletedConversation } from "@/database/schemas/conversation";
@@ -170,13 +170,21 @@ class ConversationModel {
           isNotNull(schema.conversationsTable.title),
           ilike(schema.conversationsTable.title, searchPattern),
         ),
-        // Search through messages JSONB content
-        // Uses EXISTS for early termination
+        // Search through messages JSONB content, one conversation at a time.
+        //
+        // OFFSET 0 keeps this a per-conversation probe. Without it PostgreSQL
+        // may rewrite the EXISTS as a hashed lookup built from one scan of the
+        // whole messages table, reading every message of every user. Message
+        // bodies are stored out of line, which the planner does not cost, so
+        // that scan looks cheap; it took 34-45 s on an 800 MB table for any
+        // user with a few hundred chats. Probed per conversation, the work is
+        // bounded by the caller's own messages.
         searchMessageContent
           ? sql`EXISTS (
           SELECT 1 FROM ${schema.messagesTable}
           WHERE ${schema.messagesTable.conversationId} = ${schema.conversationsTable.id}
           AND ${schema.messagesTable.content}::text ILIKE ${searchPattern}
+          OFFSET 0
         )`
           : sql`false`,
       );
@@ -574,6 +582,7 @@ class ConversationModel {
     title: string | null;
     origin: ConversationOrigin;
     projectId: string | null;
+    shareVisibility: "organization" | "team" | "user" | null;
     encryptedChat: boolean;
   } | null> {
     const [row] = await db
@@ -582,6 +591,7 @@ class ConversationModel {
         title: schema.conversationsTable.title,
         origin: schema.conversationsTable.origin,
         projectId: schema.conversationsTable.projectId,
+        shareVisibility: conversationShareVisibility(),
         encryptedChat: schema.conversationsTable.encryptedChat,
       })
       .from(schema.conversationsTable)

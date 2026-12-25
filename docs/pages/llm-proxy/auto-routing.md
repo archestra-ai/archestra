@@ -1,88 +1,62 @@
 ---
 title: Auto Routing
-description: Let Archestra pick a fast, normal, or smart model for each session of agents and chats on the organization default, and of apps
+description: Route each AI session to a fast, normal, or smart model dynamically within a daily budget
 order: 6
-alpha: "Set [`ARCHESTRA_AUTO_ROUTING_ENABLED=true`](/docs/admin/deployment/configuration#ARCHESTRA_AUTO_ROUTING_ENABLED) to turn it on."
-lastUpdated: 2026-11-06
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Turn it on once, and every agent and chat on the organization default model gets a fast, normal, or smart model per session, so that average daily spend stays near your target. Easy sessions run on the cheap model, hard ones on the smart model. Agent makers change nothing, and apps opt in by sending `auto`.
+When a team starts using AI agents or chat at work, almost everyone points them at the most expensive frontier model. Nobody wants an agent to get stuck halfway through a hard task. In practice, a big chunk of the day goes to simple things like fixing a typo, summarizing a Slack thread, or answering a quick question. Paying frontier prices for all of that adds up fast.
+
+Auto Routing is an [LLM Proxy](/docs/llm-proxy) feature that routes each session to a different model dynamically, invisibly to the AI agent or user. For example, it can send simpler tasks to a faster, cheaper model to save budget when a frontier model isn't needed, and keep your frontier model for the hard work.
+
+You pick three models (**Fast**, **Normal**, and **Smart**) and a daily budget. Your agents and apps ask for `auto` (or a named router like `auto:support`). Archestra scores the first message, picks a model, and keeps the whole session on that model so prompt caches stay warm.
+
+![Auto Routing routes simple, standard, and complex sessions to fast, normal, and smart models within a daily budget](/docs/auto-routing.svg)
+
+If you want load balancing and failover across multiple keys for one model, use a [model pool](/docs/llm-proxy/model-pools) instead.
 
 ## Set It Up
 
-The three tiers are your organization's default models: the default model is the normal tier.
+You need [`llmProxy:update`](/docs/reference/permissions#llmProxy:update) to create or edit routers.
 
-1. Add a Jev API key under [Model Providers](/docs/llm-proxy/providers#jev). Jev scores each new session.
-2. Go to **Settings → Agents**. Under **Default Model for Agents and New Chats**, pick the default key and model, then the **Fast model** and **Smart model**.
-3. Go to **LLM → Auto Routing**, check the three tiers it shows, and set a daily budget in USD. The page says how many agents use the organization default.
-4. Turn auto routing on and save.
+1. Add an organization-wide key for a decision model under [Model Providers](/docs/llm-proxy/providers): Jev (the default), OpenRouter, Azure Foundry, OpenAI, or Gemini. It scores the opening message of each new session.
+2. Go to **LLM → Auto Routing** and click **Create auto router**.
+3. Give it a name. Clients call `auto:` followed by that name (for example `auto:support`); leave it blank for `auto`.
+4. Pick a provider key and model for **Fast**, **Normal**, and **Smart**. Each tier can use a different provider.
+5. Pick a daily budget and turn auto routing on under **Settings → LLM**.
 
-Each tier can come from a different provider.
+Open a router to see its current plan, expected daily spend, quality compared to sending everything to the smart model, and the split across tiers. Switch to **7 days** or **14 days** to see actual spend and estimated savings.
 
-## What Gets Routed
+![An auto router's plan: expected spend against a Balanced budget, quality against the smart model, and the fast, normal, and smart split](/docs/automated_screenshots/llm-proxy-auto-routing_overview.webp)
 
-Routing is the admin's call: whatever runs on the organization default is routed, and everything with a model of its own is not.
+## Call a Router
 
-- **Agents and chats:** an agent with no model or [model pool](/docs/llm-proxy/model-pools) of its own, and its chats on the default model. In the agent form and the chat model list, **Organization default** names the three tiers while routing is on.
-- **Apps:** send `auto` as the model to the [Unified Model API](/docs/llm-proxy/unified-model) with a [virtual key](/docs/llm-proxy/authentication#standard-virtual-keys). `auto` appears in a key's model list only when the key can reach all three tiers. Native provider routes answer `auto` from an app with a 400 error.
+- **Agents and Chat:** pick a router in the agent form or chat model list (`auto` shows as **Auto**, `auto:support` as **Auto · support**). To route everything without a model of its own, set a router as the default under **Settings → Agents**.
+- **Coding agents and apps:** grant the router under **Auto routers** on a [virtual key](/docs/llm-proxy/authentication#standard-virtual-keys) (a key can grant only auto routers, without adding provider keys) or an [OAuth client](/docs/llm-proxy/authentication#call-as-the-app). Point any OpenAI-compatible client (OpenCode, Codex, Open WebUI, or your own app) at `/v1/unified-model` with `"model": "auto"`.
 
-What to know:
+```bash
+curl "https://<archestra-host>/v1/unified-model/chat/completions" \
+  -H "Authorization: Bearer $ARCHESTRA_VIRTUAL_KEY" \
+  -H "Content-Type: application/json" \
+  -H "X-Archestra-Session-Id: support-ticket-4821" \
+  -d '{
+    "model": "auto:support",
+    "messages": [{"role": "user", "content": "Why did my invoice double this month?"}]
+  }'
+```
 
-- An agent or chat with an explicit model or pool is never routed. Agent Runtime agents are not routed either: they stay on the default model.
-- A [forked subagent](/docs/agents/subagents#fork-the-agent) of a routed agent is routed too, unless the agent asks for the Fast or Smart model.
+## Budget and Warm Start
 
-## How Sessions Are Routed
+The daily budget is an average daily target, not a hard cap. If you need a strict spending ceiling, add a [spend limit](/docs/llm-proxy/cost-controls/limits#create-a-limit) under **Limits**.
 
-A session with an explicit session ID is routed once, on its first request, and keeps that model for its whole life. Without one, Archestra infers identity from the opening context; changing that context can trigger a new choice.
+You can pick a preset (**Cost-efficient**, **Balanced**, **Intelligence**) or enter a **Custom** daily amount in USD. **Configure** previews the expected spend and tier split before you save.
 
-The scorer assesses the opening user message with a bounded excerpt of the request's system instructions and the full sorted list of tool names. It does not receive tool descriptions, parameter schemas or tool results. If tool names alone exceed 64 KiB, scoring fails instead of silently omitting tools.
+![Configuring a router: a provider key and model per tier, the budget presets with the estimated split, and the decision model](/docs/automated_screenshots/llm-proxy-auto-routing_configure.webp)
 
-Under **Try a prompt**, turn on **Use request JSON** to preview an opening request body copied from LLM Logs, including its system instructions and tools. Text-only previews omit that context. A preview makes a fresh choice under the current plan; it does not replay the session's saved choice or execute the request, and scorer calls are billed.
+New routers that use the default decision model can warm start from your organization's scored past proxy traffic (**Learn from past sessions** is on by default), so they don't have to wait for 200 live sessions before routing. While a router is still sized from past history, use **Expected traffic** (`1×` by default) next to the budget to scale that baseline up or down.
 
-- **Session identity:** the session id if the client sends one. Otherwise the virtual key plus the first user message, initial system instructions and current tool names. Instructions added after the first user message, tool ordering and cache markers do not change this identity. Changing the initial instructions or tool-name list can trigger another scorer call and model choice; send a stable session ID to preserve the choice across those changes.
-- **Budget:** the daily budget is an average target, not a cap. Spend on a given day can go above or below it. Hard caps come from [limits](/docs/llm-proxy/costs-and-limits/limits).
-- **Plans:** a background job builds a routing plan from past sessions. Changing the settings or the default models triggers a new plan within about a minute, and every organization is re-planned at least daily. Each plan is versioned.
+## Inspect Decisions and Savings
 
-## Learning From Past Sessions
-
-A new plan needs about 1000 finished sessions. Past traffic can supply them instead of waiting for `auto` traffic.
-
-1. **Find past sessions.** Runs on its own when you first enable auto routing, or from the Overview page. It reads the last 35 days of proxy logs and counts the sessions a plan can learn from, by API and client. It costs nothing.
-2. **Score them.** You start this. Archestra sends the opening prompt and context from each sampled session's logged first request to the Jev scorer, up to the spending limit you set (calls already in flight can take it a few calls over), then fits a plan.
-
-Only sessions with a client-supplied session id that began inside the window are used. Sessions whose content was not logged or is end-to-end encrypted are skipped. After a scorer change the page offers to score the same sessions again.
-
-## When It Falls Back to the Normal Model
-
-Archestra uses the normal model, the organization's default model, when it cannot make a better choice:
-
-- **Cold start:** fewer than the minimum number of finished sessions exist. See [`ARCHESTRA_AUTO_ROUTING_MIN_SESSIONS`](/docs/admin/deployment/configuration#ARCHESTRA_AUTO_ROUTING_MIN_SESSIONS).
-- **No plan yet**, or the plan is stale because the three models or their prices changed.
-- **Scorer error or timeout.** See [`ARCHESTRA_AUTO_ROUTING_SCORER_TIMEOUT_MS`](/docs/admin/deployment/configuration#ARCHESTRA_AUTO_ROUTING_SCORER_TIMEOUT_MS).
-- **No user text** in the request to score, as in Bedrock Converse requests.
-
-The session keeps that fallback until it ends. An agent or chat on the organization default also runs on the normal model, without being routed, while auto routing is off, a tier is unset or on a per-user provider such as GitHub Copilot, or the person has no key for one of the tiers.
-
-## Inspect a Recorded Decision
-
-See why a request got its model in [Logs](/docs/admin/logs): an auto-routed request is marked **auto→**. Open it, and **Auto routing** shows how the scorer rated the task for each tier, the tier it picked and why, and how much cheaper it was than the smart model.
-
-To read the decision programmatically, use [`GET /api/llm-proxy-logs/{logId}/auto-routing`](/docs/reference/api/llm-proxy/logs#tag/llm-proxy-logs/GET/api/llm-proxy-logs/{logId}/auto-routing) to inspect the decision linked to a request you can view in LLM Logs. It returns the chosen model and tier, routing reason, scorer features and version, plan identifier, selection probability, budget multiplier and expected cost. It does not call the scorer again.
-
-A `null` decision means there is no retained decision linked to that request; the request may not have been auto routed, or its decision may have expired. It is not a reconstructed explanation or proof that routing was disabled.
-
-## Savings
-
-The page shows estimated savings against the smart model: what the same tokens would have cost on it. Treat the number as an estimate.
-
-## Long-Context Prices
-
-Some models charge more for long prompts. On a model's settings, add a threshold and four long-context prices. Prompts above the threshold use them. This applies to all traffic of that model, not only auto routing.
-
-## What to Know
-
-- Routing decisions are kept for 90 days. After that, the same session is routed again as a new one.
-- Every request still goes through your existing [cost limits](/docs/llm-proxy/costs-and-limits) and guardrails.
-- Without a Jev key for the organization, every session uses the normal model.
+Open [Logs](/docs/insights/logs) under **Logs → LLM Proxy** to see why a session got its model and how much it saved. Auto-routed rows are marked **auto→**. Open a row to see the router name, scorer odds, chosen tier, and estimated savings compared to running on the smart model.

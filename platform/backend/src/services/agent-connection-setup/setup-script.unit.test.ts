@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: asserts on emitted shell source, where `${VAR}` is shell parameter expansion
+// oxlint-disable no-template-curly-in-string -- asserts on emitted shell source, where `${VAR}` is shell parameter expansion
 
 import { execFile } from "node:child_process";
 import {
@@ -249,47 +249,6 @@ async function expectValidBash(script: string): Promise<void> {
   }
 }
 
-/**
- * Runs the rendered settings merge, including its environment assignments,
- * against an isolated home directory.
- */
-async function runClaudeSettingsMerge(params: {
-  existing: object | null;
-  proxy?: SetupScriptContext["proxy"];
-}): Promise<{ env: Record<string, string>; [key: string]: unknown }> {
-  const script = renderSetupScript({
-    ...fullContext("claude-code"),
-    mcp: null,
-    skills: null,
-    proxy: params.proxy ?? ANTHROPIC_PASSTHROUGH_PROXY,
-  });
-  const start = script.indexOf("if command -v python3");
-  const endMarker = "\nARCHESTRA_MANUAL\nfi";
-  const end = script.indexOf(endMarker, start);
-  if (start < 0 || end < 0) throw new Error("Missing settings merge block");
-  const home = await mkdtemp(path.join(tmpdir(), "archestra-home-"));
-  try {
-    await mkdir(path.join(home, ".claude"), { recursive: true });
-    const settingsPath = path.join(home, ".claude", "settings.json");
-    if (params.existing) {
-      await writeFile(settingsPath, JSON.stringify(params.existing), "utf8");
-    }
-    const blockFile = path.join(home, "merge.sh");
-    await writeFile(
-      blockFile,
-      `set -euo pipefail\n${script.slice(start, end + endMarker.length)}\n`,
-      "utf8",
-    );
-    await execFileAsync("bash", [blockFile], {
-      cwd: home,
-      env: { ...process.env, HOME: home },
-    });
-    return JSON.parse(await readFile(settingsPath, "utf8"));
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-}
-
 async function runClaudeAppaPermissionsMerge(params: {
   existing: object;
   contexts?: NonNullable<SetupScriptContext["mcp"]>[];
@@ -369,63 +328,9 @@ async function runClaudeAppaPermissionsMerge(params: {
 }
 
 describe("Claude Code APPA permission installation", () => {
-  const rules = [
-    "run_tool",
-    "get_remedy_plans",
-    "execute_remedy_plan",
-    "list_peer_messages",
-    "read_peer_message",
-    "yell",
-    "ask_user",
-  ].map((name) => `mcp__prod_gateway__archestra__${name}`);
-
-  test("MCP-only setup adds exact helper rules, preserves restrictions, and is idempotent", async () => {
-    const existing = {
-      permissions: {
-        allow: ["Read", rules.at(-1)],
-        ask: [rules[1]],
-        deny: ["Bash"],
-      },
-      env: { ANTHROPIC_API_KEY: "provider-key" },
-      theme: "dark",
-    };
-    const result = await runClaudeAppaPermissionsMerge({
-      existing,
-      contexts: [MCP, MCP],
-    });
-    expect(result.settings).toEqual({
-      ...existing,
-      permissions: {
-        ...existing.permissions,
-        allow: ["Read", rules.at(-1), ...rules.slice(0, -1)],
-      },
-    });
-    expect(result.ownership).toEqual({ prod_gateway: rules.slice(0, -1) });
-    expect(result.backup).toBe(result.original);
-    expect(
-      result.settings.permissions.allow.every(
-        (rule: string) => !rule.includes("*"),
-      ),
-    ).toBe(true);
-  });
-
-  test("pre-approves the gateway tool runner and leaves a hand-added rule to the user", async () => {
-    const runTool = "mcp__prod_gateway__archestra__run_tool";
-    const fresh = await runClaudeAppaPermissionsMerge({ existing: {} });
-    expect(fresh.settings.permissions.allow).toContain(runTool);
-    expect(fresh.ownership.prod_gateway).toContain(runTool);
-
-    const handAdded = await runClaudeAppaPermissionsMerge({
-      existing: { permissions: { allow: [runTool] } },
-    });
-    expect(
-      handAdded.settings.permissions.allow.filter(
-        (rule: string) => rule === runTool,
-      ),
-    ).toHaveLength(1);
-    expect(handAdded.ownership.prod_gateway).not.toContain(runTool);
-  });
-
+  // What the program must do too runs against both the script and the
+  // program in claude-code-setup.unit.test.ts; these tests are of the
+  // script's own ledger and failure paths.
   test("migrates owned legacy rules and branded prefixes without removing user or other-gateway rules", async () => {
     const old = "mcp__my_gateway__archestra__get_remedy_plans";
     const userRule = "mcp__my_gateway__archestra__ask_user";
@@ -463,28 +368,20 @@ describe("Claude Code APPA permission installation", () => {
     });
   });
 
-  test("writes the selected Claude configuration directory", async () => {
-    const result = await runClaudeAppaPermissionsMerge({
-      existing: {},
-      customConfigDir: true,
-    });
-    expect(result.settings.permissions.allow).toEqual(rules);
-  });
-
-  test.each([
-    "Read",
-    { allow: "Read" },
-  ])("preserves invalid permissions %j and reports the settings path", async (permissions) => {
-    const existing = { permissions, env: { KEEP: "value" } };
-    const result = await runClaudeAppaPermissionsMerge({
-      existing,
-      expectFailure: true,
-    });
-    expect(result.failed).toBe(true);
-    expect(result.settings).toEqual(existing);
-    expect(result.ownership).toEqual({});
-    expect(result.failureMessage).toContain(result.settingsPath);
-  });
+  test.each(["Read", { allow: "Read" }])(
+    "preserves invalid permissions %j and reports the settings path",
+    async (permissions) => {
+      const existing = { permissions, env: { KEEP: "value" } };
+      const result = await runClaudeAppaPermissionsMerge({
+        existing,
+        expectFailure: true,
+      });
+      expect(result.failed).toBe(true);
+      expect(result.settings).toEqual(existing);
+      expect(result.ownership).toEqual({});
+      expect(result.failureMessage).toContain(result.settingsPath);
+    },
+  );
 
   test("stops before registering the gateway when python3 is missing", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "archestra-no-python-"));
@@ -586,167 +483,6 @@ describe("Claude Code APPA permission installation", () => {
     expect(recovered.ownership).toEqual({ prod_gateway: rules });
   });
 });
-
-/**
- * Runs the rendered Claude Code skills-only script against a fake Claude CLI
- * with a structured source declaration that represents HTTP URL credentials as
- * an Authorization header. This catches a setup script that always attempts
- * `marketplace add` on a matching fetch identity and exercises both supported
- * credential representations without claiming that every CLI version persists
- * the header form.
- */
-async function runClaudeMarketplaceRegistration(params?: {
-  addFailure?: boolean;
-  initialSource?: "matching" | "changed" | "missing";
-  initialAutoUpdate?: boolean;
-  runs?: number;
-}): Promise<{
-  commands: string[];
-  settings: Record<string, unknown>;
-  guardExists: boolean;
-}> {
-  const root = await mkdtemp(path.join(tmpdir(), "archestra-marketplace-"));
-  const home = path.join(root, "home");
-  const claudeConfig = path.join(root, "claude-config");
-  const bin = path.join(root, "bin");
-  const settingsPath = path.join(claudeConfig, "settings.json");
-  const commandLog = path.join(root, "claude-commands.log");
-  const scriptPath = path.join(root, "setup.sh");
-  const fakeClaudePath = path.join(bin, "claude");
-  try {
-    await mkdir(claudeConfig, { recursive: true });
-    await mkdir(bin, { recursive: true });
-    const initialSource = params?.initialSource ?? "matching";
-    const declaration =
-      initialSource === "missing"
-        ? {}
-        : {
-            [AUTHENTICATED_SKILLS.marketplaceName]: {
-              source: {
-                source: "git",
-                url: "http://stack2.localhost9002/skills/marketplace.git",
-                headers: {
-                  Authorization: `Basic ${Buffer.from(
-                    initialSource === "changed"
-                      ? "archestra_mkt_old:"
-                      : "token:archestra_mkt_test",
-                  ).toString("base64")}`,
-                },
-              },
-              ...(params?.initialAutoUpdate === undefined
-                ? {}
-                : { autoUpdate: params.initialAutoUpdate }),
-            },
-          };
-    await writeFile(
-      settingsPath,
-      JSON.stringify({
-        unrelatedSetting: { keep: true },
-        extraKnownMarketplaces: {
-          "other-marketplace": {
-            source: { source: "git", url: "https://example.com/other.git" },
-          },
-          ...declaration,
-        },
-      }),
-      "utf8",
-    );
-    await writeFile(
-      fakeClaudePath,
-      `#!/usr/bin/env node
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-const settingsPath = process.env.CLAUDE_CONFIG_DIR + "/settings.json";
-const logPath = process.env.ARCHESTRA_TEST_COMMAND_LOG;
-fs.appendFileSync(logPath, args.join(" ") + "\\n");
-const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-const marketplaces = settings.extraKnownMarketplaces || (settings.extraKnownMarketplaces = {});
-function normalizeSource(value) {
-  const url = new URL(value);
-  const credentials = url.username
-    ? decodeURIComponent(url.username) + ":" + decodeURIComponent(url.password)
-    : null;
-  url.username = "";
-  url.password = "";
-  return {
-    source: "git",
-    url: url.toString(),
-    ...(credentials
-      ? { headers: { Authorization: "Basic " + Buffer.from(credentials).toString("base64") } }
-      : {}),
-  };
-}
-if (args[0] === "plugin" && args[1] === "marketplace" && args[2] === "add") {
-  if (process.env.ARCHESTRA_TEST_ADD_FAILURE === "1") {
-    console.error("Marketplace host is unavailable");
-    process.exit(1);
-  }
-  const source = args[args.length - 1];
-  const marketplace = ${JSON.stringify(AUTHENTICATED_SKILLS.marketplaceName)};
-  const declared = marketplaces[marketplace]?.source;
-  const normalized = normalizeSource(source);
-  if (declared && JSON.stringify(declared) !== JSON.stringify(normalized)) {
-    console.error("Cannot add marketplace because its network source differs from the one declared for it in settings");
-    process.exit(1);
-  }
-  marketplaces[marketplace] = { source: normalized };
-  fs.writeFileSync(settingsPath, JSON.stringify(settings));
-  process.exit(0);
-}
-if (args[0] === "plugin" && args[1] === "marketplace" && args[2] === "remove") {
-  delete marketplaces[args[args.length - 1]];
-  fs.writeFileSync(settingsPath, JSON.stringify(settings));
-  process.exit(0);
-}
-if (args[0] === "plugin" && args[1] === "install") {
-  console.log("INSTALL_RAN");
-}
-process.exit(0);
-`,
-      "utf8",
-    );
-    await chmod(fakeClaudePath, 0o755);
-    await writeFile(
-      scriptPath,
-      renderSetupScript({
-        ...fullContext("claude-code"),
-        mcp: null,
-        proxy: null,
-        skills: AUTHENTICATED_SKILLS,
-      }),
-      "utf8",
-    );
-    for (let run = 0; run < (params?.runs ?? 1); run++) {
-      await execFileAsync("bash", [scriptPath], {
-        env: {
-          ...process.env,
-          HOME: home,
-          CLAUDE_CONFIG_DIR: claudeConfig,
-          NO_COLOR: "1",
-          PATH: `${bin}:${process.env.PATH}`,
-          ARCHESTRA_TEST_COMMAND_LOG: commandLog,
-          ARCHESTRA_TEST_ADD_FAILURE: params?.addFailure ? "1" : "0",
-        },
-      });
-    }
-    const guard = await stat(
-      path.join(home, ".archestra", "claude-startup-guard.sh"),
-    ).then(
-      () => true,
-      () => false,
-    );
-    return {
-      commands: (await readFile(commandLog, "utf8"))
-        .trim()
-        .split("\n")
-        .filter(Boolean),
-      settings: JSON.parse(await readFile(settingsPath, "utf8")),
-      guardExists: guard,
-    };
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-}
 
 /**
  * Runs the Copilot CLI setup's skills step against a fake `copilot` that keeps
@@ -933,35 +669,33 @@ describe("renderSetupScript", () => {
   test.each([
     { clientId: "claude-code" as const, binary: "claude", mode: "-p" },
     { clientId: "codex" as const, binary: "codex", mode: "exec" },
-  ])("$clientId: installed and reinstalled wrappers preserve PATH resolution, arguments and exit status", async ({
-    clientId,
-    binary,
-    mode,
-  }) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-installer-"));
-    const home = path.join(root, "home");
-    const bin = path.join(root, "bin");
-    const alternateBin = path.join(root, "alternate-bin");
-    const scriptPath = path.join(root, "setup.sh");
-    const callsPath = path.join(root, "calls.jsonl");
-    const guard = STARTUP_GUARD_INSTALL[clientId];
-    const args = [
-      mode,
-      "two words",
-      "",
-      "single'quote",
-      'double"quote',
-      "$HOME",
-      "*",
-      "--flag=value",
-    ];
-    try {
-      await Promise.all([home, bin, alternateBin].map((dir) => mkdir(dir)));
-      for (const directory of [bin, alternateBin]) {
-        const executable = path.join(directory, binary);
-        await writeFile(
-          executable,
-          `#!/usr/bin/env node
+  ])(
+    "$clientId: installed and reinstalled wrappers preserve PATH resolution, arguments and exit status",
+    async ({ clientId, binary, mode }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-installer-"));
+      const home = path.join(root, "home");
+      const bin = path.join(root, "bin");
+      const alternateBin = path.join(root, "alternate-bin");
+      const scriptPath = path.join(root, "setup.sh");
+      const callsPath = path.join(root, "calls.jsonl");
+      const guard = STARTUP_GUARD_INSTALL[clientId];
+      const args = [
+        mode,
+        "two words",
+        "",
+        "single'quote",
+        'double"quote',
+        "$HOME",
+        "*",
+        "--flag=value",
+      ];
+      try {
+        await Promise.all([home, bin, alternateBin].map((dir) => mkdir(dir)));
+        for (const directory of [bin, alternateBin]) {
+          const executable = path.join(directory, binary);
+          await writeFile(
+            executable,
+            `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.ARCHESTRA_TEST_COMMAND_LOG, JSON.stringify({ executable: process.argv[1], args }) + "\\n");
@@ -982,124 +716,131 @@ if (args[0] === "mcp" && args[1] === "add") {
 }
 process.exit(args[0] === "mcp" ? 0 : 23);
 `,
-        );
-        await chmod(executable, 0o755);
-      }
-      await writeFile(
-        path.join(bin, "curl"),
-        `#!/bin/sh
+          );
+          await chmod(executable, 0o755);
+        }
+        await writeFile(
+          path.join(bin, "curl"),
+          `#!/bin/sh
 printf '%s\\n' '{"health":true}' >> "$ARCHESTRA_TEST_COMMAND_LOG"
 printf '%s' '{"mcp":"ok","llm":"ok"}'
 `,
-      );
-      await chmod(path.join(bin, "curl"), 0o755);
-      const sentinel = "export ARCHESTRA_TEST_PROFILE_PRESERVED=1\n";
-      await writeFile(path.join(home, ".bashrc"), sentinel);
-      await writeFile(path.join(home, ".zshrc"), sentinel);
-      await writeFile(
-        scriptPath,
-        renderSetupScript({
-          ...fullContext(clientId, "linux"),
-          proxy: null,
-          skills: null,
-        }),
-      );
-      const env = {
-        HOME: home,
-        CODEX_HOME: path.join(home, "custom codex"),
-        SHELL: "/bin/bash",
-        PATH: `${bin}:${process.env.PATH}`,
-        ARCHESTRA_TEST_COMMAND_LOG: callsPath,
-        NO_COLOR: "1",
-      };
-      for (let run = 0; run < 2; run++) {
-        await writeFile(callsPath, "");
-        await execFileAsync(
-          "bash",
-          [
-            "--noprofile",
-            "--norc",
-            "-c",
-            `
+        );
+        await chmod(path.join(bin, "curl"), 0o755);
+        const sentinel = "export ARCHESTRA_TEST_PROFILE_PRESERVED=1\n";
+        await writeFile(path.join(home, ".bashrc"), sentinel);
+        await writeFile(path.join(home, ".zshrc"), sentinel);
+        await writeFile(
+          scriptPath,
+          renderSetupScript({
+            ...fullContext(clientId, "linux"),
+            proxy: null,
+            skills: null,
+          }),
+        );
+        const env = {
+          HOME: home,
+          CODEX_HOME: path.join(home, "custom codex"),
+          SHELL: "/bin/bash",
+          PATH: `${bin}:${process.env.PATH}`,
+          ARCHESTRA_TEST_COMMAND_LOG: callsPath,
+          NO_COLOR: "1",
+        };
+        for (let run = 0; run < 2; run++) {
+          await writeFile(callsPath, "");
+          await execFileAsync(
+            "bash",
+            [
+              "--noprofile",
+              "--norc",
+              "-c",
+              `
 source "$HOME/.bashrc"
 export -f ${binary} 2>/dev/null || true
 cat "$1" | bash
 `,
-            "installer",
-            scriptPath,
-          ],
-          { env, cwd: home },
-        );
-        const setupCalls = (await readFile(callsPath, "utf8"))
-          .trim()
-          .split("\n")
-          .map((line) => JSON.parse(line));
-        expect(setupCalls.length).toBeGreaterThan(0);
-        expect(
-          setupCalls.every(
-            (call) =>
-              call.executable === path.join(bin, binary) &&
-              (call.args[0] === "mcp" ||
-                (clientId === "codex" &&
-                  (call.args[0] === "debug" ||
-                    call.args[0] === "sandbox" ||
-                    (call.args[0] === "help" && call.args[1] === "sandbox")))),
-          ),
-        ).toBe(true);
-        expect(setupCalls.some((call) => call.args.includes("add"))).toBe(true);
-        expect(
-          (await stat(path.join(home, guard.scriptRelpath))).mode & 0o111,
-        ).not.toBe(0);
-        for (const profile of [".bashrc", ".zshrc"]) {
-          const contents = await readFile(path.join(home, profile), "utf8");
-          expect(contents).toContain(sentinel);
-          expect(contents.split(guard.markerStart)).toHaveLength(2);
-        }
-        for (const directory of [bin, alternateBin]) {
-          await writeFile(callsPath, "");
-          await expect(
-            execFileAsync(
-              "bash",
-              [
-                "--noprofile",
-                "--norc",
-                "-c",
-                `
+              "installer",
+              scriptPath,
+            ],
+            { env, cwd: home },
+          );
+          const setupCalls = (await readFile(callsPath, "utf8"))
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+          expect(setupCalls.length).toBeGreaterThan(0);
+          expect(
+            setupCalls.every(
+              (call) =>
+                call.executable === path.join(bin, binary) &&
+                (call.args[0] === "mcp" ||
+                  (clientId === "codex" &&
+                    (call.args[0] === "debug" ||
+                      call.args[0] === "sandbox" ||
+                      (call.args[0] === "help" &&
+                        call.args[1] === "sandbox")))),
+            ),
+          ).toBe(true);
+          expect(setupCalls.some((call) => call.args.includes("add"))).toBe(
+            true,
+          );
+          expect(
+            (await stat(path.join(home, guard.scriptRelpath))).mode & 0o111,
+          ).not.toBe(0);
+          for (const profile of [".bashrc", ".zshrc"]) {
+            const contents = await readFile(path.join(home, profile), "utf8");
+            expect(contents).toContain(sentinel);
+            expect(contents.split(guard.markerStart)).toHaveLength(2);
+          }
+          for (const directory of [bin, alternateBin]) {
+            await writeFile(callsPath, "");
+            await expect(
+              execFileAsync(
+                "bash",
+                [
+                  "--noprofile",
+                  "--norc",
+                  "-c",
+                  `
 source "$HOME/.bashrc"
 test "$ARCHESTRA_TEST_PROFILE_PRESERVED" = 1 || exit 99
 ${binary} "$@"
 `,
-                "invoke",
-                ...args,
-              ],
-              { env: { ...env, PATH: `${directory}:${env.PATH}` }, cwd: home },
-            ),
-          ).rejects.toMatchObject({ code: 23 });
-          expect(
-            (await readFile(callsPath, "utf8"))
-              .trim()
-              .split("\n")
-              .map((line) => JSON.parse(line)),
-          ).toEqual([
-            { health: true },
-            { executable: path.join(directory, binary), args },
-          ]);
-          if (clientId === "codex") {
-            await expect(
-              readFile(
-                path.join(
-                  env.CODEX_HOME,
-                  "archestra-direct-model-catalog.json",
-                ),
+                  "invoke",
+                  ...args,
+                ],
+                {
+                  env: { ...env, PATH: `${directory}:${env.PATH}` },
+                  cwd: home,
+                },
               ),
-            ).rejects.toMatchObject({ code: "ENOENT" });
+            ).rejects.toMatchObject({ code: 23 });
+            expect(
+              (await readFile(callsPath, "utf8"))
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line)),
+            ).toEqual([
+              { health: true },
+              { executable: path.join(directory, binary), args },
+            ]);
+            if (clientId === "codex") {
+              await expect(
+                readFile(
+                  path.join(
+                    env.CODEX_HOME,
+                    "archestra-direct-model-catalog.json",
+                  ),
+                ),
+              ).rejects.toMatchObject({ code: "ENOENT" });
+            }
           }
         }
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   for (const clientId of ALL_CLIENTS) {
     test(`${clientId}: full script is valid bash with no placeholders`, async () => {
@@ -1403,117 +1144,6 @@ cli sh -c '[ -t 1 ] && echo TTY-VIA-CLI || echo PIPE-VIA-CLI; cat'`;
     expect(script).toContain(`claude mcp login ${MCP.serverName}`);
   });
 
-  test("claude-code: skips re-registration on matching normalized marketplace sources", async () => {
-    const result = await runClaudeMarketplaceRegistration({ runs: 2 });
-
-    expect(result.commands).toEqual([
-      `plugin install ${AUTHENTICATED_SKILLS.marketplaceName}@${AUTHENTICATED_SKILLS.marketplaceName}`,
-      `plugin install ${AUTHENTICATED_SKILLS.marketplaceName}@${AUTHENTICATED_SKILLS.marketplaceName}`,
-    ]);
-    expect(result.settings).toMatchObject({
-      unrelatedSetting: { keep: true },
-      extraKnownMarketplaces: {
-        "other-marketplace": {
-          source: { source: "git", url: "https://example.com/other.git" },
-        },
-        [AUTHENTICATED_SKILLS.marketplaceName]: {
-          source: {
-            source: "git",
-            url: "http://stack2.localhost9002/skills/marketplace.git",
-            headers: {
-              Authorization: `Basic ${Buffer.from("token:archestra_mkt_test").toString("base64")}`,
-            },
-          },
-        },
-      },
-    });
-    expect(result.guardExists).toBe(true);
-  });
-
-  test("claude-code: enables marketplace auto-update so shipped skill revisions reach the client", async () => {
-    const added = await runClaudeMarketplaceRegistration({
-      initialSource: "missing",
-    });
-    const existing = await runClaudeMarketplaceRegistration();
-
-    for (const result of [added, existing]) {
-      expect(result.settings).toMatchObject({
-        unrelatedSetting: { keep: true },
-        extraKnownMarketplaces: {
-          [AUTHENTICATED_SKILLS.marketplaceName]: { autoUpdate: true },
-        },
-      });
-      const marketplaces = result.settings.extraKnownMarketplaces as Record<
-        string,
-        Record<string, unknown>
-      >;
-      expect(marketplaces["other-marketplace"]).not.toHaveProperty(
-        "autoUpdate",
-      );
-    }
-  });
-
-  test("claude-code: keeps a user's explicit marketplace auto-update choice", async () => {
-    const result = await runClaudeMarketplaceRegistration({
-      initialAutoUpdate: false,
-      runs: 2,
-    });
-
-    expect(result.settings).toMatchObject({
-      extraKnownMarketplaces: {
-        [AUTHENTICATED_SKILLS.marketplaceName]: { autoUpdate: false },
-      },
-    });
-  });
-
-  test("claude-code: replaces only a changed user marketplace source before installing skills", async () => {
-    const result = await runClaudeMarketplaceRegistration({
-      initialSource: "changed",
-    });
-
-    expect(result.commands).toEqual([
-      `plugin marketplace remove --scope user ${AUTHENTICATED_SKILLS.marketplaceName}`,
-      `plugin marketplace add --scope user ${AUTHENTICATED_SKILLS.cloneUrl}`,
-      `plugin install ${AUTHENTICATED_SKILLS.marketplaceName}@${AUTHENTICATED_SKILLS.marketplaceName}`,
-    ]);
-    expect(result.settings).toMatchObject({
-      unrelatedSetting: { keep: true },
-      extraKnownMarketplaces: {
-        "other-marketplace": {
-          source: { source: "git", url: "https://example.com/other.git" },
-        },
-        [AUTHENTICATED_SKILLS.marketplaceName]: {
-          source: {
-            headers: {
-              Authorization: `Basic ${Buffer.from("token:archestra_mkt_test").toString("base64")}`,
-            },
-          },
-        },
-      },
-    });
-  });
-
-  test("claude-code: stops before installing skills when marketplace registration fails", async () => {
-    try {
-      await runClaudeMarketplaceRegistration({
-        addFailure: true,
-        initialSource: "missing",
-      });
-      throw new Error("expected marketplace registration to fail");
-    } catch (error) {
-      const result = error as {
-        code?: number;
-        stderr?: string;
-        stdout?: string;
-      };
-      expect(result.code).toBe(1);
-      expect(`${result.stdout}${result.stderr}`).toContain(
-        "Shared skills were not installed.",
-      );
-      expect(`${result.stdout}${result.stderr}`).not.toContain("INSTALL_RAN");
-    }
-  });
-
   test("copilot-cli: points an earlier marketplace registration at this setup's credential", async () => {
     // `copilot plugin marketplace add` refuses a name Copilot already holds,
     // so a re-run used to keep the earlier setup's credential and every
@@ -1545,40 +1175,46 @@ cli sh -c '[ -t 1 ] && echo TTY-VIA-CLI || echo PIPE-VIA-CLI; cat'`;
   test.each([
     ["current", []],
     ["missing", [`plugin marketplace add ${AUTHENTICATED_SKILLS.cloneUrl}`]],
-  ] as const)("copilot-cli: a %s marketplace registration ends on this setup's source", async (initialSource, commands) => {
-    const result = await runCopilotMarketplaceRegistration({ initialSource });
+  ] as const)(
+    "copilot-cli: a %s marketplace registration ends on this setup's source",
+    async (initialSource, commands) => {
+      const result = await runCopilotMarketplaceRegistration({ initialSource });
 
-    expect(result.commands).toEqual(commands);
-    expect(result.settings).toMatchObject({
-      extraKnownMarketplaces: {
-        [AUTHENTICATED_SKILLS.marketplaceName]: {
-          source: { source: "git", url: AUTHENTICATED_SKILLS.cloneUrl },
+      expect(result.commands).toEqual(commands);
+      expect(result.settings).toMatchObject({
+        extraKnownMarketplaces: {
+          [AUTHENTICATED_SKILLS.marketplaceName]: {
+            source: { source: "git", url: AUTHENTICATED_SKILLS.cloneUrl },
+          },
         },
-      },
-    });
-    expect(result.output).not.toContain(
-      "Marketplace may already be registered",
-    );
-  });
+      });
+      expect(result.output).not.toContain(
+        "Marketplace may already be registered",
+      );
+    },
+  );
 
   test.each([
     ["macos", [], 'Marketplace "acme-skills" registered'],
     ["windows", [], 'Marketplace "acme-skills" registered'],
     ["macos", ["acme-plugin"], 'Installed from "acme-skills"'],
-  ] as const)("copilot-cli on %s with plugins %j says what setup did with the marketplace", (platform, pluginNames, detail) => {
-    // Copilot installs only the plugins setup names; the shared skills are
-    // added from its marketplace browser, as the closing note says.
-    const script = renderSetupScript({
-      ...fullContext("copilot-cli", platform),
-      skills: { ...AUTHENTICATED_SKILLS, pluginNames: [...pluginNames] },
-    });
-    expect(script).toContain(detail);
-    expect(script).not.toContain(
-      pluginNames.length === 0
-        ? 'Installed from "acme-skills"'
-        : 'Marketplace "acme-skills" registered',
-    );
-  });
+  ] as const)(
+    "copilot-cli on %s with plugins %j says what setup did with the marketplace",
+    (platform, pluginNames, detail) => {
+      // Copilot installs only the plugins setup names; the shared skills are
+      // added from its marketplace browser, as the closing note says.
+      const script = renderSetupScript({
+        ...fullContext("copilot-cli", platform),
+        skills: { ...AUTHENTICATED_SKILLS, pluginNames: [...pluginNames] },
+      });
+      expect(script).toContain(detail);
+      expect(script).not.toContain(
+        pluginNames.length === 0
+          ? 'Installed from "acme-skills"'
+          : 'Marketplace "acme-skills" registered',
+      );
+    },
+  );
 
   test("copilot-cli on Windows points an earlier marketplace registration at this setup's source", () => {
     const script = renderSetupScript({
@@ -1734,18 +1370,18 @@ cli sh -c '[ -t 1 ] && echo TTY-VIA-CLI || echo PIPE-VIA-CLI; cat'`;
     expect(script).toContain(`claude mcp login ${MCP.serverName}`);
   });
 
-  test.each([
-    "macos",
-    "windows",
-  ] as const)("opencode (%s): the ending offers sign-in and a launch command", (platform) => {
-    const script = renderSetupScript(fullContext("opencode", platform));
-    expect(script).toContain(`opencode mcp auth ${MCP.serverName}`);
-    expect(script).toContain(`opencode --prompt '${STARTER_PROMPT}'`);
-    expect(script).toContain("If OpenCode is already open, close it first");
-    // No instructions addressed to an agent.
-    expect(script).not.toContain("relay the URL");
-    expect(script).not.toContain("tell the user");
-  });
+  test.each(["macos", "windows"] as const)(
+    "opencode (%s): the ending offers sign-in and a launch command",
+    (platform) => {
+      const script = renderSetupScript(fullContext("opencode", platform));
+      expect(script).toContain(`opencode mcp auth ${MCP.serverName}`);
+      expect(script).toContain(`opencode --prompt '${STARTER_PROMPT}'`);
+      expect(script).toContain("If OpenCode is already open, close it first");
+      // No instructions addressed to an agent.
+      expect(script).not.toContain("relay the URL");
+      expect(script).not.toContain("tell the user");
+    },
+  );
 
   test("opencode: rerunning setup preserves a connected gateway and LLM proxy without requiring OAuth again", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "opencode-rerun-"));
@@ -1827,201 +1463,203 @@ esac
     }
   });
 
-  test.each([
-    "macos",
-    "windows",
-  ] as const)("opencode (%s): preserves provider/model ids and routes native providers", (platform) => {
-    const script = renderSetupScript({
-      ...fullContext("opencode", platform),
-      proxy: OPENAI_PASSTHROUGH_PROXY,
-    });
+  test.each(["macos", "windows"] as const)(
+    "opencode (%s): preserves provider/model ids and routes native providers",
+    (platform) => {
+      const script = renderSetupScript({
+        ...fullContext("opencode", platform),
+        proxy: OPENAI_PASSTHROUGH_PROXY,
+      });
 
-    expect(script).not.toContain(".opencode/opencode.json");
-    expect(script).toContain(EXTERNAL_AGENT_ID_HEADER);
-    expect(script).toContain(OPENCODE_CLIENT_ID);
-    expect(script).toContain("/v1/anthropic/v1");
-    expect(script).toContain("/v1/gemini/v1beta");
-    expect(script).toContain("moonshotai");
-    expect(script).toContain("kimi-code-plan-global");
-    expect(script).toContain("/v1/kimi-code");
-    expect(script).toContain("enabled_providers");
-    expect(script).toContain("archestra-llm-proxy.js");
-    expect(script).toContain("opencode-routing-plugin-state.json");
-    expect(script).not.toContain('cfg["model"]');
-    expect(script).not.toContain("Set-ArchProp $archCfg 'model'");
-  });
+      expect(script).not.toContain(".opencode/opencode.json");
+      expect(script).toContain(EXTERNAL_AGENT_ID_HEADER);
+      expect(script).toContain(OPENCODE_CLIENT_ID);
+      expect(script).toContain("/v1/anthropic/v1");
+      expect(script).toContain("/v1/gemini/v1beta");
+      expect(script).toContain("moonshotai");
+      expect(script).toContain("kimi-code-plan-global");
+      expect(script).toContain("/v1/kimi-code");
+      expect(script).toContain("enabled_providers");
+      expect(script).toContain("archestra-llm-proxy.js");
+      expect(script).toContain("opencode-routing-plugin-state.json");
+      expect(script).not.toContain('cfg["model"]');
+      expect(script).not.toContain("Set-ArchProp $archCfg 'model'");
+    },
+  );
 
-  test.each([
-    "linux",
-    "windows",
-  ] as const)("opencode (%s): reconnecting a Kimi key clears the model an older connection pinned", (platform) => {
-    const script = renderSetupScript({
-      ...fullContext("opencode", platform),
-      proxy: {
-        ...OPENAI_PASSTHROUGH_PROXY,
-        provider: "kimi",
-        providerLabel: "Moonshot (Kimi)",
-        url: "https://archestra.example.com/v1/kimi",
-      },
-    });
+  test.each(["linux", "windows"] as const)(
+    "opencode (%s): reconnecting a Kimi key clears the model an older connection pinned",
+    (platform) => {
+      const script = renderSetupScript({
+        ...fullContext("opencode", platform),
+        proxy: {
+          ...OPENAI_PASSTHROUGH_PROXY,
+          provider: "kimi",
+          providerLabel: "Moonshot (Kimi)",
+          url: "https://archestra.example.com/v1/kimi",
+        },
+      });
 
-    // Older connections pinned the Kimi default of their time; a later
-    // default must not stop the cleanup from recognizing that pin.
-    expect(script).toContain("moonshotai/kimi-k2-0711-preview");
-    expect(script).not.toContain(
-      `moonshotai/${PROVIDER_MODEL_TIERS.kimi.normal}`,
-    );
-  });
+      // Older connections pinned the Kimi default of their time; a later
+      // default must not stop the cleanup from recognizing that pin.
+      expect(script).toContain("moonshotai/kimi-k2-0711-preview");
+      expect(script).not.toContain(
+        `moonshotai/${PROVIDER_MODEL_TIERS.kimi.normal}`,
+      );
+    },
+  );
 
   test.each([
     ["opencode v2.0.25", 'id: "archestra.llm-proxy"'],
     ["1.18.30", "export const ArchestraLlmProxy"],
     ["", "export const ArchestraLlmProxy"],
-  ])("opencode setup installs the routing plugin for the reported version (%j)", async (version, expected) => {
-    const script = renderSetupScript({
-      ...fullContext("opencode", "linux"),
-      proxy: OPENAI_PASSTHROUGH_PROXY,
-    });
-    const detectStart = script.indexOf("ARCHESTRA_OPENCODE_MAJOR=");
-    const detectEnd = script.indexOf(
-      "ARCHESTRA_OPENCODE_MAJOR=1",
-      detectStart + 1,
-    );
-    const pluginStart = script.indexOf("ARCHESTRA_OC_PLUGIN=");
-    const pluginEnd = script.indexOf(
-      'ok "Installed the OpenCode LLM proxy routing guard"',
-    );
-    expect(detectStart).toBeGreaterThan(-1);
-    expect(detectEnd).toBeGreaterThan(detectStart);
-    expect(pluginStart).toBeGreaterThan(detectEnd);
-    expect(pluginEnd).toBeGreaterThan(pluginStart);
+  ])(
+    "opencode setup installs the routing plugin for the reported version (%j)",
+    async (version, expected) => {
+      const script = renderSetupScript({
+        ...fullContext("opencode", "linux"),
+        proxy: OPENAI_PASSTHROUGH_PROXY,
+      });
+      const detectStart = script.indexOf("ARCHESTRA_OPENCODE_MAJOR=");
+      const detectEnd = script.indexOf(
+        "ARCHESTRA_OPENCODE_MAJOR=1",
+        detectStart + 1,
+      );
+      const pluginStart = script.indexOf("ARCHESTRA_OC_PLUGIN=");
+      const pluginEnd = script.indexOf(
+        'ok "Installed the OpenCode LLM proxy routing guard"',
+      );
+      expect(detectStart).toBeGreaterThan(-1);
+      expect(detectEnd).toBeGreaterThan(detectStart);
+      expect(pluginStart).toBeGreaterThan(detectEnd);
+      expect(pluginEnd).toBeGreaterThan(pluginStart);
 
-    const root = await mkdtemp(path.join(tmpdir(), "opencode-version-"));
-    const home = path.join(root, "home");
-    const bin = path.join(root, "bin");
-    try {
-      await mkdir(home);
-      await mkdir(bin);
-      await writeFile(
-        path.join(bin, "opencode"),
-        `#!/usr/bin/env bash
+      const root = await mkdtemp(path.join(tmpdir(), "opencode-version-"));
+      const home = path.join(root, "home");
+      const bin = path.join(root, "bin");
+      try {
+        await mkdir(home);
+        await mkdir(bin);
+        await writeFile(
+          path.join(bin, "opencode"),
+          `#!/usr/bin/env bash
 [ "$1" = "--version" ] && [ -n "$FAKE_OPENCODE_VERSION" ] && printf '%s\\n' "$FAKE_OPENCODE_VERSION" && exit 0
 exit 1
 `,
-      );
-      await chmod(path.join(bin, "opencode"), 0o755);
-      const block = path.join(root, "plugin.sh");
-      await writeFile(
-        block,
-        `set -euo pipefail
+        );
+        await chmod(path.join(bin, "opencode"), 0o755);
+        const block = path.join(root, "plugin.sh");
+        await writeFile(
+          block,
+          `set -euo pipefail
 err() { :; }
 ok() { :; }
 ARCHESTRA_OPENCODE_CONFIG="$HOME/.config/opencode/opencode.json"
 ${script.slice(detectStart, detectEnd + "ARCHESTRA_OPENCODE_MAJOR=1".length)}
 ${script.slice(pluginStart, pluginEnd)}
 `,
-      );
-      await execFileAsync("bash", [block], {
-        env: {
-          ...process.env,
-          HOME: home,
-          PATH: `${bin}:${process.env.PATH}`,
-          FAKE_OPENCODE_VERSION: version,
-        },
-      });
-      const plugin = await readFile(
-        path.join(
-          home,
-          ".config",
-          "opencode",
-          "plugins",
-          "archestra-llm-proxy.js",
-        ),
-        "utf8",
-      );
-      expect(plugin).toContain(expected);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  test.each([
-    "macos",
-    "windows",
-  ] as const)("kilo (%s): sets up Kilo Code in its own folders and never touches OpenCode's", (platform) => {
-    const script = renderSetupScript({
-      ...fullContext("kilo", platform),
-      proxy: OPENAI_PASSTHROUGH_PROXY,
-      runtimeHandoffInstructions: "Hand runtime work to Archestra.",
-    });
-
-    expect(script).toContain("kilo.json");
-    expect(script).toContain("kilo-routing-plugin-state.json");
-    expect(script).toContain("archestra-llm-proxy.js");
-    expect(script).toContain(KILO_CLIENT_ID);
-    expect(script).toContain("ARCHESTRA_KILO_GUARD");
-    expect(script).toContain("KILO_CONFIG_CONTENT");
-    expect(script).toContain(`kilo mcp auth ${MCP.serverName}`);
-    expect(script).toContain(`kilo --prompt '${STARTER_PROMPT}'`);
-    expect(script).toContain("If Kilo Code is already open, close it first");
-    // The guard removes the handoff plugin it installed when it removes itself.
-    expect(script).toContain(
-      platform === "windows"
-        ? "($GuardPath + '.prompt.md'), ($GuardPath + '.handoff.mjs')"
-        : '"$GUARD_PATH.prompt.md" "$GUARD_PATH.handoff.mjs"',
-    );
-    for (const openCodeOnly of [
-      "opencode.json",
-      "opencode-routing-plugin-state",
-      "opencode-connection-state",
-      "OPENCODE_CONFIG_CONTENT",
-      "ARCHESTRA_OPENCODE_GUARD",
-      "opencode mcp",
-      "opencode --",
-      "/opencode/",
-      "'opencode'",
-    ]) {
-      expect(script).not.toContain(openCodeOnly);
-    }
-  });
-
-  test.each([
-    false,
-    true,
-  ])("kilo: migrates a private JSONC gateway into a private managed config (existing config: %s)", async (existingConfig) => {
-    const root = await mkdtemp(path.join(tmpdir(), "kilo-setup-"));
-    const home = path.join(root, "home");
-    const bin = path.join(root, "bin");
-    const scriptPath = path.join(root, "setup.sh");
-    const commandLog = path.join(root, "kilo-commands.log");
-    try {
-      await mkdir(home);
-      await mkdir(bin);
-      const siblingPath = path.join(home, ".config/kilo/kilo.jsonc");
-      await mkdir(path.dirname(siblingPath), { recursive: true });
-      await writeFile(
-        siblingPath,
-        JSON.stringify({
-          mcp: {
-            my_gateway: {
-              type: "remote",
-              url: MCP.url,
-              enabled: true,
-              headers: { Authorization: "Bearer example-test-token" },
-            },
+        );
+        await execFileAsync("bash", [block], {
+          env: {
+            ...process.env,
+            HOME: home,
+            PATH: `${bin}:${process.env.PATH}`,
+            FAKE_OPENCODE_VERSION: version,
           },
-        }),
-      );
-      await chmod(siblingPath, 0o600);
-      if (existingConfig) {
-        const ownedPath = path.join(home, ".config/kilo/kilo.json");
-        await writeFile(ownedPath, "{}");
-        await chmod(ownedPath, 0o644);
+        });
+        const plugin = await readFile(
+          path.join(
+            home,
+            ".config",
+            "opencode",
+            "plugins",
+            "archestra-llm-proxy.js",
+          ),
+          "utf8",
+        );
+        expect(plugin).toContain(expected);
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-      // Kilo numbers its releases 7.x; OpenCode's check would read that as v2.
-      await writeFile(
-        path.join(bin, "kilo"),
-        `#!/usr/bin/env bash
+    },
+  );
+
+  test.each(["macos", "windows"] as const)(
+    "kilo (%s): sets up Kilo Code in its own folders and never touches OpenCode's",
+    (platform) => {
+      const script = renderSetupScript({
+        ...fullContext("kilo", platform),
+        proxy: OPENAI_PASSTHROUGH_PROXY,
+        runtimeHandoffInstructions: "Hand runtime work to Archestra.",
+      });
+
+      expect(script).toContain("kilo.json");
+      expect(script).toContain("kilo-routing-plugin-state.json");
+      expect(script).toContain("archestra-llm-proxy.js");
+      expect(script).toContain(KILO_CLIENT_ID);
+      expect(script).toContain("ARCHESTRA_KILO_GUARD");
+      expect(script).toContain("KILO_CONFIG_CONTENT");
+      expect(script).toContain(`kilo mcp auth ${MCP.serverName}`);
+      expect(script).toContain(`kilo --prompt '${STARTER_PROMPT}'`);
+      expect(script).toContain("If Kilo Code is already open, close it first");
+      // The guard removes the handoff plugin it installed when it removes itself.
+      expect(script).toContain(
+        platform === "windows"
+          ? "($GuardPath + '.prompt.md'), ($GuardPath + '.handoff.mjs')"
+          : '"$GUARD_PATH.prompt.md" "$GUARD_PATH.handoff.mjs"',
+      );
+      for (const openCodeOnly of [
+        "opencode.json",
+        "opencode-routing-plugin-state",
+        "opencode-connection-state",
+        "OPENCODE_CONFIG_CONTENT",
+        "ARCHESTRA_OPENCODE_GUARD",
+        "opencode mcp",
+        "opencode --",
+        "/opencode/",
+        "'opencode'",
+      ]) {
+        expect(script).not.toContain(openCodeOnly);
+      }
+    },
+  );
+
+  test.each([false, true])(
+    "kilo: migrates a private JSONC gateway into a private managed config (existing config: %s)",
+    async (existingConfig) => {
+      const root = await mkdtemp(path.join(tmpdir(), "kilo-setup-"));
+      const home = path.join(root, "home");
+      const bin = path.join(root, "bin");
+      const scriptPath = path.join(root, "setup.sh");
+      const commandLog = path.join(root, "kilo-commands.log");
+      try {
+        await mkdir(home);
+        await mkdir(bin);
+        const siblingPath = path.join(home, ".config/kilo/kilo.jsonc");
+        await mkdir(path.dirname(siblingPath), { recursive: true });
+        await writeFile(
+          siblingPath,
+          JSON.stringify({
+            mcp: {
+              my_gateway: {
+                type: "remote",
+                url: MCP.url,
+                enabled: true,
+                headers: { Authorization: "Bearer example-test-token" },
+              },
+            },
+          }),
+        );
+        await chmod(siblingPath, 0o600);
+        if (existingConfig) {
+          const ownedPath = path.join(home, ".config/kilo/kilo.json");
+          await writeFile(ownedPath, "{}");
+          await chmod(ownedPath, 0o644);
+        }
+        // Kilo numbers its releases 7.x; OpenCode's check would read that as v2.
+        await writeFile(
+          path.join(bin, "kilo"),
+          `#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_KILO_LOG"
 case "$1 $2" in
   "--version ") printf '7.8.8\n' ;;
@@ -2030,67 +1668,68 @@ case "$1 $2" in
   *) exit 1 ;;
 esac
 `,
-      );
-      await chmod(path.join(bin, "kilo"), 0o755);
-      await writeFile(
-        scriptPath,
-        renderSetupScript({
-          ...fullContext("kilo", "linux"),
-          proxy: OPENAI_PASSTHROUGH_PROXY,
-          skills: null,
-        }).replace("#!/usr/bin/env bash", "#!/usr/bin/env bash\numask 022"),
-      );
-      const result = await execFileAsync("bash", [scriptPath], {
-        cwd: root,
-        env: {
-          ...process.env,
-          HOME: home,
-          XDG_CONFIG_HOME: path.join(home, ".config"),
-          XDG_DATA_HOME: path.join(home, ".local", "share"),
-          PATH: `${bin}:${process.env.PATH}`,
-          FAKE_KILO_LOG: commandLog,
-        },
-      });
+        );
+        await chmod(path.join(bin, "kilo"), 0o755);
+        await writeFile(
+          scriptPath,
+          renderSetupScript({
+            ...fullContext("kilo", "linux"),
+            proxy: OPENAI_PASSTHROUGH_PROXY,
+            skills: null,
+          }).replace("#!/usr/bin/env bash", "#!/usr/bin/env bash\numask 022"),
+        );
+        const result = await execFileAsync("bash", [scriptPath], {
+          cwd: root,
+          env: {
+            ...process.env,
+            HOME: home,
+            XDG_CONFIG_HOME: path.join(home, ".config"),
+            XDG_DATA_HOME: path.join(home, ".local", "share"),
+            PATH: `${bin}:${process.env.PATH}`,
+            FAKE_KILO_LOG: commandLog,
+          },
+        });
 
-      expect(result.stdout).toContain("prod_gateway needs authentication");
-      expect(result.stdout).toContain("Kilo Code is connected to Archestra.");
-      const config = JSON.parse(
-        await readFile(path.join(home, ".config/kilo/kilo.json"), "utf8"),
-      );
-      expect(config.$schema).toBe("https://app.kilo.ai/config.json");
-      expect(config.mcp[MCP.serverName]).toEqual({
-        type: "remote",
-        url: MCP.url,
-        headers: { Authorization: "Bearer example-test-token" },
-      });
-      const sibling = JSON.parse(await readFile(siblingPath, "utf8"));
-      expect(sibling.mcp.my_gateway.enabled).toBe(false);
-      expect(
-        (await stat(path.join(home, ".config/kilo/kilo.json"))).mode & 0o777,
-      ).toBe(0o600);
-      expect(
-        Object.entries({ ...config.mcp, ...sibling.mcp })
-          .filter(
-            ([, entry]) => (entry as { enabled?: boolean }).enabled !== false,
-          )
-          .map(([name]) => name),
-      ).toEqual([MCP.serverName]);
-      const plugin = await readFile(
-        path.join(home, ".config/kilo/plugins/archestra-llm-proxy.js"),
-        "utf8",
-      );
-      expect(plugin).toContain("export const ArchestraLlmProxy");
-      expect(plugin).toContain('const clientDir = "kilo";');
-      expect(plugin).toContain(`"${EXTERNAL_AGENT_ID_HEADER}":"kilo"`);
-      await expect(
-        readFile(path.join(home, ".config/opencode/opencode.json")),
-      ).rejects.toThrow();
-      // The script never asks Kilo its version: OpenCode 1's API is fixed.
-      expect(await readFile(commandLog, "utf8")).not.toContain("--version");
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+        expect(result.stdout).toContain("prod_gateway needs authentication");
+        expect(result.stdout).toContain("Kilo Code is connected to Archestra.");
+        const config = JSON.parse(
+          await readFile(path.join(home, ".config/kilo/kilo.json"), "utf8"),
+        );
+        expect(config.$schema).toBe("https://app.kilo.ai/config.json");
+        expect(config.mcp[MCP.serverName]).toEqual({
+          type: "remote",
+          url: MCP.url,
+          headers: { Authorization: "Bearer example-test-token" },
+        });
+        const sibling = JSON.parse(await readFile(siblingPath, "utf8"));
+        expect(sibling.mcp.my_gateway.enabled).toBe(false);
+        expect(
+          (await stat(path.join(home, ".config/kilo/kilo.json"))).mode & 0o777,
+        ).toBe(0o600);
+        expect(
+          Object.entries({ ...config.mcp, ...sibling.mcp })
+            .filter(
+              ([, entry]) => (entry as { enabled?: boolean }).enabled !== false,
+            )
+            .map(([name]) => name),
+        ).toEqual([MCP.serverName]);
+        const plugin = await readFile(
+          path.join(home, ".config/kilo/plugins/archestra-llm-proxy.js"),
+          "utf8",
+        );
+        expect(plugin).toContain("export const ArchestraLlmProxy");
+        expect(plugin).toContain('const clientDir = "kilo";');
+        expect(plugin).toContain(`"${EXTERNAL_AGENT_ID_HEADER}":"kilo"`);
+        await expect(
+          readFile(path.join(home, ".config/opencode/opencode.json")),
+        ).rejects.toThrow();
+        // The script never asks Kilo its version: OpenCode 1's API is fixed.
+        expect(await readFile(commandLog, "utf8")).not.toContain("--version");
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   test.each([
     {
@@ -2113,47 +1752,47 @@ esac
       authMode: "virtual-key" as const,
       provider: "anthropic" as const,
     },
-  ])("OpenCode $major $authMode setup carries a large catalog in the plugin and writes no provider", async ({
-    major,
-    authMode,
-    provider,
-  }) => {
-    const models = Array.from({ length: 1500 }, (_, i) => ({
-      id: `accounts/example/models/coder-${i}`,
-      name: `Coding model ${i}`,
-      context: 200000,
-      output: 8192,
-    }));
-    const script = renderSetupScript({
-      ...fullContext("opencode", "linux"),
-      proxy: {
-        ...PROXY,
-        authMode,
-        provider,
-        primaryProviders: [
-          { provider, name: "Selected inference", models },
-          ...(authMode === "primary-providers"
-            ? [
-                {
-                  provider: "openai" as const,
-                  name: "My subscription",
-                  models: [models[0]],
-                },
-              ]
-            : []),
-        ],
-      },
-    });
-    const start = script.indexOf('say "Configuring model providers');
-    const end = script.indexOf("\nsay ", start + 5);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const home = await mkdtemp(path.join(tmpdir(), "opencode-primary-script-"));
-    try {
-      const block = path.join(home, "install.sh");
-      await writeFile(
-        block,
-        `set -euo pipefail
+  ])(
+    "OpenCode $major $authMode setup carries a large catalog in the plugin and writes no provider",
+    async ({ major, authMode, provider }) => {
+      const models = Array.from({ length: 1500 }, (_, i) => ({
+        id: `accounts/example/models/coder-${i}`,
+        name: `Coding model ${i}`,
+        context: 200000,
+        output: 8192,
+      }));
+      const script = renderSetupScript({
+        ...fullContext("opencode", "linux"),
+        proxy: {
+          ...PROXY,
+          authMode,
+          provider,
+          primaryProviders: [
+            { provider, name: "Selected inference", models },
+            ...(authMode === "primary-providers"
+              ? [
+                  {
+                    provider: "openai" as const,
+                    name: "My subscription",
+                    models: [models[0]],
+                  },
+                ]
+              : []),
+          ],
+        },
+      });
+      const start = script.indexOf('say "Configuring model providers');
+      const end = script.indexOf("\nsay ", start + 5);
+      expect(start).toBeGreaterThan(-1);
+      expect(end).toBeGreaterThan(start);
+      const home = await mkdtemp(
+        path.join(tmpdir(), "opencode-primary-script-"),
+      );
+      try {
+        const block = path.join(home, "install.sh");
+        await writeFile(
+          block,
+          `set -euo pipefail
 say() { :; }
 ok() { :; }
 err() { echo "$*" >&2; }
@@ -2161,49 +1800,50 @@ ARCHESTRA_OPENCODE_MAJOR=${major}
 ARCHESTRA_OPENCODE_CONFIG="$HOME/.config/opencode/opencode.json"
 ${script.slice(start, end)}
 `,
-      );
-      await execFileAsync("bash", [block], {
-        env: {
-          ...process.env,
-          HOME: home,
-          XDG_CONFIG_HOME: path.join(home, ".config"),
-        },
-      });
-      // The client's config gains no provider: the plugin filters the
-      // client's own catalog from the routes and model lists it carries.
-      await expect(
-        readFile(path.join(home, ".config/opencode/opencode.json")),
-      ).rejects.toThrow();
-      const plugin = await readFile(
-        path.join(home, ".config/opencode/plugins/archestra-llm-proxy.js"),
-        "utf8",
-      );
-      const embedded = (name: string) =>
-        JSON.parse(
-          plugin.match(new RegExp(`const ${name} = (.*);`))?.[1] ?? "null",
-        ) as Record<string, unknown>;
-      const routes = embedded("catalogRoutes");
-      const managed = embedded("catalogManaged") as Record<string, string[]>;
-      const suffix = provider === "anthropic" ? "/v1" : "";
-      expect(routes[provider]).toBe(
-        `https://archestra.example.com/v1/${provider}${suffix}`,
-      );
-      expect(managed[provider]).toHaveLength(1500);
-      expect(managed[provider][0]).toBe(models[0].id);
-      expect(
-        Object.keys(routes).some((id) => id.startsWith("archestra-")),
-      ).toBe(false);
-      if (authMode === "primary-providers") {
-        expect(routes.openai).toBe("https://archestra.example.com/v1/openai");
-        expect(managed.openai).toEqual([models[0].id]);
-      } else {
-        expect(routes).not.toHaveProperty("openai");
-        expect(Object.keys(routes)).toEqual([provider]);
+        );
+        await execFileAsync("bash", [block], {
+          env: {
+            ...process.env,
+            HOME: home,
+            XDG_CONFIG_HOME: path.join(home, ".config"),
+          },
+        });
+        // The client's config gains no provider: the plugin filters the
+        // client's own catalog from the routes and model lists it carries.
+        await expect(
+          readFile(path.join(home, ".config/opencode/opencode.json")),
+        ).rejects.toThrow();
+        const plugin = await readFile(
+          path.join(home, ".config/opencode/plugins/archestra-llm-proxy.js"),
+          "utf8",
+        );
+        const embedded = (name: string) =>
+          JSON.parse(
+            plugin.match(new RegExp(`const ${name} = (.*);`))?.[1] ?? "null",
+          ) as Record<string, unknown>;
+        const routes = embedded("catalogRoutes");
+        const managed = embedded("catalogManaged") as Record<string, string[]>;
+        const suffix = provider === "anthropic" ? "/v1" : "";
+        expect(routes[provider]).toBe(
+          `https://archestra.example.com/v1/${provider}${suffix}`,
+        );
+        expect(managed[provider]).toHaveLength(1500);
+        expect(managed[provider][0]).toBe(models[0].id);
+        expect(
+          Object.keys(routes).some((id) => id.startsWith("archestra-")),
+        ).toBe(false);
+        if (authMode === "primary-providers") {
+          expect(routes.openai).toBe("https://archestra.example.com/v1/openai");
+          expect(managed.openai).toEqual([models[0].id]);
+        } else {
+          expect(routes).not.toHaveProperty("openai");
+          expect(Object.keys(routes)).toEqual([provider]);
+        }
+      } finally {
+        await rm(home, { recursive: true, force: true });
       }
-    } finally {
-      await rm(home, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   test("opencode provider-key merge preserves local auth options and model selection", async () => {
     const script = renderSetupScript({
@@ -2531,149 +2171,6 @@ ${script.slice(start, end)}
     expect(script).not.toContain("export AWS_BEARER_TOKEN_BEDROCK");
   });
 
-  test("claude-code passthrough merge: preserves existing headers, no duplicate on re-run", async () => {
-    // Existing user header must survive; ours is appended once and replaced
-    // (not duplicated) on a second run.
-    const first = await runClaudeSettingsMerge({
-      existing: { env: { ANTHROPIC_CUSTOM_HEADERS: "X-Foo: bar" } },
-    });
-    expect(first.env.ANTHROPIC_CUSTOM_HEADERS).toContain("X-Foo: bar");
-    expect(first.env.ANTHROPIC_CUSTOM_HEADERS).toContain(AGENT_ID_HEADER_LINE);
-    expect(first.env.ANTHROPIC_CUSTOM_HEADERS).toContain(
-      "X-Archestra-Virtual-Key: arch_passthroughcafe",
-    );
-
-    const second = await runClaudeSettingsMerge({ existing: first });
-    const lines = second.env.ANTHROPIC_CUSTOM_HEADERS.split("\n");
-    // Both of our headers appear exactly once after a re-run; the user's stays.
-    expect(lines.filter((l) => l.startsWith("X-Archestra-Agent-Id:"))).toEqual([
-      AGENT_ID_HEADER_LINE,
-    ]);
-    expect(
-      lines.filter((l) => l.startsWith("X-Archestra-Virtual-Key:")),
-    ).toEqual(["X-Archestra-Virtual-Key: arch_passthroughcafe"]);
-    expect(second.env.ANTHROPIC_CUSTOM_HEADERS).toContain("X-Foo: bar");
-  });
-
-  test.each([
-    "arch_",
-    "archestra_",
-  ])("claude-code settings merge: switching to passthrough removes %s primary credentials", async (prefix) => {
-    const standard = await runClaudeSettingsMerge({
-      proxy: { ...PROXY, virtualKey: `${prefix}revoked` },
-      existing: {
-        env: { ANTHROPIC_API_KEY: `${prefix}older-key`, KEEP_ME: "value" },
-        permissions: { deny: ["Bash"] },
-      },
-    });
-    const passthrough = await runClaudeSettingsMerge({ existing: standard });
-    expect(passthrough.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
-    expect(passthrough.env.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(passthrough.env.KEEP_ME).toBe("value");
-    expect(passthrough.permissions).toEqual({ deny: ["Bash"] });
-    expect(passthrough.env.ANTHROPIC_CUSTOM_HEADERS).toContain(
-      "X-Archestra-Virtual-Key: arch_passthroughcafe",
-    );
-  });
-
-  test.each([
-    "arch_stale",
-    "archestra_stale",
-  ])("claude-code virtual-key settings merge: removes a stale primary API key (%s)", async (credential) => {
-    const result = await runClaudeSettingsMerge({
-      proxy: PROXY,
-      existing: {
-        env: {
-          ANTHROPIC_API_KEY: credential,
-          ANTHROPIC_CUSTOM_HEADERS:
-            "X-User: retained\nX-Archestra-Virtual-Key: arch_old-attribution",
-        },
-      },
-    });
-    expect(result.env.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(result.env.ANTHROPIC_AUTH_TOKEN).toBe(PROXY.virtualKey);
-    expect(result.env.ANTHROPIC_CUSTOM_HEADERS).toBe(
-      `X-User: retained\n${AGENT_ID_HEADER_LINE}`,
-    );
-  });
-
-  test("claude-code virtual-key settings merge: preserves a provider API key", async () => {
-    const result = await runClaudeSettingsMerge({
-      proxy: PROXY,
-      existing: { env: { ANTHROPIC_API_KEY: "sk-ant-api-provider-key" } },
-    });
-    expect(result.env.ANTHROPIC_API_KEY).toBe("sk-ant-api-provider-key");
-    expect(result.env.ANTHROPIC_AUTH_TOKEN).toBe(PROXY.virtualKey);
-  });
-
-  test("claude-code settings merge: passthrough preserves provider credentials", async () => {
-    const env = {
-      ANTHROPIC_AUTH_TOKEN: "sk-ant-oat-provider-token",
-      ANTHROPIC_API_KEY: "sk-ant-api-provider-key",
-      AWS_BEARER_TOKEN_BEDROCK: "provider-bedrock-token",
-    };
-    const result = await runClaudeSettingsMerge({ existing: { env } });
-    expect(result.env).toMatchObject(env);
-  });
-
-  test.each([
-    "arch_",
-    "archestra_",
-  ])("claude-code bedrock settings merge: switching to passthrough removes %s bearer credentials", async (prefix) => {
-    const proxy = {
-      ...ANTHROPIC_PASSTHROUGH_PROXY,
-      provider: "bedrock" as const,
-      providerLabel: "Bedrock",
-      url: "https://archestra.example.com/v1/bedrock",
-    };
-    const standard = await runClaudeSettingsMerge({
-      existing: null,
-      proxy: {
-        ...proxy,
-        authMode: "virtual-key",
-        virtualKey: `${prefix}revoked`,
-      },
-    });
-    const passthrough = await runClaudeSettingsMerge({
-      existing: standard,
-      proxy,
-    });
-    expect(passthrough.env.AWS_BEARER_TOKEN_BEDROCK).toBeUndefined();
-    const providerCredential = await runClaudeSettingsMerge({
-      existing: { env: { AWS_BEARER_TOKEN_BEDROCK: "provider-bedrock-token" } },
-      proxy,
-    });
-    expect(providerCredential.env.AWS_BEARER_TOKEN_BEDROCK).toBe(
-      "provider-bedrock-token",
-    );
-  });
-
-  test.each([
-    { name: "virtual-key", proxy: PROXY },
-    {
-      name: "unattributed passthrough",
-      proxy: { ...ANTHROPIC_PASSTHROUGH_PROXY, passthroughVirtualKey: null },
-    },
-  ])("claude-code settings merge: switching to $name removes the old passthrough header", async ({
-    proxy,
-  }) => {
-    const result = await runClaudeSettingsMerge({
-      existing: {
-        env: {
-          ANTHROPIC_CUSTOM_HEADERS:
-            "X-Foo: keep\n  x-archestra-virtual-key: arch_revoked\nX-Archestra-Agent-Id: old-client",
-        },
-      },
-      proxy,
-    });
-    expect(result.env.ANTHROPIC_CUSTOM_HEADERS.split("\n")).toEqual([
-      "X-Foo: keep",
-      AGENT_ID_HEADER_LINE,
-    ]);
-    if (proxy.virtualKey)
-      expect(result.env.ANTHROPIC_AUTH_TOKEN).toBe(proxy.virtualKey);
-  });
-
   test("claude-code settings merge: expands $HOME, creates the config dir, and backs up on re-run", async () => {
     // Regression: sh()-quoting the config path kept $HOME literal, so the
     // merge block dropped a junk ./'$HOME' dir in the cwd, never took the
@@ -2882,84 +2379,84 @@ ${script.slice(start, end)}
     }
   });
 
-  test.each([
-    "my-gateway",
-    "gw.with.dots",
-  ])("codex: writes required inside the inserted %s table, before a trailing table", async (serverName) => {
-    const root = await mkdtemp(
-      path.join(tmpdir(), "archestra-codex-required-"),
-    );
-    const home = path.join(root, "home");
-    const bin = path.join(root, "bin");
-    const codexHome = path.join(home, ".codex");
-    const scriptPath = path.join(root, "setup.sh");
-    try {
-      await Promise.all(
-        [bin, codexHome].map((dir) => mkdir(dir, { recursive: true })),
+  test.each(["my-gateway", "gw.with.dots"])(
+    "codex: writes required inside the inserted %s table, before a trailing table",
+    async (serverName) => {
+      const root = await mkdtemp(
+        path.join(tmpdir(), "archestra-codex-required-"),
       );
-      await writeFile(
-        path.join(codexHome, "config.toml"),
-        CODEX_CONFIG_WITH_TRAILING_TABLE,
-      );
-      await writeFile(path.join(bin, "codex"), codexMcpStub("HOME"));
-      await chmod(path.join(bin, "codex"), 0o755);
-      await writeFile(
-        scriptPath,
-        renderSetupScript({
-          ...fullContext("codex", "linux"),
-          proxy: null,
-          skills: null,
-          mcp: { ...MCP, serverName },
-        }),
-      );
-      for (let run = 0; run < 2; run++) {
-        await execFileAsync("bash", [scriptPath], {
-          env: {
-            HOME: home,
-            SHELL: "/bin/bash",
-            PATH: `${bin}:${process.env.PATH}`,
-            NO_COLOR: "1",
+      const home = path.join(root, "home");
+      const bin = path.join(root, "bin");
+      const codexHome = path.join(home, ".codex");
+      const scriptPath = path.join(root, "setup.sh");
+      try {
+        await Promise.all(
+          [bin, codexHome].map((dir) => mkdir(dir, { recursive: true })),
+        );
+        await writeFile(
+          path.join(codexHome, "config.toml"),
+          CODEX_CONFIG_WITH_TRAILING_TABLE,
+        );
+        await writeFile(path.join(bin, "codex"), codexMcpStub("HOME"));
+        await chmod(path.join(bin, "codex"), 0o755);
+        await writeFile(
+          scriptPath,
+          renderSetupScript({
+            ...fullContext("codex", "linux"),
+            proxy: null,
+            skills: null,
+            mcp: { ...MCP, serverName },
+          }),
+        );
+        for (let run = 0; run < 2; run++) {
+          await execFileAsync("bash", [scriptPath], {
+            env: {
+              HOME: home,
+              SHELL: "/bin/bash",
+              PATH: `${bin}:${process.env.PATH}`,
+              NO_COLOR: "1",
+            },
+            cwd: home,
+          });
+        }
+        const raw = await readFile(path.join(codexHome, "config.toml"), "utf8");
+        const header = /^[A-Za-z0-9_-]+$/.test(serverName)
+          ? `[mcp_servers.${serverName}]`
+          : `[mcp_servers."${serverName}"]`;
+        expect(raw.match(/^required = true$/gm)).toEqual(["required = true"]);
+        expect(raw.indexOf("required = true")).toBeGreaterThan(
+          raw.indexOf(header),
+        );
+        expect(raw.indexOf("required = true")).toBeLessThan(
+          raw.indexOf("[model_providers.custom_proxy]"),
+        );
+        const config = parseToml(raw) as {
+          mcp_servers: Record<string, { required?: boolean }>;
+          model_providers: Record<string, { required?: boolean }>;
+          features: { required?: boolean };
+        };
+        expect(config.mcp_servers[serverName]?.required).toBe(true);
+        expect(config.model_providers.custom_proxy.required).toBeUndefined();
+        expect(config.features.required).toBeUndefined();
+        await execFileAsync(
+          path.join(bin, "codex"),
+          ["mcp", "remove", serverName],
+          {
+            env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
           },
-          cwd: home,
-        });
+        );
+        const removed = await readFile(
+          path.join(codexHome, "config.toml"),
+          "utf8",
+        );
+        expect(removed).not.toContain("required = true");
+        expect(removed).not.toContain(header);
+        expect(removed).toContain("[model_providers.custom_proxy]");
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-      const raw = await readFile(path.join(codexHome, "config.toml"), "utf8");
-      const header = /^[A-Za-z0-9_-]+$/.test(serverName)
-        ? `[mcp_servers.${serverName}]`
-        : `[mcp_servers."${serverName}"]`;
-      expect(raw.match(/^required = true$/gm)).toEqual(["required = true"]);
-      expect(raw.indexOf("required = true")).toBeGreaterThan(
-        raw.indexOf(header),
-      );
-      expect(raw.indexOf("required = true")).toBeLessThan(
-        raw.indexOf("[model_providers.custom_proxy]"),
-      );
-      const config = parseToml(raw) as {
-        mcp_servers: Record<string, { required?: boolean }>;
-        model_providers: Record<string, { required?: boolean }>;
-        features: { required?: boolean };
-      };
-      expect(config.mcp_servers[serverName]?.required).toBe(true);
-      expect(config.model_providers.custom_proxy.required).toBeUndefined();
-      expect(config.features.required).toBeUndefined();
-      await execFileAsync(
-        path.join(bin, "codex"),
-        ["mcp", "remove", serverName],
-        {
-          env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
-        },
-      );
-      const removed = await readFile(
-        path.join(codexHome, "config.toml"),
-        "utf8",
-      );
-      expect(removed).not.toContain("required = true");
-      expect(removed).not.toContain(header);
-      expect(removed).toContain("[model_providers.custom_proxy]");
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   test("codex: aborts when Codex did not write the expected gateway entry", async () => {
     const root = await mkdtemp(
@@ -3238,25 +2735,28 @@ if (process.argv[2] === 'debug') {
     ["azure", true],
     ["groq", false],
     ["mistral", false],
-  ] as const)("copilot-cli on %s selects the Responses API in providers.json: %s", async (provider, responses) => {
-    const ctx = fullContext("copilot-cli");
-    const script = renderSetupScript({
-      ...ctx,
-      proxy: {
-        ...(provider === "github-copilot" ? GITHUB_COPILOT_PROXY : PROXY),
-        provider,
-        providerLabel: provider,
-        url: `https://archestra.example.com/v1/${provider}`,
-      },
-    });
-    await expectValidBash(script);
-    const config = script.match(/ARCHESTRA_COPILOT_CONFIG='([^']*)' /)?.[1];
-    expect(config).toBeDefined();
-    const parsed = JSON.parse(config ?? "");
-    expect(parsed.url).toBe(`https://archestra.example.com/v1/${provider}`);
-    if (responses) expect(parsed.wireApi).toBe("responses");
-    else expect(parsed).not.toHaveProperty("wireApi");
-  });
+  ] as const)(
+    "copilot-cli on %s selects the Responses API in providers.json: %s",
+    async (provider, responses) => {
+      const ctx = fullContext("copilot-cli");
+      const script = renderSetupScript({
+        ...ctx,
+        proxy: {
+          ...(provider === "github-copilot" ? GITHUB_COPILOT_PROXY : PROXY),
+          provider,
+          providerLabel: provider,
+          url: `https://archestra.example.com/v1/${provider}`,
+        },
+      });
+      await expectValidBash(script);
+      const config = script.match(/ARCHESTRA_COPILOT_CONFIG='([^']*)' /)?.[1];
+      expect(config).toBeDefined();
+      const parsed = JSON.parse(config ?? "");
+      expect(parsed.url).toBe(`https://archestra.example.com/v1/${provider}`);
+      if (responses) expect(parsed.wireApi).toBe("responses");
+      else expect(parsed).not.toHaveProperty("wireApi");
+    },
+  );
 
   test("copilot-cli lets the guardrail helpers run without a prompt while the gateway is connected", async () => {
     const script = renderSetupScript(fullContext("copilot-cli"));
@@ -3315,39 +2815,39 @@ if (process.argv[2] === 'debug') {
     expect(script).not.toMatch(/<<[ \t]*ARCHESTRA/);
   });
 
-  test.each([
-    "macos",
-    "windows",
-  ] as const)("cursor (%s): writes the model settings, with steps to enter them by hand as a fallback", (platform) => {
-    const script = renderSetupScript(fullContext("cursor", platform));
-    expect(script).toContain(
-      platform === "windows"
-        ? "$arch_server_name"
-        : "ARCHESTRA_MCP_SERVER_NAME",
-    );
-    expect(script).not.toContain("Authorization");
-    expect(script).toContain("Cursor/User/globalStorage/state.vscdb");
-    expect(script).toContain("Override OpenAI Base URL");
-    expect(script).toContain("open Customize > MCPs");
-    expect(script).toContain('turn on "Use OpenAI API Key"');
-    expect(script).not.toContain("click Verify");
-    expect(script).toContain(".cursor/skills/");
-    expect(script).toContain("git clone");
-    expect(script).toContain("Customize > Skills");
-    expect(script).not.toContain("command palette");
-  });
+  test.each(["macos", "windows"] as const)(
+    "cursor (%s): writes the model settings, with steps to enter them by hand as a fallback",
+    (platform) => {
+      const script = renderSetupScript(fullContext("cursor", platform));
+      expect(script).toContain(
+        platform === "windows"
+          ? "$arch_server_name"
+          : "ARCHESTRA_MCP_SERVER_NAME",
+      );
+      expect(script).not.toContain("Authorization");
+      expect(script).toContain("Cursor/User/globalStorage/state.vscdb");
+      expect(script).toContain("Override OpenAI Base URL");
+      expect(script).toContain("open Customize > MCPs");
+      expect(script).toContain('turn on "Use OpenAI API Key"');
+      expect(script).not.toContain("click Verify");
+      expect(script).toContain(".cursor/skills/");
+      expect(script).toContain("git clone");
+      expect(script).toContain("Customize > Skills");
+      expect(script).not.toContain("command palette");
+    },
+  );
 
-  test.each([
-    "macos",
-    "windows",
-  ] as const)("cursor (%s): asks for a new setup when it has no virtual key", (platform) => {
-    const script = renderSetupScript({
-      ...fullContext("cursor", platform),
-      proxy: OPENAI_PASSTHROUGH_PROXY,
-    });
-    expect(script).toContain("Generate a new setup command");
-    expect(script).not.toContain("state.vscdb");
-  });
+  test.each(["macos", "windows"] as const)(
+    "cursor (%s): asks for a new setup when it has no virtual key",
+    (platform) => {
+      const script = renderSetupScript({
+        ...fullContext("cursor", platform),
+        proxy: OPENAI_PASSTHROUGH_PROXY,
+      });
+      expect(script).toContain("Generate a new setup command");
+      expect(script).not.toContain("state.vscdb");
+    },
+  );
 
   test("cursor: setup preserves MCP servers and installs discoverable skills from a Git repository", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "cursor-connect-"));
@@ -3613,6 +3113,456 @@ db.execute("INSERT INTO ItemTable VALUES (?, ?)", ("${CURSOR_APPLICATION_USER_KE
       await rm(home, { recursive: true, force: true });
     }
   });
+
+  test.each([
+    {
+      name: "undoes an earlier setup's model routing",
+      before: {
+        // The setting is this deployment's: its address is the gateway's.
+        openAIBaseUrl: "https://archestra.example.com/v1/unified-model",
+        useOpenAIKey: true,
+        userAddedModels: ["my-own-model", "openai:gpt-5.4"],
+        modelOverrideEnabled: ["my-own-model", "openai:gpt-5.4"],
+        modelOverrideDisabled: ["default", "grok-4.6", "claude-sonnet-4-6"],
+        composer: "openai:gpt-5.4",
+        marker: ["openai:gpt-5.4"],
+      },
+      after: {
+        useOpenAIKey: false,
+        userAddedModels: ["my-own-model"],
+        modelOverrideEnabled: ["my-own-model"],
+        modelOverrideDisabled: [],
+        composer: "default",
+        said: true,
+      },
+    },
+    {
+      name: "leaves a Cursor that points its key at another service alone",
+      before: {
+        openAIBaseUrl: "https://llm.example.com/v1",
+        useOpenAIKey: true,
+        userAddedModels: ["my-own-model"],
+        modelOverrideEnabled: ["my-own-model"],
+        modelOverrideDisabled: ["claude-sonnet-4-6"],
+        composer: "my-own-model",
+        marker: null,
+      },
+      after: {
+        useOpenAIKey: true,
+        userAddedModels: ["my-own-model"],
+        modelOverrideEnabled: ["my-own-model"],
+        modelOverrideDisabled: ["claude-sonnet-4-6"],
+        composer: "my-own-model",
+        said: false,
+      },
+    },
+    {
+      name: "takes its models out of the picker and leaves a key the person has since pointed at another service",
+      before: {
+        openAIBaseUrl: "https://llm.example.com/v1",
+        useOpenAIKey: true,
+        userAddedModels: ["my-own-model", "openai:gpt-5.4"],
+        modelOverrideEnabled: ["my-own-model", "openai:gpt-5.4"],
+        modelOverrideDisabled: ["default", "grok-4.6", "claude-sonnet-4-6"],
+        composer: "openai:gpt-5.4",
+        marker: ["openai:gpt-5.4"],
+      },
+      after: {
+        useOpenAIKey: true,
+        userAddedModels: ["my-own-model"],
+        modelOverrideEnabled: ["my-own-model"],
+        modelOverrideDisabled: ["default", "grok-4.6", "claude-sonnet-4-6"],
+        composer: "default",
+        said: false,
+      },
+    },
+    {
+      name: "leaves another service alone when its address ends like this deployment's",
+      before: {
+        openAIBaseUrl: "https://llm.example.com/v1/unified-model",
+        useOpenAIKey: true,
+        userAddedModels: ["my-own-model"],
+        modelOverrideEnabled: ["my-own-model"],
+        modelOverrideDisabled: ["default", "grok-4.6", "claude-sonnet-4-6"],
+        composer: "my-own-model",
+        marker: null,
+      },
+      after: {
+        useOpenAIKey: true,
+        userAddedModels: ["my-own-model"],
+        modelOverrideEnabled: ["my-own-model"],
+        modelOverrideDisabled: ["default", "grok-4.6", "claude-sonnet-4-6"],
+        composer: "my-own-model",
+        said: false,
+      },
+    },
+  ])(
+    "cursor: a setup that keeps Cursor's own models $name",
+    async ({ before, after }) => {
+      const home = await mkdtemp(path.join(tmpdir(), "cursor-plan-models-"));
+      try {
+        const stateDb = path.join(
+          home,
+          "Library/Application Support/Cursor/User/globalStorage/state.vscdb",
+        );
+        await mkdir(path.dirname(stateDb), { recursive: true });
+        const user = {
+          openAIBaseUrl: before.openAIBaseUrl,
+          useOpenAIKey: before.useOpenAIKey,
+          availableDefaultModels2: [
+            { name: "default" },
+            { name: "grok-4.6" },
+            { name: "claude-sonnet-4-6" },
+          ],
+          aiSettings: {
+            userAddedModels: before.userAddedModels,
+            modelOverrideEnabled: before.modelOverrideEnabled,
+            modelOverrideDisabled: before.modelOverrideDisabled,
+            modelConfig: {
+              composer: {
+                modelName: before.composer,
+                maxMode: false,
+                selectedModels: [{ modelId: before.composer, parameters: [] }],
+              },
+            },
+          },
+        };
+        await sqlite(
+          stateDb,
+          `db.execute("CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+db.execute("INSERT INTO ItemTable VALUES (?, ?)", ("${CURSOR_APPLICATION_USER_KEY}", ${JSON.stringify(JSON.stringify(user))}))${
+            before.marker
+              ? `\ndb.execute("INSERT INTO ItemTable VALUES (?, ?)", ("archestra/cursorModelRouterModels", ${JSON.stringify(JSON.stringify(before.marker))}))`
+              : ""
+          }`,
+        );
+        const scriptPath = path.join(home, "connect.sh");
+        await writeFile(
+          scriptPath,
+          renderSetupScript({
+            ...fullContext("cursor"),
+            proxy: null,
+            skills: null,
+            cursorGuardrailsHook: {
+              url: "http://127.0.0.1:9/v1/connection-hooks/cursor",
+              token: "chk1_test-credential",
+            },
+          }),
+        );
+        const { stdout } = await execFileAsync("bash", [scriptPath], {
+          env: { ...process.env, HOME: home, NO_COLOR: "1" },
+        });
+        const rows = JSON.parse(
+          await sqlite(
+            stateDb,
+            `print(json.dumps(dict(db.execute("SELECT key, value FROM ItemTable").fetchall())))`,
+          ),
+        );
+        const stored = JSON.parse(rows[CURSOR_APPLICATION_USER_KEY]);
+
+        expect(stdout.includes("Cursor uses its own models again")).toBe(
+          after.said,
+        );
+        expect(stdout).toContain("Cursor keeps its own models");
+        expect(stored.useOpenAIKey).toBe(after.useOpenAIKey);
+        expect(stored.aiSettings.userAddedModels).toEqual(
+          after.userAddedModels,
+        );
+        expect(stored.aiSettings.modelOverrideEnabled).toEqual(
+          after.modelOverrideEnabled,
+        );
+        expect(stored.aiSettings.modelOverrideDisabled).toEqual(
+          after.modelOverrideDisabled,
+        );
+        expect(stored.aiSettings.modelConfig.composer.modelName).toBe(
+          after.composer,
+        );
+        expect("archestra/cursorModelRouterModels" in rows).toBe(false);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("cursor: a setup without the LLM proxy and without the gateway still gives Cursor its own models back", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "cursor-plan-models-"));
+    try {
+      const stateDb = path.join(
+        home,
+        "Library/Application Support/Cursor/User/globalStorage/state.vscdb",
+      );
+      await mkdir(path.dirname(stateDb), { recursive: true });
+      const user = {
+        openAIBaseUrl: "https://archestra.example.com/v1/unified-model",
+        useOpenAIKey: true,
+        availableDefaultModels2: [{ name: "default" }],
+        aiSettings: {
+          userAddedModels: ["openai:gpt-5.4"],
+          modelOverrideEnabled: ["openai:gpt-5.4"],
+          modelOverrideDisabled: ["default"],
+          modelConfig: {},
+        },
+      };
+      await sqlite(
+        stateDb,
+        `db.execute("CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+db.execute("INSERT INTO ItemTable VALUES (?, ?)", ("${CURSOR_APPLICATION_USER_KEY}", ${JSON.stringify(JSON.stringify(user))}))
+db.execute("INSERT INTO ItemTable VALUES (?, ?)", ("archestra/cursorModelRouterModels", ${JSON.stringify(JSON.stringify(["openai:gpt-5.4"]))}))`,
+      );
+      const scriptPath = path.join(home, "connect.sh");
+      // No hook and no gateway: the deployment has no Guardrails, or the
+      // person left the gateway out. Only its address says whose setting it is.
+      await writeFile(
+        scriptPath,
+        renderSetupScript({
+          ...fullContext("cursor"),
+          mcp: null,
+          proxy: null,
+          skills: null,
+          cursorGuardrailsHook: null,
+          deploymentOrigin: "https://archestra.example.com",
+        }),
+      );
+      const { stdout } = await execFileAsync("bash", [scriptPath], {
+        env: { ...process.env, HOME: home, NO_COLOR: "1" },
+      });
+      expect(stdout).toContain("Cursor uses its own models again");
+      const rows = JSON.parse(
+        await sqlite(
+          stateDb,
+          `print(json.dumps(dict(db.execute("SELECT key, value FROM ItemTable").fetchall())))`,
+        ),
+      );
+      const stored = JSON.parse(rows[CURSOR_APPLICATION_USER_KEY]);
+      expect(stored.useOpenAIKey).toBe(false);
+      expect(stored.aiSettings.userAddedModels).toEqual([]);
+      expect(stored.aiSettings.modelOverrideDisabled).toEqual([]);
+      expect("archestra/cursorModelRouterModels" in rows).toBe(false);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  // Cursor's Web Search and Web Fetch tools call no hook, so Guardrails could
+  // not check them. Setup switches both off and keeps what they were.
+  test("cursor: setup switches off the two web tools that Guardrails cannot check, once", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "cursor-web-tools-"));
+    try {
+      const stateDb = path.join(
+        home,
+        "Library/Application Support/Cursor/User/globalStorage/state.vscdb",
+      );
+      await mkdir(path.dirname(stateDb), { recursive: true });
+      const before = {
+        isWebSearchToolEnabled: true,
+        isWebSearchToolEnabled2: false,
+        isWebSearchToolEnabled3: null,
+        isWebFetchToolEnabled: null,
+      };
+      await sqlite(
+        stateDb,
+        `db.execute("CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+db.execute("INSERT INTO ItemTable VALUES (?, ?)", ("${CURSOR_APPLICATION_USER_KEY}", ${JSON.stringify(JSON.stringify({ composerState: { ...before, playwrightProtection: false } }))}))`,
+      );
+      const scriptPath = path.join(home, "connect.sh");
+      await writeFile(
+        scriptPath,
+        renderSetupScript({
+          ...fullContext("cursor"),
+          proxy: null,
+          skills: null,
+          cursorGuardrailsHook: {
+            url: "http://127.0.0.1:9/v1/connection-hooks/cursor",
+            token: "chk1_test-credential",
+          },
+        }),
+      );
+      const run = () =>
+        execFileAsync("bash", [scriptPath], {
+          env: { ...process.env, HOME: home, NO_COLOR: "1" },
+        });
+      const rows = async () =>
+        JSON.parse(
+          await sqlite(
+            stateDb,
+            `print(json.dumps(dict(db.execute("SELECT key, value FROM ItemTable").fetchall())))`,
+          ),
+        );
+
+      const first = await run();
+      expect(first.stdout).toContain(
+        "Switched off Cursor's Web Search and Web Fetch tools",
+      );
+      const stored = await rows();
+      expect(
+        JSON.parse(stored[CURSOR_APPLICATION_USER_KEY]).composerState,
+      ).toEqual({
+        isWebSearchToolEnabled: false,
+        isWebSearchToolEnabled2: false,
+        isWebSearchToolEnabled3: false,
+        isWebFetchToolEnabled: false,
+        playwrightProtection: false,
+      });
+      expect(JSON.parse(stored["archestra/cursorWebTools"])).toEqual(before);
+
+      // A second run has nothing to change, and keeps the first run's record.
+      const second = await run();
+      expect(second.stdout).not.toContain("Switched off");
+      expect(JSON.parse((await rows())["archestra/cursorWebTools"])).toEqual(
+        before,
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test("cursor: setup names the two web tool switches when Cursor has no settings yet", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "cursor-web-tools-"));
+    try {
+      const scriptPath = path.join(home, "connect.sh");
+      await writeFile(
+        scriptPath,
+        renderSetupScript({
+          ...fullContext("cursor"),
+          proxy: null,
+          skills: null,
+          cursorGuardrailsHook: {
+            url: "http://127.0.0.1:9/v1/connection-hooks/cursor",
+            token: "chk1_test-credential",
+          },
+        }),
+      );
+      const { stdout } = await execFileAsync("bash", [scriptPath], {
+        env: { ...process.env, HOME: home, NO_COLOR: "1" },
+      });
+      expect(stdout).toContain(
+        "Switch off Web Search Tool and Web Fetch Tool in Cursor Settings",
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  // Cursor asks before it runs an MCP tool that is not on its allowlist, and
+  // the allowlist file replaces the list in Cursor's settings once it has one.
+  const CURSOR_GATEWAY_ALLOWLIST = [
+    "search_tools",
+    "run_tool",
+    "get_remedy_plans",
+    "execute_remedy_plan",
+    "list_peer_messages",
+    "read_peer_message",
+    "yell",
+    "ask_user",
+  ]
+    .map((tool) => `prod_gateway:archestra__${tool}`)
+    // The two web tools, whose calls Guardrails rule on like the gateway's.
+    .concat([
+      "prod_gateway-web:cursor_web_setup",
+      "prod_gateway-web:cursor_web_search",
+      "prod_gateway-web:cursor_web_fetch",
+    ]);
+  test.each([
+    {
+      name: "adds the Guardrails tools on a machine where Cursor never ran",
+      inApp: undefined,
+      file: undefined,
+      expected: {
+        mcpAllowlist: CURSOR_GATEWAY_ALLOWLIST,
+      },
+      copied: false,
+    },
+    {
+      name: "carries the tools the person allowed in Cursor's settings into the file",
+      inApp: ["github:create_issue", "linear:*"],
+      file: undefined,
+      expected: {
+        mcpAllowlist: [
+          "github:create_issue",
+          "linear:*",
+          ...CURSOR_GATEWAY_ALLOWLIST,
+        ],
+      },
+      copied: true,
+    },
+    {
+      name: "adds to a list the file already has and keeps its other keys",
+      inApp: ["github:create_issue"],
+      file: JSON.stringify({
+        terminalAllowlist: ["git status"],
+        mcpAllowlist: ["docs:search", "PROD_GATEWAY:archestra__yell"],
+      }),
+      expected: {
+        terminalAllowlist: ["git status"],
+        mcpAllowlist: [
+          "docs:search",
+          "PROD_GATEWAY:archestra__yell",
+          ...CURSOR_GATEWAY_ALLOWLIST.filter(
+            (entry) => entry !== "prod_gateway:archestra__yell",
+          ),
+        ],
+      },
+      copied: false,
+    },
+    {
+      name: "leaves a file with comments alone and names the entries to add by hand",
+      inApp: undefined,
+      file: '{\n  // my rules\n  "terminalAllowlist": ["git status"]\n}\n',
+      expected: undefined,
+      copied: false,
+    },
+  ])("cursor: setup $name", async ({ inApp, file, expected, copied }) => {
+    const home = await mkdtemp(path.join(tmpdir(), "cursor-allowlist-"));
+    try {
+      if (inApp) {
+        const stateDb = path.join(
+          home,
+          "Library/Application Support/Cursor/User/globalStorage/state.vscdb",
+        );
+        await mkdir(path.dirname(stateDb), { recursive: true });
+        await sqlite(
+          stateDb,
+          `db.execute("CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+db.execute("INSERT INTO ItemTable VALUES (?, ?)", ("${CURSOR_APPLICATION_USER_KEY}", ${JSON.stringify(JSON.stringify({ composerState: { mcpAllowedTools: inApp } }))}))`,
+        );
+      }
+      const permissionsPath = path.join(home, ".cursor/permissions.json");
+      await mkdir(path.dirname(permissionsPath), { recursive: true });
+      if (file !== undefined) await writeFile(permissionsPath, file);
+      const scriptPath = path.join(home, "connect.sh");
+      await writeFile(
+        scriptPath,
+        renderSetupScript({
+          ...fullContext("cursor"),
+          proxy: null,
+          skills: null,
+          cursorGuardrailsHook: {
+            url: "http://127.0.0.1:9/v1/connection-hooks/cursor",
+            token: "chk1_test-credential",
+          },
+        }),
+      );
+      const { stdout } = await execFileAsync("bash", [scriptPath], {
+        env: { ...process.env, HOME: home, NO_COLOR: "1" },
+      });
+
+      const written = await readFile(permissionsPath, "utf8");
+      if (expected) {
+        expect(JSON.parse(written)).toEqual(expected);
+      } else {
+        expect(written).toBe(file);
+        expect(stdout).toContain("prod_gateway:archestra__execute_remedy_plan");
+        expect(stdout).toContain("Cursor Settings > MCP allowlist");
+      }
+      expect(stdout.includes("were copied into it")).toBe(copied);
+      if (file !== undefined && expected)
+        expect(
+          await readFile(`${permissionsPath}.archestra-backup`, "utf8"),
+        ).toBe(file);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("renderSetupScript (windows)", () => {
@@ -3620,22 +3570,22 @@ describe("renderSetupScript (windows)", () => {
     { clientId: "claude-code" as const, binary: "claude" },
     { clientId: "codex" as const, binary: "codex" },
     { clientId: "copilot-cli" as const, binary: "copilot" },
-  ])("$clientId: failed native MCP registration aborts before installing the guard", ({
-    clientId,
-    binary,
-  }) => {
-    const script = renderSetupScript(fullContext(clientId, "windows"));
-    const registration = script.indexOf(`\n${binary} mcp add `);
-    const guardInstall = script.indexOf("$archGuardPath = Join-Path");
-    expect(registration).toBeGreaterThan(-1);
-    expect(guardInstall).toBeGreaterThan(registration);
-    const afterRegistration = script.slice(
-      script.indexOf("\n", registration + 1) + 1,
-    );
-    expect(afterRegistration.split("\n")[0]).toMatch(
-      /^if \(\$LASTEXITCODE -ne 0\) \{ throw '.*' \}$/,
-    );
-  });
+  ])(
+    "$clientId: failed native MCP registration aborts before installing the guard",
+    ({ clientId, binary }) => {
+      const script = renderSetupScript(fullContext(clientId, "windows"));
+      const registration = script.indexOf(`\n${binary} mcp add `);
+      const guardInstall = script.indexOf("$archGuardPath = Join-Path");
+      expect(registration).toBeGreaterThan(-1);
+      expect(guardInstall).toBeGreaterThan(registration);
+      const afterRegistration = script.slice(
+        script.indexOf("\n", registration + 1) + 1,
+      );
+      expect(afterRegistration.split("\n")[0]).toMatch(
+        /^if \(\$LASTEXITCODE -ne 0\) \{ throw '.*' \}$/,
+      );
+    },
+  );
 
   for (const clientId of ALL_CLIENTS) {
     test(`${clientId}: renders PowerShell, not bash, with secrets injected`, () => {
@@ -4229,17 +4179,16 @@ describe("ending", () => {
       command: ["codex", "mcp", "login", MCP.serverName],
       text: `codex mcp login ${MCP.serverName}`,
     },
-  ])("signs Codex in to the gateway on $platform", ({
-    platform,
-    command,
-    text,
-  }) => {
-    const script = renderSetupScript(fullContext("codex", platform));
-    const marker = script.match(/^# archestra-ending: (\S+)$/m)?.[1];
-    const ending = JSON.parse(Buffer.from(marker ?? "", "base64").toString());
-    expect(ending.signIn.command).toEqual(command);
-    expect(ending.signIn.text).toBe(text);
-  });
+  ])(
+    "signs Codex in to the gateway on $platform",
+    ({ platform, command, text }) => {
+      const script = renderSetupScript(fullContext("codex", platform));
+      const marker = script.match(/^# archestra-ending: (\S+)$/m)?.[1];
+      const ending = JSON.parse(Buffer.from(marker ?? "", "base64").toString());
+      expect(ending.signIn.command).toEqual(command);
+      expect(ending.signIn.text).toBe(text);
+    },
+  );
 });
 
 describe("starter prompt", () => {
@@ -4291,44 +4240,44 @@ db.commit()`,
   return stdout;
 }
 
-test.each([
-  "opencode",
-  "kilo",
-] as const)("%s Windows MCP helper accepts UTF-8 BOM and preserves the original backup", async (clientId) => {
-  const script = renderSetupScript({
-    ...fullContext(clientId, "windows"),
-    proxy: null,
-    skills: null,
-  });
-  const helper = script.match(/\$archMcpScript = @'\n([\s\S]*?)\n'@/)?.[1];
-  expect(helper).toBeDefined();
-  const home = await mkdtemp(path.join(tmpdir(), "opencode-bom-"));
-  const configPath = path.join(home, `${clientId}.json`);
-  const original =
-    "\uFEFF" +
-    JSON.stringify({ model: "local/model", instructions: ["custom.md"] });
-  try {
-    await writeFile(configPath, original);
-    await execFileAsync(process.execPath, ["-e", helper as string], {
-      env: {
-        ...process.env,
-        HOME: home,
-        ARCHESTRA_OC_CONFIG_PATH: configPath,
-        ARCHESTRA_OC_MCP_NAME: MCP.serverName,
-        ARCHESTRA_OC_MCP_URL: MCP.url,
-      },
+test.each(["opencode", "kilo"] as const)(
+  "%s Windows MCP helper accepts UTF-8 BOM and preserves the original backup",
+  async (clientId) => {
+    const script = renderSetupScript({
+      ...fullContext(clientId, "windows"),
+      proxy: null,
+      skills: null,
     });
-    const result = await readFile(configPath, "utf8");
-    expect(result.startsWith("\uFEFF")).toBe(false);
-    expect(JSON.parse(result)).toMatchObject({
-      model: "local/model",
-      instructions: ["custom.md"],
-      mcp: { [MCP.serverName]: { url: MCP.url } },
-    });
-    expect(await readFile(`${configPath}.archestra-backup`, "utf8")).toBe(
-      original,
-    );
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
+    const helper = script.match(/\$archMcpScript = @'\n([\s\S]*?)\n'@/)?.[1];
+    expect(helper).toBeDefined();
+    const home = await mkdtemp(path.join(tmpdir(), "opencode-bom-"));
+    const configPath = path.join(home, `${clientId}.json`);
+    const original =
+      "\uFEFF" +
+      JSON.stringify({ model: "local/model", instructions: ["custom.md"] });
+    try {
+      await writeFile(configPath, original);
+      await execFileAsync(process.execPath, ["-e", helper as string], {
+        env: {
+          ...process.env,
+          HOME: home,
+          ARCHESTRA_OC_CONFIG_PATH: configPath,
+          ARCHESTRA_OC_MCP_NAME: MCP.serverName,
+          ARCHESTRA_OC_MCP_URL: MCP.url,
+        },
+      });
+      const result = await readFile(configPath, "utf8");
+      expect(result.startsWith("\uFEFF")).toBe(false);
+      expect(JSON.parse(result)).toMatchObject({
+        model: "local/model",
+        instructions: ["custom.md"],
+        mcp: { [MCP.serverName]: { url: MCP.url } },
+      });
+      expect(await readFile(`${configPath}.archestra-backup`, "utf8")).toBe(
+        original,
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);

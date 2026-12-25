@@ -2,9 +2,12 @@
 
 import { CheckCircle2 } from "lucide-react";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { Button as KitButton } from "@/components/kit/button";
+import { Skeleton as KitSkeleton } from "@/components/kit/skeleton";
 import { Button } from "@/components/ui/button";
-import { ExternalDocsLink } from "./external-docs-link";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ChannelDocsLink, ChannelSection, StatusBadge } from "./channel-layout";
+import { useChannelVariant } from "./channel-variant.context";
 
 export function SetupSection({
   allStepsCompleted,
@@ -27,47 +30,85 @@ export function SetupSection({
 }) {
   const [expanded, setExpanded] = useState(false);
   const collapsed = collapseWhenDone && allStepsCompleted && !expanded;
-  return (
-    <section className="flex flex-col gap-4">
-      <div>
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold">Setup</h2>
-            {!isLoading && allStepsCompleted && (
-              <Badge
-                variant="secondary"
-                className="border-green-500/70 bg-green-500/10 text-green-600"
-              >
-                <CheckCircle2 className="size-3" />
-                Completed
-              </Badge>
-            )}
-          </div>
-          <div className="flex items-center gap-3">
-            {collapseWhenDone && allStepsCompleted && !isLoading && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-expanded={!collapsed}
-                onClick={() => setExpanded((value) => !value)}
-              >
-                {collapsed ? "Show setup" : "Hide setup"}
-              </Button>
-            )}
-            <ExternalDocsLink href={docsUrl} className="text-xs">
-              Learn more
-            </ExternalDocsLink>
-          </div>
-        </div>
-        {!isLoading && !collapsed && (
-          <p className="mt-1 text-xs text-muted-foreground">
-            Connect {providerLabel} so agents can receive and respond to
-            messages.
-          </p>
+  if (useChannelVariant() === "kit") {
+    // One card, a step per row, like the kit's setup steps. Done, it folds
+    // to its heading and "Show setup"; the docs are on the page bar.
+    return (
+      <ChannelSection
+        title="Setup"
+        badge={
+          !isLoading &&
+          allStepsCompleted && (
+            <StatusBadge tone="success">Completed</StatusBadge>
+          )
+        }
+        actions={
+          collapseWhenDone &&
+          allStepsCompleted &&
+          !isLoading && (
+            <KitButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-expanded={!collapsed}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {collapsed ? "Show setup" : "Hide setup"}
+            </KitButton>
+          )
+        }
+      >
+        {isLoading ? (
+          <KitSkeleton className="h-56 w-full" />
+        ) : (
+          !collapsed && (
+            <div className="flex flex-col divide-y divide-[color:var(--divider,var(--border))] overflow-hidden rounded-lg border bg-card text-sm">
+              {children}
+            </div>
+          )
         )}
-      </div>
-      {!isLoading && !collapsed && children}
-    </section>
+      </ChannelSection>
+    );
+  }
+  return (
+    <ChannelSection
+      title="Setup"
+      badge={
+        !isLoading &&
+        allStepsCompleted && (
+          <StatusBadge tone="success">
+            <CheckCircle2 />
+            Completed
+          </StatusBadge>
+        )
+      }
+      description={
+        !isLoading &&
+        !collapsed &&
+        `Connect ${providerLabel} so agents can receive and respond to messages.`
+      }
+      actions={
+        <>
+          {collapseWhenDone && allStepsCompleted && !isLoading && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-expanded={!collapsed}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {collapsed ? "Show setup" : "Hide setup"}
+            </Button>
+          )}
+          <ChannelDocsLink href={docsUrl} />
+        </>
+      }
+    >
+      {isLoading ? (
+        <Skeleton className="h-56 w-full" />
+      ) : (
+        !collapsed && children
+      )}
+    </ChannelSection>
   );
 }

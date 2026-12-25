@@ -35,18 +35,18 @@ export default defineConfig({
   // onto the workspace's shared sources directly, so specs can import shared
   // subpaths without going through the package's published exports map).
   tsconfig: "./tests-integration/tsconfig.json",
-  // Tests within one shard share a Next.js server with a process-global MSW
-  // handler list and must remain serial. CI runs four Playwright processes on
-  // one runner, each with its own port, Next dist directory, and output
+  // Tests within one shard share a dev server with one list of MSW handler
+  // overrides and must remain serial. CI runs four Playwright processes on
+  // one runner, each with its own port, dependency cache, and output
   // directory, so the shards overlap without leaking handler overrides.
   fullyParallel: false,
   workers: 1,
   forbidOnly: IS_CI,
   retries: IS_CI ? 2 : 0,
-  // Generous timeouts: the suite runs against `next dev`, which compiles each
-  // route on first request and re-renders lazily. On loaded CI runners that
-  // cold path routinely exceeds a 10s assertion budget (the same render is
-  // near-instant locally), so the first test to touch a route would flake.
+  // Generous timeouts: the suite runs against the dev server, which
+  // transforms each module on first request. On loaded CI runners that cold
+  // path can exceed a 10s assertion budget (the same render is near-instant
+  // locally), so the first test to touch a route would flake.
   timeout: 90_000,
   reporter: IS_CI
     ? [
@@ -72,31 +72,19 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    // Through scripts/dev.mjs, like the Tilt resource: it picks the bundler
-    // (Turbopack unless overridden), caps the heap and binds 127.0.0.1. The
-    // Tilt resource is manual; this starts the server when nothing listens.
-    command: `node ./scripts/dev.mjs -p ${INT_TESTS_PORT}`,
+    // The Tilt resource for this server is manual; this starts one when
+    // nothing listens.
+    // CI reaps servers a cancelled run left behind by this command line
+    // (.github/workflows/on-pull-requests.yml).
+    command: `vite --host 127.0.0.1 --port ${INT_TESTS_PORT} --strictPort`,
     url: INT_TESTS_URL,
     reuseExistingServer: !IS_CI,
     timeout: 120_000,
     env: {
-      // Same dist dir the Tilt-managed int-tests frontend uses
-      // (dev/Tiltfile.dev). Without it, a self-started server would share
-      // `.next` with the main `pnpm dev` server — since Next 16.3 that fails
-      // outright on the `.next/dev/lock` single-instance guard.
-      NEXT_DIST_DIR: `.next-pw${CI_SHARD_SUFFIX}`,
-      NEXT_PUBLIC_API_MOCKING: "enabled",
-      // Server components resolve their SDK base URL from this variable, so
-      // pointing it at the mock backend route turns every SSR call into an
-      // ordinary HTTP request answered from the MSW handler chain. It replaces
-      // in-process interception, which did not reliably survive `next dev`
-      // route compiles: a server component whose fetch escaped the patched
-      // globals fell through to the real backend origin, and a swallowed
-      // failure then rendered as a wrong page rather than an error. Nothing
-      // here can escape — an unmocked endpoint 501s and is reported by the
-      // fixture's coverage guard.
-      ARCHESTRA_INTERNAL_API_BASE_URL: `${INT_TESTS_URL}/internal-test/api`,
-      NEXT_PUBLIC_SENTRY_DSN: "",
+      // Its own cache of pre-bundled dependencies, apart from the app's dev
+      // server and from the other shards'.
+      ARCHESTRA_FRONTEND_VITE_CACHE_DIR: `node_modules/.vite-int-tests${CI_SHARD_SUFFIX}`,
+      VITE_API_MOCKING: "enabled",
     },
   },
 });

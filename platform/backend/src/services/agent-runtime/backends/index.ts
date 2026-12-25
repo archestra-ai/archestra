@@ -10,7 +10,7 @@ export type { AgentRunLaunchSpec, AgentRuntimeBackendDriver } from "./types";
 /**
  * Every Agent Runtime backend this deployment knows how to drive.
  *
- * Adding one — a VM per task, an agent-sandbox, a Dagger-hosted session — is a
+ * Adding one — a VM per task, a hosted session — is a
  * new implementation of `AgentRuntimeBackendDriver` plus an entry here. Nothing in the A2A
  * task lifecycle, the routes or the UI changes.
  */

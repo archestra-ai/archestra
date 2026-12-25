@@ -10,8 +10,12 @@ import type {
   IncomingChatMessage,
   ThreadFileOutcome,
 } from "@/types";
+import { readGeneratedImageToken } from "./generated-image-links";
 import MSTeamsProvider, {
   buildApprovalDecisionCard,
+  buildTeamsMessageLink,
+  parseStopReplySubmit,
+  splitTeamsReplyText,
 } from "./ms-teams-provider";
 
 /**
@@ -65,7 +69,7 @@ function createProvider(): MSTeamsProvider {
   });
   // Set adapter to truthy value so parseWebhookNotification doesn't bail early.
   // The adapter is only existence-checked (not called) during parsing.
-  // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+  // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
   (provider as any).adapter = {};
   return provider;
 }
@@ -286,19 +290,19 @@ describe("MSTeamsProvider.parseWebhookNotification is mention-agnostic", () => {
   // level, not in this method — see chatops.ts. That gate matches on the exact
   // cleaned text, so a literal ":mute:"/":shushing_face:" message must reach it
   // unmangled, the same way any other un-mentioned channel text does.
-  test.each([
-    ":mute:",
-    ":shushing_face:",
-  ])("a literal %j message is parsed unmangled (mute gating happens at the route)", async (text) => {
-    const provider = createProvider();
-    const result = await provider.parseWebhookNotification(
-      makeActivity({ text, entities: [] }),
-      {},
-    );
+  test.each([":mute:", ":shushing_face:"])(
+    "a literal %j message is parsed unmangled (mute gating happens at the route)",
+    async (text) => {
+      const provider = createProvider();
+      const result = await provider.parseWebhookNotification(
+        makeActivity({ text, entities: [] }),
+        {},
+      );
 
-    expect(result).not.toBeNull();
-    expect(result?.text).toBe(text);
-  });
+      expect(result).not.toBeNull();
+      expect(result?.text).toBe(text);
+    },
+  );
 });
 
 describe("MSTeamsProvider conversation sessions", () => {
@@ -448,19 +452,22 @@ describe("MSTeamsProvider file attachment downloads", () => {
     "https://contoso.sharepoint.com:444/sites/Engineering/Documents/file.pdf",
     "https://contoso.sharepoint.com.evil.example/sites/Engineering/Documents/file.pdf",
     "https://graph.microsoft.com/v1.0/me/drive/root",
-  ])("rejects unsafe reference URL %s without requesting it", async (contentUrl) => {
-    const message = await createProvider().parseWebhookNotification(
-      makeActivity({
-        attachments: [
-          { contentType: "reference", contentUrl, name: "file.pdf" },
-        ],
-      }),
-      {},
-    );
-    expect(message?.attachments).toBeUndefined();
-    expect(message?.skippedAttachments?.[0].reason).toBe("download_failed");
-    expect(fetch).not.toHaveBeenCalled();
-  });
+  ])(
+    "rejects unsafe reference URL %s without requesting it",
+    async (contentUrl) => {
+      const message = await createProvider().parseWebhookNotification(
+        makeActivity({
+          attachments: [
+            { contentType: "reference", contentUrl, name: "file.pdf" },
+          ],
+        }),
+        {},
+      );
+      expect(message?.attachments).toBeUndefined();
+      expect(message?.skippedAttachments?.[0].reason).toBe("download_failed");
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
 
   test("rejects a redirect to an untrusted host before requesting it", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
@@ -1067,7 +1074,7 @@ describe("MSTeamsProvider.convertToThreadMessages file metadata", () => {
   test("includes file metadata from Graph API ChatMessage attachments", () => {
     const provider = createProvider();
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     const result = (provider as any).convertToThreadMessages(
       [
         {
@@ -1124,7 +1131,7 @@ describe("MSTeamsProvider.convertToThreadMessages file metadata", () => {
   test("excludes Adaptive Card attachments from file metadata", () => {
     const provider = createProvider();
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     const result = (provider as any).convertToThreadMessages(
       [
         {
@@ -1162,7 +1169,7 @@ describe("MSTeamsProvider.convertToThreadMessages file metadata", () => {
   test("retains a file-only (empty text) history message and exposes its files metadata", () => {
     const provider = createProvider();
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     const result = (provider as any).convertToThreadMessages(
       [
         {
@@ -1243,7 +1250,7 @@ describe("MSTeamsProvider.sendReply", () => {
         await callback({ sendActivity });
       },
     );
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock adapter
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock adapter
     (provider as any).adapter = { continueConversation };
 
     await provider.sendReply({
@@ -1353,49 +1360,49 @@ describe("MSTeamsProvider detached placeholders", () => {
     return { provider, message };
   }
 
-  test.each([
-    false,
-    true,
-  ])("finishes a detached placeholder with update failure=%s", async (updateFails) => {
-    const requests: Array<{ method: string; body?: unknown }> = [];
-    server.use(
-      http.put(
-        "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities/placeholder",
-        async ({ request }) => {
-          requests.push({ method: "PUT", body: await request.json() });
-          return updateFails
-            ? HttpResponse.json({ error: "missing" }, { status: 404 })
-            : HttpResponse.json({ id: "placeholder" });
-        },
-      ),
-      http.post(
-        "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities/msg-1",
-        async ({ request }) => {
-          requests.push({ method: "POST", body: await request.json() });
-          return HttpResponse.json({ id: "replacement" });
-        },
-      ),
-    );
-    const { provider, message } = await detachedReply();
+  test.each([false, true])(
+    "finishes a detached placeholder with update failure=%s",
+    async (updateFails) => {
+      const requests: Array<{ method: string; body?: unknown }> = [];
+      server.use(
+        http.put(
+          "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities/placeholder",
+          async ({ request }) => {
+            requests.push({ method: "PUT", body: await request.json() });
+            return updateFails
+              ? HttpResponse.json({ error: "missing" }, { status: 404 })
+              : HttpResponse.json({ id: "placeholder" });
+          },
+        ),
+        http.post(
+          "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities/msg-1",
+          async ({ request }) => {
+            requests.push({ method: "POST", body: await request.json() });
+            return HttpResponse.json({ id: "replacement" });
+          },
+        ),
+      );
+      const { provider, message } = await detachedReply();
 
-    const id = await provider.sendReply({
-      originalMessage: message,
-      text: "Finished",
-      conversationUrl: "https://example.com/chat/runs/session",
-    });
+      const id = await provider.sendReply({
+        originalMessage: message,
+        text: "Finished",
+        conversationUrl: "https://example.com/chat/runs/session",
+      });
 
-    expect(id).toBe(updateFails ? "replacement" : "placeholder");
-    expect(requests.map(({ method }) => method)).toEqual(
-      updateFails ? ["PUT", "POST"] : ["PUT"],
-    );
-    expect(requests.at(-1)?.body).toMatchObject({
-      type: "message",
-      text: "Finished\n\n---\n\n_[Open conversation](https://example.com/chat/runs/session)_",
-    });
-    if (!updateFails) {
-      expect(message.metadata?.placeholderActivityId).toBeUndefined();
-    }
-  });
+      expect(id).toBe(updateFails ? "replacement" : "placeholder");
+      expect(requests.map(({ method }) => method)).toEqual(
+        updateFails ? ["PUT", "POST"] : ["PUT"],
+      );
+      expect(requests.at(-1)?.body).toMatchObject({
+        type: "message",
+        text: "Finished\n\n---\n\n_[Open conversation](https://example.com/chat/runs/session)_",
+      });
+      if (!updateFails) {
+        expect(message.metadata?.placeholderActivityId).toBeUndefined();
+      }
+    },
+  );
 
   test("removes a detached placeholder when the agent stays silent", async () => {
     const deleted: string[] = [];
@@ -1450,7 +1457,7 @@ describe("MSTeamsProvider.addApprovalRequestForm", () => {
         await callback({ sendActivity });
       },
     );
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock adapter
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock adapter
     (provider as any).adapter = { continueConversation };
 
     await provider.addApprovalRequestForm({
@@ -1757,7 +1764,7 @@ describe("MSTeamsProvider inline images in thread history", () => {
       "<p>see above</p>",
     ].join("");
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     const result = (provider as any).convertToThreadMessages(
       [
         {
@@ -1962,157 +1969,161 @@ describe("MSTeamsProvider files sent in Teams messages", () => {
   test.each([
     "https://contoso-my.sharepoint.com/download.aspx?UniqueId=abc&tempauth=signed",
     "https://contoso-my.sharepoint.com/personal/alice_contoso_com/Documents/Microsoft%20Teams%20Chat%20Files/report.pdf?sig=signed",
-  ])("a DM file is downloaded directly from its supplied signed link %s", async (downloadUrl) => {
-    server.use(
-      // The page URL needs a SharePoint login the bot does not have.
-      http.get(
-        "https://contoso-my.sharepoint.com/personal/:user/:library/:folder/:file",
-        ({ request }) =>
-          new URL(request.url).searchParams.has("sig")
-            ? new HttpResponse(PDF_BYTES, {
-                headers: { "content-type": "application/octet-stream" },
-              })
-            : new HttpResponse(null, { status: 403 }),
-      ),
-      http.get(
-        "https://contoso-my.sharepoint.com/download.aspx",
-        ({ request }) =>
-          request.headers.get("authorization")
-            ? new HttpResponse(null, { status: 400 })
-            : new HttpResponse(PDF_BYTES, {
-                headers: { "content-type": "application/octet-stream" },
-              }),
-      ),
-    );
-    const provider = createProvider();
+  ])(
+    "a DM file is downloaded directly from its supplied signed link %s",
+    async (downloadUrl) => {
+      server.use(
+        // The page URL needs a SharePoint login the bot does not have.
+        http.get(
+          "https://contoso-my.sharepoint.com/personal/:user/:library/:folder/:file",
+          ({ request }) =>
+            new URL(request.url).searchParams.has("sig")
+              ? new HttpResponse(PDF_BYTES, {
+                  headers: { "content-type": "application/octet-stream" },
+                })
+              : new HttpResponse(null, { status: 403 }),
+        ),
+        http.get(
+          "https://contoso-my.sharepoint.com/download.aspx",
+          ({ request }) =>
+            request.headers.get("authorization")
+              ? new HttpResponse(null, { status: 400 })
+              : new HttpResponse(PDF_BYTES, {
+                  headers: { "content-type": "application/octet-stream" },
+                }),
+        ),
+      );
+      const provider = createProvider();
 
-    const message = await provider.parseWebhookNotification(
-      makeActivity({
-        text: "summarize this",
-        conversation: { id: "a:dm-1", conversationType: "personal" },
-        attachments: [
-          {
-            contentType: "application/vnd.microsoft.teams.file.download.info",
-            contentUrl:
-              "https://contoso-my.sharepoint.com/personal/alice_contoso_com/Documents/Microsoft Teams Chat Files/report.pdf",
-            name: "report.pdf",
-            content: {
-              downloadUrl,
-              uniqueId: "abc",
-              fileType: "pdf",
+      const message = await provider.parseWebhookNotification(
+        makeActivity({
+          text: "summarize this",
+          conversation: { id: "a:dm-1", conversationType: "personal" },
+          attachments: [
+            {
+              contentType: "application/vnd.microsoft.teams.file.download.info",
+              contentUrl:
+                "https://contoso-my.sharepoint.com/personal/alice_contoso_com/Documents/Microsoft Teams Chat Files/report.pdf",
+              name: "report.pdf",
+              content: {
+                downloadUrl,
+                uniqueId: "abc",
+                fileType: "pdf",
+              },
             },
-          },
-        ],
-      }),
-      {},
-    );
+          ],
+        }),
+        {},
+      );
 
-    expect(message?.attachments).toEqual([
-      {
-        contentType: "application/pdf",
-        contentBase64: PDF_BYTES.toString("base64"),
-        name: "report.pdf",
-      },
-    ]);
-  });
+      expect(message?.attachments).toEqual([
+        {
+          contentType: "application/pdf",
+          contentBase64: PDF_BYTES.toString("base64"),
+          name: "report.pdf",
+        },
+      ]);
+    },
+  );
 
   test.each([
     { mode: "post", reply: false },
     { mode: "thread reply", reply: true },
-  ])("a file sent in a channel $mode is read from SharePoint with the Graph token", async ({
-    reply,
-  }) => {
-    server.use(
-      http.get(
-        `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/:channelId/messages/${reply ? `${ROOT_MESSAGE_ID}/replies/${REPLY_MESSAGE_ID}` : REPLY_MESSAGE_ID}`,
-        () =>
-          HttpResponse.json({
-            id: REPLY_MESSAGE_ID,
-            attachments: [
-              {
-                id: "att-1",
-                contentType: "reference",
-                contentUrl:
-                  "https://contoso.sharepoint.com/sites/Engineering/Shared%20Documents/General/Design%20spec.pdf",
-                name: "Design spec.pdf",
-              },
-            ],
-          }),
-      ),
-      ...sharePointFile({
-        host: "contoso.sharepoint.com",
-        sitePath: "sites/Engineering",
-        libraryUrl:
-          "https://contoso.sharepoint.com/sites/Engineering/Shared%20Documents",
-        itemPath: "General/Design spec.pdf",
-      }),
-    );
-    const provider = makeGraphProvider();
-    await provider.initialize();
+  ])(
+    "a file sent in a channel $mode is read from SharePoint with the Graph token",
+    async ({ reply }) => {
+      server.use(
+        http.get(
+          `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/:channelId/messages/${reply ? `${ROOT_MESSAGE_ID}/replies/${REPLY_MESSAGE_ID}` : REPLY_MESSAGE_ID}`,
+          () =>
+            HttpResponse.json({
+              id: REPLY_MESSAGE_ID,
+              attachments: [
+                {
+                  id: "att-1",
+                  contentType: "reference",
+                  contentUrl:
+                    "https://contoso.sharepoint.com/sites/Engineering/Shared%20Documents/General/Design%20spec.pdf",
+                  name: "Design spec.pdf",
+                },
+              ],
+            }),
+        ),
+        ...sharePointFile({
+          host: "contoso.sharepoint.com",
+          sitePath: "sites/Engineering",
+          libraryUrl:
+            "https://contoso.sharepoint.com/sites/Engineering/Shared%20Documents",
+          itemPath: "General/Design spec.pdf",
+        }),
+      );
+      const provider = makeGraphProvider();
+      await provider.initialize();
 
-    const outcomes = await provider.downloadMessageFiles({
-      messageId: REPLY_MESSAGE_ID,
-      channelId: CHANNEL_ID,
-      workspaceId: TEAM_ID,
-      threadId: reply ? ROOT_MESSAGE_ID : undefined,
-      senderId: "user-1",
-      senderName: "Alice",
-      text: "",
-      rawText: "",
-      timestamp: new Date(),
-      isThreadReply: true,
-      metadata: { conversationType: "channel" },
-    });
+      const outcomes = await provider.downloadMessageFiles({
+        messageId: REPLY_MESSAGE_ID,
+        channelId: CHANNEL_ID,
+        workspaceId: TEAM_ID,
+        threadId: reply ? ROOT_MESSAGE_ID : undefined,
+        senderId: "user-1",
+        senderName: "Alice",
+        text: "",
+        rawText: "",
+        timestamp: new Date(),
+        isThreadReply: true,
+        metadata: { conversationType: "channel" },
+      });
 
-    expect(outcomes).toEqual([
-      {
-        status: "delivered",
-        attachment: {
-          contentType: "application/pdf",
-          contentBase64: PDF_BYTES.toString("base64"),
-          name: "Design spec.pdf",
+      expect(outcomes).toEqual([
+        {
+          status: "delivered",
+          attachment: {
+            contentType: "application/pdf",
+            contentBase64: PDF_BYTES.toString("base64"),
+            name: "Design spec.pdf",
+          },
         },
-      },
-    ]);
-  });
+      ]);
+    },
+  );
 
   test.each([
     { contentType: "reference", prefix: "" },
     { contentType: "application/pdf", prefix: "" },
     { contentType: "reference", prefix: "/:b:/r" },
-  ])("activity SharePoint files with $contentType and $prefix use Graph, including private-channel sites", async ({
-    contentType,
-    prefix,
-  }) => {
-    server.use(
-      ...sharePointFile({
-        host: "contoso.sharepoint.com",
-        sitePath: "sites/Engineering-Private",
-        libraryUrl:
-          "https://contoso.sharepoint.com/sites/Engineering-Private/Shared%20Documents",
-        itemPath: "General/Design spec.pdf",
-      }),
-    );
-    const provider = makeGraphProvider();
-    await provider.initialize();
-    const message = await provider.parseWebhookNotification(
-      makeActivity({
-        attachments: [
-          {
-            contentType,
-            contentUrl: `https://contoso.sharepoint.com${prefix}/sites/Engineering-Private/Shared%20Documents/General/Design%20spec.pdf`,
-            name: "Design spec.pdf",
-          },
-        ],
-      }),
-      {},
-    );
-    expect(message?.attachments?.[0]).toEqual({
-      contentType: "application/pdf",
-      contentBase64: PDF_BYTES.toString("base64"),
-      name: "Design spec.pdf",
-    });
-  });
+  ])(
+    "activity SharePoint files with $contentType and $prefix use Graph, including private-channel sites",
+    async ({ contentType, prefix }) => {
+      server.use(
+        ...sharePointFile({
+          host: "contoso.sharepoint.com",
+          sitePath: "sites/Engineering-Private",
+          libraryUrl:
+            "https://contoso.sharepoint.com/sites/Engineering-Private/Shared%20Documents",
+          itemPath: "General/Design spec.pdf",
+        }),
+      );
+      const provider = makeGraphProvider();
+      await provider.initialize();
+      const message = await provider.parseWebhookNotification(
+        makeActivity({
+          attachments: [
+            {
+              contentType,
+              contentUrl: `https://contoso.sharepoint.com${prefix}/sites/Engineering-Private/Shared%20Documents/General/Design%20spec.pdf`,
+              name: "Design spec.pdf",
+            },
+          ],
+        }),
+        {},
+      );
+      expect(message?.attachments?.[0]).toEqual({
+        contentType: "application/pdf",
+        contentBase64: PDF_BYTES.toString("base64"),
+        name: "Design spec.pdf",
+      });
+    },
+  );
 
   test("missing site consent reports a skipped file without fetching the SharePoint page", async () => {
     server.use(
@@ -2513,7 +2524,7 @@ describe("MSTeamsProvider group-chat files read with the sender's sign-in", () =
     const provider = makeProvider();
     await provider.initialize();
     const sent: Activity[] = [];
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
     (provider as any).adapter = {
       continueConversation: async (
         _appId: string,
@@ -2782,30 +2793,33 @@ describe("MSTeamsProvider channel files read with the sender's sign-in", () => {
       "https://contoso-my.sharepoint.com/personal/bob_contoso_com/Documents/Design%20spec.pdf",
       "sign_in_required",
     ],
-  ])("once the channel's folder is known, a denied file in %s gets %s", async (_where, fileUrl, reason) => {
-    // A signed-in sender's message shows the bot where the channel's folder is.
-    server.use(...channelFile({ fileUrl: CHANNEL_FILE, appGranted: false }));
-    await signInSender("openid https://graph.microsoft.com/Files.Read.All");
-    const provider = makeProvider();
-    await provider.initialize();
-    await provider.downloadMessageFiles(channelMessage());
+  ])(
+    "once the channel's folder is known, a denied file in %s gets %s",
+    async (_where, fileUrl, reason) => {
+      // A signed-in sender's message shows the bot where the channel's folder is.
+      server.use(...channelFile({ fileUrl: CHANNEL_FILE, appGranted: false }));
+      await signInSender("openid https://graph.microsoft.com/Files.Read.All");
+      const provider = makeProvider();
+      await provider.initialize();
+      await provider.downloadMessageFiles(channelMessage());
 
-    server.use(...channelFile({ fileUrl, appGranted: false }));
-    const outcomes = await provider.downloadMessageFiles({
-      ...channelMessage(),
-      senderId: "55555555-5555-4555-8555-555555555555",
-    });
+      server.use(...channelFile({ fileUrl, appGranted: false }));
+      const outcomes = await provider.downloadMessageFiles({
+        ...channelMessage(),
+        senderId: "55555555-5555-4555-8555-555555555555",
+      });
 
-    expect(outcomes).toEqual([
-      { status: "skipped", skipped: { name: "Design spec.pdf", reason } },
-    ]);
-  });
+      expect(outcomes).toEqual([
+        { status: "skipped", skipped: { name: "Design spec.pdf", reason } },
+      ]);
+    },
+  );
 
   test("the sign-in card in a channel asks Microsoft for every file the sender can open", async () => {
     const provider = makeProvider();
     await provider.initialize();
     const sent: Activity[] = [];
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
     (provider as any).adapter = {
       continueConversation: async (
         _appId: string,
@@ -2840,14 +2854,17 @@ test.each([
   ["Show available commands", "/help"],
   ["Stop the bot reading your group-chat files", "/sign-out"],
   ["Stop the bot reading your files", "/sign-out"],
-])("old menu text %s invokes %s after removing the mention", async (description, command) => {
-  const message = await createProvider().parseWebhookNotification(
-    makeActivity({ text: `<at>TestBot</at> ${description}` }),
-    {},
-  );
-  expect(message?.text).toBe(command);
-  expect(message?.rawText).toContain(description);
-});
+])(
+  "old menu text %s invokes %s after removing the mention",
+  async (description, command) => {
+    const message = await createProvider().parseWebhookNotification(
+      makeActivity({ text: `<at>TestBot</at> ${description}` }),
+      {},
+    );
+    expect(message?.text).toBe(command);
+    expect(message?.rawText).toContain(description);
+  },
+);
 
 test("ordinary prose mentioning agent selection stays ordinary prose", async () => {
   const message = await createProvider().parseWebhookNotification(
@@ -2859,4 +2876,422 @@ test("ordinary prose mentioning agent selection stays ordinary prose", async () 
   expect(message?.text).toBe(
     "Please change which agent handles this conversation later",
   );
+});
+
+describe("MSTeamsProvider follow-ups", () => {
+  const messageIn = (conversationType: string): IncomingChatMessage => ({
+    messageId: "msg-1",
+    channelId: "19:abc@thread.tacv2",
+    workspaceId: null,
+    senderId: "aad-user-1",
+    senderName: "Alice",
+    text: "",
+    rawText: "",
+    timestamp: new Date(),
+    isThreadReply: true,
+    metadata: { conversationType },
+  });
+
+  test("a newer message replaces the sender's run wherever the new run still sees the earlier one", () => {
+    const provider = createProvider();
+    // Chats keep the earlier message in their server-side session.
+    expect(provider.supersedesFollowUpsFor(messageIn("personal"))).toBe(true);
+    expect(provider.supersedesFollowUpsFor(messageIn("groupChat"))).toBe(true);
+    // A channel thread returns it from Graph, so only when Graph is set up.
+    expect(provider.supersedesFollowUpsFor(messageIn("channel"))).toBe(false);
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — Graph stand-in
+    (provider as any).graphClient = {};
+    expect(provider.supersedesFollowUpsFor(messageIn("channel"))).toBe(true);
+  });
+});
+
+describe("MSTeamsProvider.postGeneratedImages", () => {
+  test("shows the images a run drew in a card, each from its signed link", async () => {
+    const provider = createProvider();
+    const sent: Activity[] = [];
+    const adapter = new CloudAdapter();
+    adapter.sendActivities = async (_context, activities) => {
+      sent.push(...activities);
+      return activities.map(() => ({ id: "sent-1" }));
+    };
+    const context = new TurnContext(
+      adapter,
+      Activity.fromObject({
+        type: "message",
+        channelId: "msteams",
+        serviceUrl: "https://smba.trafficmanager.net/amer/",
+        conversation: {
+          id: "19:abc@thread.tacv2",
+          conversationType: "channel",
+        },
+        from: { id: "29:user-1", aadObjectId: "aad-user-1" },
+        recipient: { id: "28:app-id-123", name: "TestBot" },
+      }),
+    );
+
+    await provider.postGeneratedImages({
+      originalMessage: {
+        messageId: "1700000000001",
+        channelId: "19:abc@thread.tacv2",
+        workspaceId: null,
+        senderId: "aad-user-1",
+        senderName: "Test User",
+        text: "draw a banana",
+        rawText: "draw a banana",
+        timestamp: new Date(),
+        isThreadReply: false,
+        metadata: { turnContext: context },
+      },
+      images: [
+        {
+          fileId: "6f0b7c1e-8a33-4c4b-9d4b-0c6f0f9d2f11",
+          organizationId: "org-1",
+          userId: "user-1",
+          filename: "banana.png",
+          mimeType: "image/png",
+          data: Buffer.from("png"),
+        },
+      ],
+    });
+
+    expect(sent).toHaveLength(1);
+    const card = sent[0].attachments?.[0]?.content as {
+      body: { type: string; url: string; altText: string }[];
+    };
+    expect(card.body).toHaveLength(1);
+    expect(card.body[0]).toMatchObject({
+      type: "Image",
+      altText: "banana.png",
+    });
+    const token = card.body[0].url.split("/images/")[1];
+    expect(readGeneratedImageToken(token)).toEqual({
+      fileId: "6f0b7c1e-8a33-4c4b-9d4b-0c6f0f9d2f11",
+      organizationId: "org-1",
+      userId: "user-1",
+    });
+  });
+});
+
+describe("MSTeamsProvider working indicator", () => {
+  function turnIn(conversationType: string) {
+    const sent: Activity[] = [];
+    const adapter = new CloudAdapter();
+    adapter.sendActivities = async (_context, activities) => {
+      sent.push(...activities);
+      return activities.map((_, i) => ({ id: `sent-${sent.length + i}` }));
+    };
+    const context = new TurnContext(
+      adapter,
+      Activity.fromObject({
+        type: "message",
+        channelId: "msteams",
+        serviceUrl: "https://smba.trafficmanager.net/amer/",
+        conversation: { id: "19:abc@thread.tacv2", conversationType },
+        from: { id: "29:user-1", aadObjectId: "aad-user-1" },
+        recipient: { id: "28:app-id-123", name: "TestBot" },
+      }),
+    );
+    return {
+      sent,
+      metadata: { turnContext: context } as Record<string, unknown>,
+    };
+  }
+
+  test("in a chat, shows typing until the answer, a question, or a stream shows instead", async () => {
+    const provider = createProvider();
+    const { sent, metadata } = turnIn("personal");
+
+    await provider.setTypingStatus("chat", "", metadata);
+    await provider.setTypingStatus("chat", "", metadata);
+    expect(sent.map((a) => a.type)).toEqual(["typing", "typing"]);
+
+    for (const state of [
+      { questionsOpen: 1 },
+      { streamActive: true },
+      { replySent: true },
+    ]) {
+      await provider.setTypingStatus("chat", "", { ...metadata, ...state });
+    }
+    expect(sent).toHaveLength(2);
+  });
+
+  test("in a channel, posts one Thinking card whose Stop names the asker's thread", async () => {
+    const provider = createProvider();
+    const { sent, metadata } = turnIn("channel");
+
+    await provider.setTypingStatus(
+      "19:abc@thread.tacv2",
+      "1700000000001",
+      metadata,
+    );
+    await provider.setTypingStatus(
+      "19:abc@thread.tacv2",
+      "1700000000001",
+      metadata,
+    );
+
+    expect(sent).toHaveLength(1);
+    expect(metadata.placeholderActivityId).toBe("sent-1");
+    const card = sent[0].attachments?.[0]?.content as {
+      body: { text: string }[];
+      actions: { data: unknown }[];
+    };
+    expect(card.body[0].text).toBe("Thinking...");
+    expect(parseStopReplySubmit(card.actions[0].data)).toEqual({
+      channelId: "19:abc@thread.tacv2",
+      threadId: "1700000000001",
+      requesterId: "aad-user-1",
+    });
+  });
+
+  test("a superseded run deletes its own Thinking card, and only that one", async () => {
+    const provider = createProvider();
+    const turns = { first: turnIn("channel"), second: turnIn("channel") };
+    const deleted: string[] = [];
+    for (const [name, turn] of Object.entries(turns)) {
+      const context = turn.metadata.turnContext as TurnContext;
+      context.adapter.deleteActivity = async (_context, reference) => {
+        deleted.push(`${name}:${reference.activityId}`);
+      };
+      await provider.setTypingStatus("19:abc@thread.tacv2", "1", turn.metadata);
+    }
+
+    await provider.removeRunPlaceholder(turns.first.metadata);
+
+    expect(deleted).toEqual(["first:sent-1"]);
+    expect(turns.first.metadata.placeholderActivityId).toBeUndefined();
+    expect(turns.second.metadata.placeholderActivityId).toBe("sent-1");
+  });
+});
+
+describe("MSTeamsProvider message links and Stop", () => {
+  test("links a channel reply under its thread, and a group-chat message as a chat", () => {
+    const channel = new URL(
+      buildTeamsMessageLink({
+        channelId: "19:abc@thread.tacv2;messageid=1700000000001",
+        messageId: "1700000000002",
+        threadId: "1700000000001",
+        workspaceId: "6f0b7c1e-8a33-4c4b-9d4b-0c6f0f9d2f11",
+        tenantId: "tenant-1",
+      })!,
+    );
+    expect(channel.pathname).toBe(
+      "/l/message/19%3Aabc%40thread.tacv2/1700000000002",
+    );
+    expect(Object.fromEntries(channel.searchParams)).toEqual({
+      tenantId: "tenant-1",
+      groupId: "6f0b7c1e-8a33-4c4b-9d4b-0c6f0f9d2f11",
+      parentMessageId: "1700000000001",
+    });
+
+    const chat = new URL(
+      buildTeamsMessageLink({
+        channelId: "19:xyz@thread.v2",
+        messageId: "1700000000003",
+      })!,
+    );
+    expect(chat.searchParams.get("context")).toBe('{"contextType":"chat"}');
+
+    // A bot's 1:1 chat has no id the Teams client can open.
+    expect(
+      buildTeamsMessageLink({
+        channelId: "a:1abc",
+        messageId: "1700000000004",
+      }),
+    ).toBeNull();
+  });
+
+  test("reads only well-formed Stop submits", () => {
+    expect(
+      parseStopReplySubmit({
+        action: "stopReply",
+        c: "19:abc",
+        t: "1",
+        u: "aad-1",
+      }),
+    ).toEqual({ channelId: "19:abc", threadId: "1", requesterId: "aad-1" });
+    expect(
+      parseStopReplySubmit({ action: "stopReply", c: "19:abc" }),
+    ).toBeNull();
+    expect(
+      parseStopReplySubmit({ action: "askUserAnswer", q: "x" }),
+    ).toBeNull();
+  });
+});
+
+describe("MSTeamsProvider long replies", () => {
+  test("splits between paragraphs, then lines, keeping every part under the limit", () => {
+    const paragraph = (char: string) => char.repeat(40);
+    const text = ["a", "b", "c"].map(paragraph).join("\n\n");
+    expect(splitTeamsReplyText(text, 100)).toEqual([
+      `${paragraph("a")}\n\n${paragraph("b")}`,
+      paragraph("c"),
+    ]);
+
+    const lines = `${"x".repeat(60)}\n${"y".repeat(60)}`;
+    expect(splitTeamsReplyText(lines, 100)).toEqual([
+      "x".repeat(60),
+      "y".repeat(60),
+    ]);
+
+    // Measured in bytes: "é" takes two.
+    const parts = splitTeamsReplyText("é".repeat(120), 100);
+    expect(parts.join("")).toBe("é".repeat(120));
+    for (const part of parts) {
+      expect(Buffer.byteLength(part)).toBeLessThanOrEqual(100);
+    }
+  });
+
+  test("sends a reply too big for one message as several, the footer on the last", async () => {
+    const provider = createProvider();
+    const sent: string[] = [];
+    const context = {
+      sendActivity: vi.fn(async (text: string) => {
+        sent.push(text);
+        return { id: `reply-${sent.length}` };
+      }),
+    };
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock adapter
+    (provider as any).adapter = {
+      continueConversation: async (
+        _appId: string,
+        _ref: unknown,
+        callback: (context: unknown) => Promise<void>,
+      ) => callback(context),
+    };
+    const paragraph = "word ".repeat(3000).trim();
+
+    const id = await provider.sendReply({
+      originalMessage: {
+        messageId: "msg-1",
+        channelId: "a:dm",
+        workspaceId: null,
+        senderId: "aad-user-1",
+        senderName: "Alice",
+        text: "",
+        rawText: "",
+        timestamp: new Date(),
+        isThreadReply: false,
+        metadata: { conversationReference: { conversation: { id: "a:dm" } } },
+      },
+      text: [paragraph, paragraph].join("\n\n"),
+      footer: "🤖 Helper",
+    });
+
+    expect(id).toBe("reply-1");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatch(/_\(continued below\)_$/);
+    expect(sent[0]).not.toContain("🤖 Helper");
+    expect(sent[1].endsWith("🤖 Helper")).toBe(true);
+  });
+});
+
+describe("MSTeamsProvider rich replies", () => {
+  setupTestCacheManager();
+
+  function withConversation() {
+    const provider = createProvider();
+    const sendActivity = vi.fn(async (_activity: unknown) => ({
+      id: "card-1",
+    }));
+    const updateActivity = vi.fn(async (_activity: unknown) => undefined);
+    const deleteActivity = vi.fn(async (_id: string) => undefined);
+    const continueConversation = vi.fn(
+      async (
+        _appId: string,
+        _ref: unknown,
+        callback: (context: unknown) => Promise<void>,
+      ) => {
+        await callback({ sendActivity, updateActivity, deleteActivity });
+      },
+    );
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock adapter
+    (provider as any).adapter = { continueConversation };
+    const message: IncomingChatMessage = {
+      messageId: "msg-1",
+      channelId: "19:abc@thread.tacv2",
+      workspaceId: "team-uuid",
+      threadId: "19:abc@thread.tacv2;messageid=root-1",
+      senderId: "aad-user-1",
+      senderName: "Alice",
+      text: "",
+      rawText: "",
+      timestamp: new Date(),
+      isThreadReply: true,
+      metadata: {
+        conversationReference: { conversation: { id: "19:abc" } },
+        placeholderActivityId: "thinking-1",
+      },
+    };
+    return {
+      provider,
+      message,
+      sendActivity,
+      updateActivity,
+      deleteActivity,
+    };
+  }
+
+  // oxlint-disable-next-line typescript/no-explicit-any -- Adaptive Card JSON
+  const cardOf = (activity: any) => activity.attachments[0].content;
+
+  test("asks a question as a card below the reply and shows the requester's answer", async () => {
+    const { provider, message, sendActivity, deleteActivity } =
+      withConversation();
+    const asker = provider.createQuestionElicitation({ message });
+    expect(asker).toBeDefined();
+
+    const outcome = asker!.elicit({
+      toolName: "archestra__ask_user",
+      message: "Which format?",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          choice: { type: "string", enum: ["Code 128", "QR code"] },
+        },
+      },
+    });
+
+    await vi.waitFor(() => expect(sendActivity).toHaveBeenCalled());
+    // The "Thinking..." placeholder goes, so the answer is posted below.
+    expect(deleteActivity).toHaveBeenCalledWith("thinking-1");
+    expect(message.metadata?.placeholderActivityId).toBeUndefined();
+    const card = cardOf(sendActivity.mock.calls[0][0]);
+    const qrButton = card.body
+      // oxlint-disable-next-line typescript/no-explicit-any -- Adaptive Card JSON
+      .find((item: any) => item.type === "ActionSet")
+      // oxlint-disable-next-line typescript/no-explicit-any -- Adaptive Card JSON
+      .actions.find((action: any) => action.title === "QR code");
+
+    // The click arrives as an ordinary card submit on the webhook.
+    const clickUpdate = vi.fn(async (_activity: unknown) => undefined);
+    const clickContext = {
+      activity: {
+        value: qrButton.data,
+        replyToId: "card-1",
+        from: { id: "user-1", name: "Alice", aadObjectId: "aad-user-1" },
+      },
+      updateActivity: clickUpdate,
+      sendActivity: vi.fn(),
+    };
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — private method
+    await (provider as any).handleQuestionSubmit(
+      clickContext,
+      qrButton.data && {
+        id: qrButton.data.q,
+        index: qrButton.data.i,
+      },
+    );
+
+    await expect(outcome).resolves.toEqual({
+      status: "answered",
+      result: { action: "accept", content: { choice: "QR code" } },
+    });
+    // oxlint-disable-next-line typescript/no-explicit-any -- Activity JSON
+    const updated = clickUpdate.mock.calls[0][0] as any;
+    expect(updated.id).toBe("card-1");
+    expect(JSON.stringify(cardOf(updated))).toContain(
+      "✅ Alice picked **QR code**",
+    );
+  });
 });

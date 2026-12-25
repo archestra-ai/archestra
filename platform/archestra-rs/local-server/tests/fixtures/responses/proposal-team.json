@@ -1,0 +1,102 @@
+{
+  "id": "00000000-0000-4000-8000-000000000007",
+  "runId": "00000000-0000-4000-8000-000000000001",
+  "changeKind": "rule",
+  "scope": "team",
+  "repo": "github.com/acme/nocturne-demo",
+  "target": "AGENTS.md",
+  "body": {
+    "rationale": "Both sessions reran the suite in strict mode by hand.",
+    "to": {
+      "scope": "team",
+      "path": "AGENTS.md",
+      "destination": "repo:github.com/acme/nocturne-demo:AGENTS.md"
+    },
+    "edits": [
+      {
+        "old": "",
+        "new": "- Run the suite with `DEMO_STRICT_MODE=1`: it fails fast on flaky mocks.\n"
+      }
+    ],
+    "additional_files": [],
+    "grounding": [
+      {
+        "kind": "env",
+        "value": "DEMO_STRICT_MODE"
+      }
+    ],
+    "weight": 0.5697159968434247,
+    "budget_tokens": 1290,
+    "fit": {
+      "changed_tokens": 19,
+      "net_tokens": 19,
+      "allowed_growth_tokens": 160,
+      "base_tokens": 5
+    },
+    "handoff": null,
+    "basis": {
+      "pipeline": "5d0b29db3625",
+      "base": "0ee3aa37130423c3b747dd8dd7bed311707474d537d6fc28d4bc3e7ca0e67d7a",
+      "entries": {
+        "00000000-0000-4000-8000-000000000004": 2
+      }
+    },
+    "new_skill": null
+  },
+  "supportPieces": 2,
+  "corpusPieces": 2,
+  "peopleCount": 1,
+  "fromViewer": true,
+  "label": null,
+  "sink": "archestra_cli",
+  "apply": null,
+  "insights": [
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "title": "tests need strict mode",
+      "entries": [
+        {
+          "recordId": "00000000-0000-4000-8000-000000000003",
+          "entryId": "p0",
+          "kind": "problem",
+          "text": "ran the suite without strict mode",
+          "quote": "use strict mode",
+          "skill": null,
+          "needed": "set DEMO_STRICT_MODE=1",
+          "steps": null,
+          "sessionId": "nocturne-demo-b",
+          "title": "run the tests",
+          "day": "2026-12-16",
+          "repo": "github.com/acme/nocturne-demo",
+          "userId": "me",
+          "userName": "You"
+        },
+        {
+          "recordId": "00000000-0000-4000-8000-000000000002",
+          "entryId": "p0",
+          "kind": "problem",
+          "text": "ran the suite without strict mode",
+          "quote": "use strict mode",
+          "skill": null,
+          "needed": "set DEMO_STRICT_MODE=1",
+          "steps": null,
+          "sessionId": "nocturne-demo-a",
+          "title": "run the tests",
+          "day": "2026-12-17",
+          "repo": "github.com/acme/nocturne-demo",
+          "userId": "me",
+          "userName": "You"
+        }
+      ]
+    }
+  ],
+  "people": [
+    {
+      "userId": "me",
+      "name": "You"
+    }
+  ],
+  "repos": [
+    "github.com/acme/nocturne-demo"
+  ]
+}

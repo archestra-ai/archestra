@@ -17,5 +17,6 @@ export function UnstyledButton({
   type = "button",
   ...props
 }: React.ComponentProps<"button">) {
+  // oxlint-disable-next-line react/button-has-type -- `type` defaults to "button" in the parameter list
   return <button type={type} {...props} />;
 }

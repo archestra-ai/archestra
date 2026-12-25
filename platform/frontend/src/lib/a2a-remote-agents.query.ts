@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { agentCatalogQueryKeys } from "@/lib/agent-catalog.query";
 import { useScopedCapabilities } from "@/lib/auth/auth.query";
-import { handleApiError, throwOnApiError } from "./utils";
+import { handleApiError, throwOnApiError } from "./utils/api";
 
 const {
   createA2aRemoteAgent,

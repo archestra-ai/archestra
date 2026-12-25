@@ -4,19 +4,17 @@ import {
   AppWindow,
   Bot,
   Boxes,
-  Brain,
-  Cable,
   CircleDollarSign,
-  Database,
-  Files,
+  DoorOpen,
   FolderKanban,
-  KeyRound,
+  Gauge,
+  Laptop,
   Layers,
+  Library,
   type LucideIcon,
   MessageCircle,
   MessagesSquare,
   Network,
-  Plug,
   Puzzle,
   Route,
   Settings,
@@ -26,9 +24,13 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { McpRegistryAttentionBadge } from "@/components/mcp-registry-attention-badge";
+import { NocturneSpinningIcon } from "@/components/nocturne-icon";
 import { OpenAppaIcon } from "@/components/openappa-icon";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
 import { GUARDRAILS_BETA_TOOLTIP } from "@/lib/openappa-maturity";
+import { ConnectNavIcon } from "./connect-nav-icon";
+import { getCostControlsNavigationUrl } from "./costs-navigation";
+import { getModelProvidersNavigationUrl } from "./model-providers-navigation";
 
 /**
  * What the product's navigation is, separately from any one thing that draws
@@ -40,8 +42,7 @@ import { GUARDRAILS_BETA_TOOLTIP } from "@/lib/openappa-maturity";
  * all, so it offered pages the reader could not open.
  */
 
-/** Shown only while the deployment enables the auto routing alpha. */
-export const AUTO_ROUTING_URL = "/llm/auto-routing";
+const AUTO_ROUTING_URL = "/llm/auto-routing";
 
 export interface NavSubItem {
   title: string;
@@ -89,18 +90,20 @@ export interface NavItem {
    * this, gating falls back to `url`.
    */
   permissionUrls?: string[];
+  /**
+   * One of the pages of the row above it, drawn indented under it with no
+   * icon, and only while the current page is inside that row's section
+   * (`isInsideLlmProxy`). The search palette still lists it as a page.
+   */
+  nested?: boolean;
 }
 
 export interface NavGroup {
   /** Stable React key, and the group's name in code regardless of its label. */
   id: string;
   /**
-   * Section heading above the group's rows, in title case — the acronyms keep
-   * their caps because that is how they are spelled, not a style applied to
-   * them.
-   *
-   * Omitted for the closing group, which holds the app-wide rows that belong
-   * to no section — it is separated by space alone.
+   * Section heading above the group's rows (12px, muted). The first group,
+   * the studio's own building blocks, has none.
    */
   label?: string;
   items: NavItem[];
@@ -123,7 +126,7 @@ export function isNavItemPermitted(
 // Items of the Chats tab (flat list above Recents)
 export const chatsNavItems: NavItem[] = [
   {
-    title: "New Chat",
+    title: "New chat",
     url: "/chat",
     icon: MessageCircle,
     customIsActive: (pathname: string) => pathname === "/chat",
@@ -145,18 +148,30 @@ export const chatsNavItems: NavItem[] = [
     badgeLabel: "Beta",
   },
   {
+    // Shown only where the deployment turns rooms on (sidebar.tsx).
+    title: "Rooms",
+    url: "/rooms",
+    icon: DoorOpen,
+    customIsActive: (pathname: string) => pathname.startsWith("/rooms"),
+  },
+  {
     title: "Connect",
     url: "/connection",
-    icon: Cable,
+    icon: ConnectNavIcon,
     customIsActive: (pathname: string) => pathname.startsWith("/connection"),
     dotKey: "nav:connect",
+  },
+  {
+    title: "My AI",
+    url: "/my-ai",
+    icon: Laptop,
+    customIsActive: (pathname: string) => pathname.startsWith("/my-ai"),
   },
 ];
 
 export const contentNavGroups: NavGroup[] = [
   {
     id: "agents",
-    label: "Agents",
     items: [
       {
         title: "Agents",
@@ -170,7 +185,7 @@ export const contentNavGroups: NavGroup[] = [
         // Named for what the reader does there, not for the engine behind it.
         title: "Guardrails",
         url: "/openappa",
-        permissionUrls: ["/openappa", "/openappa/yells"],
+        permissionUrls: ["/openappa", "/openappa/policy"],
         icon: OpenAppaIcon,
         customIsActive: (pathname: string) => pathname.startsWith("/openappa"),
         beta: true,
@@ -189,6 +204,14 @@ export const contentNavGroups: NavGroup[] = [
         url: "/plugins",
         icon: Puzzle,
         customIsActive: (pathname: string) => pathname.startsWith("/plugins"),
+      },
+      {
+        // Knowledge Bases, Connectors and Files share a tab bar
+        // (KnowledgePageLayout), so one row covers all three.
+        title: "Knowledge Base",
+        url: "/knowledge/knowledge-bases",
+        icon: Library,
+        customIsActive: (pathname: string) => pathname.startsWith("/knowledge"),
       },
     ],
   },
@@ -219,105 +242,74 @@ export const contentNavGroups: NavGroup[] = [
     label: "LLM",
     items: [
       {
-        // Exact match: the proxy's sibling tabs are rows of their own now, so
-        // a prefix match would light this row on all three.
-        title: "LLM Proxy",
-        url: "/llm/proxy",
-        icon: Network,
-        customIsActive: (pathname: string) => pathname === "/llm/proxy",
-      },
-      {
-        title: "Virtual Keys",
-        url: "/llm/proxy/virtual-keys",
-        icon: KeyRound,
-      },
-      {
-        title: "Model Providers",
+        // Subscriptions & API Keys and Models share a tab bar, so one row
+        // covers both; `getModelProvidersNavigationUrl` opens the first one
+        // the reader may see.
+        title: "Model providers",
         url: "/llm/model-providers",
         icon: Boxes,
         customIsActive: (pathname: string) =>
-          pathname.startsWith("/llm/model-providers"),
-        // The dot covers the pair (see DOTTED_NAV_ITEMS): opening Models
-        // clears it too.
+          pathname.startsWith("/llm/model-providers") ||
+          pathname.startsWith("/llm/models"),
+        permissionUrls: ["/llm/model-providers", "/llm/models"],
+        // The dot covers both tabs (see DOTTED_NAV_ITEMS).
         dotKey: "nav:model-providers",
       },
       {
-        title: "Models",
-        url: "/llm/models",
-        icon: Brain,
+        title: "LLM Proxy",
+        url: "/llm/proxy",
+        icon: Network,
+        // Virtual keys live on the LLM Proxy page, so their pages select it.
         customIsActive: (pathname: string) =>
-          pathname.startsWith("/llm/models"),
+          pathname === "/llm/proxy" || pathname.startsWith("/llm/proxy/"),
       },
       {
-        title: "Model Pools",
+        title: "Model pools",
         url: "/llm/model-pools",
         icon: Layers,
         customIsActive: (pathname: string) =>
           pathname.startsWith("/llm/model-pools"),
-        // Shown only while ARCHESTRA_LLM_MODEL_POOLS_ENABLED is on (sidebar).
         beta: true,
         badgeLabel: "Beta",
+        nested: true,
       },
       {
-        // The one row in this list that still covers two pages. Costs and
-        // Limits share a tab bar and the row would otherwise push the group
-        // to eight; `getCostsNavigationUrl` picks which of the two it opens
-        // for a reader who may not read both.
-        title: "Costs & Limits",
-        url: "/llm/costs",
-        icon: CircleDollarSign,
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/llm/costs") || pathname === "/llm/limits",
-        permissionUrls: ["/llm/costs", "/llm/limits"],
-      },
-      {
-        title: "Auto Routing",
+        title: "Auto routing",
         url: AUTO_ROUTING_URL,
         icon: Shuffle,
         customIsActive: (pathname: string) =>
           pathname.startsWith(AUTO_ROUTING_URL),
         beta: true,
-        badgeLabel: "Alpha",
+        badgeLabel: "Beta",
+        nested: true,
+      },
+      {
+        // Limits and FinOps Export share a tab bar, so one row covers both;
+        // `getCostControlsNavigationUrl` opens the first one the reader may
+        // see.
+        title: "Cost management",
+        url: "/llm/limits",
+        icon: Gauge,
+        customIsActive: (pathname: string) =>
+          pathname === "/llm/limits" ||
+          pathname.startsWith("/llm/cost-exports"),
+        permissionUrls: ["/llm/limits", "/llm/cost-exports"],
+        nested: true,
       },
     ],
   },
   {
-    id: "knowledge",
-    // Its rows are the three Knowledge tabs. "Knowledge Bases" keeps the name
-    // the rest of the product uses (page title, docs, API) rather than
-    // shortening to "Bases" under the heading.
-    label: "Knowledge",
+    // Looking back at what happened: what was used and what it cost, and
+    // every event.
+    id: "insights",
+    label: "Insights",
     items: [
       {
-        title: "Connectors",
-        tooltipLabel: "Knowledge Connectors",
-        url: "/knowledge/connectors",
-        icon: Plug,
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/connectors"),
+        title: "Usage",
+        url: "/usage",
+        icon: CircleDollarSign,
+        customIsActive: (pathname: string) => pathname.startsWith("/usage"),
       },
-      {
-        title: "Files",
-        tooltipLabel: "Knowledge Files",
-        url: "/knowledge/files",
-        icon: Files,
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/files"),
-      },
-      {
-        title: "Knowledge Bases",
-        url: "/knowledge/knowledge-bases",
-        icon: Database,
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/knowledge-bases"),
-      },
-    ],
-  },
-  {
-    // The rows that span every group above: what tools did, and how the
-    // deployment is configured.
-    id: "platform",
-    items: [
       {
         title: "Logs",
         url: "/llm/logs",
@@ -326,20 +318,68 @@ export const contentNavGroups: NavGroup[] = [
           pathname.startsWith("/llm/logs") ||
           pathname.startsWith("/mcp/logs") ||
           pathname.startsWith("/audit/logs") ||
-          pathname.startsWith("/connections/logs") ||
           pathname.startsWith("/consults/logs"),
       },
       {
-        title: "Settings",
-        url: "/settings",
-        icon: Settings,
-        customIsActive: (pathname: string) => pathname.startsWith("/settings"),
-        // /settings is a landing page that forwards to the first permitted
-        // tab. Whether the reader sees the area at all is its own rule
-        // (`canSeeSettingsArea`), which the navigation permission map carries
-        // under this key.
-        permissionUrls: ["/settings"],
+        title: "Nocturne",
+        url: "/nocturne",
+        icon: NocturneSpinningIcon,
+        customIsActive: (pathname: string) => pathname.startsWith("/nocturne"),
       },
     ],
   },
 ];
+
+/**
+ * Workspace settings as one destination, for the search palette. The sidebar
+ * has its own Settings row, which lists the settings pages themselves.
+ */
+export const settingsNavItem: NavItem = {
+  title: "Settings",
+  url: "/settings",
+  icon: Settings,
+  // /settings is a landing page that forwards to the first permitted tab.
+  // Whether the reader sees the area at all is its own rule
+  // (`canSeeSettingsArea`), which the navigation permission map carries under
+  // this key.
+  permissionUrls: ["/settings"],
+};
+
+/** Whether the page is one of LLM Proxy's, so its sub-rows show. */
+export function isInsideLlmProxy(pathname: string): boolean {
+  return LLM_PROXY_PAGE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+const LLM_PROXY_PAGE_PREFIXES = [
+  "/llm/proxy",
+  "/llm/model-pools",
+  AUTO_ROUTING_URL,
+  "/llm/limits",
+  "/llm/cost-exports",
+];
+
+/**
+ * Rows whose first page depends on what the reader may open: they go
+ * straight to it rather than through a landing page that forwards.
+ */
+export function withLandingUrl(
+  item: NavItem,
+  permissionMap: Record<string, boolean>,
+): NavItem {
+  if (item.url === "/openappa" && !permissionMap["/openappa"]) {
+    // Without the Overview, the item opens what the reader has: Yells, or the
+    // Policy page for their MCP servers' rules.
+    return { ...item, url: "/openappa/policy" };
+  }
+  if (item.url === "/llm/model-providers") {
+    return { ...item, url: getModelProvidersNavigationUrl(permissionMap) };
+  }
+  // Cost management is one row over two pages: a reader who may read exports
+  // but not limits would otherwise land on a page they cannot see.
+  if (item.url === "/llm/limits") {
+    return { ...item, url: getCostControlsNavigationUrl(permissionMap) };
+  }
+  return item;
+}

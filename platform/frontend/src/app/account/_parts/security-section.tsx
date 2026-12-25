@@ -1,6 +1,5 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AccountRow, AccountRows } from "@/app/account/_parts/account-rows";
 import { ChangePasswordDialog } from "@/app/account/_parts/change-password-dialog";
@@ -9,6 +8,7 @@ import { TwoFactorRow } from "@/app/account/_parts/two-factor-row";
 import { SettingsSection } from "@/components/settings-section";
 import { Button } from "@/components/ui/button";
 import { usePublicConfig } from "@/lib/config/config.query";
+import { useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 
 /**

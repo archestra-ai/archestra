@@ -77,7 +77,7 @@ const ChoiceSchema = z
 
 // Declare the envelope so Fastify preserves and validates output constraints.
 // JSON Schema itself is provider-validated; keep its keywords and nested values.
-const ResponseFormatSchema = z.discriminatedUnion("type", [
+export const ResponseFormatSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text") }),
   z.object({ type: z.literal("json_object") }),
   z.object({
@@ -173,6 +173,19 @@ const ResponsesInputItemSchema = z
     type: z.string().optional(),
   })
   .passthrough()
+  .superRefine((item, context) => {
+    if (
+      (item.type === "function_call_output" ||
+        item.type === "custom_tool_call_output") &&
+      (typeof item.call_id !== "string" || item.call_id.length === 0)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["call_id"],
+        message: "Tool outputs must include a non-empty call_id.",
+      });
+    }
+  })
   .describe(
     "https://developers.openai.com/api/reference/resources/responses/methods/create",
   );

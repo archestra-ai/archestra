@@ -2,8 +2,9 @@
 title: Projects
 description: Keep chats, agent runs, files, instructions, and schedules in one shared project
 order: 1
-lastUpdated: 2026-10-15
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Keep an investigation's chats, files, agent runs, and schedules together. Project instructions carry across conversations, so a new agent can use the same reference files and conventions.
 
@@ -38,13 +39,15 @@ Ask an agent in a project chat to schedule a task, or create it from **New sched
 3. Choose a cadence and time zone. For example, `0 9 * * 1-5` runs at 09:00 on weekdays in that zone.
 4. Save, check the next run time, and use **Run now** to verify the prompt and agent before relying on the schedule.
 
+A schedule can run as a service account instead of you, if you can issue that account a credential. This cannot be changed later. Its runs are not chats, so the agent names the project when it reads or saves files, and opening a run shows its transcript.
+
 Open a run in the schedule history to inspect its conversation or Agent Runtime session, tool calls, and files. Failed runs keep their status and history for investigation.
 
 Pause a schedule to halt automatic triggers while retaining the ability to trigger manual test runs ([`project:update`](/docs/reference/permissions#project:update)). Deleting a schedule with [`project:delete`](/docs/reference/permissions#project:delete) removes its cadence and schedule definition, but preserves all past conversations and session history.
 
 Schedules use the project role permissions. Using **Run now** also requires [`project:create`](/docs/reference/permissions#project:create). Project members with [`project:read`](/docs/reference/permissions#project:read) can read schedules.
 
-In addition to those role permissions, only the schedule actor or someone with the corresponding [organization-wide Project grant](/docs/admin/access-control#granular-access-control) can change or run a schedule: **Can update** to edit, **Full access** to delete, and **Can use** to run. Full access to an individual project does not authorize acting as another schedule actor.
+In addition to those role permissions, only the schedule actor or someone with the corresponding [organization-wide Project grant](/docs/admin/access-control#granular-access-control) can change or run a schedule: **Can edit** to change, **Full access** to delete, and **Can use** to run. Full access to an individual project does not authorize acting as another schedule actor.
 
 When upgrading from separate Scheduled Tasks permissions, those retired grants are removed from custom roles and organization-wide policies. A custom role retains each scheduling action only if its corresponding Project action is already allowed. Review custom roles and grant the appropriate Project permissions explicitly if they still need those actions.
 

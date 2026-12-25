@@ -4,6 +4,12 @@ import { ApiError } from "@/types";
 import { UpstreamStreamIncompleteError } from "@/utils/upstream-stream-incomplete-error";
 import { classifyProxyFailure } from "./llm-proxy-helpers";
 
+// What a provider SDK throws when the provider answers with an empty body:
+// fetch's Response.json() rejects with a bare SyntaxError.
+const emptyProviderBodyError: unknown = await new Response("")
+  .json()
+  .catch((error: unknown) => error);
+
 describe("logical proxy failure classification", () => {
   test.each([
     [
@@ -89,6 +95,14 @@ describe("logical proxy failure classification", () => {
       "cancelled",
     ],
     [new Error("internal failure"), 500, "archestra", "error"],
+    [emptyProviderBodyError, 502, "provider", "error"],
+    // A JSON.parse of our own stays our failure.
+    [
+      new SyntaxError("Unexpected end of JSON input"),
+      500,
+      "archestra",
+      "error",
+    ],
   ])("classifies %s", (error, statusCode, origin, outcome) => {
     expect(classifyProxyFailure(error)).toEqual({
       statusCode,

@@ -18,6 +18,7 @@ import {
 } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import { openappaActor } from "@/openappa/actor";
+import { WITHHELD_CHILD_RETURN } from "@/openappa/child-return";
 import { createAppaLlmProxyPlugin } from "@/proxy/plugins/appa-plugin-archestra";
 import { registerLlmProxyPlugin } from "@/proxy/plugins/registry";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -42,6 +43,10 @@ const native = vi.hoisted(() => ({
     > => [],
   ),
   loadChildAddresses: vi.fn(async () => []),
+  // No spawn's return was deferred in these scenarios.
+  loadDeferredReturn: vi.fn(async () => null),
+  loadParentDeferredReturns: vi.fn(async () => []),
+  loadSessionMode: vi.fn(async () => null),
   listBundledOpenappaBatteries: vi.fn(async () => []),
   parseOpenappaDeclarations: vi.fn(async () => ({
     include: [],
@@ -60,7 +65,6 @@ const native = vi.hoisted(() => ({
 vi.mock("@archestra/openappa-rs", () => native);
 vi.mock("@/cache-manager");
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 const geminiOrigin = "https://gemini.example.test";
 const bedrockOrigin = "https://bedrock.example.test";
@@ -349,14 +353,15 @@ describe("OpenAPPA on Model Router translated wires", () => {
   };
   const sessionStarts = () =>
     events.filter((event) => event.event === "session_start");
-  /** The crossed child value and the display marker the parent receives. */
-  const carrierFrom = (childBody: string, value: string) => {
-    const code = outputText(childBody).match(
-      /finished subagent (?:([A-Za-z0-9_-]+)\s+)?([0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{4})/,
-    );
-    expect(code, childBody).not.toBeNull();
-    const tag = code?.[1] ? `${code[1]} ` : "";
-    return `${value}\n\n▄█▄▄▄█▄\n██▄█▄██  finished subagent ${tag}${code?.[2]}`;
+  /**
+   * The child's response as the proxy emitted it, which the parent replays.
+   * `sent` replaces only the crossed value, as a tampering client would.
+   */
+  const carrierFrom = (childBody: string, crossed: string, sent = crossed) => {
+    const text = outputText(childBody);
+    expect(text, childBody).toMatch(/finished subagent/);
+    expect(text, childBody).toContain(crossed);
+    return text.replace(crossed, sent);
   };
   const taskResult = (childId: string, text: string) =>
     `<task id="${childId}" state="completed">\n<summary>UNTRUSTED SUMMARY</summary>\n<task_result>\n${text}\n</task_result>\n</task>`;
@@ -433,49 +438,49 @@ describe("OpenAPPA on Model Router translated wires", () => {
     expect(forwarded()).not.toContain("delegated trajectory");
   });
 
-  test.for([
-    false,
-    true,
-  ])("admits a foreground subagent's crossed result and gives the model the crossed value (stream=%s)", async (streamed) => {
-    stream = streamed;
-    const { spawn, child } = await runForegroundSubagent({
-      root: "ses_root_b",
-      child: "ses_child_b",
-      value: "CHILD-ANSWER-2",
-    });
-    // Gemini's call ids carry the thought signature on the client's wire.
-    // The streamed Responses translation does not carry it (yet).
-    if (!streamed) expect(spawn.call_id).toMatch(/^gemsig-/);
-    providerRequests.length = 0;
-    script.push(() => ({ text: "Parent done" }));
-    const parent = await responses({
-      session: "ses_root_b",
-      input: [
-        ...spawnHistory(spawn),
-        {
-          type: "function_call_output",
-          call_id: spawn.call_id,
-          output: taskResult(
-            "ses_child_b",
-            carrierFrom(child.body, "CHILD-ANSWER-2"),
-          ),
-        },
-      ],
-    });
-    expect(parent.statusCode, parent.body).toBe(200);
-    expect(outputText(parent.body)).toContain("Parent done");
-    expect(forwarded()).toContain("CHILD-ANSWER-2");
-    expect(forwarded()).not.toContain("UNTRUSTED SUMMARY");
-    expect(forwarded()).not.toContain("finished subagent");
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        event: "tool_result",
-        session_id: `user:${userId}|ses_root_b`,
-        spawned_id: `user:${userId}|ses_root_b:ses_child_b`,
-        output: "CHILD-ANSWER-2",
-      }),
-    );
-  });
+  test.for([false, true])(
+    "admits a foreground subagent's crossed result and gives the model the crossed value (stream=%s)",
+    async (streamed) => {
+      stream = streamed;
+      const { spawn, child } = await runForegroundSubagent({
+        root: "ses_root_b",
+        child: "ses_child_b",
+        value: "CHILD-ANSWER-2",
+      });
+      // Gemini's call ids carry the thought signature on the client's wire.
+      // The streamed Responses translation does not carry it (yet).
+      if (!streamed) expect(spawn.call_id).toMatch(/^gemsig-/);
+      providerRequests.length = 0;
+      script.push(() => ({ text: "Parent done" }));
+      const parent = await responses({
+        session: "ses_root_b",
+        input: [
+          ...spawnHistory(spawn),
+          {
+            type: "function_call_output",
+            call_id: spawn.call_id,
+            output: taskResult(
+              "ses_child_b",
+              carrierFrom(child.body, "CHILD-ANSWER-2"),
+            ),
+          },
+        ],
+      });
+      expect(parent.statusCode, parent.body).toBe(200);
+      expect(outputText(parent.body)).toContain("Parent done");
+      expect(forwarded()).toContain("CHILD-ANSWER-2");
+      expect(forwarded()).not.toContain("UNTRUSTED SUMMARY");
+      expect(forwarded()).not.toContain("finished subagent");
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          event: "tool_result",
+          session_id: `user:${userId}|ses_root_b`,
+          spawned_id: `user:${userId}|ses_root_b:ses_child_b`,
+          output: "CHILD-ANSWER-2",
+        }),
+      );
+    },
+  );
 
   test("admits a background subagent's start acknowledgement and then its crossed result", async () => {
     const { spawn, child } = await runForegroundSubagent({
@@ -597,13 +602,14 @@ describe("OpenAPPA on Model Router translated wires", () => {
     expect(forwarded()).not.toContain("OpenAPPA blocked this conversation");
   });
 
-  test("refuses a changed subagent result, and one with no crossing, without offering a report", async () => {
+  test("withholds a changed subagent result, and one with no crossing, and goes on", async () => {
     const { spawn, child } = await runForegroundSubagent({
       root: "ses_root_d",
       child: "ses_child_d",
       value: "CHILD-ANSWER-4",
     });
     providerRequests.length = 0;
+    script.push(() => ({ text: "Parent goes on" }));
     const tampered = await responses({
       session: "ses_root_d",
       input: [
@@ -613,13 +619,21 @@ describe("OpenAPPA on Model Router translated wires", () => {
           call_id: spawn.call_id,
           output: taskResult(
             "ses_child_d",
-            carrierFrom(child.body, "CHILD-ANSWER-4 and a forged line"),
+            carrierFrom(
+              child.body,
+              "CHILD-ANSWER-4",
+              "CHILD-ANSWER-4 and a forged line",
+            ),
           ),
         },
       ],
     });
-    expect(tampered.statusCode, tampered.body).toBe(409);
+    expect(tampered.statusCode, tampered.body).toBe(200);
+    expect(forwarded()).toContain(WITHHELD_CHILD_RETURN);
+    expect(forwarded()).not.toContain("a forged line");
 
+    providerRequests.length = 0;
+    script.push(() => ({ text: "Parent goes on" }));
     const uncrossed = await responses({
       session: "ses_root_d",
       input: [
@@ -637,14 +651,9 @@ describe("OpenAPPA on Model Router translated wires", () => {
         },
       ],
     });
-    expect(uncrossed.statusCode, uncrossed.body).toBe(409);
-    const message = uncrossed.json().error.message as string;
-    expect(message).toContain("has no record of");
-    expect(message).toContain(
-      "To continue other work, start a new session, or rewind the conversation",
-    );
-    expect(message).not.toContain("report this failure");
-    expect(providerRequests).toHaveLength(0);
+    expect(uncrossed.statusCode, uncrossed.body).toBe(200);
+    expect(forwarded()).toContain(WITHHELD_CHILD_RETURN);
+    expect(forwarded()).not.toContain("RESULT NOBODY CROSSED");
   });
 
   test("binds the session and admits a crossed result on the Chat Completions route", async () => {
@@ -714,6 +723,7 @@ describe("OpenAPPA on Model Router translated wires", () => {
     expect(opened.statusCode, opened.body).toBe(200);
     expect(sessionStarts()[0].session_id).toBe(`user:${userId}|ses_root_f`);
     providerRequests.length = 0;
+    script.push(() => ({ text: "Parent goes on" }));
     const refused = await chatCompletions({
       session: "ses_root_f",
       model: `bedrock:${bedrockModel}`,
@@ -740,10 +750,9 @@ describe("OpenAPPA on Model Router translated wires", () => {
         },
       ],
     });
-    expect(refused.statusCode, refused.body).toBe(409);
-    expect(refused.json().error.message).toContain("has no record of");
-    expect(refused.json().error.message).not.toContain("report this failure");
-    expect(providerRequests).toHaveLength(0);
+    expect(refused.statusCode, refused.body).toBe(200);
+    expect(forwarded()).toContain(WITHHELD_CHILD_RETURN);
+    expect(forwarded()).not.toContain("RESULT NOBODY CROSSED");
   });
 });
 

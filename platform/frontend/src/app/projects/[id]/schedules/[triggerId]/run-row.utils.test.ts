@@ -72,18 +72,19 @@ describe("run-row.utils", () => {
 });
 
 describe("scheduled runtime navigation", () => {
-  it.each([
-    "running",
-    "success",
-    "failed",
-  ])("opens the live runtime for a %s run", (status) => {
-    const run = {
-      id: "run-1",
-      status,
-      chatConversationId: null,
-      runtimeTaskId: "task-1",
-    };
-    expect(runRowKind(run)).toBe("open-runtime");
-    expect(runHref({ triggerId: "trigger-1", run })).toBe("/chat/runs/task-1");
-  });
+  it.each(["running", "success", "failed"])(
+    "opens the live runtime for a %s run",
+    (status) => {
+      const run = {
+        id: "run-1",
+        status,
+        chatConversationId: null,
+        runtimeTaskId: "task-1",
+      };
+      expect(runRowKind(run)).toBe("open-runtime");
+      expect(runHref({ triggerId: "trigger-1", run })).toBe(
+        "/chat/runs/task-1",
+      );
+    },
+  );
 });

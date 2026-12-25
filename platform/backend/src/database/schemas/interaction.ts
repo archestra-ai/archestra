@@ -149,6 +149,13 @@ const interactionsTable = pgTable(
     attemptOutcome: varchar("attempt_outcome"),
     failureReason: text("failure_reason"),
     /**
+     * Whether the stored response is an error (`{ error }`), including a
+     * stream that failed after usage arrived. Derived on write, before content
+     * is encrypted or withheld, so list and session aggregates can read it
+     * without the response payload. Null on rows written before the column.
+     */
+    failed: boolean("failed"),
+    /**
      * Session ID to group related LLM requests together.
      * Can be extracted from:
      * - X-Archestra-Session-Id header (explicit)
@@ -176,6 +183,14 @@ const interactionsTable = pgTable(
      * External API requests default to 'api'.
      */
     source: varchar("source").$type<InteractionSource>(),
+    /**
+     * Reasoning effort of the request as sent upstream (after model routing
+     * and policy overrides), e.g. `low`, `high`, `xhigh`. `default` when the
+     * request set none and the provider chose. Null when not recorded:
+     * requests from before it was kept, and calls with no generation request
+     * (embeddings, images). See `extractReasoningEffort`.
+     */
+    reasoningEffort: varchar("reasoning_effort"),
     /**
      * Authentication method used for the request.
      */
@@ -328,8 +343,11 @@ const interactionsTable = pgTable(
     ).on(table.sessionId, table.threadId, table.createdAt.desc()),
     parentIdIdx: index("interactions_parent_id_idx").on(table.parentId),
     // The partial index interactions_passthrough_virtual_key_id_idx is built
-    // concurrently from worker startup (database/index-maintenance.ts). Keep
-    // it out of Drizzle's transactional migrations, which can only take the
+    // concurrently from worker startup (database/index-maintenance.ts), and
+    // so are the partial interactions_passthrough_key_activity_idx and
+    // interactions_user_activity_idx (a key's and a person's calls in time
+    // order, for the Connect page's "Last active"). Keep them out of
+    // Drizzle's transactional migrations, which can only take the
     // write-blocking CREATE INDEX.
     // The optional interactions_statistics_v2_idx is managed by the operator
     // CLI db:create-statistics-index. Keep it out of Drizzle's transactional

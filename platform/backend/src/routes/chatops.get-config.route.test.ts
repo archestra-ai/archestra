@@ -146,26 +146,24 @@ describe("GET /api/chatops/config/:provider", () => {
       signingSecret: "",
       configured: false,
     },
-  ] as const)("Slack in $connectionMode mode is configured only with the token that mode needs", async ({
-    connectionMode,
-    appLevelToken,
-    signingSecret,
-    configured,
-  }) => {
-    await ChatOpsConfigModel.saveSlackConfig({
-      enabled: true,
-      botToken: "xoxb",
-      signingSecret,
-      appId: "A0SLACKAPP",
-      connectionMode,
-      appLevelToken,
-    });
+  ] as const)(
+    "Slack in $connectionMode mode is configured only with the token that mode needs",
+    async ({ connectionMode, appLevelToken, signingSecret, configured }) => {
+      await ChatOpsConfigModel.saveSlackConfig({
+        enabled: true,
+        botToken: "xoxb",
+        signingSecret,
+        appId: "A0SLACKAPP",
+        connectionMode,
+        appLevelToken,
+      });
 
-    expect((await get("slack")).json()).toMatchObject({
-      configured,
-      connectionMode,
-    });
-  });
+      expect((await get("slack")).json()).toMatchObject({
+        configured,
+        connectionMode,
+      });
+    },
+  );
 
   test("a disabled or incomplete config is stored but not configured", async () => {
     await ChatOpsConfigModel.saveSlackConfig({

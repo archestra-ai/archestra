@@ -59,10 +59,9 @@ const llmProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         if (!enterpriseTier.isCoreActive()) {
           throw new ApiError(404, "Identity provider not found");
         }
-        const { default: IdentityProviderModel } = await import(
-          // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-          "@/models/identity-provider.ee"
-        );
+        const { default: IdentityProviderModel } =
+          // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+          await import("@/models/identity-provider.ee");
         const idp = await IdentityProviderModel.findById(
           body.identityProviderId,
           organizationId,

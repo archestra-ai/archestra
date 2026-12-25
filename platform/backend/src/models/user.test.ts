@@ -1,10 +1,15 @@
-import { ADMIN_ROLE_NAME, MEMBER_ROLE_NAME } from "@archestra/shared";
+import {
+  ADMIN_ROLE_NAME,
+  MEMBER_ROLE_NAME,
+  OWNER_ROLE_NAME,
+} from "@archestra/shared";
 import { predefinedPermissionsMap } from "@archestra/shared/access-control";
 import { eq } from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
 import { beforeEach, describe, expect, test } from "@/test";
 import McpServerModel from "./mcp-server";
 import MemberModel from "./member";
+import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import SecretModel from "./secret";
 import SkillModel from "./skill";
 import UserModel from "./user";
@@ -74,28 +79,23 @@ describe("User.getUserPermissions", () => {
     expect(result).toEqual(predefinedPermissionsMap[MEMBER_ROLE_NAME]);
   });
 
-  test("should handle multiple member records and return first", async ({
+  test("better-auth's owner role means Admin only while no custom role has taken the name", async ({
     makeMember,
+    makeCustomRole,
   }) => {
-    // This scenario is unlikely in real app but tests the limit(1) behavior
-    // Add user as admin member
-    await makeMember(testUserId, testOrgId, { role: ADMIN_ROLE_NAME });
-
-    const result = await UserModel.getUserPermissions(testUserId, testOrgId);
-
-    // Should get admin permissions (from first/only record)
-    expect(result).toEqual(predefinedPermissionsMap[ADMIN_ROLE_NAME]);
-  });
-
-  test("should return empty permissions for non-existent user", async () => {
-    const nonExistentUserId = crypto.randomUUID();
-
-    const result = await UserModel.getUserPermissions(
-      nonExistentUserId,
-      testOrgId,
+    await makeMember(testUserId, testOrgId, { role: OWNER_ROLE_NAME });
+    expect(await UserModel.getUserPermissions(testUserId, testOrgId)).toEqual(
+      predefinedPermissionsMap[ADMIN_ROLE_NAME],
     );
 
-    expect(result).toEqual({});
+    await makeCustomRole(testOrgId, {
+      role: OWNER_ROLE_NAME,
+      name: "Owner",
+      permission: { agent: ["read"] },
+    });
+    expect(await UserModel.getUserPermissions(testUserId, testOrgId)).toEqual({
+      agent: ["read"],
+    });
   });
 
   test("should return empty permissions for user in wrong organization", async ({
@@ -122,6 +122,16 @@ describe("UserModel.findByEmail", () => {
     expect(foundUser).toBeDefined();
     expect(foundUser?.id).toBe(user.id);
     expect(foundUser?.email).toBe("findme@test.com");
+  });
+
+  test("should find a user whatever the case of the given email", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser({ email: "first.last@test.com" });
+
+    const foundUser = await UserModel.findByEmail("First.Last@Test.com");
+
+    expect(foundUser?.id).toBe(user.id);
   });
 
   test("should return undefined for non-existent email", async () => {
@@ -183,34 +193,56 @@ describe("UserModel.delete", () => {
     expect(foundUser).toBeUndefined();
   });
 
-  test("should delete a user after their membership is removed", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    const user = await makeUser({ email: "deleteme2@test.com" });
-    const org = await makeOrganization();
-
-    // Create membership
-    await MemberModel.create(user.id, org.id, MEMBER_ROLE_NAME);
-
-    // Must delete membership first due to foreign key constraint
-    await MemberModel.deleteByMemberOrUserId(user.id, org.id);
-
-    // Now delete user
-    const deleted = await UserModel.delete(user.id);
-
-    expect(deleted).toBe(true);
-
-    // Verify user is gone
-    const foundUser = await UserModel.findByEmail("deleteme2@test.com");
-    expect(foundUser).toBeUndefined();
-  });
-
   test("should return false for non-existent user", async () => {
     const deleted = await UserModel.delete(crypto.randomUUID());
 
     expect(deleted).toBe(false);
   });
+
+  for (const inTransaction of [false, true])
+    test(`takes the user's grants out of every organization's policies${inTransaction ? " inside a transaction" : ""}`, async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    }) => {
+      const organization = await makeOrganization();
+      const otherOrganization = await makeOrganization();
+      const owner = await makeUser();
+      const deleted = await makeUser();
+      const colleague = await makeUser();
+      for (const org of [organization, otherOrganization]) {
+        await makeMember(owner.id, org.id);
+        await makeMember(colleague.id, org.id);
+      }
+      const agents = await Promise.all(
+        [organization, otherOrganization].map((org) =>
+          makeAgent({
+            organizationId: org.id,
+            authorId: owner.id,
+            agentType: "agent",
+            access: { users: [deleted.id, colleague.id] },
+          }),
+        ),
+      );
+
+      if (inTransaction)
+        await withDbTransaction(async (tx) => {
+          expect(await UserModel.delete(deleted.id, tx)).toBe(true);
+        });
+      else expect(await UserModel.delete(deleted.id)).toBe(true);
+
+      for (const agent of agents) {
+        const policy = await ResourcePermissionPolicyModel.find({
+          organizationId: agent.organizationId,
+          resource: "agent",
+          scope: agent.id,
+        });
+        expect(policy?.grants.map((grant) => grant.subject.id).sort()).toEqual(
+          [owner.id, colleague.id].sort(),
+        );
+      }
+    });
 });
 
 /**

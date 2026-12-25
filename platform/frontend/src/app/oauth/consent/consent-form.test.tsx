@@ -1,15 +1,15 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useRouter, useSearchParams } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useOAuthClientInfo,
   useSubmitOAuthConsent,
 } from "@/lib/auth/oauth.query";
 import { postConnected } from "@/lib/connect-signal";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { ConsentForm } from "./consent-form";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/connect-signal");
 
 vi.mock("@/lib/auth/oauth.query", () => ({

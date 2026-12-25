@@ -33,7 +33,6 @@ import {
 } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import mcpClient from "@/clients/mcp-client";
-import config from "@/config";
 import db, { schema } from "@/database";
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
 import { McpCatalogSkillModel, McpServerModel, ToolModel } from "@/models";
@@ -60,6 +59,7 @@ async function getCatalogTools(catalogId: string) {
 
 import {
   autoReinstallServer,
+  manualReinstallReason,
   multitenantSharedPodChanged,
   onlyForwardCompatibleEnvDiff,
   reinstallMultitenantCatalog,
@@ -68,6 +68,33 @@ import {
 } from "./mcp-reinstall";
 
 describe("mcp-reinstall", () => {
+  test("tier edits require reinstall and invalidate a shared pod", () => {
+    const previous = {
+      serverType: "local",
+      localConfig: { command: "node" },
+    } as InternalMcpCatalog;
+    const next = {
+      ...previous,
+      localConfig: {
+        ...previous.localConfig,
+        runtimeTier: "S",
+      },
+    } as InternalMcpCatalog;
+    expect(manualReinstallReason(previous, next)).toBe("restart");
+    expect(
+      multitenantSharedPodChanged(
+        { ...previous, multitenant: true },
+        { ...next, multitenant: true },
+      ),
+    ).toBe(true);
+    expect(
+      manualReinstallReason(previous, {
+        ...previous,
+        localConfig: { command: "node", runtimeTier: undefined },
+      }),
+    ).toBeNull();
+  });
+
   describe("requiresNewUserInputForReinstall", () => {
     // Helper to create a minimal local catalog item
     const createLocalCatalog = (
@@ -1664,8 +1691,6 @@ describe("mcp-reinstall", () => {
       makeMcpServer,
       makeOrganization,
     }) => {
-      const originalEnabled = config.mcpGateway.skillsEnabled;
-      config.mcpGateway.skillsEnabled = true;
       const org = await makeOrganization();
       const catalog = await makeInternalMcpCatalog({
         organizationId: org.id,
@@ -1700,11 +1725,7 @@ describe("mcp-reinstall", () => {
           ),
       );
 
-      try {
-        await reloadToolsForServer(server);
-      } finally {
-        config.mcpGateway.skillsEnabled = originalEnabled;
-      }
+      await reloadToolsForServer(server);
 
       expect(
         (await McpCatalogSkillModel.findByCatalogIds([catalog.id])).map(
@@ -2002,18 +2023,19 @@ describe("cascade scenarios — backend predicate sweep", () => {
 });
 
 describe("cascade scenarios — backend full-outcome sweep", () => {
-  test.each(
-    CASCADE_SCENARIOS,
-  )("$id full cascade decision ($expected): $userAction", (scenario) => {
-    const prev = CATALOG_SHAPES[
-      scenario.shape
-    ] as unknown as InternalMcpCatalog;
-    const next = scenario.edit(
-      CATALOG_SHAPES[scenario.shape],
-    ) as unknown as InternalMcpCatalog;
-    const outcome = simulateCascadeOutcome(prev, next);
-    const backendExpected =
-      scenario.knownBackendOverride?.actual ?? scenario.expected;
-    expect(outcome).toBe(backendExpected);
-  });
+  test.each(CASCADE_SCENARIOS)(
+    "$id full cascade decision ($expected): $userAction",
+    (scenario) => {
+      const prev = CATALOG_SHAPES[
+        scenario.shape
+      ] as unknown as InternalMcpCatalog;
+      const next = scenario.edit(
+        CATALOG_SHAPES[scenario.shape],
+      ) as unknown as InternalMcpCatalog;
+      const outcome = simulateCascadeOutcome(prev, next);
+      const backendExpected =
+        scenario.knownBackendOverride?.actual ?? scenario.expected;
+      expect(outcome).toBe(backendExpected);
+    },
+  );
 });

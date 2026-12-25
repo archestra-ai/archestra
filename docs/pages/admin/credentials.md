@@ -2,8 +2,9 @@
 title: Credentials
 description: Save and share credentials across integrations
 order: 5
-lastUpdated: 2026-10-22
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Save a credential once and reuse it in agents, MCP servers, skills, and Knowledge connectors. Each integration can use your personal account or an organization identity.
 
@@ -42,7 +43,9 @@ For a GitHub App, supply its API URL, app ID, installation ID, and private key. 
 
 ## Share a Credential
 
-Open **Edit → Permissions** on its row. **Can use** lets someone connect their personal value and bind the credential; **Can update** also lets them change an organization value. **Full access** includes deletion and sharing. See [Access Control](/docs/admin/access-control#share-a-resource).
+Open **Edit → Permissions** on its row. **Can use** lets someone connect their personal value and bind the credential; **Can edit** also lets them change an organization value. **Full access** includes deletion and sharing. See [Access Control](/docs/admin/access-control#share-a-resource).
+
+Anyone who can use a coding agent can also connect their own value for a credential the agent asks each person for, without access to the credential itself. Share the agent, and its users can connect what it needs. They cannot see the credential, bind it elsewhere, or set its organization value.
 
 Adding a shared or organization credential requires [`credential:create`](/docs/reference/permissions#credential:create). Review its permissions after creation: shared credentials can start available to everyone at **Can use**.
 
@@ -50,7 +53,9 @@ Adding a shared or organization credential requires [`credential:create`](/docs/
 
 ## Use a Credential
 
-In a coding agent or MCP server's environment editor, choose the credential under **Secret source** and enter the variable name the runtime expects. The same credential can supply `GITHUB_TOKEN` in one resource and `GH_TOKEN` in another. Binding requires **Can use**.
+In a coding agent or MCP server's environment editor, choose **Add credential**, pick the credential, and enter the variable name the runtime expects. The same credential can supply `GITHUB_TOKEN` in one resource and `GH_TOKEN` in another. Binding requires **Can use**.
+
+The same dialog can create a credential, paste its organization value, or connect your GitHub account, without leaving the form.
 
 For repository integrations, follow [Skills](/docs/agents/skills/importing#private-repositories), [Plugins](/docs/agents/plugins), or [GitHub Knowledge](/docs/knowledge/connectors/github). Knowledge connectors require an organization credential.
 
@@ -70,7 +75,7 @@ Expiring GitHub credentials renew automatically while authorization remains vali
 
 ## Secrets Storage
 
-Values are encrypted in PostgreSQL by default. Operators configure Vault storage and encryption-key rotation in [Secret Storage](/docs/admin/deployment/secret-storage).
+Values are encrypted in PostgreSQL by default. Operators configure Vault storage and encryption-key rotation in [Secret Storage](/docs/admin/deployment/secret-storage). [Secret Rotation](/docs/admin/deployment/secret-rotation) covers every other secret.
 
 
 

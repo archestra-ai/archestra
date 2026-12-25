@@ -4,7 +4,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -15,9 +14,10 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import { AgentRunChatSession } from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("sonner");
 // Terminal IO is a separate WebSocket boundary.
@@ -68,49 +68,51 @@ afterAll(() => {
   archestraApiClient.setConfig({ baseUrl: "" });
 });
 
-it.each([
-  "TASK_STATE_FAILED",
-  "TASK_STATE_COMPLETED",
-])("distinguishes suspension from the %s run outcome", async (state) => {
-  server.use(
-    http.get(`${origin}/api/agent-runs/session`, () =>
-      HttpResponse.json({
-        ...previous,
-        state,
-        statusReason:
-          state === "TASK_STATE_FAILED" ? "The run could not be resumed" : null,
-      }),
-    ),
-  );
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <AgentRunChatSession taskId="session" />
-    </QueryClientProvider>,
-  );
-  await screen.findAllByRole("button", { name: "Resume" });
-  const notice = screen.getByRole(
-    state === "TASK_STATE_FAILED" ? "alert" : "status",
-  );
-  expect(notice).toHaveTextContent(
-    state === "TASK_STATE_FAILED"
-      ? "Saved files are retained"
-      : "Your files are saved",
-  );
-  expect(notice).toHaveTextContent(
-    state === "TASK_STATE_FAILED"
-      ? "The run failed"
-      : "Paused to save resources",
-  );
-  expect(notice).toHaveTextContent(
-    state === "TASK_STATE_FAILED"
-      ? "Resume to try again"
-      : "Resume to continue",
-  );
-  client.clear();
-});
+it.each(["TASK_STATE_FAILED", "TASK_STATE_COMPLETED"])(
+  "distinguishes suspension from the %s run outcome",
+  async (state) => {
+    server.use(
+      http.get(`${origin}/api/agent-runs/session`, () =>
+        HttpResponse.json({
+          ...previous,
+          state,
+          statusReason:
+            state === "TASK_STATE_FAILED"
+              ? "The run could not be resumed"
+              : null,
+        }),
+      ),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <AgentRunChatSession taskId="session" />
+      </QueryClientProvider>,
+    );
+    await screen.findAllByRole("button", { name: "Resume" });
+    const notice = screen.getByRole(
+      state === "TASK_STATE_FAILED" ? "alert" : "status",
+    );
+    expect(notice).toHaveTextContent(
+      state === "TASK_STATE_FAILED"
+        ? "Saved files are retained"
+        : "Your files are saved",
+    );
+    expect(notice).toHaveTextContent(
+      state === "TASK_STATE_FAILED"
+        ? "The run failed"
+        : "Paused to save resources",
+    );
+    expect(notice).toHaveTextContent(
+      state === "TASK_STATE_FAILED"
+        ? "Resume to try again"
+        : "Resume to continue",
+    );
+    client.clear();
+  },
+);
 
 it("leaves the completed turn immediately after resume is accepted, even while session metadata is stale", async () => {
   const user = userEvent.setup();

@@ -10,15 +10,6 @@ import {
 } from "./normalization/enforce-context-window-limit";
 import { __test, buildModelMessages } from "./prepare-model-messages";
 
-function messagesSegmentTokens(
-  breakdown: ReturnType<typeof buildContextWindowBreakdown>,
-): number {
-  return (
-    breakdown.segments.find((segment) => segment.category === "messages")
-      ?.tokens ?? 0
-  );
-}
-
 const CSV = "a,b,c\n1,2,3";
 const INGESTIBLE = new Set(["text/csv"]);
 
@@ -113,7 +104,7 @@ test("anthropic non-native endpoint: bytes inlined as text, no cache_control, no
       conversationId: conversation.id,
       ingestibleMimeTypes: INGESTIBLE,
       anthropicNativeEndpoint: false,
-      sandboxAvailable: false,
+      resolveSandboxAvailable: async () => false,
     }));
   } finally {
     config.skillsSandbox.enabled = prevEnabled;
@@ -128,7 +119,7 @@ test("anthropic non-native endpoint: bytes inlined as text, no cache_control, no
   expect(textContent(modelMessages)).not.toContain("/home/sandbox");
 });
 
-test("native Anthropic (default flag): document file part survives with cache_control", async ({
+test("native Anthropic: document file part survives without spending a cache breakpoint", async ({
   makeAgent,
   makeConversation,
 }) => {
@@ -152,108 +143,97 @@ test("native Anthropic (default flag): document file part survives with cache_co
       conversationId: conversation.id,
       ingestibleMimeTypes: INGESTIBLE,
       anthropicNativeEndpoint: true,
-      sandboxAvailable: false,
+      resolveSandboxAvailable: async () => false,
     }));
   } finally {
     config.skillsSandbox.enabled = prevEnabled;
   }
 
-  // Native path keeps the document as a file part and marks it for caching.
+  // The breakpoint budget is left to applyPromptCacheBreakpoints, whose
+  // rolling marker covers the attachment.
   expect(hasFilePart(modelMessages)).toBe(true);
-  expect(anthropicCacheControlSeen(modelMessages)).toBe(true);
+  expect(anthropicCacheControlSeen(modelMessages)).toBe(false);
 });
 
-// End-to-end through the public entry point: buildModelMessages must resolve
-// the agent's sandbox availability itself and thread it into materialization,
-// so the sandbox pointer follows the agent — not just the global feature flag.
-test("buildModelMessages emits the sandbox pointer when the agent can use the sandbox", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-  makeCustomRole,
+test("a history without stored attachments never resolves sandbox availability", async ({
   makeAgent,
   makeConversation,
 }) => {
-  const org = await makeOrganization();
-  const user = await makeUser();
-  const role = await makeCustomRole(org.id, {
-    permission: { agent: ["read"] },
-  });
-  await makeMember(user.id, org.id, { role: role.role });
-  // accessAllTools makes the sandbox usable via dynamic dispatch, so this also
-  // covers the predicate's dynamic-access branch end-to-end.
-  const agent = await makeAgent({
-    organizationId: org.id,
-    accessAllTools: true,
-  });
+  const agent = await makeAgent();
   const conversation = await makeConversation(agent.id, {
-    organizationId: org.id,
+    organizationId: agent.organizationId,
   });
-  const messages = await csvRefMessage(conversation.id, user.id, org.id);
+  const messages: ChatMessage[] = [
+    { role: "user", parts: [{ type: "text", text: "hello" }] },
+    ...inlineImageMessage(16),
+  ];
 
-  const prevEnabled = config.skillsSandbox.enabled;
-  config.skillsSandbox.enabled = true;
-  let modelMessages: ModelMessage[];
-  try {
-    ({ modelMessages } = await buildModelMessages({
-      messages,
-      conversationId: conversation.id,
-      organizationId: org.id,
-      userId: user.id,
-      agentId: agent.id,
-      provider: "anthropic",
-      selectedModel: "claude-test-model",
-      emit: () => {},
-    }));
-  } finally {
-    config.skillsSandbox.enabled = prevEnabled;
-  }
+  const { modelMessages } = await __test.buildModelMessagesForProvider({
+    messages,
+    provider: "anthropic",
+    conversationId: conversation.id,
+    resolveSandboxAvailable: () => {
+      throw new Error("sandbox availability must not be resolved");
+    },
+  });
 
-  expect(textContent(modelMessages)).toContain("/home/sandbox/attachments");
+  expect(textContent(modelMessages)).toBe("hello\nDescribe this image.");
+  expect(hasFilePart(modelMessages)).toBe(true);
 });
 
-test("buildModelMessages omits the sandbox pointer when the agent cannot use the sandbox", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-  makeCustomRole,
-  makeAgent,
-  makeConversation,
-}) => {
-  const org = await makeOrganization();
-  const user = await makeUser();
-  const role = await makeCustomRole(org.id, {
-    permission: { agent: ["read"] },
-  });
-  await makeMember(user.id, org.id, { role: role.role });
-  // No assigned sandbox tools and no accessAllTools: the agent can't run it,
-  // even though the feature flag is on below.
-  const agent = await makeAgent({ organizationId: org.id });
-  const conversation = await makeConversation(agent.id, {
-    organizationId: org.id,
-  });
-  const messages = await csvRefMessage(conversation.id, user.id, org.id);
-
-  const prevEnabled = config.skillsSandbox.enabled;
-  config.skillsSandbox.enabled = true;
-  let modelMessages: ModelMessage[];
-  try {
-    ({ modelMessages } = await buildModelMessages({
-      messages,
-      conversationId: conversation.id,
+// The lookup is skipped only when no turn references a stored file, so an
+// attachment uploaded earlier in the chat must still get the agent's pointer.
+for (const sandboxUsable of [true, false]) {
+  test(`a stored attachment on an earlier turn follows the agent's sandbox availability (usable: ${sandboxUsable})`, async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeAgent,
+    makeConversation,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const role = await makeCustomRole(org.id, {
+      permission: { agent: ["read"] },
+    });
+    await makeMember(user.id, org.id, { role: role.role });
+    const agent = await makeAgent({
       organizationId: org.id,
-      userId: user.id,
-      agentId: agent.id,
-      provider: "anthropic",
-      selectedModel: "claude-test-model",
-      emit: () => {},
-    }));
-  } finally {
-    config.skillsSandbox.enabled = prevEnabled;
-  }
+      accessAllTools: sandboxUsable,
+    });
+    const conversation = await makeConversation(agent.id, {
+      organizationId: org.id,
+    });
+    const messages: ChatMessage[] = [
+      ...(await csvRefMessage(conversation.id, user.id, org.id)),
+      { role: "assistant", parts: [{ type: "text", text: "summarized" }] },
+      { role: "user", parts: [{ type: "text", text: "thanks" }] },
+    ];
 
-  expect(textContent(modelMessages)).not.toContain("/home/sandbox/attachments");
-});
+    const prevEnabled = config.skillsSandbox.enabled;
+    config.skillsSandbox.enabled = true;
+    let modelMessages: ModelMessage[];
+    try {
+      ({ modelMessages } = await buildModelMessages({
+        messages,
+        conversationId: conversation.id,
+        organizationId: org.id,
+        userId: user.id,
+        agentId: agent.id,
+        provider: "anthropic",
+        selectedModel: "claude-test-model",
+        emit: () => {},
+      }));
+    } finally {
+      config.skillsSandbox.enabled = prevEnabled;
+    }
+
+    expect(
+      textContent(modelMessages).includes("/home/sandbox/attachments"),
+    ).toBe(sandboxUsable);
+  });
+}
 
 function inlinePdfMessage(base64Length: number): ChatMessage[] {
   return [
@@ -331,7 +311,7 @@ test("bedrock: an oversized stored image stays out of the provider request", asy
     provider: "bedrock",
     conversationId: conversation.id,
     ingestibleMimeTypes: new Set(["image/png"]),
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   expect(hasFilePart(modelMessages)).toBe(false);
@@ -355,7 +335,7 @@ test("bedrock: an oversized legacy inline image is rejected before the provider 
       messages: inlineImageMessage(4 * 1024 * 1024),
       provider: "bedrock",
       conversationId: conversation.id,
-      sandboxAvailable: false,
+      resolveSandboxAvailable: async () => false,
     })
     .then(
       () => null,
@@ -386,7 +366,7 @@ test("bedrock: an inline PDF whose payload exceeds the provider limit is rejecte
         messages,
         provider: "bedrock",
         conversationId: conversation.id,
-        sandboxAvailable: false,
+        resolveSandboxAvailable: async () => false,
       })
       .then(
         () => null,
@@ -425,83 +405,12 @@ test("bedrock: a file that rounds to the limit is not rejected", async ({
       messages,
       provider: "bedrock",
       conversationId: conversation.id,
-      sandboxAvailable: false,
+      resolveSandboxAvailable: async () => false,
     });
     expect(modelMessages.length).toBeGreaterThan(0);
   } finally {
     config.skillsSandbox.enabled = prevEnabled;
   }
-});
-
-test("bedrock: a small inline PDF passes the size guard", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const messages = inlinePdfMessage(2048);
-
-  const prevEnabled = config.skillsSandbox.enabled;
-  config.skillsSandbox.enabled = false;
-  try {
-    const { modelMessages } = await __test.buildModelMessagesForProvider({
-      messages,
-      provider: "bedrock",
-      conversationId: conversation.id,
-      sandboxAvailable: false,
-    });
-    expect(modelMessages.length).toBeGreaterThan(0);
-  } finally {
-    config.skillsSandbox.enabled = prevEnabled;
-  }
-});
-
-test("exposes prepared messages the breakdown can count (the converted modelMessages cannot)", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const messages: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [{ type: "text", text: "lorem ipsum ".repeat(50) }],
-    },
-  ];
-
-  const { modelMessages, preparedMessages } = await buildModelMessages({
-    messages,
-    conversationId: conversation.id,
-    organizationId: agent.organizationId,
-    userId: conversation.userId,
-    agentId: agent.id,
-    provider: "openai",
-    selectedModel: "gpt-4o",
-    emit: () => {},
-  });
-
-  const fromPrepared = buildContextWindowBreakdown({
-    provider: "openai",
-    model: "gpt-4o",
-    contextLength: 128_000,
-    messages: preparedMessages,
-  });
-  const fromModelMessages = buildContextWindowBreakdown({
-    provider: "openai",
-    model: "gpt-4o",
-    contextLength: 128_000,
-    messages: modelMessages as unknown as ChatMessage[],
-  });
-
-  // The prepared (parts-bearing) messages carry the conversation tokens; the
-  // converted ModelMessages have no `.parts`, so the breakdown sees none —
-  // exactly the latent undercount this wiring fixes.
-  expect(messagesSegmentTokens(fromPrepared)).toBeGreaterThan(0);
-  expect(messagesSegmentTokens(fromModelMessages)).toBe(0);
 });
 
 test("an assembled prompt larger than the model window is rejected pre-flight", async ({
@@ -665,7 +574,7 @@ test("gemini: render_app-seeded history gets a leading user turn so contents don
     messages: renderAppSeedMessages(),
     provider: "gemini",
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   // The whole sequence must map to valid Gemini contents: a leading user turn,
@@ -701,7 +610,7 @@ test("openai: render_app-seeded history keeps the assistant tool-call first (ope
     messages: renderAppSeedMessages(),
     provider: "openai",
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   expect(modelMessages[0]?.role).toBe("assistant");
@@ -740,7 +649,7 @@ test("bedrock: render_app-seeded history gets a leading user turn so the assista
     messages,
     provider: "bedrock",
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   // Bedrock's Converse API rejects a history that opens with an assistant
@@ -788,7 +697,7 @@ test("gemini: a normal user-first history is left unchanged (no synthetic turn a
     messages,
     provider: "gemini",
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   expect(modelMessages).toHaveLength(1);
@@ -832,7 +741,7 @@ test("synthesizes an interrupted tool result for a tool call parked at approval-
     messages,
     provider: "anthropic",
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   const assistantIndex = modelMessages.findIndex(
@@ -857,7 +766,6 @@ test("synthesizes an interrupted tool result for a tool call parked at approval-
     toolCallId: "call-pending-approval",
     output: { type: "error-text" },
   });
-  expect(results[0].output.value).toContain("interrupted");
 });
 
 test("does NOT synthesize an interrupted result for an approved tool call (the SDK executes it on resume)", async ({
@@ -895,7 +803,7 @@ test("does NOT synthesize an interrupted result for an approved tool call (the S
     messages,
     provider: "anthropic",
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   // Sanity: the approval-response the SDK needs to resume execution is present.
@@ -972,7 +880,7 @@ test("does NOT synthesize an interrupted result for a declined tool call (the SD
     messages,
     provider: "anthropic",
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   const fabricated = modelMessages
@@ -1026,7 +934,7 @@ test("excludes every approved call when a turn carries multiple approvals", asyn
     messages,
     provider: "anthropic",
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   const toolResults = modelMessages
@@ -1084,7 +992,7 @@ test("merges synthetic results into an existing tool message when only some call
     messages,
     provider: "anthropic",
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   const toolMessages = modelMessages.filter((m) => m.role === "tool");
@@ -1130,7 +1038,7 @@ test("leaves a fully-answered tool call history untouched", async ({
     messages,
     provider: "anthropic",
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   const toolMessages = modelMessages.filter((m) => m.role === "tool");

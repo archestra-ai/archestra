@@ -3,6 +3,7 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import { useEffect } from "react";
 import { useForm } from "react-hook-form";
+import { RemoteUserSelect } from "@/components/remote-user-select";
 import {
   isRoleAssignmentBlocked,
   RoleAssignmentBlockedNotice,
@@ -27,16 +28,20 @@ import {
   useUpdateAuthSettings,
 } from "@/lib/organization.query";
 import { clearPersistedQueryCache } from "@/lib/query-persistence";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; reset is a no-op when RUM never started
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; reset is a no-op when RUM never started
 import { rumClient } from "@/lib/rum.ee";
 import { formatRoleName } from "@/lib/utils/role";
 import {
   type AuthSettingsFormValues,
   buildAuthSettingsFormValues,
+  formatIacManagedLabel,
   getSelectedOauthLifetimeSeconds,
   getSelectedSessionLifetimeSeconds,
   getServerOauthLifetimeSeconds,
+  LONGEST_STANDING_ADMIN,
+  parseIacManagedLabel,
 } from "./_parts/auth-settings-form";
+import { IacManagedLabelSection } from "./_parts/iac-managed-label-section";
 import { OAuthTokenLifetimeSection } from "./_parts/oauth-token-lifetime-section";
 import { SessionLifetimeSection } from "./_parts/session-lifetime-section";
 
@@ -113,12 +118,32 @@ export default function AuthSettingsPage() {
       data.defaultMemberRole = values.defaultMemberRole;
     }
 
+    if (values.departingMemberOwnerId !== serverValues.departingMemberOwnerId) {
+      data.departingMemberOwnerId =
+        values.departingMemberOwnerId === LONGEST_STANDING_ADMIN
+          ? null
+          : values.departingMemberOwnerId;
+    }
+
+    const iacManagedLabel = parseIacManagedLabel(values.iacManagedLabel);
+    if (
+      !(iacManagedLabel && "error" in iacManagedLabel) &&
+      formatIacManagedLabel(iacManagedLabel) !== serverValues.iacManagedLabel
+    ) {
+      data.iacManagedLabel = iacManagedLabel;
+    }
+
     return data;
   }
 
   const watchedValues = form.watch();
   const pendingPatch = computeAuthSettingsPatch(watchedValues);
-  const hasChanges = Object.keys(pendingPatch).length > 0;
+  // A label being typed is a change before it parses: the bar stays up,
+  // disabled, beside the field's error.
+  const typedLabel = parseIacManagedLabel(watchedValues.iacManagedLabel);
+  const hasChanges =
+    Object.keys(pendingPatch).length > 0 ||
+    (typedLabel !== null && "error" in typedLabel);
   const currentOauthLifetimeSeconds = getSelectedOauthLifetimeSeconds({
     oauthLifetimePreset:
       watchedValues.oauthLifetimePreset || serverValues.oauthLifetimePreset,
@@ -231,6 +256,32 @@ export default function AuthSettingsPage() {
               />
             )}
           </SettingsBlock>
+
+          <SettingsBlock
+            title="New Owner When Someone Leaves"
+            description="When someone is deactivated by your identity provider or leaves on their own, what they shared with others, such as agents, skills and MCP servers, moves to this person. When you remove someone yourself, you pick the new owner then."
+            control={
+              <FormField
+                control={form.control}
+                name="departingMemberOwnerId"
+                render={({ field }) => (
+                  <RemoteUserSelect
+                    source="members"
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    ariaLabel="New owner when someone leaves"
+                    className="w-full sm:w-80"
+                    pinnedOption={{
+                      value: LONGEST_STANDING_ADMIN,
+                      label: "Longest-standing admin",
+                    }}
+                  />
+                )}
+              />
+            }
+          />
+
+          <IacManagedLabelSection form={form} />
 
           {/* Single save bar: every dirty auth field lands in one PATCH. */}
           <SettingsSaveBar

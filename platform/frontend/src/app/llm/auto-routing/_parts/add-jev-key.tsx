@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/link";
 
 /** Where every scorer-blocked state points: the session scorer has no acting user, so only an organization-wide Jev key reaches it. */
 export function AddJevKeyLink() {

@@ -21,18 +21,17 @@ export function LoadFailure({
   className?: string;
 }) {
   return (
-    <InlineNotice variant={variant} className={cn("w-full", className)}>
+    <InlineNotice
+      variant={variant}
+      className={cn("w-full", className)}
+      action={
+        <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+          Retry
+        </Button>
+      }
+    >
       <TriangleAlert />
       <InlineNoticeText>{message}</InlineNoticeText>
-      <Button
-        type="button"
-        variant="outline"
-        size="xs"
-        className="ml-auto"
-        onClick={onRetry}
-      >
-        Retry
-      </Button>
     </InlineNotice>
   );
 }

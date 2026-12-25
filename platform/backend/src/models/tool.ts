@@ -5,7 +5,6 @@ import {
   ARCHESTRA_TOOL_SHORT_NAMES,
   type ArchestraToolShortName,
   clientFilterToAgentIds,
-  DEFAULT_ARCHESTRA_TOOL_NAMES,
   DEFAULT_ARCHESTRA_TOOL_SHORT_NAMES,
   getArchestraToolGroupId,
   isAppRuntimeOnlyArchestraToolShortName,
@@ -62,6 +61,7 @@ import {
   createPaginatedResult,
   type PaginatedResult,
 } from "@/database/utils/pagination";
+import { slugifyMcpServerNameSql } from "@/database/utils/slug-sql";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import { readConfig } from "@/services/config-cache";
@@ -102,7 +102,7 @@ import { port } from "./ports";
  * Max tool-name length accepted by the OpenAI/Anthropic tool-calling APIs and
  * the MCP tool schema. Namespaced tool names are trimmed to fit this.
  */
-const MCP_TOOL_NAME_MAX_LENGTH = 64;
+export const MCP_TOOL_NAME_MAX_LENGTH = 64;
 
 /**
  * Small deterministic hash (djb2, 8 hex chars) used to disambiguate slugs that
@@ -292,6 +292,9 @@ function delegationTargetNotDeleted(): SQL {
     ),
   ) as SQL;
 }
+
+/** Agents checked per statement by the OpenAPPA tool backfill. */
+const OPENAPPA_TOOL_BACKFILL_PAGE_SIZE = 1000;
 
 class ToolModel {
   /**
@@ -1428,7 +1431,7 @@ class ToolModel {
     // Remove stale tools that no longer exist in the Archestra tool definitions.
     // FK constraints use onDelete: "cascade" so related records are cleaned up
     // automatically — which is also why a built-in that is inactive this boot
-    // (e.g. the sandbox tools when no Dagger host is configured) must NOT be
+    // (e.g. the sandbox tools when the code runtime is off) must NOT be
     // treated as stale: `archestraToolNames` only lists the tools active this
     // boot, so deleting rows missing from it would wipe an inactive tool
     // group's rows (e.g. the sandbox tools) and cascade away every
@@ -1635,9 +1638,15 @@ class ToolModel {
    * When OpenAPPA is on, every existing agent gets the notice and control
    * tools. New agents inherit them via {@link assignDefaultArchestraToolsToAgent}.
    * Idempotent (`createManyIfNotExists`).
+   *
+   * Checks agents a page at a time: with ~130k agents, checking them all in
+   * one statement took ~45s and hit the statement timeout.
    */
-  static async backfillOpenAppaToolsToAllAgents(): Promise<void> {
+  static async backfillOpenAppaToolsToAllAgents(
+    params: { pageSize?: number } = {},
+  ): Promise<void> {
     if (!enterpriseTier.isOpenappaActive()) return;
+    const pageSize = params.pageSize ?? OPENAPPA_TOOL_BACKFILL_PAGE_SIZE;
     const organizationIds = await OrganizationModel.findAllIds();
     for (const organizationId of organizationIds) {
       const toolIds = await ToolModel.getToolIdsForOrgByShortNames(
@@ -1645,14 +1654,25 @@ class ToolModel {
         REQUIRED_OPENAPPA_TOOL_SHORT_NAMES,
       );
       if (toolIds.length === 0) continue;
-      const agentIds = await AgentModel.findNonBuiltInIdsMissingToolAssignments(
-        {
+      let afterId: string | undefined;
+      for (;;) {
+        const page = await AgentModel.findNonBuiltInIdPage({
           organizationId,
-          toolIds,
-        },
-      );
-      for (const agentId of agentIds) {
-        await AgentToolModel.createManyIfNotExists(agentId, toolIds);
+          afterId,
+          limit: pageSize,
+        });
+        if (page.length === 0) break;
+        afterId = page[page.length - 1];
+        const agentIds =
+          await AgentModel.findNonBuiltInIdsMissingToolAssignments({
+            organizationId,
+            toolIds,
+            agentIds: page,
+          });
+        for (const agentId of agentIds) {
+          await AgentToolModel.createManyIfNotExists(agentId, toolIds);
+        }
+        if (page.length < pageSize) break;
       }
     }
   }
@@ -1851,6 +1871,24 @@ class ToolModel {
   }
 
   /**
+   * Assign the given built-in Archestra tools to an agent, by short name.
+   * Tools not seeded yet are skipped.
+   */
+  static async assignArchestraToolsByShortName(
+    agentId: string,
+    shortNames: readonly ArchestraToolShortName[],
+  ): Promise<void> {
+    const organization = await OrganizationModel.getFirst();
+    archestraMcpBranding.syncFromOrganization(organization);
+    const toolIds = await ToolModel.findBuiltInToolIdsByNames(
+      shortNames.map((shortName) =>
+        archestraMcpBranding.getToolName(shortName),
+      ),
+    );
+    await AgentToolModel.createManyIfNotExists(agentId, toolIds);
+  }
+
+  /**
    * Ids of built-in Archestra catalog tool rows matching the given (full,
    * possibly branded) names. Used by the startup seed to translate the
    * newly-inserted names returned by {@link seedArchestraTools} into ids for
@@ -1940,64 +1978,6 @@ class ToolModel {
       `assigned-mcp-tools\0${agentId}\0${JSON.stringify(toolNames)}`,
       () => ToolModel.loadMcpToolsAssignedToAgent(toolNames, agentId),
     );
-  }
-
-  /**
-   * Resolve assigned tool names to their row ids using the SAME filter and
-   * ordering as {@link getMcpToolsAssignedToAgent} (the execution resolver), so
-   * callers act on the exact row that will run.
-   * First-wins per name mirrors execution's `mcpTools[0]`. Keep the WHERE/ORDER
-   * in sync with getMcpToolsAssignedToAgent.
-   */
-  static async getAssignedToolIdsByName(
-    toolNames: string[],
-    agentId: string,
-  ): Promise<Map<string, string>> {
-    if (toolNames.length === 0) {
-      return new Map();
-    }
-
-    const agentEnvironmentId = await AgentModel.findEnvironmentId(agentId);
-
-    const rows = await db
-      .select({
-        id: schema.toolsTable.id,
-        name: schema.toolsTable.name,
-      })
-      .from(schema.toolsTable)
-      .innerJoin(
-        schema.agentToolsTable,
-        eq(schema.agentToolsTable.toolId, schema.toolsTable.id),
-      )
-      .where(
-        and(
-          eq(schema.agentToolsTable.agentId, agentId),
-          inArray(schema.toolsTable.name, toolNames),
-          isNotNull(schema.toolsTable.catalogId),
-          toolInEnvironmentPredicate(agentEnvironmentId),
-          notDisabledAppLaunchTool(),
-          // Keep in sync with getMcpToolsAssignedToAgent: a soft-deleted
-          // catalog's tools resolve to no row, matching execution which also
-          // skips it.
-          notDeleted(schema.toolsTable),
-        ),
-      )
-      .orderBy(
-        desc(
-          ToolModel.hasHealthyMcpServerInstall(
-            schema.agentToolsTable.mcpServerId,
-          ),
-        ),
-        asc(schema.toolsTable.id),
-      );
-
-    const idsByName = new Map<string, string>();
-    for (const row of rows) {
-      if (!idsByName.has(row.name)) {
-        idsByName.set(row.name, row.id);
-      }
-    }
-    return idsByName;
   }
 
   /**
@@ -2237,14 +2217,7 @@ class ToolModel {
           notDeleted(schema.toolsTable),
         ),
       )
-      .orderBy(
-        desc(
-          ToolModel.hasHealthyMcpServerInstall(
-            schema.appToolsTable.mcpServerId,
-          ),
-        ),
-        asc(schema.toolsTable.id),
-      );
+      .orderBy(...ToolModel.appAssignedToolOrder(appId));
   }
 
   /** App-owner counterpart of {@link getMcpToolsAssignedToAgentBySuffix}. */
@@ -2285,14 +2258,7 @@ class ToolModel {
           notDeleted(schema.toolsTable),
         ),
       )
-      .orderBy(
-        desc(
-          ToolModel.hasHealthyMcpServerInstall(
-            schema.appToolsTable.mcpServerId,
-          ),
-        ),
-        asc(schema.toolsTable.id),
-      )
+      .orderBy(...ToolModel.appAssignedToolOrder(appId))
       .limit(1);
   }
 
@@ -2347,6 +2313,8 @@ class ToolModel {
       name: string;
       rawName: string | null;
       description: string | null;
+      parameters: Record<string, unknown> | undefined;
+      clonedPendingDiscovery: boolean;
     }>
   > {
     return db
@@ -2355,6 +2323,8 @@ class ToolModel {
         name: schema.toolsTable.name,
         rawName: schema.toolsTable.rawName,
         description: schema.toolsTable.description,
+        parameters: schema.toolsTable.parameters,
+        clonedPendingDiscovery: schema.toolsTable.clonedPendingDiscovery,
       })
       .from(schema.toolsTable)
       .where(
@@ -2748,6 +2718,40 @@ class ToolModel {
       );
   }
 
+  static async findProxyToolNames(params: {
+    organizationId: string;
+    userId: string;
+    isAgentAdmin: boolean;
+  }): Promise<Array<{ name: string }>> {
+    return db
+      .selectDistinct({ name: schema.toolsTable.name })
+      .from(schema.toolsTable)
+      .where(visibleProxyToolNamesCondition(params));
+  }
+
+  static async findDescribedProxyToolsByNames(params: {
+    userId: string;
+    isAgentAdmin: boolean;
+    names: string[];
+  }): Promise<
+    Array<{ name: string; description: string | null; parameters: unknown }>
+  > {
+    if (params.names.length === 0) return [];
+    return db
+      .select({
+        name: schema.toolsTable.name,
+        description: schema.toolsTable.description,
+        parameters: schema.toolsTable.parameters,
+      })
+      .from(schema.toolsTable)
+      .where(
+        and(
+          visibleProxyToolsCondition(params),
+          inArray(schema.toolsTable.name, params.names),
+        ),
+      );
+  }
+
   /**
    * Get basic tool info (name and catalogId) for multiple catalogs in a single query.
    * Used for batch loading tools across multiple catalogs.
@@ -2776,6 +2780,70 @@ class ToolModel {
     return tools.filter(
       (t): t is { name: string; catalogId: string } => t.catalogId !== null,
     );
+  }
+
+  /**
+   * The raw upstream names of the catalogs' MCP tools, soft-deleted ones
+   * included (a restore brings one back under the same prefix), for sizing
+   * the tool prefix the catalogs share.
+   */
+  static async getRawNamesByCatalogIds(
+    catalogIds: string[],
+  ): Promise<string[]> {
+    if (catalogIds.length === 0) return [];
+    const rows = await db
+      .select({
+        name: schema.toolsTable.name,
+        rawName: schema.toolsTable.rawName,
+      })
+      .from(schema.toolsTable)
+      .where(
+        and(
+          inArray(schema.toolsTable.catalogId, catalogIds),
+          isNull(schema.toolsTable.agentId),
+          isNull(schema.toolsTable.delegateToAgentId),
+        ),
+      );
+    return rows.map((row) => row.rawName ?? ToolModel.unslugifyName(row.name));
+  }
+
+  /**
+   * Live catalog items, oldest first, whose tool names the prefix allocation
+   * has to revisit: an item whose prefix leaves one of its tools no room
+   * under the tool-name limit (its names were cut and hashed), and an app
+   * with no prefix of its own yet. A tool whose raw name alone leaves less
+   * than `minPrefixLength` characters is not counted: no prefix fits it.
+   */
+  static async findCatalogIdsNeedingToolPrefix(params: {
+    minPrefixLength: number;
+  }): Promise<string[]> {
+    const catalog = schema.internalMcpCatalogTable;
+    const tool = schema.toolsTable;
+    const prefix = sql`coalesce(${catalog.toolPrefix}, ${slugifyMcpServerNameSql(catalog.name)})`;
+    const rawSlug = slugifyMcpServerNameSql(
+      sql`coalesce(${tool.rawName}, regexp_replace(${tool.name}, '^.*__', ''))`,
+    );
+    const separatorLength = MCP_SERVER_TOOL_NAME_SEPARATOR.length;
+    const rows = await db
+      .selectDistinct({ id: catalog.id, createdAt: catalog.createdAt })
+      .from(catalog)
+      .innerJoin(tool, eq(tool.catalogId, catalog.id))
+      .where(
+        and(
+          notDeleted(catalog),
+          isNull(tool.agentId),
+          isNull(tool.delegateToAgentId),
+          or(
+            and(eq(catalog.serverType, "app"), isNull(catalog.toolPrefix)),
+            and(
+              sql`length(${rawSlug}) + ${separatorLength} + ${params.minPrefixLength} <= ${MCP_TOOL_NAME_MAX_LENGTH}`,
+              sql`length(${prefix}) + ${separatorLength} + length(${rawSlug}) > ${MCP_TOOL_NAME_MAX_LENGTH}`,
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(catalog.createdAt), asc(catalog.id));
+    return rows.map((row) => row.id);
   }
 
   /**
@@ -2820,25 +2888,6 @@ class ToolModel {
       (tool): tool is { name: string; catalogId: string } =>
         tool.catalogId !== null,
     );
-  }
-
-  /**
-   * Get tool IDs for multiple catalogs in a single query.
-   * Used for batch loading tool IDs across multiple catalogs.
-   */
-  static async getToolIdsByCatalogIds(catalogIds: string[]): Promise<string[]> {
-    if (catalogIds.length === 0) {
-      return [];
-    }
-
-    const tools = await db
-      .select({
-        id: schema.toolsTable.id,
-      })
-      .from(schema.toolsTable)
-      .where(inArray(schema.toolsTable.catalogId, catalogIds));
-
-    return tools.map((t) => t.id);
   }
 
   /**
@@ -3574,6 +3623,7 @@ class ToolModel {
         environmentId: string | null;
         builtInAgentConfig: Agent["builtInAgentConfig"];
         hasRuntime: boolean;
+        hasSubagentLoadBalancing: boolean;
       };
     }>
   > {
@@ -3588,6 +3638,7 @@ class ToolModel {
           environmentId: schema.agentsTable.environmentId,
           builtInAgentConfig: schema.agentsTable.builtInAgentConfig,
           hasRuntime: sql<boolean>`${schema.agentsTable.runtime} IS NOT NULL`,
+          hasSubagentLoadBalancing: sql<boolean>`(${schema.agentsTable.subagentLoadBalancing}->>'enabled')::boolean IS TRUE`,
         },
       })
       .from(schema.agentToolsTable)
@@ -4196,6 +4247,35 @@ class ToolModel {
   }
 
   /**
+   * Order for an app's assigned tools when one name exists twice: the app's
+   * own environment (its backing catalog's environment; a server shared with
+   * that environment counts as in it) before Default, then
+   * a healthy install, then a stable id. For an app in Default the environment
+   * term is true for every candidate row, so the older order stands.
+   */
+  private static appAssignedToolOrder(appId: string) {
+    const appEnvironment = sql`(
+      select app_catalog.environment_id
+      from ${schema.appsTable} app
+      inner join ${schema.mcpServersTable} app_server
+        on app_server.id = app.mcp_server_id
+      inner join ${schema.internalMcpCatalogTable} app_catalog
+        on app_catalog.id = app_server.catalog_id
+      where app.id = ${appId}
+    )`;
+    const shares = schema.internalMcpCatalogSharedEnvironmentsTable;
+    return [
+      desc(
+        sql`(${schema.internalMcpCatalogTable.environmentId} is not distinct from ${appEnvironment} or exists (select 1 from ${shares} where ${shares.catalogId} = ${schema.internalMcpCatalogTable.id} and ${shares.environmentId} = ${appEnvironment}))`,
+      ),
+      desc(
+        ToolModel.hasHealthyMcpServerInstall(schema.appToolsTable.mcpServerId),
+      ),
+      asc(schema.toolsTable.id),
+    ];
+  }
+
+  /**
    * True when the connection a tool call would actually reach is connected
    * and authenticated: the assignment's pinned server when it has one (a
    * static credential pin), otherwise any healthy install of the tool's
@@ -4276,5 +4356,75 @@ function coverageCatalogCondition(params: {
     params.catalogIds ? inArray(table.id, params.catalogIds) : undefined,
     isNull(table.parentCatalogItemId),
     notDeleted(table),
+  );
+}
+
+function proxyToolBaseCondition() {
+  return and(
+    isNull(schema.toolsTable.agentId),
+    isNull(schema.toolsTable.delegateToAgentId),
+    isNull(schema.toolsTable.delegateToA2aConnectionId),
+    eq(schema.toolsTable.clonedPendingDiscovery, false),
+    notDeleted(schema.toolsTable),
+  );
+}
+
+function observedByUserCondition(userId: string) {
+  return exists(
+    db
+      .select({ id: schema.toolObservationsTable.id })
+      .from(schema.toolObservationsTable)
+      .where(
+        and(
+          eq(schema.toolObservationsTable.toolId, schema.toolsTable.id),
+          eq(schema.toolObservationsTable.userId, userId),
+        ),
+      ),
+  );
+}
+
+function visibleProxyToolNamesCondition(params: {
+  organizationId: string;
+  userId: string;
+  isAgentAdmin: boolean;
+}) {
+  // Proxy ingestion deduplicates names globally against existing catalog rows
+  // and attributes observations to the reused row. Include caller/org proxy
+  // observations for name recognition even when catalogId is non-null, while
+  // keeping metadata reads restricted to uncataloged proxy rows below.
+  const visibility = params.isAgentAdmin
+    ? or(
+        isNull(schema.toolsTable.catalogId),
+        exists(
+          db
+            .select({ id: schema.toolObservationsTable.id })
+            .from(schema.toolObservationsTable)
+            .innerJoin(
+              schema.membersTable,
+              eq(
+                schema.membersTable.userId,
+                schema.toolObservationsTable.userId,
+              ),
+            )
+            .where(
+              and(
+                eq(schema.toolObservationsTable.toolId, schema.toolsTable.id),
+                eq(schema.membersTable.organizationId, params.organizationId),
+              ),
+            ),
+        ),
+      )
+    : observedByUserCondition(params.userId);
+  return and(proxyToolBaseCondition(), visibility);
+}
+
+function visibleProxyToolsCondition(params: {
+  userId: string;
+  isAgentAdmin: boolean;
+}) {
+  return and(
+    isNull(schema.toolsTable.catalogId),
+    proxyToolBaseCondition(),
+    params.isAgentAdmin ? undefined : observedByUserCondition(params.userId),
   );
 }

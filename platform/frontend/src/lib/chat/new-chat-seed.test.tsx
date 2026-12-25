@@ -6,13 +6,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAgentDelegations } from "@/lib/agent-tools.query";
 import {
   useAgentCredentialReadiness,
   useAgentDefaultSuggestedPrompts,
   useChatAgentBootstrap,
   useProfile,
 } from "@/lib/agent.query";
-import { useAgentDelegations } from "@/lib/agent-tools.query";
 import { useHasPlaywrightMcpTools } from "@/lib/chat/chat.query";
 import { newChatSeedQueries } from "@/lib/chat/new-chat-seed";
 import { useLlmModels } from "@/lib/llm-models.query";

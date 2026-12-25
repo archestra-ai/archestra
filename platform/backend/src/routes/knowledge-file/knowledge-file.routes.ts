@@ -12,6 +12,10 @@ import {
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import config from "@/config";
 import { extractText } from "@/knowledge-base/file-upload/extract";
 import {
@@ -33,10 +37,15 @@ import {
 } from "@/models";
 import type { KbFileViewer } from "@/models/kb-file";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
+import { resolveDefaultEnvironmentForNewResource } from "@/services/environments/environment";
 import {
   findAccessibleKnowledgeBase,
   findAccessibleKnowledgeBasesForFiles,
 } from "@/services/knowledge-base-access";
+import {
+  createKnowledgeFile,
+  deleteKnowledgeFile,
+} from "@/services/knowledge-file-bytes";
 import { upsertKnowledgeFile } from "@/services/knowledge-file-ingestion";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { readRowBytes } from "@/skills-sandbox/file-storage";
@@ -258,9 +267,15 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
         // SPDX-SnippetEnd
       }
 
-      let file: Awaited<ReturnType<typeof KbFileModel.create>>;
+      await assertLabelsWritable({
+        organizationId,
+        kind: "knowledgeFile",
+        currentIds: [],
+        nextLabels: body.labels,
+      });
+      let file: Awaited<ReturnType<typeof createKnowledgeFile>>;
       try {
-        file = await KbFileModel.create({
+        file = await createKnowledgeFile({
           organizationId,
           directoryId: body.directoryId,
           filename: body.filename,
@@ -482,9 +497,9 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
       }
       // SPDX-SnippetEnd
 
-      let file: Awaited<ReturnType<typeof KbFileModel.create>>;
+      let file: Awaited<ReturnType<typeof createKnowledgeFile>>;
       try {
-        file = await KbFileModel.create({
+        file = await createKnowledgeFile({
           organizationId,
           directoryId: body.directoryId,
           filename,
@@ -525,6 +540,12 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
           fileIds: [file.id],
           knowledgeBaseId,
           organizationId,
+          newConnectorEnvironmentId:
+            await resolveDefaultEnvironmentForNewResource({
+              organizationId,
+              userId: user.id,
+              resource: "knowledgeSource",
+            }),
         });
         knowledgeBases.push(
           ...((
@@ -638,6 +659,12 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params, body, organizationId, user }) => {
+      await requireFileAction({
+        id: params.fileId,
+        organizationId,
+        userId: user.id,
+        action: "update",
+      });
       if (body.directoryId !== undefined) {
         await assertDirectoryInOrg({
           directoryId: body.directoryId,
@@ -647,6 +674,17 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // `labels` lives in its own junction table, so it must not reach the
       // column update below.
       const { labels: bodyLabels, ...columns } = body;
+      await assertNotManaged({
+        organizationId,
+        kind: "knowledgeFile",
+        ids: [params.fileId],
+      });
+      await assertLabelsWritable({
+        organizationId,
+        kind: "knowledgeFile",
+        currentIds: [params.fileId],
+        nextLabels: bodyLabels,
+      });
 
       let file: Awaited<ReturnType<typeof KbFileModel.update>>;
       try {
@@ -712,22 +750,35 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       const { organizationId } = request;
-      const viewer = await resolveViewer(request);
 
       const outcome = await runBulk({
         ids: request.body.ids,
+        uuidIds: true,
         logLabel: "knowledge documents bulk delete",
         notFoundMessage: "File not found",
         unexpectedMessage: "Could not delete this document",
         load: async (ids) =>
           new Map(
             (
-              await KbFileModel.findManyByIds({ ids, organizationId, viewer })
+              await KbFileModel.findMutationTargets({
+                ids,
+                organizationId,
+                userId: request.user.id,
+                action: "delete",
+              })
             ).map((file) => [file.id, file]),
           ),
         describe: (file) => file.filename,
+        authorize: (file, id) => {
+          assertFileActionAllowed(file, "delete");
+          return assertNotManaged({
+            organizationId,
+            kind: "knowledgeFile",
+            ids: [id],
+          });
+        },
         applyEach: async (_file, id) => {
-          const deleted = await KbFileModel.delete({ id, organizationId });
+          const deleted = await deleteKnowledgeFile({ id, organizationId });
           if (!deleted) throw new ApiError(404, "File not found");
         },
         audit: {
@@ -758,8 +809,19 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(z.object({ success: z.boolean() })),
       },
     },
-    async ({ params, organizationId }) => {
-      const deleted = await KbFileModel.delete({
+    async ({ params, organizationId, user }) => {
+      await requireFileAction({
+        id: params.fileId,
+        organizationId,
+        userId: user.id,
+        action: "delete",
+      });
+      await assertNotManaged({
+        organizationId,
+        kind: "knowledgeFile",
+        ids: [params.fileId],
+      });
+      const deleted = await deleteKnowledgeFile({
         id: params.fileId,
         organizationId,
       });
@@ -876,6 +938,12 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
         fileIds,
         knowledgeBaseId,
         organizationId,
+        newConnectorEnvironmentId:
+          await resolveDefaultEnvironmentForNewResource({
+            organizationId,
+            userId: viewer.userId,
+            resource: "knowledgeSource",
+          }),
       });
 
       // The audit hook cannot derive these itself: the response carries
@@ -1054,6 +1122,32 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
 // ===== Internal =====
 
+async function requireFileAction(params: {
+  id: string;
+  organizationId: string;
+  userId: string;
+  action: "update" | "delete";
+}) {
+  const [file] = await KbFileModel.findMutationTargets({
+    ...params,
+    ids: [params.id],
+  });
+  if (!file) throw new ApiError(404, "File not found");
+  assertFileActionAllowed(file, params.action);
+}
+
+function assertFileActionAllowed(
+  file: { allowed: boolean },
+  action: "update" | "delete",
+) {
+  if (!file.allowed) {
+    throw new ApiError(
+      403,
+      `You do not have permission to ${action} this file`,
+    );
+  }
+}
+
 async function resolveViewer(request: {
   user: { id: string };
   organizationId: string;
@@ -1067,7 +1161,7 @@ async function resolveViewer(request: {
     teamIds: teams.map((team) => team.id),
     // Deliberately false: repository listing is scoped by the file's own
     // audience for everyone, so an admin browsing does not silently widen what
-    // a shared screen shows. Deletion is gated by the route permission instead.
+    // a shared screen shows.
     canManageAll: false,
   };
 }

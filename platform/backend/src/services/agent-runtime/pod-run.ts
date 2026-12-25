@@ -3,12 +3,16 @@ import {
   DEFAULT_APP_NAME,
   followAgentCatalogImage,
   nextLargerAgentRuntimeTier,
+  resolveAgentCatalogId,
   toPlaceholderTitle,
+  withClaudeAccountItRuns,
 } from "@archestra/shared";
+import type { A2AExecuteResult } from "@/agents/a2a-executor";
 import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { settleFailedA2ATask } from "@/agents/a2a/a2a-task-settlement";
-import type { A2AExecuteResult } from "@/agents/a2a-executor";
+import { notifyRunStartedWithoutConnection } from "@/agents/task-completion-watcher";
 import config from "@/config";
+import { isTransientObservationError } from "@/k8s/agent-runtime/manager";
 import {
   describeK8sApiError,
   isK8sNotFoundError,
@@ -23,6 +27,7 @@ import {
   AgentTeamModel,
   AgentWorkspaceModel,
   EnvironmentModel,
+  InteractionModel,
   LimitModel,
   OrganizationModel,
 } from "@/models";
@@ -31,6 +36,7 @@ import {
   reportAgentRuntimeStarted,
   reportAgentRuntimeTerminated,
 } from "@/observability/metrics/agent-runtime";
+import { productAnalytics } from "@/observability/product-analytics";
 import { updateActiveChatSpanAgent } from "@/observability/tracing/chat";
 import { resolveEffectiveNetworkPolicy } from "@/services/environments/network-policy";
 import type {
@@ -38,19 +44,25 @@ import type {
   AgentRunCompletionTarget,
   AgentRunLimitsRequest,
   AgentRunRecord,
+  AgentRunTrigger,
   AgentType,
   ResolvedAgentRuntime,
 } from "@/types";
-import { type AgentRunLimits, ApiError } from "@/types";
+import { type AgentRunLimits, ApiError, OWN_ACCOUNT_ONLY } from "@/types";
 import { trackBackgroundWork } from "@/utils/background-work";
 import {
+  continueInterruptedTurn,
+  continuesAfterInterruption,
+} from "./auto-continue";
+import {
+  type AgentRuntimeBackendDriver,
   prepareAgentRuntimeBackendDriver,
   resolveAgentRuntimeBackendDriver,
 } from "./backends";
 import { preflightAgentRuntimeCredentials } from "./credentials";
-import { buildAgentRunLaunchSpec } from "./launch-spec";
+import { type AgentRunLlmUsage, buildAgentRunLaunchSpec } from "./launch-spec";
 import { AgentRuntimeOutputCapture } from "./output-capture";
-import { canLaunchAgentRuntimeModel } from "./preflight";
+import { canLaunchAgentRuntimeModel, runSetsOwnClaudeToken } from "./preflight";
 import {
   agentRunFailure,
   classifyAgentRunFailure,
@@ -60,6 +72,7 @@ import { constructStableRunName } from "./runtime-contract";
 import {
   admitRuntimeSteer,
   bindRuntimeChild,
+  isTransientCrossingRefusal,
   promptWithContract,
   type RuntimeCrossing,
 } from "./runtime-crossing";
@@ -136,6 +149,8 @@ async function startAgentRunSession(params: {
   replacePriorAttempt?: boolean;
   boundContract?: { resolved: boolean; contract?: string };
   abortSignal?: AbortSignal;
+  /** Called once the turn's sandbox session is running, with what it runs on. */
+  onSessionStarted?: (llmUsage: AgentRunLlmUsage) => void;
 }): Promise<AgentRunRecord> {
   const backend = await prepareAgentRuntimeBackendDriver(
     params.runtime.backend,
@@ -226,36 +241,42 @@ async function startAgentRunSession(params: {
       ? priorRun.runtimeLimits?.workspaceGiB
       : resolveRunWorkspaceGiB(chosen.tier, tiers),
   });
-  const { spec, virtualApiKeyId, gatewayTokenId } =
-    await buildAgentRunLaunchSpec({
-      runtime: params.runtime,
-      limits,
-      tiers,
-      taskId: params.taskId,
-      runId,
-      agentId: params.agentId,
-      actor: params.actor,
-      organizationId: params.organizationId,
-      runtimeScope,
-      effectiveNetworkPolicy,
-      appName: organization?.appName ?? DEFAULT_APP_NAME,
-      task,
-      runMode: params.runMode,
-      inputFiles,
-      ephemeralCredentials: params.ephemeralCredentials,
-      ...(workspace
-        ? {
+  const {
+    spec,
+    virtualApiKeyId,
+    gatewayTokenId,
+    boundLlm,
+    llmUsage,
+    unavailableCredentials,
+  } = await buildAgentRunLaunchSpec({
+    runtime: params.runtime,
+    limits,
+    tiers,
+    taskId: params.taskId,
+    runId,
+    agentId: params.agentId,
+    actor: params.actor,
+    organizationId: params.organizationId,
+    runtimeScope,
+    effectiveNetworkPolicy,
+    appName: organization?.appName ?? DEFAULT_APP_NAME,
+    task,
+    runMode: params.runMode,
+    inputFiles,
+    ephemeralCredentials: params.ephemeralCredentials,
+    ...(workspace
+      ? {
+          workspaceId: workspace.id,
+          runtimeSession: runtimeOpenAppaSession({
+            organizationId: params.organizationId,
             workspaceId: workspace.id,
-            runtimeSession: runtimeOpenAppaSession({
-              organizationId: params.organizationId,
-              workspaceId: workspace.id,
-              workloadName: workspace.workloadName,
-              actorKind: workspace.actorKind,
-              actorId: workspace.actorId,
-            }),
-          }
-        : {}),
-    });
+            workloadName: workspace.workloadName,
+            actorKind: workspace.actorKind,
+            actorId: workspace.actorId,
+          }),
+        }
+      : {}),
+  });
 
   if (workspace) {
     spec.frozenName = workspace.workloadName;
@@ -303,6 +324,8 @@ async function startAgentRunSession(params: {
     virtualApiKeyId,
     gatewayTokenId,
     completionTarget: params.completionTarget,
+    unavailableCredentials:
+      unavailableCredentials.length > 0 ? unavailableCredentials : null,
     replacePriorAttempt: params.replacePriorAttempt,
   });
 
@@ -314,8 +337,12 @@ async function startAgentRunSession(params: {
         prompt: params.task ?? "Run",
         organizationId: params.organizationId,
         userId: params.titleUserId,
-        modelId: params.modelId,
-        llmApiKeyId: params.llmApiKeyId,
+        // On the account the run is bound to: the agent's own pair is not
+        // what a run uses where its runtime, or the person, sets another.
+        // A run on a person's Claude subscription binds no provider key and
+        // keeps the agent's own pair.
+        modelId: boundLlm ? boundLlm.modelId : params.modelId,
+        llmApiKeyId: boundLlm ? boundLlm.llmApiKeyId : params.llmApiKeyId,
       })
         .then((title) =>
           AgentRunModel.updateTitleIfCurrent({
@@ -428,8 +455,11 @@ async function startAgentRunSession(params: {
     // claim until stopping that possibly-running turn has been acknowledged.
     try {
       let suspended = false;
-      if (claimedWorkspace)
+      if (claimedWorkspace) {
         suspended = (await backend.stopRun(session)) === "suspended";
+        if (!suspended)
+          suspended = await suspendStoppedRun({ backend, session });
+      }
       if (workspace) {
         await backend.releaseRun(session);
         if (claimedWorkspace)
@@ -481,6 +511,9 @@ async function startAgentRunSession(params: {
     throw launchFailure;
   }
 
+  params.onSessionStarted?.(llmUsage);
+  // Said in the thread as the run starts, not once it is stuck without it.
+  trackBackgroundWork(notifyRunStartedWithoutConnection(session));
   return session;
 }
 
@@ -500,11 +533,20 @@ export function resolveAgentRuntime(
     return null;
   }
   return {
-    ...agent.runtime,
+    // An agent saved before people could choose its account runs on the
+    // Claude account it always ran on.
+    ...withClaudeAccountItRuns({
+      runtime: agent.runtime,
+      savedBeforeChoosing: agent.runtime.accountLock === undefined,
+    }),
     image: followAgentCatalogImage({
       image: agent.runtime.image,
       catalogImages: config.agentRuntime.catalogImages,
     }),
+    accountLock:
+      agent.runtime.accountLock === undefined
+        ? OWN_ACCOUNT_ONLY
+        : agent.runtime.accountLock,
     agentId: agent.id,
     organizationId: agent.organizationId,
     environmentId: agent.environmentId,
@@ -579,7 +621,33 @@ export async function runTaskInAgentRuntime(params: {
   onLaunchFailed?: () => Promise<void>;
   onTextDelta?: (delta: string) => void;
   abortSignal?: AbortSignal;
+  /** What started this turn, for product analytics. */
+  trigger?: AgentRunTrigger;
 }): Promise<A2AExecuteResult> {
+  // One product event per turn, for the attempt that got its session: a
+  // retry, an OOM escalation and a failover to another agent each start a
+  // new attempt for the same task.
+  let runStartReported = false;
+  const reportRunStarted = (
+    runtime: ResolvedAgentRuntime,
+    llmUsage: AgentRunLlmUsage,
+  ) => {
+    if (runStartReported) return;
+    runStartReported = true;
+    productAnalytics.capture("agent_run_started", {
+      userId: params.actor.kind === "user" ? params.actor.id : null,
+      properties: {
+        harness: resolveAgentCatalogId(runtime) ?? "custom",
+        llm_provider: llmUsage.provider,
+        authentication: llmUsage.authentication,
+        actor_kind: params.actor.kind,
+        run_mode: params.runMode,
+        is_continuation: Boolean(params.resumeFromTaskId),
+        in_project: Boolean(params.projectId),
+        trigger: params.trigger ?? "other",
+      },
+    });
+  };
   const notifyLaunchFailed = async () => {
     const callback =
       params.onLaunchFailed ?? params.subagentExecutionPolicy?.onLaunchFailed;
@@ -594,7 +662,11 @@ export async function runTaskInAgentRuntime(params: {
     const launchedAt = Date.now();
     let sessionLaunched = false;
     try {
-      const session = await startAgentRunSession(params);
+      const session = await startAgentRunSession({
+        ...params,
+        onSessionStarted: (llmUsage) =>
+          reportRunStarted(params.runtime, llmUsage),
+      });
       sessionLaunched = true;
       return await followAgentRun({
         session,
@@ -611,6 +683,13 @@ export async function runTaskInAgentRuntime(params: {
         failure: error,
         abortSignal: params.abortSignal,
       });
+      trackBackgroundWork(
+        continueInterruptedTurn({
+          taskId: params.taskId,
+          failure: error,
+          abortSignal: params.abortSignal,
+        }),
+      );
       throw error;
     }
   }
@@ -679,6 +758,11 @@ export async function runTaskInAgentRuntime(params: {
             organizationId: params.organizationId,
             userId: params.actor.kind === "user" ? params.actor.id : null,
             ephemeralCredentials: nextEphemeralCredentials,
+            usesClaudeSubscription: await runSetsOwnClaudeToken({
+              runtime: nextRuntime,
+              agent: nextAgent,
+              actor: params.actor,
+            }),
           });
           if (
             nextCredentials.missing.length > 0 ||
@@ -720,6 +804,12 @@ export async function runTaskInAgentRuntime(params: {
   let lastError: unknown;
   let hasPriorAttempt = false;
   let anySessionLaunched = false;
+  // A lost pod is continued in its workspace (auto-continue.ts), which a
+  // start-over retry or a failover to another Agent would throw away.
+  let interrupted = false;
+  // A spent run budget ends the turn: a failover would relaunch it on another
+  // Agent with a fresh budget.
+  let budgetExhausted = false;
 
   while (currentCandidate) {
     const candidateAgentId = currentCandidate.agentId;
@@ -774,6 +864,8 @@ export async function runTaskInAgentRuntime(params: {
           llmApiKeyId: currentLlmApiKeyId,
           ephemeralCredentials: candidateEphemeralCredentials,
           replacePriorAttempt: isRetryAttempt,
+          onSessionStarted: (llmUsage) =>
+            reportRunStarted(currentRuntime, llmUsage),
           shouldSettleLaunchFailure: async (launchFailure) => {
             if (params.abortSignal?.aborted) return false;
             const classified = classifyAgentRunFailure(launchFailure);
@@ -806,6 +898,16 @@ export async function runTaskInAgentRuntime(params: {
 
         const classified = classifyAgentRunFailure(error);
 
+        if (continuesAfterInterruption(error)) {
+          interrupted = true;
+          break;
+        }
+
+        if (classified?.code === "budget.exceeded") {
+          budgetExhausted = true;
+          break;
+        }
+
         // Automatic OOM tier escalation on the same subagent up to its maxTier.
         if (classified?.code === "pod.oom_killed") {
           const escalatedLimits = await resolveNextOomEscalationLimits();
@@ -826,7 +928,7 @@ export async function runTaskInAgentRuntime(params: {
       }
     }
 
-    if (params.abortSignal?.aborted) {
+    if (params.abortSignal?.aborted || interrupted || budgetExhausted) {
       break;
     }
     const nextCandidate = await peekNextFallbackCandidate();
@@ -858,6 +960,14 @@ export async function runTaskInAgentRuntime(params: {
     failure: lastError,
     abortSignal: params.abortSignal,
   });
+  if (interrupted)
+    trackBackgroundWork(
+      continueInterruptedTurn({
+        taskId: params.taskId,
+        failure: lastError,
+        abortSignal: params.abortSignal,
+      }),
+    );
   throw lastError;
 }
 
@@ -883,6 +993,13 @@ export async function resumeAgentRun(params: {
       failure: error,
       abortSignal: params.abortSignal,
     });
+    trackBackgroundWork(
+      continueInterruptedTurn({
+        taskId: params.session.taskId,
+        failure: error,
+        abortSignal: params.abortSignal,
+      }),
+    );
     throw error;
   }
 }
@@ -900,11 +1017,11 @@ export async function cleanupAgentRun(
   // Stop first: the supervisor publishes the final transcript before acknowledging
   // cancellation. Never stop a newer turn that already claimed this workspace.
   let suspended = false;
-  if (
+  const stopped =
     workspace?.activeTaskId === session.taskId &&
     (task?.state === "TASK_STATE_CANCELED" ||
-      task?.state === "TASK_STATE_FAILED")
-  ) {
+      task?.state === "TASK_STATE_FAILED");
+  if (stopped) {
     suspended =
       (await backend.stopRun(session).catch((error) => {
         if (!isK8sNotFoundError(error)) throw error;
@@ -933,6 +1050,8 @@ export async function cleanupAgentRun(
     output,
     required: options?.requireTranscript || workspace?.state === "deleting",
   });
+  if (stopped && !suspended && workspace?.state !== "deleting")
+    suspended = await suspendStoppedRun({ backend, session });
   await backend.releaseRun(session, {
     retainInteractiveSession:
       !options?.requireTranscript &&
@@ -967,10 +1086,14 @@ async function followAgentRun(params: {
 
   try {
     if (params.launchedAt === undefined) {
-      await backend.recoverRun(session);
-      await backend.stageInputs({
+      const inputs = await AgentRunInputModel.findByTaskId(session.taskId);
+      await retryReadoption({
         session,
-        inputs: await AgentRunInputModel.findByTaskId(session.taskId),
+        abortSignal: params.abortSignal,
+        step: async () => {
+          await backend.recoverRun(session);
+          await backend.stageInputs({ session, inputs });
+        },
       });
     }
     await backend.waitUntilRunning({
@@ -1014,17 +1137,47 @@ async function followAgentRun(params: {
     const text = extractFinalAnswer(output.transcript);
 
     if (completion.outcome === "failed") {
-      // Read the spend cap before teardown revokes the run's virtual key: a
-      // client exits with its own provider error when the proxy refuses it.
+      // Read the spend cap before teardown revokes the run's virtual key. A
+      // client exits with its own provider error when the proxy refuses it
+      // ("the model provider did not answer"), which would send the reader
+      // after credentials and networking instead of the budget. A spent run
+      // fails as `budget.exceeded` whatever ended it: that code is not
+      // retried, so no OOM escalation or retry starts the turn again with a
+      // fresh budget. The failure's own report (an output limit, a refusal,
+      // an OOM kill) follows the budget, so neither hides the other.
+      const exhaustedBudgetUsd = await exhaustedRunBudget(session);
+      if (exhaustedBudgetUsd !== null) {
+        throw tagAgentRunFailure(
+          new ApiError(
+            502,
+            exhaustedBudgetReason({
+              limitUsd: exhaustedBudgetUsd,
+              runReason: completion.reason,
+            }),
+          ),
+          agentRunFailure("budget.exceeded"),
+        );
+      }
+      // The model provider refused the run's last request because the API
+      // key or the subscription behind it has no usage left: the same Agent
+      // fails again until it refills, so a pool moves to the next one at
+      // once. Read from what the proxy recorded, whatever the harness said.
+      if (await exhaustedProviderQuota(session)) {
+        throw tagAgentRunFailure(
+          new ApiError(
+            502,
+            exhaustedQuotaReason({ runReason: completion.reason }),
+          ),
+          agentRunFailure("provider.quota_exhausted"),
+        );
+      }
       throw tagAgentRunFailure(
         new ApiError(
           502,
           completion.reason ??
             "The Agent Runtime run exited without completing",
         ),
-        (await hasExhaustedRunBudget(session))
-          ? agentRunFailure("budget.exceeded")
-          : (completion.failure ?? agentRunFailure("turn.exit_status")),
+        completion.failure ?? agentRunFailure("turn.exit_status"),
       );
     }
 
@@ -1077,6 +1230,13 @@ async function followAgentRun(params: {
     // Expiry owns strict final capture. Do not let this best-effort follower
     // close the run and make the reaper skip a failed transcript recovery.
     if (workspace?.state === "deleting") cleanupSucceeded = false;
+    if (
+      cleanupSucceeded &&
+      !suspended &&
+      (outcome !== "succeeded" || params.abortSignal?.aborted)
+    ) {
+      suspended = await suspendStoppedRun({ backend, session });
+    }
     // Keep failed cleanup open so terminal reconciliation can retry it.
     if (cleanupSucceeded)
       await AgentRunModel.close({
@@ -1095,6 +1255,71 @@ async function followAgentRun(params: {
         suspended,
       });
     }
+  }
+}
+
+/**
+ * Reach a run that kept working while no control plane owned it. A command that
+ * times out or loses its connection says nothing about that run, so failing it
+ * here would discard hours of work: try again until the cluster answers. Both
+ * steps are safe to repeat, since the pod's own marker files record what is
+ * already done. A refusal the platform itself raised (an expired workspace, an
+ * interrupted turn) is final.
+ */
+async function retryReadoption(params: {
+  session: AgentRunRecord;
+  abortSignal?: AbortSignal;
+  step: () => Promise<void>;
+}): Promise<void> {
+  const deadline = Date.now() + READOPTION_RETRY_BUDGET_MS;
+  let retryDelayMs = READOPTION_RETRY_BASE_DELAY_MS;
+  for (;;) {
+    try {
+      return await params.step();
+    } catch (error) {
+      if (
+        error instanceof ApiError ||
+        !isTransientObservationError(error) ||
+        params.abortSignal?.aborted ||
+        Date.now() + retryDelayMs > deadline
+      )
+        throw error;
+      logger.warn(
+        {
+          error,
+          sessionId: params.session.id,
+          taskId: params.session.taskId,
+          retryDelayMs,
+        },
+        "Could not reach a re-adopted Agent Runtime run; retrying",
+      );
+      await delayMs(retryDelayMs, params.abortSignal);
+      if (params.abortSignal?.aborted) throw error;
+      retryDelayMs = Math.min(retryDelayMs * 2, READOPTION_RETRY_MAX_DELAY_MS);
+    }
+  }
+}
+
+/**
+ * Stop the pod of a run whose turn failed or was stopped, after its
+ * transcript is saved. Nothing runs in it any more, yet until the idle stop
+ * it keeps the run's CPU and memory reserved, and the next run can find no
+ * node with room. The workspace volume stays: continuing the run starts a
+ * pod on it again.
+ */
+async function suspendStoppedRun(params: {
+  backend: AgentRuntimeBackendDriver;
+  session: AgentRunRecord;
+}): Promise<boolean> {
+  try {
+    await params.backend.suspendWorkspace(params.session);
+    return true;
+  } catch (error) {
+    logger.warn(
+      { error, sessionId: params.session.id, taskId: params.session.taskId },
+      "Could not stop the pod of a failed or stopped Agent run; the idle stop will",
+    );
+    return false;
   }
 }
 
@@ -1162,7 +1387,10 @@ async function recordLaunchFailure(params: {
         params.failure instanceof Error
           ? params.failure.message
           : String(params.failure),
-      failure: classifyAgentRunFailure(params.failure),
+      // Classified here, not on the error: the launch loop must not retry it.
+      failure: isTransientCrossingRefusal(params.failure)
+        ? agentRunFailure("launch.guardrails_unavailable")
+        : classifyAgentRunFailure(params.failure),
     });
   } catch (error) {
     // The run lifecycle settles the task from the rethrown error as well.
@@ -1188,11 +1416,14 @@ async function recordRunFailure(params: {
   await recordLaunchFailure({ taskId: params.taskId, failure: params.failure });
 }
 
-/** Whether the run's virtual key spent its whole `maxCostUsd` cap. */
-async function hasExhaustedRunBudget(
+/**
+ * The run's `maxCostUsd` cap in dollars when its virtual key spent all of
+ * it, else `null`.
+ */
+async function exhaustedRunBudget(
   session: AgentRunRecord,
-): Promise<boolean> {
-  if (!session.virtualApiKeyId) return false;
+): Promise<number | null> {
+  if (!session.virtualApiKeyId) return null;
   try {
     const cap = (
       await LimitModel.findSpendCaps({
@@ -1200,14 +1431,73 @@ async function hasExhaustedRunBudget(
         entityIds: [session.virtualApiKeyId],
       })
     ).get(session.virtualApiKeyId);
-    return cap !== undefined && cap.currentUsage >= cap.limitValue;
+    return cap !== undefined && cap.currentUsage >= cap.limitValue
+      ? cap.limitValue
+      : null;
   } catch (error) {
     logger.warn(
       { error, taskId: session.taskId },
       "Could not read the Agent run spend cap",
     );
+    return null;
+  }
+}
+
+/**
+ * Whether the latest request the run's virtual key made was refused by the
+ * model provider because the key's credit or spend limit, or the
+ * subscription's plan usage, is used up. The proxy records that refusal on
+ * the request's log row (`poolFailoverReason` names it `credit_exhausted`);
+ * a request-rate limit is recorded as `rate_limited` and stays retriable.
+ */
+async function exhaustedProviderQuota(
+  session: AgentRunRecord,
+): Promise<boolean> {
+  if (!session.virtualApiKeyId) return false;
+  try {
+    const reason = await InteractionModel.findLatestFailureReasonForVirtualKey({
+      virtualKeyId: session.virtualApiKeyId,
+      since: new Date(
+        Math.max(
+          session.startedAt.getTime() - QUOTA_LOOKBACK_SLACK_MS,
+          Date.now() - QUOTA_LOOKBACK_WINDOW_MS,
+        ),
+      ),
+    });
+    return reason?.startsWith(CREDIT_EXHAUSTED_REASON) ?? false;
+  } catch (error) {
+    logger.warn(
+      { error, taskId: session.taskId },
+      "Could not read the Agent run's last provider refusal",
+    );
     return false;
   }
+}
+
+function exhaustedQuotaReason(params: { runReason: string | undefined }) {
+  const quota =
+    "The model provider's API key or subscription has no usage left, so the run cannot make more model calls. It works again once the provider's credit, spend limit or plan usage refills, or with another account.";
+  const runReason = params.runReason?.trim();
+  return runReason ? `${quota} The run also reported: ${runReason}` : quota;
+}
+
+/** How the proxy names a provider refusal for a key or plan with no usage left. */
+const CREDIT_EXHAUSTED_REASON = "credit_exhausted";
+/** The run's key exists only from its launch; a minute covers clock drift. */
+const QUOTA_LOOKBACK_SLACK_MS = 60_000;
+/**
+ * The refused request is among the run's last ones; a short window keeps the
+ * unindexed key filter from walking a long turn's whole request log.
+ */
+const QUOTA_LOOKBACK_WINDOW_MS = 30 * 60_000;
+
+function exhaustedBudgetReason(params: {
+  limitUsd: number;
+  runReason: string | undefined;
+}): string {
+  const budget = `The run used its whole metered LLM budget of $${params.limitUsd} for this turn, so it cannot make more model calls. Each new turn gets a new budget of this size; start a new run for a larger one.`;
+  const runReason = params.runReason?.trim();
+  return runReason ? `${budget} The run also reported: ${runReason}` : budget;
 }
 
 function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
@@ -1254,6 +1544,10 @@ export function extractFinalAnswer(transcript: string): string {
 }
 
 const LOG_DRAIN_GRACE_MS = 2_000;
+// Long enough for a node or API server under load to answer again.
+const READOPTION_RETRY_BUDGET_MS = 10 * 60_000;
+const READOPTION_RETRY_BASE_DELAY_MS = 1_000;
+const READOPTION_RETRY_MAX_DELAY_MS = 30_000;
 // A retained PVC may need attachment to a temporary recovery Pod first.
 const OUTPUT_SNAPSHOT_TIMEOUT_MS = 120_000;
 

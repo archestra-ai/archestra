@@ -19,7 +19,6 @@ import {
   Search,
   Server,
 } from "lucide-react";
-import Link from "next/link";
 import {
   forwardRef,
   useCallback,
@@ -30,6 +29,7 @@ import {
   useState,
 } from "react";
 import { EmptyState } from "@/components/empty-state";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
   AssignmentCombobox,
@@ -66,6 +66,7 @@ import {
   buildBulkToolUpdate,
   computeMcpEnvConflicts,
   credentialSourceOfAssignments,
+  desktopToolsRunNote,
   filterDefaultArchestraToolIds,
   getCatalogAssignmentGate,
   isCatalogInEnvironment,
@@ -94,6 +95,16 @@ type CatalogTool = Pick<
 const isCredentialLessCatalogType = (
   serverType: InternalMcpCatalogItem["serverType"],
 ) => serverType === "builtin" || serverType === "app";
+
+/**
+ * A desktop MCP server runs on the computer of the person who makes the call,
+ * through their own installation. The picker has no connection to choose for
+ * it, and the assigning caller's installations say nothing about whether it
+ * is "connected".
+ */
+const isDesktopCatalogType = (
+  serverType: InternalMcpCatalogItem["serverType"],
+) => serverType === "desktop_mcp";
 type ResourceTool = archestraApiTypes.GetAgentToolsResponses["200"][number];
 type AssignedTool = {
   tool: ResourceTool;
@@ -327,7 +338,6 @@ const AgentToolsEditorContent = forwardRef<
     new Map(),
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingVersion triggers re-computation when pendingChangesRef updates
   const catalogItems = useMemo(() => {
     const byId = new Map<string, InternalMcpCatalogItem>();
     for (const row of assignedCatalogs.data) byId.set(row.id, row);
@@ -338,6 +348,7 @@ const AgentToolsEditorContent = forwardRef<
       if (!byId.has(row.id)) byId.set(row.id, row);
     }
     return [...byId.values()];
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pendingVersion triggers re-computation when pendingChangesRef updates
   }, [assignedCatalogs.data, catalogPage.data, pendingVersion]);
   // Only the first load: a later change of the assigned catalogs keeps the
   // rows already known on screen while it loads.
@@ -363,7 +374,11 @@ const AgentToolsEditorContent = forwardRef<
     assignmentScope,
     assignmentTeamIds,
     catalogIdsIn: catalogItems
-      .filter((catalog) => !isCredentialLessCatalogType(catalog.serverType))
+      .filter(
+        (catalog) =>
+          !isCredentialLessCatalogType(catalog.serverType) &&
+          !isDesktopCatalogType(catalog.serverType),
+      )
       .map((catalog) => catalog.id),
   });
 
@@ -507,7 +522,6 @@ const AgentToolsEditorContent = forwardRef<
   // Effective current selection across every catalog: the pending edit when the
   // user has touched a catalog, otherwise its saved assignments. Reported to the
   // dialog so the exclusions editor's seed reflects unsaved Custom-tab edits.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingVersion triggers re-computation when pendingChangesRef updates
   const effectiveSelectedToolIds = useMemo(() => {
     const ids = new Set<string>();
     for (const catalog of catalogItems) {
@@ -520,6 +534,7 @@ const AgentToolsEditorContent = forwardRef<
       }
     }
     return ids;
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pendingVersion triggers re-computation when pendingChangesRef updates
   }, [catalogItems, assignedToolsByCatalog, pendingVersion]);
 
   // Report only when the CONTENT changes. The memo's inputs get fresh
@@ -539,7 +554,6 @@ const AgentToolsEditorContent = forwardRef<
   // so the host's unsaved-changes state agrees with what Save does. Every
   // mounted pill registers its (unchanged) state as a pending entry, so the
   // map's size alone says nothing; only the diff does.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingVersion triggers re-computation when pendingChangesRef updates
   const hasPendingChanges = useMemo(
     () =>
       buildBulkToolUpdate({
@@ -549,6 +563,7 @@ const AgentToolsEditorContent = forwardRef<
         isNewAgent: !agentId,
         creationDefaultToolIds: creationDefaultTools ?? undefined,
       }).hasChanges,
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pendingVersion triggers re-computation when pendingChangesRef updates
     [agentId, assignedToolsByCatalog, creationDefaultTools, pendingVersion],
   );
   useEffect(() => {
@@ -619,7 +634,6 @@ const AgentToolsEditorContent = forwardRef<
   }));
 
   // Compute which catalog IDs are "selected" (have tools assigned or pending)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingVersion triggers re-computation when pendingChangesRef updates
   const selectedCatalogIds = useMemo(() => {
     const ids: string[] = [];
     for (const catalog of sortedCatalogItems) {
@@ -634,6 +648,7 @@ const AgentToolsEditorContent = forwardRef<
       }
     }
     return ids;
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pendingVersion triggers re-computation when pendingChangesRef updates
   }, [sortedCatalogItems, assignedToolsByCatalog, pendingVersion]);
 
   // Catalogs that are selected but don't belong to the agent's environment.
@@ -745,7 +760,6 @@ const AgentToolsEditorContent = forwardRef<
   );
 
   // Build combobox items
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingVersion triggers re-computation when pendingChangesRef updates
   const comboboxItems: AssignmentComboboxItem[] = useMemo(() => {
     return visibleCatalogItems.map((catalog) => {
       const pending = pendingChangesRef.current.get(catalog.id);
@@ -764,6 +778,7 @@ const AgentToolsEditorContent = forwardRef<
         environmentName: agentEnvironmentName,
         isDisabledApp:
           catalog.serverType === "app" && catalog.appEnabled === false,
+        isDesktop: isDesktopCatalogType(catalog.serverType),
       });
       const displayName =
         catalog.id === ARCHESTRA_MCP_CATALOG_ID ? catalogName : catalog.name;
@@ -795,6 +810,7 @@ const AgentToolsEditorContent = forwardRef<
             : gate.disabledReason,
       };
     });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pendingVersion triggers re-computation when pendingChangesRef updates
   }, [
     visibleCatalogItems,
     assignedToolsByCatalog,
@@ -883,6 +899,7 @@ const AgentToolsEditorContent = forwardRef<
             isEnvIncompatible: false,
             isDisabledApp:
               catalog.serverType === "app" && catalog.appEnabled === false,
+            isDesktop: isDesktopCatalogType(catalog.serverType),
           });
 
           return (
@@ -1021,7 +1038,9 @@ function McpServerCard({
       <span className="text-xs font-medium truncate w-full">{displayName}</span>
       <span className="text-[10px] text-muted-foreground">
         {isDisabled
-          ? "Not installed"
+          ? isDesktopCatalogType(catalog.serverType)
+            ? "Not connected from a device yet"
+            : "Not installed"
           : unavailable
             ? "Not connected"
             : isSelected
@@ -1122,7 +1141,10 @@ function McpServerPill({
     assignmentScope,
     assignmentTeamIds,
   });
-  const mcpServers = credentials?.[catalogItem.id] ?? [];
+  const mcpServers = useMemo(
+    () => credentials?.[catalogItem.id] ?? [],
+    [credentials, catalogItem.id],
+  );
   const prefersEnterpriseManaged = catalogItem.enterpriseManaged;
 
   // Static assignments show their pinned connection; everything else —
@@ -1154,7 +1176,6 @@ function McpServerPill({
   const prevAssignedToolIdsKeyRef = useRef(currentAssignedToolIdsKey);
 
   // Reset local state only when assigned tools actually change (e.g., after save)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only reset when assigned tools change, not when credentials or callbacks change
   useEffect(() => {
     if (currentAssignedToolIdsKey === prevAssignedToolIdsKeyRef.current) return;
     prevAssignedToolIdsKeyRef.current = currentAssignedToolIdsKey;
@@ -1164,6 +1185,7 @@ function McpServerPill({
       : [];
     setSelectedToolIds(new Set(ids));
     onClearPendingChanges(catalogItem.id);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only reset when assigned tools change, not when credentials or callbacks change
   }, [currentAssignedToolIdsKey]);
 
   useEffect(() => {
@@ -1265,8 +1287,13 @@ function McpServerPill({
   // dynamic per-caller resolution (and any pinned-but-unavailable connection)
   // stays visible for an assignment made without a local install.
   const isPlaywright = isPlaywrightCatalogItem(catalogItem.id);
+  // A desktop MCP server has nothing to choose: one plain line says where
+  // its tools run.
+  const isDesktop = isDesktopCatalogType(catalogItem.serverType);
   const showCredentialSelector =
-    !isCredentialLessCatalogType(catalogItem.serverType) && !isPlaywright;
+    !isCredentialLessCatalogType(catalogItem.serverType) &&
+    !isPlaywright &&
+    !isDesktop;
   return (
     <McpServerPillShell
       icon={
@@ -1292,6 +1319,11 @@ function McpServerPill({
       removeAriaLabel={`Remove ${catalogItem.name}`}
       triggerTestId={getAgentToolCatalogPillTestId(catalogItem.name)}
     >
+      {isDesktop && (
+        <p className="shrink-0 border-b p-4 text-sm text-pretty text-muted-foreground">
+          {desktopToolsRunNote(displayName)}
+        </p>
+      )}
       {showCredentialSelector && (
         <div className="p-4 border-b space-y-2 shrink-0">
           <Label className="text-sm font-medium">Connect on behalf of</Label>
@@ -1396,7 +1428,6 @@ function ExpandableDescription({ description }: { description: string }) {
   const descriptionRef = useRef<HTMLDivElement>(null);
   const [isTruncated, setIsTruncated] = useState(false);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-check truncation when description changes
   useEffect(() => {
     const el = descriptionRef.current;
     if (el) {
@@ -1614,9 +1645,9 @@ export function ToolChecklist({
   if (initialSelectedRef.current.size === 0 && selectedToolIds.size > 0) {
     initialSelectedRef.current = selectedToolIds;
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: selectedToolIds.size > 0 triggers re-sort when selection transitions from empty to populated
   const filteredTools = useMemo(
     () => sortAndFilterTools(tools, initialSelectedRef.current, searchQuery),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- selectedToolIds.size > 0 triggers re-sort when selection transitions from empty to populated
     [tools, searchQuery, selectedToolIds.size > 0],
   );
 

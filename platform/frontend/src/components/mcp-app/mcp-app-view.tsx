@@ -37,8 +37,8 @@ import {
   reportAppDiagnostic,
 } from "@/lib/chat/app-diagnostics-store";
 import {
-  type ConnectableAuthState,
   resolveMcpAppToolCallAuthState,
+  type ToolAuthState,
 } from "@/lib/chat/mcp-error-ui";
 import { getMcpSandboxBaseUrl } from "@/lib/config/config";
 import { useFeature } from "@/lib/config/config.query";
@@ -232,6 +232,36 @@ export const McpAppRuntime = function McpAppRuntime({
   const [toolCallAuthError, setToolCallAuthError] =
     useState<McpAppToolCallAuthError | null>(null);
   const dismissToolCallAuthErrorRef = useRef<() => void>(() => {});
+  // Set once the app has been refused for credentials: the notice (and the
+  // dialogs it opens) stay mounted from then on, so the app's own button for
+  // the refusal can open the same dialog after the notice is dismissed.
+  const [hasToolCallAuthRefusal, setHasToolCallAuthRefusal] = useState(false);
+  const openAuthInPlaceRef = useRef<
+    ((target: McpAppToolCallAuthError) => boolean) | null
+  >(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focusAppOnNoticeCloseRef = useRef(false);
+  const focusAppAfterReloadRef = useRef(false);
+
+  // Closing the notice removes the button that had focus, or the one its
+  // dialog returns focus to. Rather than leave focus on the page, hand it to
+  // the app, where the user carries on. This runs after the dialog's own focus
+  // return, and only when focus has nowhere else to be.
+  useEffect(() => {
+    if (toolCallAuthError || !focusAppOnNoticeCloseRef.current) return;
+    focusAppOnNoticeCloseRef.current = false;
+    const timer = setTimeout(() => focusAppIfFocusIsLost(rootRef.current), 0);
+    return () => clearTimeout(timer);
+  }, [toolCallAuthError]);
+
+  // The same, after new credentials are saved: the app reloads to use them,
+  // and gets focus once the reloaded app shows.
+  useEffect(() => {
+    if (activeReload || !focusAppAfterReloadRef.current) return;
+    focusAppAfterReloadRef.current = false;
+    const timer = setTimeout(() => focusAppIfFocusIsLost(rootRef.current), 0);
+    return () => clearTimeout(timer);
+  }, [activeReload]);
 
   // Stable identity for the bridge-creation effect — re-run when the endpoint or
   // resource changes, never on unrelated re-renders. The effect derives its
@@ -412,7 +442,6 @@ export const McpAppRuntime = function McpAppRuntime({
   // handled by drain-at-send, newer-version reset, and conversation switch.
 
   // Create bridge + fetch HTML (once per endpoint/resourceUri — callbacks via refs)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: callbacks accessed via stable refs
   useEffect(() => {
     let cancelled = false;
     fetchCancelledRef.current = false;
@@ -423,7 +452,7 @@ export const McpAppRuntime = function McpAppRuntime({
       {
         // white-label-ok: wire identifier, not copy
         name: "Archestra",
-        version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0",
+        version: import.meta.env.VITE_APP_VERSION ?? "0.0.0",
       },
       { openLinks: {}, logging: {}, serverResources: {}, serverTools: {} },
       {
@@ -444,7 +473,7 @@ export const McpAppRuntime = function McpAppRuntime({
           locale: navigator.language,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           // white-label-ok: wire identifier, not copy
-          userAgent: `Archestra/${process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}`,
+          userAgent: `Archestra/${import.meta.env.VITE_APP_VERSION ?? "0.0.0"}`,
           styles: {
             variables: buildMcpUiStyleVariables(),
             css: { fonts: collectFontFacesCss() },
@@ -461,7 +490,14 @@ export const McpAppRuntime = function McpAppRuntime({
       return { mode: displayModeRef.current };
     };
 
+    // Links in the credential refusals this app received, so the app's own
+    // "re-authenticate" button can open the dialog in place, as the notice
+    // does. Only these links: an app cannot open other dialogs this way.
+    const authRefusalsByUrl = new Map<string, McpAppToolCallAuthError>();
+
     appBridge.onopenlink = async ({ url }) => {
+      const refusal = authRefusalsByUrl.get(normalizeAuthLink(url));
+      if (refusal && openAuthInPlaceRef.current?.(refusal)) return {};
       const safeUrl = normalizeMcpAppExternalUrl(url);
       if (safeUrl) window.open(safeUrl, "_blank", "noopener,noreferrer");
       return {};
@@ -510,11 +546,12 @@ export const McpAppRuntime = function McpAppRuntime({
       return json.result;
     };
 
-    // Proxy a tools/call and sniff the result for the gateway's auth-required /
-    // auth-expired refusal (structured `archestraError`, prose fallback). The
-    // result still flows to the app unchanged; the host additionally raises a
-    // connect banner OUTSIDE the iframe — the app may only print the error
-    // text, and the sandbox blocks popups so an in-app link couldn't open.
+    // Proxy a tools/call and sniff the result for the gateway's credential
+    // refusal (structured `archestraError`, prose fallback). The result still
+    // flows to the app unchanged; the host additionally raises a notice
+    // OUTSIDE the iframe, since the app may only print the error text. When
+    // the app opens the refusal's link itself, the host opens the same dialog
+    // in place (see `onopenlink`). A refusal the user cannot fix has no link.
     // A fresh render (endpoint/resource/reload change) starts with no banner.
     let nextToolCallGeneration = 0;
     const latestAuthoritativeGenerationByTool = new Map<string, number>();
@@ -540,6 +577,14 @@ export const McpAppRuntime = function McpAppRuntime({
 
       const authState = resolveMcpAppToolCallAuthState(result);
       if (authState) {
+        const authLink = authLinkOf(authState);
+        if (authLink) {
+          authRefusalsByUrl.set(normalizeAuthLink(authLink), {
+            toolName: params.name,
+            authState,
+          });
+        }
+        setHasToolCallAuthRefusal(true);
         const latestGeneration =
           latestAuthoritativeGenerationByTool.get(params.name) ?? 0;
         if (generation < latestGeneration) return result;
@@ -688,7 +733,7 @@ export const McpAppRuntime = function McpAppRuntime({
     }
 
     appBridge.onloggingmessage = (params) => {
-      // biome-ignore lint/suspicious/noConsole: intentional — surfaces MCP App logs from sandboxed iframe
+      // oxlint-disable-next-line no-console -- intentional — surfaces MCP App logs from sandboxed iframe
       console.debug("[MCP App]", params.level, params.data);
     };
 
@@ -817,6 +862,7 @@ export const McpAppRuntime = function McpAppRuntime({
     // The iframe reconnects automatically since SandboxIframe's connect effect
     // keys on the bridge identity — remounting only the iframe would instead
     // reconnect the already-connected bridge and throw.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- callbacks accessed via stable refs
   }, [endpointKey, toolResourceUri, reloadNonce]);
 
   // If preloadedResource arrives as a prop update after initial mount (race
@@ -844,38 +890,6 @@ export const McpAppRuntime = function McpAppRuntime({
     if (Object.keys(toolInput).length === 0) return;
     bridge.sendToolInputPartial({ arguments: toolInput })?.catch(() => {});
   }, [bridge, toolInput, toolResult]);
-
-  // Sync display mode changes → bridge
-  useEffect(() => {
-    if (bridge) {
-      bridge.setHostContext({
-        displayMode,
-        availableDisplayModes: AVAILABLE_DISPLAY_MODES,
-        containerDimensions: containerDimensionsHint(
-          displayMode,
-          containerMaxHeight,
-        ),
-      });
-    }
-  }, [bridge, displayMode, containerMaxHeight]);
-
-  // Sync theme/style changes → bridge via MutationObserver on html[class].
-  // Covers both light/dark toggling (adds/removes "dark" class) and color-theme
-  // changes (swaps "theme-xxx" class), both of which alter CSS custom properties.
-  useEffect(() => {
-    if (!bridge) return;
-    const observer = new MutationObserver(() => {
-      bridge.setHostContext({
-        theme: readDocumentTheme(),
-        styles: { variables: buildMcpUiStyleVariables() },
-      });
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
-    return () => observer.disconnect();
-  }, [bridge]);
 
   // Keep latestBridgeRef in sync so the teardown cleanup has the current bridge.
   useEffect(() => {
@@ -909,12 +923,29 @@ export const McpAppRuntime = function McpAppRuntime({
   }, [appResource, sandboxResult.baseUrl]);
 
   return (
-    <div>
-      {toolCallAuthError && (
+    // The credential notice is laid out by the app's width (a container), not
+    // the window's.
+    <div ref={rootRef} className="@container">
+      {hasToolCallAuthRefusal && (
         <McpAppAuthBanner
-          toolName={toolCallAuthError.toolName}
-          authState={toolCallAuthError.authState}
-          onDismiss={() => dismissToolCallAuthErrorRef.current()}
+          notice={toolCallAuthError}
+          onDismiss={() => {
+            if (toolCallAuthError) focusAppOnNoticeCloseRef.current = true;
+            dismissToolCallAuthErrorRef.current();
+          }}
+          // New credentials are saved: reload the app, as its Reload button
+          // does, so it starts again with them instead of showing the error
+          // it got. The notice closes with it.
+          onCredentialsSaved={() => {
+            dismissToolCallAuthErrorRef.current();
+            if (onReload) {
+              focusAppAfterReloadRef.current = true;
+              onReload();
+            } else if (toolCallAuthError) {
+              focusAppOnNoticeCloseRef.current = true;
+            }
+          }}
+          openInPlaceRef={openAuthInPlaceRef}
         />
       )}
       {loadError && (
@@ -959,6 +990,7 @@ export const McpAppRuntime = function McpAppRuntime({
           csp={appResource.csp}
           permissions={appResource.permissions}
           appBridge={bridge}
+          displayMode={displayMode}
           toolInput={toolInput}
           toolResult={toolResult}
           onError={onError}
@@ -998,24 +1030,26 @@ export const McpAppRuntime = function McpAppRuntime({
 /** An auth refusal from a proxied tools/call, plus the tool that hit it. */
 type McpAppToolCallAuthError = {
   toolName: string;
-  authState: ConnectableAuthState;
+  authState: ToolAuthState;
 };
 
 type ActiveMcpAppToolCallAuthError = McpAppToolCallAuthError & {
   generation: number;
 };
 
-/** Same auth refusal (tool + kind + action URL): the banner needn't update. */
+/**
+ * Same auth refusal (tool + kind + connection + action URL): the banner
+ * needn't update.
+ */
 function isSameToolCallAuthError(
   a: McpAppToolCallAuthError,
   b: McpAppToolCallAuthError,
 ): boolean {
-  const urlOf = (state: ConnectableAuthState) =>
-    state.kind === "auth-expired" ? state.reauthUrl : state.actionUrl;
   return (
     a.toolName === b.toolName &&
     a.authState.kind === b.authState.kind &&
-    urlOf(a.authState) === urlOf(b.authState)
+    a.authState.catalogName === b.authState.catalogName &&
+    authLinkOf(a.authState) === authLinkOf(b.authState)
   );
 }
 
@@ -1055,6 +1089,7 @@ function SandboxIframe({
   csp,
   permissions,
   appBridge,
+  displayMode,
   toolInput,
   toolResult,
   onError,
@@ -1080,6 +1115,7 @@ function SandboxIframe({
   csp?: McpUiResourceCsp;
   permissions?: McpUiResourcePermissions;
   appBridge: AppBridge;
+  displayMode: McpUiDisplayMode;
   toolInput?: Record<string, unknown>;
   toolResult?: McpCallToolResult;
   onError?: (error: Error) => void;
@@ -1186,9 +1222,9 @@ function SandboxIframe({
   );
   const cspSerialized = JSON.stringify(csp ?? null);
   const permissionsSerialized = JSON.stringify(permissions ?? null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
   const stableCsp = useMemo(() => csp, [cspSerialized]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
   const stablePermissions = useMemo(() => permissions, [permissionsSerialized]);
 
   useEffect(() => {
@@ -1590,6 +1626,36 @@ function SandboxIframe({
     ownedApp,
   ]);
 
+  useEffect(() => {
+    if (!ready || !initialized) return;
+    appBridge
+      .sendHostContextChange({
+        displayMode,
+        availableDisplayModes: AVAILABLE_DISPLAY_MODES,
+        containerDimensions: containerDimensionsHint(displayMode, maxHeight),
+      })
+      ?.catch(() => {});
+  }, [ready, initialized, appBridge, displayMode, maxHeight]);
+
+  useEffect(() => {
+    if (!ready || !initialized) return;
+    const syncTheme = () => {
+      appBridge
+        .sendHostContextChange({
+          theme: readDocumentTheme(),
+          styles: { variables: buildMcpUiStyleVariables() },
+        })
+        ?.catch(() => {});
+    };
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    return () => observer.disconnect();
+  }, [ready, initialized, appBridge]);
+
   // Send tool input when available
   useEffect(() => {
     if (!ready || !initialized || !toolInput) return;
@@ -1611,7 +1677,7 @@ function SandboxIframe({
     if (!ready || !initialized || !toolResult) return;
     try {
       // Cast needed: our McpCallToolResult is looser than the SDK's strict union type
-      // biome-ignore lint/suspicious/noExplicitAny: McpCallToolResult is structurally compatible but TypeScript can't prove it
+      // oxlint-disable-next-line typescript/no-explicit-any -- McpCallToolResult is structurally compatible but TypeScript can't prove it
       appBridge.sendToolResult(toolResult as any);
     } catch (err) {
       console.warn(
@@ -1920,4 +1986,39 @@ function buildMcpUiStyleVariables(): McpUiStyles {
   _cachedClassName = currentClassName;
   _cachedStyles = result;
   return result;
+}
+
+/**
+ * The registry link a credential refusal carries for its fix. None when the
+ * user cannot fix it themselves.
+ */
+function authLinkOf(state: ToolAuthState): string | null {
+  switch (state.kind) {
+    case "auth-expired":
+      return state.reauthUrl;
+    case "auth-required":
+      return state.actionUrl;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Moves focus into the app (its last frame) when nothing on the page has it,
+ * such as after the control that had it was removed.
+ */
+function focusAppIfFocusIsLost(root: HTMLElement | null): void {
+  const active = document.activeElement;
+  if (active && active !== document.body) return;
+  const frames = root?.querySelectorAll("iframe");
+  frames?.[frames.length - 1]?.focus({ preventScroll: true });
+}
+
+/** Compares links as URLs, so formatting differences do not matter. */
+function normalizeAuthLink(url: string): string {
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
 }

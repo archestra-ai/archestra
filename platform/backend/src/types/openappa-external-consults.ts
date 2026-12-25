@@ -22,6 +22,7 @@ export const ExternalConsultBackendSchema = z.enum([
   "claude_code",
   "hitl",
   "archestra",
+  "stock",
 ]);
 export type ExternalConsultBackend = z.infer<
   typeof ExternalConsultBackendSchema
@@ -31,10 +32,14 @@ export type ExternalConsultBackend = z.infer<
 export const ExternalConsultOutcomeSchema = z.enum([
   "answered",
   "unregistered",
+  "no_principal",
+  "principal_credential_missing",
   "unreachable",
   "dismissed",
   "non_success",
+  "refused",
   "timeout",
+  "saturated",
   "transport",
   "malformed",
   "oversized",
@@ -62,3 +67,11 @@ export const ExternalConsultSchema = createSelectSchema(
   },
 );
 export type ExternalConsultExport = z.infer<typeof ExternalConsultSchema>;
+
+/** An external that consults asked, as the log's source filter lists it. */
+export const ExternalConsultSourceSchema = ExternalConsultSchema.pick({
+  externalName: true,
+  role: true,
+  backend: true,
+});
+export type ExternalConsultSource = z.infer<typeof ExternalConsultSourceSchema>;

@@ -1,6 +1,6 @@
 import { DEFAULT_THEME_ID, type OrganizationTheme } from "@archestra/shared";
-import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { usePathname } from "@/lib/navigation";
 import {
   useAppearanceSettings,
   useUpdateAppearanceSettings,

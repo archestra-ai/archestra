@@ -5,6 +5,7 @@ import db, { schema } from "@/database";
 import ActiveChatRunModel from "@/models/chat-active-run";
 import {
   ActiveChatRunService,
+  ActiveChatRunShutdownError,
   activeChatRunService,
 } from "@/services/active-chat-run";
 import {
@@ -549,6 +550,51 @@ test("failInFlightRuns fails this pod's running runs and clears the set", async 
   expect(await service.failInFlightRuns()).toBe(0);
 });
 
+test("failInFlightRuns aborts the in-flight run so its agent loop stops", async ({
+  makeAgent,
+  makeConversation,
+  makeOrganization,
+  makeUser,
+}) => {
+  const user = await makeUser();
+  const organization = await makeOrganization();
+  const agent = await makeAgent({ organizationId: organization.id });
+  const conversation = await makeConversation(agent.id, {
+    userId: user.id,
+    organizationId: organization.id,
+  });
+  const service = new ActiveChatRunService(
+    new InMemoryActiveChatRunNotifier(),
+    10_000,
+    10_000,
+  );
+  const run = await service.createRun({
+    conversationId: conversation.id,
+    userId: user.id,
+    organizationId: organization.id,
+  });
+  const abortController = new AbortController();
+  const stopPolling = service.startStopPolling({
+    runId: run?.id ?? "",
+    conversationId: conversation.id,
+    abortController,
+  });
+
+  try {
+    service.beginShutdown();
+    expect(await service.failInFlightRuns()).toBe(1);
+
+    // Without the abort the run keeps calling this pod's closing API and the
+    // user sees a raw connection error instead of a retryable restart.
+    expect(abortController.signal.aborted).toBe(true);
+    expect(abortController.signal.reason).toBeInstanceOf(
+      ActiveChatRunShutdownError,
+    );
+  } finally {
+    stopPolling();
+  }
+});
+
 test("createRun refuses new runs once shutdown has begun", async ({
   makeAgent,
   makeConversation,
@@ -619,6 +665,46 @@ test("reapStaleRuns fails runs past the stale cutoff", async ({
   expect((await ActiveChatRunModel.findById(run?.id ?? ""))?.status).toBe(
     "failed",
   );
+});
+
+test("wasStopRequested is true only for a run someone asked to stop", async ({
+  makeAgent,
+  makeConversation,
+  makeOrganization,
+  makeUser,
+}) => {
+  const user = await makeUser();
+  const organization = await makeOrganization();
+  const agent = await makeAgent({ organizationId: organization.id });
+  const conversation = await makeConversation(agent.id, {
+    userId: user.id,
+    organizationId: organization.id,
+  });
+  const run = await ActiveChatRunModel.create({
+    conversationId: conversation.id,
+    userId: user.id,
+    organizationId: organization.id,
+  });
+  const runId = run?.id ?? "";
+  const service = new ActiveChatRunService(
+    new InMemoryActiveChatRunNotifier(),
+    10_000,
+    20,
+  );
+
+  expect(await service.wasStopRequested(runId)).toBe(false);
+
+  await service.requestStop({
+    conversationId: conversation.id,
+    organizationId: organization.id,
+  });
+  expect(await service.wasStopRequested(runId)).toBe(true);
+
+  // A run whose row is gone aborts its stream too, and nobody stopped it.
+  await db
+    .delete(schema.chatActiveRunsTable)
+    .where(eq(schema.chatActiveRunsTable.id, runId));
+  expect(await service.wasStopRequested(runId)).toBe(false);
 });
 
 test("startStopPolling aborts when the run row no longer exists", async ({

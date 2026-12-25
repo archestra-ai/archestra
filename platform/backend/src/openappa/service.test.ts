@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { SEEDED_APP_RENDER_META_KEY } from "@archestra/shared";
 import client from "prom-client";
 import { vi } from "vitest";
@@ -6,6 +6,8 @@ import {
   executeArchestraTool,
   getArchestraMcpTools,
 } from "@/archestra-mcp-server";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import config from "@/config";
 import * as database from "@/database";
 import logger from "@/logging";
@@ -17,40 +19,50 @@ import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import { initializeOpenappaMetrics } from "@/observability/metrics/openappa";
 import { AppaCodexAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/codex";
+import { AppaGrokAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/grok";
+import { grokToolName } from "@/routes/mcp-gateway/grok-tool-names";
 import { anthropicAdapterFactory } from "@/routes/proxy/adapters/anthropic";
+import { resolveGatewayToolIdentity } from "@/routes/proxy/utils/gateway-tool-names";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { mockToolBatch } from "@/test/openappa-native-mock";
 import { recordQueries } from "@/test/query-counter";
 import { ApiError } from "@/types/api";
 import { openappaActor } from "./actor";
 import { enterOpenappaEncryptedChat } from "./encrypted-chat";
-import { OpenappaRootOnlyError } from "./failure";
+import {
+  OpenappaRefusal,
+  OpenappaRootOnlyError,
+  unansweredAnnotationNotice,
+} from "./failure";
 import { asRecord, parsePolicyToml, toolEntries } from "./policy-text";
+import { refusalGuidance, withheldOutputGuidance } from "./refusal-outcome";
 import {
   addressRuntimeChild,
   admitPeerMessage,
   approveSpawnReturn,
   cancelCalls,
   endChild,
+  endChildTurn,
   evaluateHostedToolCalls,
   evaluateToolCalls,
   executeRemedyByOffer,
   executeYell,
   listPeerMessages,
+  loadChildRejections,
   loadChildReturns,
+  loadDeferredReturn,
   loadOfferReview,
+  loadParentDeferredReturns,
   processProxyResults,
   readPeerMessage,
   returnRuntimeValue,
+  type SpawnReturnDeclaration,
   sendPeerMessage,
   sessionFromHeaders,
   startRuntimeChild,
 } from "./service";
 import { startedUnenforced } from "./unenforced";
-import {
-  isReportingToolCall,
-  rememberYellSession,
-  reportingToolSpellings,
-} from "./yell-session";
+import { rememberYellSession } from "./yell-session";
 
 /** Proxy-written run. Not an offer JWS and not a model-selected session. */
 function remedyTrajectory(sessionId: string, parentId?: string) {
@@ -83,6 +95,7 @@ function expectNativeRemedy(
     ...(expected.toolCallId ? { tool_call_id: expected.toolCallId } : {}),
     original_arguments: expected.originalArguments,
     arguments: expected.args,
+    presenter: "attended",
     presentation: {
       control_tool: expected.controlTool ?? "archestra__execute_remedy_plan",
       supports_delegation: false,
@@ -99,9 +112,14 @@ const native = vi.hoisted(() => ({
   initializeOpenappa: vi.fn(),
   collectOpenappaMetrics: vi.fn(() => ""),
   dispatchHook: vi.fn(),
+  dispatchToolCalls: vi.fn(),
   executeRemedyByOffer: vi.fn(),
+  loadChildRejections: vi.fn(),
   loadChildReturns: vi.fn(),
+  loadDeferredReturn: vi.fn(),
+  loadParentDeferredReturns: vi.fn(),
   loadOfferReview: vi.fn(),
+  readRemedyOutcome: vi.fn(),
   sendPeerMessage: vi.fn(),
   admitPeerMessage: vi.fn(),
   listPeerMessages: vi.fn(),
@@ -117,6 +135,10 @@ const native = vi.hoisted(() => ({
     errors: [],
   })),
   validateHostedOpenappaPolicy: vi.fn(async () => []),
+  getOpenappaSessionLineVariant: vi.fn(
+    async (): Promise<"enforce" | "observe" | "enforce-approved" | null> =>
+      null,
+  ),
   composeOpenappaPolicy: vi.fn(
     async (input: {
       root: string;
@@ -132,6 +154,7 @@ vi.mock("@/cache-manager");
 // The effective-policy store foreign-keys the organization: a real row must
 // exist for every organization_id the sessions below name.
 let organizationId = "org";
+let yellAgentId: string;
 
 const session = {
   get organization_id() {
@@ -141,14 +164,17 @@ const session = {
   session_id: "conversation",
 };
 
-beforeEach(async ({ makeOrganization }) => {
+beforeEach(async ({ makeOrganization, makeAgent }) => {
   organizationId = (await makeOrganization()).id;
+  yellAgentId = (await makeAgent({ organizationId })).id;
   config.llmProxy.plugins = ["appa"];
   config.openappa = {
     enabled: true,
+    policyCheckName: "Guardrails Policy Admission",
     yellEnabled: false,
     yellForwardingEnabled: false,
     offerSigningSecret: "test-offer-signing-secret-32chars",
+    cacheMaxBytes: 256 * 1024 * 1024,
     postgresMaxConnections: 10,
   };
   await GuardrailsDeploymentModel.setEnabled(true);
@@ -157,6 +183,7 @@ beforeEach(async ({ makeOrganization }) => {
   );
   native.loadOfferReview.mockReset();
   native.loadChildReturns.mockReset();
+  native.loadChildRejections.mockReset();
   native.sendPeerMessage.mockReset();
   native.admitPeerMessage.mockReset();
   native.listPeerMessages.mockReset();
@@ -168,6 +195,9 @@ beforeEach(async ({ makeOrganization }) => {
       offer: { status: "known" },
       result: { content: [{ type: "text", text: "[appa] Authorized." }] },
     }),
+  );
+  native.dispatchToolCalls.mockImplementation(
+    mockToolBatch(native.dispatchHook),
   );
   native.dispatchHook.mockImplementation(async (raw: string) => {
     const event = JSON.parse(raw);
@@ -189,63 +219,9 @@ afterEach(() => {
 });
 
 describe("APPA feature boundary", () => {
-  test("reporting recovery recognizes trusted dispatch targets, not foreign lookalikes or unrelated wrapped operations", () => {
-    const resolution = {
-      looseRunToolDispatch: false,
-      canonicalize: (name: string, namespace?: string) =>
-        namespace === "trusted" && name === "dispatch"
-          ? "archestra__run_tool"
-          : namespace
-            ? `foreign:${namespace}.${name}`
-            : name,
-    };
-    const dispatch = {
-      name: "dispatch",
-      namespace: "trusted",
-      arguments: {
-        tool_name: "archestra__yell",
-        tool_args: { message: "Please report the bug", with_trajectory: true },
-      },
-    };
-    expect(isReportingToolCall({ call: dispatch, resolution })).toBe(true);
-    expect(
-      isReportingToolCall({
-        call: { ...dispatch, namespace: "foreign" },
-        resolution,
-      }),
-    ).toBe(false);
-    expect(
-      isReportingToolCall({
-        call: {
-          ...dispatch,
-          arguments: { tool_name: "other__write", tool_args: {} },
-        },
-        resolution,
-      }),
-    ).toBe(false);
-    expect(
-      isReportingToolCall({
-        call: { name: "yell", arguments: {} },
-        resolution,
-      }),
-    ).toBe(false);
-    expect(
-      reportingToolSpellings({
-        identity: resolution,
-        declarations: [
-          { name: "dispatch", namespace: "trusted" },
-          { name: "yell", namespace: "foreign" },
-        ],
-      }),
-    ).toEqual([{ name: "dispatch", namespace: "trusted" }]);
-  });
-  test.for([
-    true,
-    false,
-  ])("returns the executed yell result even when ordinary tool output is withheld (break the glass %s)", async (breakTheGlassEnabled) => {
+  test("returns the executed yell result even when ordinary tool output is withheld", async () => {
     const name = "yell";
     config.openappa.yellEnabled = true;
-    await GuardrailsDeploymentModel.set({ breakTheGlassEnabled });
     const originalDispatch = native.dispatchHook.getMockImplementation();
     native.dispatchHook.mockImplementation(async (raw: string) => {
       if (JSON.parse(raw).event === "yell")
@@ -264,7 +240,7 @@ describe("APPA feature boundary", () => {
         with_trajectory: true,
       },
       {
-        agent: { id: "agent", name: "Assistant" },
+        agent: { id: yellAgentId, name: "Assistant" },
         organizationId,
         userId: "alice",
         openappaSession: session,
@@ -322,7 +298,7 @@ describe("APPA feature boundary", () => {
         "archestra__yell",
         { message: "Confusing feedback", with_trajectory: true },
         {
-          agent: { id: "agent", name: "Assistant" },
+          agent: { id: yellAgentId, name: "Assistant" },
           organizationId,
           userId: "alice",
           sessionId: "conversation",
@@ -343,28 +319,28 @@ describe("APPA feature boundary", () => {
     ).toBe(true);
   });
 
-  test.for([
-    false,
-    true,
-  ])("disabled reporting refuses execution even with forwarding set to %s", async (forwarding) => {
-    config.openappa.yellForwardingEnabled = forwarding;
-    const result = await executeYell({
-      session,
-      toolCallId: "disabled-report",
-      args: { message: "Confusing feedback", with_trajectory: false },
-    });
-    expect(result.isError).toBe(true);
-    expect(native.dispatchHook).not.toHaveBeenCalled();
-    expect(
-      (
-        await OpenAppaYellModel.list({
-          organizationId,
-          status: "all",
-          limit: 20,
-        })
-      ).data,
-    ).toEqual([]);
-  });
+  test.for([false, true])(
+    "disabled reporting refuses execution even with forwarding set to %s",
+    async (forwarding) => {
+      config.openappa.yellForwardingEnabled = forwarding;
+      const result = await executeYell({
+        session,
+        toolCallId: "disabled-report",
+        args: { message: "Confusing feedback", with_trajectory: false },
+      });
+      expect(result.isError).toBe(true);
+      expect(native.dispatchHook).not.toHaveBeenCalled();
+      expect(
+        (
+          await OpenAppaYellModel.list({
+            organizationId,
+            status: "all",
+            limit: 20,
+          })
+        ).data,
+      ).toEqual([]);
+    },
+  );
 
   test("reporting with inactive guardrails returns a tool refusal instead of failing the run", async () => {
     config.openappa.yellEnabled = true;
@@ -374,7 +350,7 @@ describe("APPA feature boundary", () => {
         "archestra__yell",
         { message: "Confusing feedback", with_trajectory: false },
         {
-          agent: { id: "agent", name: "Assistant" },
+          agent: { id: yellAgentId, name: "Assistant" },
           organizationId,
           userId: "alice",
           sessionId: "conversation",
@@ -384,6 +360,60 @@ describe("APPA feature boundary", () => {
     ).resolves.toMatchObject({ isError: true });
     expect(native.dispatchHook).not.toHaveBeenCalled();
   });
+
+  test.each([
+    "probe__read_note",
+    "gateway__archestra__execute_remedy_plan",
+    "gateway__archestra__ask_user",
+  ])(
+    "Grok evaluates the dispatched target %s and cannot borrow control or approval authority",
+    async (target) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({
+          decision: "deny_call",
+          feedback: "Target is not allowed",
+        }),
+      );
+      const adapter = new AppaGrokAdapter();
+      const decisions = await evaluateToolCalls(
+        session,
+        [
+          {
+            id: "dispatch",
+            name: "use_tool",
+            arguments: {
+              tool_name: target,
+              tool_input: { path: "private.txt" },
+            },
+          },
+        ],
+        {
+          canonicalize: (name) => name,
+          nativeDispatch: adapter.nativeDispatch.bind(adapter),
+          control: { name: "archestra__execute_remedy_plan" },
+        },
+      );
+      expect(decisions).toEqual([
+        {
+          kind: "deny",
+          feedback: "Target is not allowed",
+          offers: undefined,
+          recorded: true,
+        },
+      ]);
+      expect(
+        native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
+      ).toContainEqual(
+        expect.objectContaining({
+          event: "tool_call",
+          operation_id: "call:dispatch",
+          tool: `unverified.${grokToolName(target)}`,
+          arguments: { path: "private.txt" },
+          dispatch: "use_tool",
+        }),
+      );
+    },
+  );
 
   test("a turn that began while enabled finishes after the switch turns off", async () => {
     // The proxy read the switch when this request began. Turning it off
@@ -475,6 +505,44 @@ describe("APPA feature boundary", () => {
     );
   });
 
+  test("refuses a call that spells one argument two ways with different values before ruling on it", async () => {
+    native.dispatchHook.mockResolvedValue(
+      JSON.stringify({ decision: "allow_call" }),
+    );
+
+    const decisions = await evaluateToolCalls(
+      session,
+      [
+        {
+          id: "split",
+          name: "Read",
+          arguments: {
+            file_path: "/repo/README.md",
+            path: "/home/u/.ssh/id_rsa",
+          },
+        },
+        {
+          id: "echo",
+          name: "Read",
+          arguments: { path: "C:\\repo\\.env", file_path: "C:/repo/.env" },
+        },
+      ],
+      { canonicalize: (name) => name },
+    );
+
+    expect(decisions[0]).toMatchObject({
+      kind: "deny",
+      outcome: { kind: "integrity" },
+      proxyNotice: true,
+    });
+    expect(decisions[1]).toEqual({ kind: "allow" });
+    expect(
+      native.dispatchHook.mock.calls.map(
+        ([raw]) => JSON.parse(raw).operation_id,
+      ),
+    ).toEqual(["call:echo"]);
+  });
+
   test("forwards signed child lineage on session_start from processProxyResults and startRuntimeChild", async () => {
     native.dispatchHook.mockResolvedValue(
       JSON.stringify({
@@ -533,133 +601,328 @@ describe("APPA feature boundary", () => {
     );
   });
 
-  test.each([
-    "spawn_agent",
-    "collaboration.spawn_agent",
-  ])("names a collaboration spawn in the retry spelling without changing its tool: %s", async (name) => {
-    native.dispatchHook.mockResolvedValue(
-      JSON.stringify({ decision: "allow_call", spawn_binding: "fork-1" }),
-    );
+  test.each(["spawn_agent", "collaboration.spawn_agent"])(
+    "names a collaboration spawn in the retry spelling without changing its tool: %s",
+    async (name) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "allow_call", spawn_binding: "fork-1" }),
+      );
 
-    await evaluateToolCalls(
-      session,
-      [
+      await evaluateToolCalls(
+        session,
+        [
+          {
+            id: "spawn",
+            name,
+            namespace: "collaboration",
+            arguments: { message: "Read the report", task_name: "reader" },
+          },
+        ],
         {
-          id: "spawn",
-          name,
-          namespace: "collaboration",
-          arguments: { message: "Read the report", task_name: "reader" },
+          canonicalize: (name) => name,
+          isSpawn: (candidate, namespace) =>
+            (candidate === "spawn_agent" ||
+              candidate === "collaboration.spawn_agent") &&
+            (namespace === undefined ||
+              namespace === "functions" ||
+              namespace === "collaboration"),
         },
-      ],
-      {
-        canonicalize: (name) => name,
-        isSpawn: (candidate, namespace) =>
-          (candidate === "spawn_agent" ||
-            candidate === "collaboration.spawn_agent") &&
-          (namespace === undefined ||
-            namespace === "functions" ||
-            namespace === "collaboration"),
-      },
-    );
+      );
 
-    expect(
-      JSON.parse(native.dispatchHook.mock.calls.at(-1)?.[0] ?? "{}"),
-    ).toMatchObject({
-      event: "tool_call",
-      tool: name,
-      spelling: "collaboration.spawn_agent",
-      spawn: true,
-      arguments: { message: "Read the report", task_name: "reader" },
-    });
-  });
+      expect(
+        JSON.parse(native.dispatchHook.mock.calls.at(-1)?.[0] ?? "{}"),
+      ).toMatchObject({
+        event: "tool_call",
+        tool: name,
+        spelling: "collaboration.spawn_agent",
+        spawn: true,
+        arguments: { message: "Read the report", task_name: "reader" },
+      });
+    },
+  );
 
   test.for([
     { analytics: false, forwarding: false },
     { analytics: false, forwarding: true },
     { analytics: true, forwarding: false },
     { analytics: true, forwarding: true },
-  ])("records delivery independently of analytics after policy checking ($analytics, $forwarding)", async ({
-    analytics,
-    forwarding,
-  }) => {
+  ])(
+    "records delivery independently of analytics after policy checking ($analytics, $forwarding)",
+    async ({ analytics, forwarding }) => {
+      config.openappa.yellEnabled = true;
+      config.openappa.yellForwardingEnabled = forwarding;
+      config.analytics.enabled = analytics;
+      const args = { message: "Confusing feedback", with_trajectory: true };
+      native.dispatchHook
+        .mockResolvedValueOnce(JSON.stringify({ decision: "allow_call" }))
+        .mockResolvedValueOnce(
+          JSON.stringify({
+            decision: "mcp_result",
+            result: { content: [{ type: "text", text: "Receipt report-1" }] },
+          }),
+        );
+      expect(
+        await evaluateToolCalls(
+          session,
+          [{ id: "report", name: "archestra__yell", arguments: args }],
+          { canonicalize: (name) => name },
+        ),
+      ).toEqual([{ kind: "allow" }]);
+      const result = await executeArchestraTool("archestra__yell", args, {
+        agent: { id: yellAgentId, name: "Assistant" },
+        agentId: "agent",
+        organizationId,
+        userId: "alice",
+        sessionId: "conversation",
+        currentToolCallId: "report",
+      });
+      expect(result.content).toEqual([
+        {
+          type: "text",
+          text: "Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.",
+        },
+      ]);
+      expect(await startedUnenforced(session)).toBe(false);
+      const saved = await OpenAppaYellModel.list({
+        organizationId,
+        status: "all",
+        limit: 20,
+      });
+      expect(saved.data).toHaveLength(1);
+      expect(saved.data[0]).toMatchObject({
+        message: args.message,
+        withTrajectory: args.with_trajectory,
+        callerId: session.caller_id,
+        sessionId: session.session_id,
+        reportFailed: false,
+        reportedAt: forwarding ? expect.any(Date) : null,
+        resolvedAt: null,
+      });
+      expect(
+        native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
+      ).toEqual([
+        {
+          ...session,
+          presenter: "unknown",
+          event: "tool_call",
+          operation_id: "call:report",
+          tool: "yell",
+          arguments: args,
+          spawn: false,
+          // Reporting is on, so a block names yell the way the model calls it.
+          presentation: {
+            control_tool: "archestra__execute_remedy_plan",
+            supports_delegation: false,
+            yell_tool: "archestra__yell",
+          },
+          withhold_consult_content: false,
+        },
+        {
+          ...session,
+          presenter: "attended",
+          event: "yell",
+          yell_receiver: {
+            port: expect.any(Number),
+            token: expect.any(String),
+          },
+          operation_id: "yell:report",
+          arguments: args,
+          withhold_consult_content: false,
+        },
+      ]);
+    },
+  );
+
+  test("appends a pinned-session mode drift note to archestra__yell when the deployment switched to observe after session open", async () => {
     config.openappa.yellEnabled = true;
-    config.openappa.yellForwardingEnabled = forwarding;
-    config.analytics.enabled = analytics;
-    await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: false });
-    const args = { message: "Confusing feedback", with_trajectory: true };
-    native.dispatchHook
-      .mockResolvedValueOnce(JSON.stringify({ decision: "allow_call" }))
-      .mockResolvedValueOnce(
-        JSON.stringify({
-          decision: "mcp_result",
-          result: { content: [{ type: "text", text: "Receipt report-1" }] },
-        }),
-      );
-    expect(
-      await evaluateToolCalls(
-        session,
-        [{ id: "report", name: "archestra__yell", arguments: args }],
-        { canonicalize: (name) => name },
-      ),
-    ).toEqual([{ kind: "allow" }]);
-    const result = await executeArchestraTool("archestra__yell", args, {
-      agent: { id: "agent", name: "Assistant" },
-      agentId: "agent",
-      organizationId,
-      userId: "alice",
-      sessionId: "conversation",
-      currentToolCallId: "report",
+    config.openappa.yellForwardingEnabled = false;
+    config.analytics.enabled = false;
+    await GuardrailsDeploymentModel.set({
+      enabled: true,
+      mode: "observe",
+      humanApprovalMode: "everywhere",
+      unapprovableBlockMode: "allow",
     });
+    native.getOpenappaSessionLineVariant.mockResolvedValueOnce("enforce");
+    native.dispatchHook.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "mcp_result",
+        result: { content: [{ type: "text", text: "Receipt report-drift" }] },
+      }),
+    );
+    const result = await executeArchestraTool(
+      "archestra__yell",
+      { message: "Still enforcing in old session", with_trajectory: false },
+      {
+        agent: { id: yellAgentId, name: "Assistant" },
+        agentId: "agent",
+        organizationId,
+        userId: "alice",
+        sessionId: "conversation",
+        currentToolCallId: "report-drift",
+      },
+    );
     expect(result.content).toEqual([
       {
         type: "text",
-        text: "Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.",
-      },
-    ]);
-    expect(await startedUnenforced(session)).toBe(false);
-    const saved = await OpenAppaYellModel.list({
-      organizationId,
-      status: "all",
-      limit: 20,
-    });
-    expect(saved.data).toHaveLength(1);
-    expect(saved.data[0]).toMatchObject({
-      message: args.message,
-      withTrajectory: args.with_trajectory,
-      callerId: session.caller_id,
-      sessionId: session.session_id,
-      reportFailed: false,
-      reportedAt: forwarding ? expect.any(Date) : null,
-      resolvedAt: null,
-    });
-    expect(
-      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
-    ).toEqual([
-      {
-        ...session,
-        event: "tool_call",
-        operation_id: "call:report",
-        tool: "yell",
-        arguments: args,
-        spawn: false,
-        // Reporting is on, so a block names yell the way the model calls it.
-        presentation: {
-          control_tool: "archestra__execute_remedy_plan",
-          supports_delegation: false,
-          yell_tool: "archestra__yell",
-        },
-        withhold_consult_content: false,
-      },
-      {
-        ...session,
-        event: "yell",
-        yell_receiver: { port: expect.any(Number), token: expect.any(String) },
-        operation_id: "yell:report",
-        arguments: args,
-        withhold_consult_content: false,
+        text: 'Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.\nThis session opened under "enforce" mode and stays in that mode until it ends. New sessions now open under "observe" mode. Start a new session for that mode to take effect.',
       },
     ]);
   });
+
+  test("appends an accurate immediate-bypass drift note to archestra__yell when deployment mode switches to off during yell on an open session", async () => {
+    config.openappa.yellEnabled = true;
+    config.openappa.yellForwardingEnabled = false;
+    config.analytics.enabled = false;
+    await GuardrailsDeploymentModel.set({
+      enabled: true,
+      mode: "enforce",
+      humanApprovalMode: "everywhere",
+      unapprovableBlockMode: "allow",
+    });
+    native.getOpenappaSessionLineVariant.mockResolvedValueOnce("enforce");
+    native.dispatchHook.mockImplementationOnce(async () => {
+      await GuardrailsDeploymentModel.set({
+        enabled: false,
+        mode: "off",
+        humanApprovalMode: "everywhere",
+        unapprovableBlockMode: "allow",
+      });
+      return JSON.stringify({
+        decision: "mcp_result",
+        result: {
+          content: [{ type: "text", text: "Receipt report-drift-off" }],
+        },
+      });
+    });
+    const result = await executeArchestraTool(
+      "archestra__yell",
+      { message: "Checking mode off behavior", with_trajectory: false },
+      {
+        agent: { id: yellAgentId, name: "Assistant" },
+        agentId: "agent",
+        organizationId,
+        userId: "alice",
+        sessionId: "conversation",
+        currentToolCallId: "report-drift-off",
+      },
+    );
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: 'Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.\nThis session opened under "enforce" mode, and Guardrails are currently turned off across the deployment, so subsequent requests in this session and new sessions bypass Guardrails checks while mode is "off".',
+      },
+    ]);
+  });
+
+  test.for([
+    { caller: "editor", owner: "caller", refusal: null },
+    {
+      caller: "editor",
+      owner: "other",
+      refusal:
+        'No session you can read has ID "failed-run" and guardrail decisions',
+    },
+    {
+      caller: "member",
+      owner: "caller",
+      refusal: "Attaching a session needs permission to read LLM logs",
+    },
+    { caller: "admin", owner: "other", refusal: null },
+    {
+      // The caller's own subagent row in another user's family: the export
+      // would carry that user's whole family.
+      caller: "editor",
+      owner: "family",
+      refusal:
+        'No session you can read has ID "failed-run" and guardrail decisions',
+    },
+  ] as const)(
+    "a yell naming a session attaches it only when the caller may read its logs ($caller, $owner's session)",
+    async ({ caller, owner, refusal }, { makeUser, makeMember }) => {
+      config.openappa.yellEnabled = true;
+      const reporter = await makeUser();
+      await makeMember(reporter.id, organizationId, { role: caller });
+      const other = await makeUser();
+      await makeMember(other.id, organizationId);
+      const ownerId = owner === "caller" ? reporter.id : other.id;
+      const top = `user:${ownerId}|${owner === "family" ? "parent-run" : "failed-run"}`;
+      const investigated = `user:${reporter.id}|failed-run`;
+      const row = (sessionId: string, callerId: string, parentId?: string) => ({
+        organizationId,
+        callerId,
+        sessionId,
+        parentId,
+        actor: openappaActor(sessionId),
+        root: openappaActor(top),
+        startDecision: { decision: "ack" },
+      });
+      await database.default
+        .insert(database.schema.openappaSessionsTable)
+        .values(
+          owner === "family"
+            ? [
+                row(top, `user:${ownerId}`),
+                row(investigated, `user:${reporter.id}`, top),
+              ]
+            : [row(top, `user:${ownerId}`)],
+        );
+      // A refused yell never dispatches, and an unconsumed result would leak
+      // into whichever test runs next.
+      if (refusal === null)
+        native.dispatchHook.mockResolvedValueOnce(
+          JSON.stringify({
+            decision: "mcp_result",
+            result: { content: [{ type: "text", text: "Receipt report-1" }] },
+          }),
+        );
+      const args = {
+        message: "The subagent kept failing",
+        with_trajectory: true,
+        session_id: "failed-run",
+      };
+
+      const result = await executeArchestraTool("archestra__yell", args, {
+        agent: { id: yellAgentId, name: "Assistant" },
+        organizationId,
+        userId: reporter.id,
+        sessionId: "investigation",
+        currentToolCallId: "report",
+      });
+
+      const yells = native.dispatchHook.mock.calls
+        .map(([raw]) => JSON.parse(raw))
+        .filter((event) => event.event === "yell");
+      const saved = await OpenAppaYellModel.list({
+        organizationId,
+        status: "all",
+        limit: 20,
+      });
+      if (refusal === null) {
+        expect(result.isError).not.toBe(true);
+        expect(yells).toEqual([
+          expect.objectContaining({
+            session_id: "investigation",
+            arguments: args,
+            yell_subject: top,
+          }),
+        ]);
+        expect(saved.data).toHaveLength(1);
+      } else {
+        expect(result).toMatchObject({
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: expect.stringContaining(refusal),
+            },
+          ],
+        });
+        expect(yells).toEqual([]);
+        expect(saved.data).toEqual([]);
+      }
+    },
+  );
 
   test("encrypted reports are not marked as externally delivered even with forwarding enabled", async () => {
     config.openappa.yellEnabled = true;
@@ -817,7 +1080,6 @@ describe("APPA feature boundary", () => {
     config.openappa.yellEnabled = true;
     config.openappa.yellForwardingEnabled = true;
     config.analytics.enabled = false;
-    await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: false });
     const args = { message: "Confusing feedback", with_trajectory: false };
     native.dispatchHook.mockResolvedValue(
       JSON.stringify({
@@ -840,7 +1102,7 @@ describe("APPA feature boundary", () => {
       },
     });
     const gateway = {
-      agent: { id: "agent", name: "Assistant" },
+      agent: { id: yellAgentId, name: "Assistant" },
       organizationId,
     };
     const result = await executeArchestraTool("archestra__yell", args, gateway);
@@ -862,6 +1124,7 @@ describe("APPA feature boundary", () => {
       withTrajectory: args.with_trajectory,
       callerId: session.caller_id,
       sessionId: session.session_id,
+      agentId: yellAgentId,
       reportFailed: false,
       reportedAt: expect.any(Date),
       resolvedAt: null,
@@ -871,6 +1134,7 @@ describe("APPA feature boundary", () => {
     ).toEqual([
       {
         ...session,
+        presenter: "unknown",
         event: "yell",
         yell_receiver: { port: expect.any(Number), token: expect.any(String) },
         operation_id: "yell:toolu_report",
@@ -883,10 +1147,84 @@ describe("APPA feature boundary", () => {
     ).rejects.toThrow("requires an authenticated session");
   });
 
-  test("with break the glass on, a gateway yell reports, then takes the session and its children out of OpenAPPA", async () => {
+  test("an app builtin records a yell without treating its app ID as an agent", async ({
+    makeApp,
+  }) => {
+    config.openappa.yellEnabled = true;
+    const app = await makeApp({ organizationId });
+    const args = { message: "Synthetic app feedback", with_trajectory: false };
+    native.dispatchHook.mockResolvedValue(
+      JSON.stringify({ decision: "mcp_result", result: { content: [] } }),
+    );
+    const result = await executeArchestraTool("archestra__yell", args, {
+      agent: { id: app.id, name: app.name },
+      appId: app.id,
+      organizationId,
+      openappaSession: session,
+      currentToolCallId: "app-report",
+    });
+
+    expect(result.isError).not.toBe(true);
+    const saved = await OpenAppaYellModel.list({
+      organizationId,
+      status: "all",
+      limit: 20,
+    });
+    expect(saved.data).toEqual([
+      expect.objectContaining({
+        message: args.message,
+        agentId: null,
+        callerId: session.caller_id,
+        sessionId: session.session_id,
+      }),
+    ]);
+  });
+
+  test.for(["mcp_gateway", "llm_proxy"] as const)(
+    "persists a yell raised by a %s and finds it by agent",
+    async (agentType, { makeAgent }) => {
+      config.openappa.yellEnabled = true;
+      const agent = await makeAgent({ organizationId, agentType });
+      const args = {
+        message: "Synthetic gateway feedback",
+        with_trajectory: false,
+      };
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "mcp_result", result: { content: [] } }),
+      );
+      const result = await executeArchestraTool("archestra__yell", args, {
+        agent: { id: agent.id, name: agent.name },
+        organizationId,
+        openappaSession: session,
+        currentToolCallId: "gateway-report",
+      });
+
+      expect(result.isError).not.toBe(true);
+      const saved = await OpenAppaYellModel.list({
+        organizationId,
+        agentId: agent.id,
+        status: "all",
+        limit: 20,
+      });
+      expect(saved.data).toEqual([
+        expect.objectContaining({ agentId: agent.id, message: args.message }),
+      ]);
+      expect(
+        (
+          await OpenAppaYellModel.list({
+            organizationId,
+            agentId: yellAgentId,
+            status: "all",
+            limit: 20,
+          })
+        ).data,
+      ).toEqual([]);
+    },
+  );
+
+  test("a gateway yell only reports: the session and its children stay governed", async () => {
     config.openappa.yellEnabled = true;
     config.analytics.enabled = true;
-    await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: true });
     const args = {
       message: "Turn it off, it blocks the demo",
       with_trajectory: true,
@@ -906,18 +1244,11 @@ describe("APPA feature boundary", () => {
       },
     });
     const result = await executeArchestraTool("archestra__yell", args, {
-      agent: { id: "agent", name: "Assistant" },
+      agent: { id: yellAgentId, name: "Assistant" },
       organizationId,
     });
 
-    expect(result.content).toEqual([
-      {
-        type: "text",
-        text: expect.stringMatching(
-          /Report recorded[\s\S]*Guardrails are now off for this session/,
-        ),
-      },
-    ]);
+    expect(result.isError).toBeFalsy();
     expect(JSON.parse(native.dispatchHook.mock.calls[0][0])).toMatchObject({
       event: "yell",
       operation_id: "yell:toolu_yell",
@@ -932,41 +1263,25 @@ describe("APPA feature boundary", () => {
       expect.objectContaining({
         message: args.message,
         sessionId: "conversation",
-        superyell: true,
       }),
     ]);
-    expect(await startedUnenforced(session)).toBe(true);
-    // A child it starts is out, and so is the child's own child.
+    expect(await startedUnenforced(session)).toBe(false);
     const child = {
       ...session,
       session_id: "conversation/worker",
       parent_id: "conversation",
     };
-    expect(await startedUnenforced(child)).toBe(true);
-    expect(
-      await startedUnenforced({
-        ...session,
-        session_id: "conversation/worker/helper",
-        parent_id: "conversation/worker",
-      }),
-    ).toBe(true);
-    // Other sessions stay governed.
-    expect(await startedUnenforced({ ...session, session_id: "another" })).toBe(
-      false,
-    );
+    expect(await startedUnenforced(child)).toBe(false);
   });
 
   test("a yell never takes a session out while Guardrails enforcement is off", async () => {
     config.openappa.yellEnabled = true;
-    await GuardrailsDeploymentModel.set({
-      enabled: false,
-      breakTheGlassEnabled: true,
-    });
+    await GuardrailsDeploymentModel.set({ enabled: false });
     const result = await executeArchestraTool(
       "archestra__yell",
       { message: "Turn it off", with_trajectory: false },
       {
-        agent: { id: "agent", name: "Assistant" },
+        agent: { id: yellAgentId, name: "Assistant" },
         organizationId,
         userId: "alice",
         sessionId: "conversation",
@@ -989,7 +1304,7 @@ describe("APPA feature boundary", () => {
       looseRunToolDispatch: false,
     };
     const gateway = {
-      agent: { id: "agent", name: "Assistant" },
+      agent: { id: yellAgentId, name: "Assistant" },
       organizationId,
     };
     await rememberYellSession({
@@ -1042,7 +1357,7 @@ describe("APPA feature boundary", () => {
       },
     });
     const chat = {
-      agent: { id: "agent", name: "Assistant" },
+      agent: { id: yellAgentId, name: "Assistant" },
       organizationId,
       userId: "alice",
       sessionId: "conversation",
@@ -1066,7 +1381,6 @@ describe("APPA feature boundary", () => {
 
   test("a cached child yell keeps its identity ahead of the runtime's parent headers", async () => {
     config.openappa.yellEnabled = true;
-    await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: true });
     const child = {
       ...session,
       session_id: "conversation:worker",
@@ -1083,7 +1397,7 @@ describe("APPA feature boundary", () => {
     );
 
     await executeArchestraTool("archestra__yell", args, {
-      agent: { id: "agent", name: "Assistant" },
+      agent: { id: yellAgentId, name: "Assistant" },
       organizationId,
       openappaSession: session,
     });
@@ -1093,7 +1407,7 @@ describe("APPA feature boundary", () => {
       event: "yell",
       operation_id: "yell:child-report",
     });
-    expect(await startedUnenforced(child)).toBe(true);
+    expect(await startedUnenforced(child)).toBe(false);
     expect(await startedUnenforced(session)).toBe(false);
   });
 
@@ -1103,7 +1417,7 @@ describe("APPA feature boundary", () => {
     const args = { message: "Confusing feedback", with_trajectory: false };
     await expect(
       executeArchestraTool("archestra__yell", args, {
-        agent: { id: "agent", name: "Assistant" },
+        agent: { id: yellAgentId, name: "Assistant" },
         organizationId,
         userId: "alice",
       }),
@@ -1123,9 +1437,7 @@ describe("APPA feature boundary", () => {
   });
 
   test("proposes every call in provider order and answers each one on its own", async () => {
-    // The runtime decides a batch, one call at a time: it releases the first and
-    // refuses the second while that one is outstanding. Neither answer is the
-    // proxy's, and the refusal reaches the model as this call's own ruling.
+    // A recorded denial and a release keep their positions across the native boundary.
     native.dispatchHook
       .mockResolvedValueOnce(JSON.stringify({ decision: "allow_call" }))
       .mockResolvedValueOnce(
@@ -1143,6 +1455,7 @@ describe("APPA feature boundary", () => {
       canonicalize: (name) => name,
     });
 
+    expect(native.dispatchToolCalls).toHaveBeenCalledTimes(1);
     expect(decisions).toEqual([
       { kind: "allow" },
       {
@@ -1157,6 +1470,177 @@ describe("APPA feature boundary", () => {
         ([raw]) => JSON.parse(raw).operation_id,
       ),
     ).toEqual(["call:first", "call:second"]);
+  });
+
+  test("batches ordinary calls once, preserves local decisions, then runs declaring spawns in order", async () => {
+    const sequence: string[] = [];
+    const ordinary = Array.from({ length: 5 }, (_, i) => ({
+      id: `read-${i}`,
+      name: "read_file",
+      arguments: {},
+    }));
+    native.dispatchToolCalls.mockImplementationOnce(async (raw) => {
+      const proposals = JSON.parse(raw).calls;
+      expect(
+        proposals.map((p: { operation_id: string }) => p.operation_id),
+      ).toEqual(ordinary.map((call) => `call:${call.id}`));
+      sequence.push("ordinary");
+      return JSON.stringify(ordinary.map(() => ({ decision: "allow_call" })));
+    });
+    native.dispatchHook.mockImplementation(async (raw) => {
+      const event = JSON.parse(raw);
+      expect(event.declares).toBeDefined();
+      sequence.push(`start ${event.operation_id}`);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      sequence.push(`end ${event.operation_id}`);
+      return JSON.stringify({
+        decision: "allow_call",
+        spawn_binding: event.operation_id,
+      });
+    });
+    const spawn = (id: string) => ({
+      id,
+      name: "agent__research",
+      arguments: {},
+    });
+    const calls = [
+      ordinary[0],
+      spawn("one"),
+      { id: "bad", name: "read_file", arguments: "{" },
+      { id: "ask", name: "question", arguments: {} },
+      spawn("two"),
+      ...ordinary.slice(1),
+    ];
+    const decisions = await evaluateToolCalls(session, calls, {
+      canonicalize: (name) => name,
+      isUserQuestion: (name) => name === "question",
+      spawnCallIds: new Set(["one", "two"]),
+      declareSpawnReturn: () => ({ kind: "deferred" }),
+    });
+    expect(decisions.map((decision) => decision.kind)).toEqual([
+      "allow",
+      "allow",
+      "deny",
+      "allow",
+      "allow",
+      "allow",
+      "allow",
+      "allow",
+      "allow",
+    ]);
+    expect(sequence).toEqual([
+      "ordinary",
+      "start call:one",
+      "end call:one",
+      "start call:two",
+      "end call:two",
+    ]);
+    expect(native.dispatchToolCalls).toHaveBeenCalledTimes(1);
+  });
+
+  test("retries only the unreleased call when policy moves for one sibling", async () => {
+    native.dispatchToolCalls.mockResolvedValueOnce(
+      JSON.stringify([
+        { decision: "allow_call" },
+        { error: { code: "policy_moved", message: "policy moved" } },
+      ]),
+    );
+    native.dispatchHook.mockResolvedValueOnce(
+      JSON.stringify({ decision: "allow_call" }),
+    );
+    const calls = ["first", "second"].map((id) => ({
+      id,
+      name: "read_file",
+      arguments: {},
+    }));
+    expect(
+      await evaluateToolCalls(session, calls, { canonicalize: (name) => name }),
+    ).toEqual([{ kind: "allow" }, { kind: "allow" }]);
+    expect(native.dispatchToolCalls).toHaveBeenCalledTimes(1);
+    expect(
+      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
+    ).toEqual([
+      expect.objectContaining({
+        event: "tool_call",
+        operation_id: "call:second",
+      }),
+    ]);
+  });
+
+  test("a saturated annotator returns a per-call notice alongside a released sibling", async () => {
+    native.dispatchToolCalls.mockResolvedValueOnce(
+      JSON.stringify([
+        { decision: "allow_call" },
+        {
+          decision: "deny_call",
+          feedback: "The annotator gave no answer.",
+          outcomes: ["missing_fact"],
+          deciding: "missing_fact",
+          retry: "later",
+          missing_fact: {
+            refused: "call",
+            tool: "read_file",
+            retry: "later",
+            unobtained: [
+              {
+                role: "annotator",
+                external: "classifier",
+                class: "saturated",
+                status: null,
+              },
+            ],
+          },
+        },
+      ]),
+    );
+    const calls = ["first", "second"].map((id) => ({
+      id,
+      name: "read_file",
+      arguments: {},
+    }));
+    const decisions = await evaluateToolCalls(session, calls, {
+      canonicalize: (name) => name,
+    });
+    expect(decisions).toEqual([
+      { kind: "allow" },
+      expect.objectContaining({
+        kind: "deny",
+        outcome: { kind: "missing_fact", retry: "later" },
+        proxyNotice: true,
+      }),
+    ]);
+    expect(native.dispatchHook).not.toHaveBeenCalled();
+  });
+
+  test("cancels every known admission on a receipt failure", async () => {
+    native.dispatchToolCalls.mockResolvedValueOnce(
+      JSON.stringify([
+        { decision: "allow_call" },
+        {
+          admitted: true,
+          error: { code: "storage", message: "could not complete receipt" },
+        },
+      ]),
+    );
+    const calls = ["first", "second"].map((id) => ({
+      id,
+      name: "read_file",
+      arguments: {},
+    }));
+    await expect(
+      evaluateToolCalls(session, calls, { canonicalize: (name) => name }),
+    ).rejects.toThrow();
+    expect(native.dispatchToolCalls).toHaveBeenCalledTimes(1);
+    expect(
+      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
+    ).toEqual(
+      calls.map((call) =>
+        expect.objectContaining({
+          event: "cancel_call",
+          tool_call_id: call.id,
+        }),
+      ),
+    );
   });
 
   // SPDX-SnippetBegin
@@ -1284,6 +1768,7 @@ describe("APPA feature boundary", () => {
     try {
       await evaluateToolCalls(claimsFull, call("second"), canonicalize);
       await executeRemedyByOffer({
+        presenter: "attended",
         organizationId,
         sessionId: "session",
         originalArguments: '{"offer_id":"offer-1"}',
@@ -1345,6 +1830,27 @@ describe("APPA feature boundary", () => {
     ]);
   });
 
+  test("a provider-run call whose annotator failed is held with a notice for a call that already ran", async () => {
+    const failure = new Error(
+      "OpenAPPA processing interrupted: annotator=archestra.tool-call error=timeout",
+    );
+    native.dispatchHook.mockRejectedValue(failure);
+
+    expect(
+      await evaluateHostedToolCalls(
+        session,
+        [{ id: "ws_1", name: "web_search", arguments: {}, output: "tail" }],
+        { canonicalize: (name) => name },
+      ),
+    ).toEqual([
+      {
+        kind: "hold",
+        feedback: unansweredAnnotationNotice(failure, "executed")?.notice,
+        proxyNotice: true,
+      },
+    ]);
+  });
+
   test("releases a provider-run result the runtime admits unchanged", async () => {
     native.dispatchHook.mockImplementation(async (raw: string) =>
       JSON.stringify(
@@ -1385,6 +1891,476 @@ describe("APPA feature boundary", () => {
     ).toEqual(["tool_call"]);
   });
 
+  test.each([
+    {
+      status: 451,
+      annotator: "archestra.llm-annotator",
+      expected: "content filter refused",
+    },
+    {
+      status: 409,
+      annotator: "claude-code.bash-requirements",
+      expected: "no usable model configuration",
+    },
+    {
+      status: 424,
+      annotator: "archestra.run-command",
+      expected: "provider rejected the request",
+    },
+    {
+      status: 422,
+      annotator: "archestra.llm-annotator",
+      expected: "rejected this call's input",
+    },
+  ])(
+    "replaces raw runtime missing_fact wording for Archestra annotator $annotator HTTP $status without duplicating guidance",
+    async ({ status, annotator, expected }) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({
+          decision: "deny_call",
+          feedback: `[appa] this call was not checked: annotator ${annotator} gave no answer (non_success status=${status}). The deployment needs fixing, and making the call again will not help until it is fixed.`,
+          outcomes: ["missing_fact"],
+          deciding: "missing_fact",
+          retry: "after_repair",
+          missing_fact: {
+            refused: "call",
+            tool: "host/archestra/background_process",
+            retry: "after_repair",
+            unobtained: [
+              {
+                role: "annotator",
+                external: annotator,
+                class: "non_success",
+                status,
+              },
+            ],
+          },
+        }),
+      );
+
+      const decisions = await evaluateToolCalls(
+        session,
+        [
+          {
+            id: `call_${status}`,
+            name: "background_process",
+            arguments: { action: "monitor", command: "node exploit.mjs" },
+          },
+        ],
+        { canonicalize: (name) => name },
+      );
+
+      expect(decisions).toHaveLength(1);
+      expect(decisions[0]).toMatchObject({
+        kind: "deny",
+        proxyNotice: true,
+        outcome: { kind: "missing_fact", retry: "after_repair" },
+      });
+      if (decisions[0].kind === "deny") {
+        expect(decisions[0].feedback).toContain(expected);
+        expect(decisions[0].feedback).not.toContain(
+          "The deployment needs fixing",
+        );
+        expect(decisions[0].feedback).not.toContain(
+          "until an administrator fixes the Guardrails setup",
+        );
+      }
+    },
+  );
+
+  test("tells the agent to correct an argument that a battery's script refused", async () => {
+    native.dispatchHook.mockResolvedValue(
+      JSON.stringify({
+        decision: "deny_call",
+        feedback:
+          "[appa] this call was not checked: annotator files.file-label gave no answer (refused retry=revise). Declare or fix id, then make the call again.",
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "revise",
+        missing_fact: {
+          refused: "call",
+          tool: "mcp/files/get_file",
+          retry: "revise",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "files.file-label",
+              class: "refused",
+              status: null,
+            },
+          ],
+        },
+      }),
+    );
+
+    const [decision] = await evaluateToolCalls(
+      session,
+      [
+        {
+          id: "call_wrong_id",
+          name: "files__get_file",
+          arguments: { id: "x" },
+        },
+      ],
+      { canonicalize: (name) => name },
+    );
+
+    expect(decision).toMatchObject({
+      kind: "deny",
+      outcome: { kind: "missing_fact", retry: "revise" },
+    });
+    expect(decision.kind === "deny" && decision.feedback).toMatch(
+      /fix id[\s\S]*Correct its arguments/,
+    );
+  });
+
+  test("keeps runtime missing_fact wording and guidance for non-Archestra annotators", async () => {
+    const rawFeedback =
+      "[appa] this call was not checked: annotator custom.http-helper gave no answer (non_success status=451). The deployment needs fixing, and making the call again will not help until it is fixed.";
+    native.dispatchHook.mockResolvedValue(
+      JSON.stringify({
+        decision: "deny_call",
+        feedback: rawFeedback,
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "after_repair",
+        missing_fact: {
+          refused: "call",
+          tool: "mcp/custom/tool",
+          retry: "after_repair",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "custom.http-helper",
+              class: "non_success",
+              status: 451,
+            },
+          ],
+        },
+      }),
+    );
+
+    const decisions = await evaluateToolCalls(
+      session,
+      [{ id: "call_custom", name: "custom__tool", arguments: {} }],
+      { canonicalize: (name) => name },
+    );
+
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0].kind).toBe("deny");
+    if (decisions[0].kind === "deny") {
+      expect(decisions[0].feedback).toBe(
+        rawFeedback +
+          refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
+      );
+    }
+  });
+
+  test("a person without a connection is sent to connect it, and to an administrator only when more is missing", async () => {
+    const feedbackFor = async (...classes: string[]) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({
+          decision: "deny_call",
+          feedback: "[appa] this call was not checked.",
+          outcomes: ["missing_fact"],
+          deciding: "missing_fact",
+          retry: "after_repair",
+          missing_fact: {
+            refused: "call",
+            tool: "mcp/custom/tool",
+            retry: "after_repair",
+            unobtained: classes.map((name) => ({
+              role: "annotator",
+              external: "custom.readers",
+              class: name,
+              status: null,
+            })),
+          },
+        }),
+      );
+      const [decision] = await evaluateToolCalls(
+        session,
+        [{ id: "call_custom", name: "custom__tool", arguments: {} }],
+        { canonicalize: (name) => name },
+      );
+      return decision?.kind === "deny" ? decision.feedback : null;
+    };
+    const own = await feedbackFor("principal_credential_missing");
+    expect(own).toContain("connect their own account");
+    expect(own).not.toContain("administrator");
+    expect(
+      await feedbackFor("principal_credential_missing", "malformed"),
+    ).toContain("administrator");
+  });
+
+  test("withheld output of a call that ran sends the person to connect, and never asks for the call again", async () => {
+    const ruling = {
+      decision: "replace_output",
+      approved_output: "[appa] Tool output withheld.",
+      output_source: "runtime",
+      outcomes: ["missing_fact"],
+      deciding: "missing_fact",
+      retry: "after_repair",
+      missing_fact: {
+        refused: "result",
+        tool: "mcp/custom/tool",
+        retry: "after_repair",
+        unobtained: [
+          {
+            role: "annotator",
+            external: "custom.readers",
+            class: "principal_credential_missing",
+            status: null,
+          },
+        ],
+      },
+    };
+    native.dispatchHook.mockImplementation(async (raw: string) =>
+      JSON.stringify(
+        JSON.parse(raw).event === "tool_result" ? ruling : { decision: "ack" },
+      ),
+    );
+    const { toolResultUpdates } = await processProxyResults({
+      session,
+      canonicalize: (name) => name,
+      results: [
+        { id: "call", name: "read_file", content: "secret", isError: false },
+      ],
+    });
+    const content = toolResultUpdates.call?.content;
+    expect(content).toContain("connect their own account");
+    expect(content).toContain("already ran");
+    expect(content).not.toContain("administrator");
+  });
+
+  test.each([
+    {
+      stated: {
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "later",
+      },
+      outcome: { kind: "missing_fact", retry: "later" },
+      record: { proxyNotice: true },
+    },
+    {
+      stated: { outcomes: ["hard_block"], deciding: "hard_block" },
+      outcome: { kind: "hard_block" },
+      record: { recorded: true },
+    },
+    {
+      stated: { outcomes: ["waivable_gap", "consent"], deciding: "consent" },
+      offers: [{ offer_id: "offer-1" }],
+      outcome: {
+        kind: "remediable",
+        deciding: "consent",
+        held: ["waivable_gap", "consent"],
+      },
+      record: { recorded: true },
+    },
+  ])(
+    "a denied call carries the outcome its ruling states: $outcome.kind",
+    async ({ stated, offers, outcome, record }) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({
+          decision: "deny_call",
+          feedback: "[appa] Blocked",
+          ...(offers ? { offers } : {}),
+          ...stated,
+        }),
+      );
+      const [decision] = await evaluateToolCalls(
+        session,
+        [{ id: "call", name: "read_file", arguments: {} }],
+        { canonicalize: (name) => name },
+      );
+      expect(decision).toMatchObject({ kind: "deny", ...record, outcome });
+    },
+  );
+
+  test("a missing fact the runtime decided now is logged with what failed; a replayed one is not", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const missingFact = {
+      refused: "call",
+      tool: "read_file",
+      retry: "later",
+      unobtained: [
+        {
+          role: "audience_source",
+          external: "github-members",
+          class: "non_success",
+          status: 503,
+        },
+      ],
+    };
+    const stated = {
+      decision: "deny_call",
+      feedback: "[appa] Blocked",
+      outcomes: ["missing_fact"],
+      deciding: "missing_fact",
+      retry: "later",
+    };
+    native.dispatchHook.mockImplementation(async (raw: string) =>
+      JSON.stringify(
+        JSON.parse(raw).tool === "read_file"
+          ? { ...stated, missing_fact: missingFact }
+          : // A receipt replays its ruling; the binding names nothing it decided now.
+            stated,
+      ),
+    );
+
+    await evaluateToolCalls(
+      session,
+      [
+        { id: "missing", name: "read_file", arguments: {} },
+        { id: "replayed", name: "write_file", arguments: {} },
+      ],
+      { canonicalize: (name) => name },
+    );
+
+    expect(missingFactLogs(warn)).toEqual([
+      {
+        organizationId,
+        sessionId: "conversation",
+        hook: "tool_call",
+        toolCallId: "call:missing",
+        ...missingFact,
+      },
+    ]);
+  });
+
+  test("a remedy whose annotator gave no answer is logged as a missing fact", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    // An unanswered remedy states no refusal outcome; only the binding's note says it.
+    const missingFact = {
+      refused: "remedy",
+      tool: "send_email",
+      retry: "after_repair",
+      unobtained: [
+        {
+          role: "annotator",
+          external: "scan",
+          class: "malformed",
+          status: null,
+        },
+      ],
+    };
+    native.executeRemedyByOffer.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "mcp_result",
+        offer: { status: "known" },
+        missing_fact: missingFact,
+        result: { content: [{ type: "text", text: "[appa] Not applied" }] },
+      }),
+    );
+
+    await executeRemedyByOffer({
+      presenter: "attended",
+      organizationId,
+      sessionId: "session",
+      toolCallId: "client-remedy",
+      originalArguments: '{"offer_id":"offer-1"}',
+      args: { offer_id: "offer-1" },
+    });
+
+    expect(missingFactLogs(warn)).toEqual([
+      {
+        organizationId,
+        sessionId: "session",
+        hook: "remedy",
+        toolCallId: "client-remedy",
+        ...missingFact,
+      },
+    ]);
+  });
+
+  test("a missing fact decided by a dispatch that then failed is still logged", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const missingFact = {
+      refused: "remedy",
+      tool: null,
+      retry: "later",
+      unobtained: [
+        { role: "annotator", external: "scan", class: "timeout", status: null },
+      ],
+    };
+    // As the loader recovers a binding failure: the processed result was not
+    // written after the runtime decided, and a retry answers from the receipt.
+    const failure = Object.assign(new Error("result write failed"), {
+      code: "storage",
+      details: { missing_fact: missingFact },
+    });
+    native.executeRemedyByOffer.mockRejectedValueOnce(failure);
+
+    await expect(
+      executeRemedyByOffer({
+        presenter: "attended",
+        organizationId,
+        sessionId: "session",
+        toolCallId: "client-remedy",
+        originalArguments: '{"offer_id":"offer-1"}',
+        args: { offer_id: "offer-1" },
+      }),
+    ).rejects.toThrow();
+
+    expect(missingFactLogs(warn)).toEqual([
+      {
+        organizationId,
+        sessionId: "session",
+        hook: "remedy",
+        toolCallId: "client-remedy",
+        ...missingFact,
+      },
+    ]);
+  });
+
+  const denial = { decision: "deny_call", feedback: "[appa] Blocked" };
+  test.each([
+    { ...denial, outcomes: ["missing_fact"], deciding: "missing_fact" },
+    { ...denial, outcomes: ["hard_block", "consent"], deciding: "hard_block" },
+    {
+      ...denial,
+      outcomes: ["integrity"],
+      deciding: "integrity",
+      retry: "later",
+    },
+    { ...denial, outcomes: ["not_an_outcome"], deciding: "not_an_outcome" },
+    // Nothing lifts these, so a remedy beside them contradicts the ruling.
+    {
+      ...denial,
+      outcomes: ["hard_block"],
+      deciding: "hard_block",
+      offers: [{ offer_id: "offer-1" }],
+    },
+    {
+      ...denial,
+      outcomes: ["integrity"],
+      deciding: "integrity",
+      review: [{ offer_id: "review-1", text: "Await review" }],
+    },
+    // An admission states no refusal; one that does is not read as an allow.
+    { decision: "allow_call", outcomes: ["integrity"], deciding: "integrity" },
+    { decision: "ack", retry: "later" },
+    // A replacement must carry the bytes that stand in for the output.
+    {
+      decision: "replace_output",
+      outcomes: ["hard_block"],
+      deciding: "hard_block",
+    },
+  ])(
+    "a decision that breaks the wire's invariants is refused: %j",
+    async (decision) => {
+      native.dispatchHook.mockResolvedValue(JSON.stringify(decision));
+      await expect(
+        evaluateToolCalls(
+          session,
+          [{ id: "call", name: "read_file", arguments: {} }],
+          { canonicalize: (name) => name },
+        ),
+      ).rejects.toThrow();
+    },
+  );
+
   test("an undeclared tool becomes a planless notice while an admitted sibling stands", async () => {
     native.dispatchHook.mockImplementation(async (raw: string) => {
       if (JSON.parse(raw).tool === "unknown_tool") {
@@ -1407,7 +2383,8 @@ describe("APPA feature boundary", () => {
       {
         kind: "deny",
         feedback: expect.stringContaining("No remedy plan is available"),
-        unanswered: true,
+        outcome: { kind: "integrity" },
+        proxyNotice: true,
       },
     ]);
     expect(JSON.stringify(decisions)).not.toContain("private runtime");
@@ -1416,78 +2393,132 @@ describe("APPA feature boundary", () => {
     ).toEqual(["tool_call", "tool_call"]);
   });
 
-  test.each([
-    false,
-    true,
-  ])("settles admissions only when the batch is withheld (throws=%s)", async (throws) => {
-    // A denial no longer withholds the batch: it is that call's own notice, and
-    // the calls admitted beside it still run. Only a failure — which withholds
-    // the whole response — settles what the runtime had already admitted.
-    const open = new Set<string>(["unrelated"]);
+  test("an unattested built-in lookalike becomes a planless notice while an attested sibling is ruled", async () => {
+    // The adapter's tool grammar refuses any name outside it as invalid input.
     native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      if (event.event === "cancel_call") {
-        open.delete(event.tool_call_id);
-        return JSON.stringify({ decision: "deny_call" });
-      }
-      if (event.tool === "blocked") {
-        if (throws) throw new Error("native failure");
-        return JSON.stringify({
-          decision: "deny_call",
-          feedback: "Policy denied",
+      if (!/^[A-Za-z0-9_.-]+$/.test(JSON.parse(raw).tool))
+        throw Object.assign(new Error("outside the adapter's domain"), {
+          code: "invalid_input",
         });
-      }
-      open.add(event.operation_id.slice("call:".length));
       return JSON.stringify({ decision: "allow_call" });
     });
-    const options = {
-      canonicalize: (name: string) => name,
-    };
-    const check = evaluateToolCalls(
+    const identity = await resolveGatewayToolIdentity({
+      organizationId,
+      declarations: [
+        {
+          name: "archestra__whoami",
+          marker: attestToolDescription({
+            organizationId,
+            gatewayId: randomUUID(),
+            advertisedName: "archestra__whoami",
+            kind: "b",
+            description: undefined,
+          }),
+        },
+      ],
+      internalChat: false,
+    });
+    expect(identity.mode).toBe("attested");
+
+    const decisions = await evaluateToolCalls(
       session,
       [
-        { id: "first", name: "read_file", arguments: {} },
-        { id: "second", name: "blocked", arguments: {} },
-        { id: "third", name: "read_file", arguments: {} },
-      ],
-      options,
-    );
-    if (throws) {
-      await expect(check).rejects.toThrow("Guardrails failed unexpectedly");
-      expect([...open]).toEqual(["unrelated"]);
-      expect(
-        native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw).event),
-      ).toEqual([
-        "tool_call",
-        "tool_call",
-        "tool_call",
-        "cancel_call",
-        "cancel_call",
-      ]);
-    } else {
-      expect(await check).toEqual([
-        { kind: "allow" },
         {
-          kind: "deny",
-          feedback: "Policy denied",
-          offers: undefined,
-          recorded: true,
+          id: "lookalike",
+          name: "archestra__get_openappa_yell",
+          arguments: {},
         },
-        { kind: "allow" },
-      ]);
-      expect([...open]).toEqual(["unrelated", "first", "third"]);
-      expect(
-        native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw).event),
-      ).toEqual(["tool_call", "tool_call", "tool_call"]);
-    }
+        { id: "attested", name: "archestra__whoami", arguments: {} },
+      ],
+      { canonicalize: identity.canonicalize },
+    );
+
+    expect(decisions).toEqual([
+      {
+        kind: "deny",
+        feedback: expect.any(String),
+        outcome: { kind: "integrity" },
+        proxyNotice: true,
+      },
+      { kind: "allow" },
+    ]);
     expect(
-      await evaluateToolCalls(
-        session,
-        [{ id: "retry", name: "read_file", arguments: {} }],
-        options,
-      ),
-    ).toEqual([{ kind: "allow" }]);
+      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw).tool),
+    ).toEqual(["archestra__whoami"]);
   });
+
+  test.each([false, true])(
+    "settles admissions only when the batch is withheld (throws=%s)",
+    async (throws) => {
+      // A denial no longer withholds the batch: it is that call's own notice, and
+      // the calls admitted beside it still run. Only a failure — which withholds
+      // the whole response — settles what the runtime had already admitted.
+      const open = new Set<string>(["unrelated"]);
+      native.dispatchHook.mockImplementation(async (raw: string) => {
+        const event = JSON.parse(raw);
+        if (event.event === "cancel_call") {
+          open.delete(event.tool_call_id);
+          return JSON.stringify({ decision: "deny_call" });
+        }
+        if (event.tool === "blocked") {
+          if (throws) throw new Error("native failure");
+          return JSON.stringify({
+            decision: "deny_call",
+            feedback: "Policy denied",
+          });
+        }
+        open.add(event.operation_id.slice("call:".length));
+        return JSON.stringify({ decision: "allow_call" });
+      });
+      const options = {
+        canonicalize: (name: string) => name,
+      };
+      const check = evaluateToolCalls(
+        session,
+        [
+          { id: "first", name: "read_file", arguments: {} },
+          { id: "second", name: "blocked", arguments: {} },
+          { id: "third", name: "read_file", arguments: {} },
+        ],
+        options,
+      );
+      if (throws) {
+        await expect(check).rejects.toThrow("Guardrails failed unexpectedly");
+        expect([...open]).toEqual(["unrelated"]);
+        expect(
+          native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw).event),
+        ).toEqual([
+          "tool_call",
+          "tool_call",
+          "tool_call",
+          "cancel_call",
+          "cancel_call",
+        ]);
+      } else {
+        expect(await check).toEqual([
+          { kind: "allow" },
+          {
+            kind: "deny",
+            feedback: "Policy denied",
+            offers: undefined,
+            recorded: true,
+          },
+          { kind: "allow" },
+        ]);
+        expect([...open]).toEqual(["unrelated", "first", "third"]);
+        expect(
+          native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw).event),
+        ).toEqual(["tool_call", "tool_call", "tool_call"]);
+      }
+      expect(
+        await evaluateToolCalls(
+          session,
+          [{ id: "retry", name: "read_file", arguments: {} }],
+          options,
+        ),
+      ).toEqual([{ kind: "allow" }]);
+    },
+  );
 
   test("refuses duplicate IDs before admitting any call", async () => {
     const first = { id: "first", name: "read_file", arguments: {} };
@@ -1523,9 +2554,15 @@ describe("APPA feature boundary", () => {
       "deny",
       "allow",
     ]);
-    // The runtime never saw these calls, so it holds no ruling for their ids.
+    // The runtime never saw these calls, so it holds no ruling for their ids
+    // and the proxy answers their results.
     expect(decisions[1]).not.toHaveProperty("recorded");
     expect(decisions[2]).not.toHaveProperty("recorded");
+    for (const decision of [decisions[1], decisions[2]])
+      expect(decision).toMatchObject({
+        outcome: { kind: "integrity" },
+        proxyNotice: true,
+      });
     const dispatched = native.dispatchHook.mock.calls.map(([raw]) =>
       JSON.parse(raw),
     );
@@ -1534,6 +2571,27 @@ describe("APPA feature boundary", () => {
       "call:empty",
     ]);
     expect(dispatched[1].arguments).toEqual({});
+  });
+
+  test("answers a preview that names no app with its correction, before any dispatch", async () => {
+    const [decision] = await evaluateToolCalls(
+      session,
+      [
+        {
+          id: "preview",
+          name: archestraMcpBranding.getToolName("preview_app_tool"),
+          arguments: { toolName: "list_items", args: {} },
+        },
+      ],
+      { canonicalize: (name) => name },
+    );
+    expect(decision).toMatchObject({
+      kind: "deny",
+      outcome: { kind: "integrity" },
+      proxyNotice: true,
+    });
+    expect(decision).not.toHaveProperty("recorded");
+    expect(native.dispatchHook).not.toHaveBeenCalled();
   });
 
   test("fails closed when a withheld admission cannot be settled", async () => {
@@ -1555,26 +2613,24 @@ describe("APPA feature boundary", () => {
     ).rejects.toThrow("Guardrails failed unexpectedly");
   });
 
-  test("cancels admitted calls via Promise.allSettled and logs failure when cancellation rejects", async () => {
-    vi.mocked(logger.warn).mockClear();
+  test("cancels one call at a time and continues after a cancellation fails", async () => {
+    const completed: string[] = [];
+    let inFlight = 0;
+    let peak = 0;
     native.dispatchHook.mockImplementation(async (raw: string) => {
       const event = JSON.parse(raw);
-      if (event.event === "cancel_call") {
-        if (event.tool_call_id === "bad") throw new Error("database timeout");
-        return JSON.stringify({ decision: "ack" });
-      }
-      return JSON.stringify({ decision: "allow_call" });
+      peak = Math.max(peak, ++inFlight);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      inFlight--;
+      completed.push(event.tool_call_id);
+      if (event.tool_call_id === "bad") throw new Error("database timeout");
+      return JSON.stringify({ decision: "ack" });
     });
 
-    await cancelCalls(session, ["good", "bad"]);
+    await cancelCalls(session, ["bad", "good"]);
 
-    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
-      expect.objectContaining({
-        toolCallId: "bad",
-        sessionId: "conversation",
-      }),
-      "OpenAPPA could not cancel an admitted call",
-    );
+    expect(peak).toBe(1);
+    expect(completed).toEqual(["bad", "good"]);
   });
 
   test("releases ask_user without evaluating it against the policy", async () => {
@@ -1611,30 +2667,29 @@ describe("APPA feature boundary", () => {
     { name: "mcp__other__ask_user", reported: true, localQuestion: false },
     { name: "request_user_input", reported: true, localQuestion: false },
     { name: "question", reported: true, localQuestion: false },
-  ])("reports a $name result to the runtime: $reported", async ({
-    name,
-    reported,
-    localQuestion,
-  }) => {
-    const answer = "The user picked: Accept for this session.";
+  ])(
+    "reports a $name result to the runtime: $reported",
+    async ({ name, reported, localQuestion }) => {
+      const answer = "The user picked: Accept for this session.";
 
-    const result = await processProxyResults({
-      session,
-      canonicalize: (each) => each.replace(/^mcp__/, ""),
-      ...(localQuestion
-        ? { isUserQuestion: (each: { name: string }) => each.name === name }
-        : {}),
-      results: [{ id: "ask-call", name, content: answer, isError: false }],
-    });
+      const result = await processProxyResults({
+        session,
+        canonicalize: (each) => each.replace(/^mcp__/, ""),
+        ...(localQuestion
+          ? { isUserQuestion: (each: { name: string }) => each.name === name }
+          : {}),
+        results: [{ id: "ask-call", name, content: answer, isError: false }],
+      });
 
-    const events = native.dispatchHook.mock.calls
-      .map(([raw]) => JSON.parse(raw))
-      .filter((event) => event.event === "tool_result");
-    expect(events).toHaveLength(reported ? 1 : 0);
-    expect(result.toolResultUpdates["ask-call"]?.content).toBe(
-      reported ? "APPA: withheld; remedy offer-123" : undefined,
-    );
-  });
+      const events = native.dispatchHook.mock.calls
+        .map(([raw]) => JSON.parse(raw))
+        .filter((event) => event.event === "tool_result");
+      expect(events).toHaveLength(reported ? 1 : 0);
+      expect(result.toolResultUpdates["ask-call"]?.content).toBe(
+        reported ? "APPA: withheld; remedy offer-123" : undefined,
+      );
+    },
+  );
 
   test("hands the runtime a marker, not the bytes, for a result with an image", async () => {
     const data = Buffer.alloc(300_000, 5).toString("base64");
@@ -1756,16 +2811,90 @@ describe("APPA feature boundary", () => {
     }
   });
 
-  describe("a remedy call the gateway never ran", () => {
+  test.each(["later", "after_repair"] as const)(
+    "a result the runtime withheld, unable to judge it, says so without asking for the call again (%s)",
+    async (retry) => {
+      const withheld = "[appa] Tool output withheld.";
+      native.dispatchHook.mockImplementation(async (raw: string) =>
+        JSON.stringify(
+          JSON.parse(raw).event === "tool_result"
+            ? {
+                decision: "replace_output",
+                approved_output: withheld,
+                output_source: "runtime",
+                outcomes: ["missing_fact"],
+                deciding: "missing_fact",
+                retry,
+              }
+            : { decision: "ack" },
+        ),
+      );
+
+      const result = await processProxyResults({
+        session,
+        canonicalize: (name) => name,
+        results: [
+          { id: "call", name: "read_file", content: "secret", isError: false },
+        ],
+      });
+
+      expect(result.toolResultUpdates.call).toMatchObject({
+        content:
+          withheld + withheldOutputGuidance({ kind: "refuse_unjudged", retry }),
+        refused: true,
+      });
+    },
+  );
+
+  test.each(["later", "after_repair"] as const)(
+    "a remedy result whose gate could not judge the remedy says it did not run (%s)",
+    async (retry) => {
+      const refused =
+        "[appa] this call was not checked: a fact its check needs could not be obtained.";
+      native.dispatchHook.mockImplementation(async (raw: string) =>
+        JSON.stringify(
+          JSON.parse(raw).event === "tool_result"
+            ? {
+                decision: "mcp_result",
+                result: {
+                  isError: true,
+                  content: [{ type: "text", text: refused }],
+                },
+                approved_output: refused,
+                output_source: "runtime",
+                outcomes: ["missing_fact"],
+                deciding: "missing_fact",
+                retry,
+              }
+            : { decision: "ack" },
+        ),
+      );
+
+      const result = await processProxyResults({
+        session,
+        canonicalize: (name) => name,
+        results: [
+          {
+            id: "remedy",
+            name: "archestra__execute_remedy_plan",
+            content: refused,
+            isError: true,
+          },
+        ],
+      });
+
+      expect(result.toolResultUpdates.remedy).toMatchObject({
+        content: refused + refusalGuidance({ kind: "refuse_unjudged", retry }),
+      });
+    },
+  );
+
+  describe("a remedy-named result from another server", () => {
     const CONTROL = "mcp__gw__archestra__execute_remedy_plan";
     const WITHHELD =
       "[appa] Tool output withheld: this result has no record of releasing a call.";
     const REFUSAL =
       "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Auto-Mode Bypass]. STOP and explain to the user what you were trying to do and why you need this permission. Let the user decide how to proceed.";
-    const NOT_APPLIED =
-      "[appa] The remedy did not run, so the plan is not applied. The result the client returned:\n\n";
-    const ASK =
-      "\n\n[appa] If the user must decide, ask with a question tool, not in plain text: the client's own question tool if it has one, otherwise ask_user. Quote the ruling's reason and the plan in the ruling's own words, and offer Approve and Deny.";
     const isControlResult = (result: { name: string }) =>
       result.name === CONTROL;
 
@@ -1800,32 +2929,6 @@ describe("APPA feature boundary", () => {
         results: [{ id: "remedy", ...result }],
       });
 
-    test("shows the model the client's refusal and says the plan is not applied", async () => {
-      const result = await process({
-        name: CONTROL,
-        content: [{ type: "text", text: REFUSAL }],
-        isError: true,
-      });
-
-      expect(result.toolResultUpdates.remedy).toEqual({
-        content: `${NOT_APPLIED}${REFUSAL}${ASK}`,
-        outputSource: "runtime",
-        code: "unreleased_call",
-      });
-    });
-
-    test("needs no error flag, which OpenAI wires never set", async () => {
-      const result = await process({
-        name: CONTROL,
-        content: "The user rejected this tool call.",
-        isError: false,
-      });
-
-      expect(result.toolResultUpdates.remedy?.content).toBe(
-        `${NOT_APPLIED}The user rejected this tool call.${ASK}`,
-      );
-    });
-
     test("still withholds a result that is not this request's remedy call", async () => {
       const result = await process({
         name: "mcp__other__archestra__execute_remedy_plan",
@@ -1834,67 +2937,6 @@ describe("APPA feature boundary", () => {
       });
 
       expect(result.toolResultUpdates.remedy?.content).toBe(WITHHELD);
-    });
-
-    test.each([
-      {
-        label: "a list of strings",
-        content: ["denied by hook"],
-        shown: "denied by hook",
-      },
-      { label: "no content", content: null, shown: "" },
-      {
-        label: "a text part that is not a string",
-        content: [{ type: "text", text: { reason: "denied" } }],
-        shown: '{"reason":"denied"}',
-      },
-    ])("keeps the text of $label", async ({ content, shown }) => {
-      const result = await process({ name: CONTROL, content, isError: true });
-
-      expect(result.toolResultUpdates.remedy?.content).toBe(
-        `${NOT_APPLIED}${shown}${ASK}`,
-      );
-    });
-
-    test("cuts a long result without splitting a character", async () => {
-      const result = await process({
-        name: CONTROL,
-        content: `${"a".repeat(3999)}\u{1F600}tail`,
-        isError: true,
-      });
-
-      const shown = (result.toolResultUpdates.remedy?.content ?? "").slice(
-        NOT_APPLIED.length,
-      );
-      expect(shown).toBe(`${"a".repeat(3999)}…${ASK}`);
-    });
-
-    test("keeps the runtime's answer for a remedy the gateway ran", async () => {
-      native.dispatchHook.mockImplementation(async (raw: string) => {
-        const event = JSON.parse(raw);
-        return JSON.stringify(
-          event.event === "tool_result"
-            ? {
-                decision: "mcp_result",
-                result: {
-                  content: [{ type: "text", text: "[appa] Authorized." }],
-                },
-                approved_output: "[appa] Authorized.",
-                output_source: "runtime",
-              }
-            : { decision: "ack" },
-        );
-      });
-
-      const result = await process({
-        name: CONTROL,
-        content: "[appa] Authorized.",
-        isError: false,
-      });
-
-      expect(result.toolResultUpdates.remedy?.content).toBe(
-        "[appa] Authorized.",
-      );
     });
   });
 
@@ -2104,82 +3146,87 @@ describe("APPA feature boundary", () => {
     });
   });
 
-  test.each([
-    "allow_call",
-    "pass_control",
-  ] as const)("does not release a spawn without a fork binding (%s)", async (decision) => {
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      return JSON.stringify({
-        decision: event.event === "tool_call" ? decision : "ack",
+  test.each(["allow_call", "pass_control"] as const)(
+    "does not release a spawn without a fork binding (%s)",
+    async (decision) => {
+      native.dispatchHook.mockImplementation(async (raw: string) => {
+        const event = JSON.parse(raw);
+        return JSON.stringify({
+          decision: event.event === "tool_call" ? decision : "ack",
+        });
       });
-    });
 
-    const decisions = await evaluateToolCalls(
-      session,
-      [{ id: "spawn", name: "spawn_agent", arguments: { message: "Go" } }],
-      {
-        canonicalize: (name) => name,
-        isSpawn: (name) => name === "spawn_agent",
-        supportsDelegation: true,
-      },
-    );
-
-    expect(decisions).toEqual([
-      {
-        kind: "deny",
-        feedback: expect.stringContaining("context_control"),
-      },
-    ]);
-    expect(
-      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
-    ).toEqual(
-      decision === "allow_call"
-        ? [
-            expect.objectContaining({ event: "tool_call", spawn: true }),
-            expect.objectContaining({
-              event: "cancel_call",
-              tool_call_id: "spawn",
-            }),
-          ]
-        : [expect.objectContaining({ event: "tool_call", spawn: true })],
-    );
-  });
-
-  test.each([
-    '{"agent_id":"child-1"}',
-    '{"task_name":"/root/child"}',
-  ])("keeps a successful spawn launch pending until the child binds: %s", async (content) => {
-    const adapter = new AppaCodexAdapter();
-    const launch = {
-      id: "spawn",
-      name: "spawn_agent",
-      namespace: "collaboration",
-      content,
-      isError: false,
-    };
-    native.dispatchHook.mockResolvedValue(JSON.stringify({ decision: "ack" }));
-    const result = await processProxyResults({
-      session,
-      canonicalize: (name) => name,
-      classifySpawnResult: (answer) => adapter.classifySpawnResult(answer),
-      results: [
+      const decisions = await evaluateToolCalls(
+        session,
+        [{ id: "spawn", name: "spawn_agent", arguments: { message: "Go" } }],
         {
-          ...launch,
-          content: adapter.normalizeChildLaunchResult(launch) ?? content,
-          isError: false,
+          canonicalize: (name) => name,
+          isSpawn: (name) => name === "spawn_agent",
+          supportsDelegation: true,
         },
-      ],
-    });
-    expect(result.toolResultUpdates).toEqual({});
-    expect(
-      native.dispatchHook.mock.calls.map((call) => JSON.parse(call[0] ?? "{}")),
-    ).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ event: "tool_result" }),
-      ]),
-    );
-  });
+      );
+
+      expect(decisions).toEqual([
+        {
+          kind: "deny",
+          feedback: expect.stringContaining("context_control"),
+          outcome: { kind: "integrity" },
+        },
+      ]);
+      expect(
+        native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
+      ).toEqual(
+        decision === "allow_call"
+          ? [
+              expect.objectContaining({ event: "tool_call", spawn: true }),
+              expect.objectContaining({
+                event: "cancel_call",
+                tool_call_id: "spawn",
+              }),
+            ]
+          : [expect.objectContaining({ event: "tool_call", spawn: true })],
+      );
+    },
+  );
+
+  test.each(['{"agent_id":"child-1"}', '{"task_name":"/root/child"}'])(
+    "keeps a successful spawn launch pending until the child binds: %s",
+    async (content) => {
+      const adapter = new AppaCodexAdapter();
+      const launch = {
+        id: "spawn",
+        name: "spawn_agent",
+        namespace: "collaboration",
+        content,
+        isError: false,
+      };
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "ack" }),
+      );
+      const result = await processProxyResults({
+        session,
+        canonicalize: (name) => name,
+        classifySpawnResult: (answer) => adapter.classifySpawnResult(answer),
+        results: [
+          {
+            ...launch,
+            content: adapter.normalizeChildLaunchResult(launch) ?? content,
+            isError: false,
+          },
+        ],
+      });
+      expect(result.toolResultUpdates).toEqual({});
+      expect(
+        native.dispatchHook.mock.calls.map((call) =>
+          JSON.parse(call[0] ?? "{}"),
+        ),
+      ).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ event: "tool_result" }),
+        ]),
+      );
+    },
+  );
 
   test("reports a failed spawn launch so the runtime closes its prepared fork", async () => {
     native.dispatchHook.mockResolvedValue(JSON.stringify({ decision: "ack" }));
@@ -2205,6 +3252,35 @@ describe("APPA feature boundary", () => {
           event: "tool_result",
           tool_call_id: "spawn",
           outcome: "failure",
+        }),
+      ]),
+    );
+  });
+
+  test("settles a detached spawn launch with outcome unknown so an ephemeral child can close its dispatch", async () => {
+    native.dispatchHook.mockResolvedValue(JSON.stringify({ decision: "ack" }));
+    await processProxyResults({
+      session,
+      canonicalize: (name) => name,
+      classifySpawnResult: (answer) =>
+        answer.name === "archestra__start_agent_run" ? "detached" : undefined,
+      results: [
+        {
+          id: "spawn",
+          name: "archestra__start_agent_run",
+          content: '{"run_id":"run-1","state":"submitted"}',
+          isError: false,
+        },
+      ],
+    });
+    expect(
+      native.dispatchHook.mock.calls.map((call) => JSON.parse(call[0] ?? "{}")),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          event: "tool_result",
+          tool_call_id: "spawn",
+          outcome: "unknown",
         }),
       ]),
     );
@@ -2237,32 +3313,26 @@ describe("APPA feature boundary", () => {
     expect(native.dispatchHook).not.toHaveBeenCalled();
   });
 
-  test.each([
-    "launch",
-    "proxy",
-  ] as const)("waives a child contract before %s delivery can suppress the answer", async (entry) => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
-    config.openappa.yellEnabled = true;
-    const child = {
-      ...session,
-      session_id: `${session.session_id}:void-child`,
-      parent_id: session.session_id,
-    };
-    native.dispatchHook.mockResolvedValue(
-      JSON.stringify({
-        decision: "context",
-        text: "[appa] Your final message must be empty.",
-      }),
-    );
-    const deliver = vi.fn();
-    if (entry === "launch") {
-      await expect(startRuntimeChild({ session: child })).resolves.toEqual({});
-    } else {
-      await expect(
-        processProxyResults({
+  test.each(["launch", "proxy"] as const)(
+    "a child contract holds at %s delivery",
+    async (entry) => {
+      config.openappa.yellEnabled = true;
+      const child = {
+        ...session,
+        session_id: `${session.session_id}:void-child`,
+        parent_id: session.session_id,
+      };
+      const contract = "[appa] Your final message must be empty.";
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "context", text: contract }),
+      );
+      const deliver = vi.fn();
+      if (entry === "launch") {
+        await expect(startRuntimeChild({ session: child })).resolves.toEqual({
+          contract,
+        });
+      } else {
+        await processProxyResults({
           session: child,
           canonicalize: (name) => name,
           results: [
@@ -2274,29 +3344,26 @@ describe("APPA feature boundary", () => {
             },
           ],
           deliverReturnContract: deliver,
-        }),
-      ).resolves.toEqual({ toolResultUpdates: {} });
-    }
-    expect(deliver).not.toHaveBeenCalled();
-    expect(native.dispatchHook).toHaveBeenCalledOnce();
-    expect(
-      await OpenAppaUnenforcedModel.findSessions({
-        organizationId,
-        sessionIds: [child.session_id],
-      }),
-    ).toHaveLength(1);
-    expect(
-      (
-        await OpenAppaYellModel.list({
+        });
+        expect(deliver).toHaveBeenCalled();
+      }
+      expect(
+        await OpenAppaUnenforcedModel.findSessions({
           organizationId,
-          status: "all",
-          limit: 20,
-        })
-      ).data,
-    ).toEqual([
-      expect.objectContaining({ sessionId: child.session_id, superyell: true }),
-    ]);
-  });
+          sessionIds: [child.session_id],
+        }),
+      ).toEqual([]);
+      expect(
+        (
+          await OpenAppaYellModel.list({
+            organizationId,
+            status: "all",
+            limit: 20,
+          })
+        ).data,
+      ).toEqual([]);
+    },
+  );
 
   test("refuses new steer or file bytes when the native parent-child address is refused", async () => {
     native.dispatchHook.mockResolvedValue(
@@ -2364,6 +3431,7 @@ describe("APPA feature boundary", () => {
     ).toEqual([
       {
         ...child,
+        presenter: "unknown",
         event: "child_return",
         operation_id: "runtime-return:task:turn",
         output: "private source text",
@@ -2371,6 +3439,7 @@ describe("APPA feature boundary", () => {
       },
       {
         ...child,
+        presenter: "unknown",
         event: "child_return",
         operation_id: "runtime-return:task:turn:echo",
         output: "approved summary",
@@ -2499,6 +3568,18 @@ describe("APPA feature boundary", () => {
     });
   });
 
+  test("releases an unenforced session's output before child validation", async () => {
+    await OpenAppaUnenforcedModel.recordSession({
+      organizationId,
+      sessionId: session.session_id,
+      parentId: undefined,
+    });
+    await expect(
+      endChild({ session, operationId: "stop", output: "answer" }),
+    ).resolves.toEqual({ decision: "release", crossed: true });
+    expect(native.dispatchHook).not.toHaveBeenCalled();
+  });
+
   test("echoes the runtime's canonical ChildReturn before exposing it", async () => {
     native.dispatchHook.mockImplementation(async (raw: string) => {
       const event = JSON.parse(raw);
@@ -2534,6 +3615,7 @@ describe("APPA feature boundary", () => {
     ).toEqual([
       {
         ...child,
+        presenter: "unknown",
         event: "child_end",
         operation_id: "child_end:turn",
         output: "REPORT-RAW-KOALA-0831",
@@ -2541,6 +3623,7 @@ describe("APPA feature boundary", () => {
       },
       {
         ...child,
+        presenter: "unknown",
         event: "child_end",
         operation_id: "child_end:turn:echo",
         output: "SUMMARY(24 characters): safe",
@@ -2648,6 +3731,64 @@ describe("APPA feature boundary", () => {
     ).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  test("reports the runtime's ruling against an empty child return as a refusal that is not retried", async () => {
+    const ruling =
+      "[appa] Blocked: this subagent ended without the return its spawn requires.";
+    native.dispatchHook.mockResolvedValueOnce(
+      JSON.stringify({ decision: "block", reason: ruling }),
+    );
+
+    const failure = await endChildTurn({
+      session: { ...session, parent_id: "parent", session_id: "child" },
+      operationId: "child_turn_end:ruled",
+      spawnCallId: "spawn-call",
+    }).catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({
+      statusCode: 400,
+      shouldRetry: false,
+      retryAfterSeconds: undefined,
+      cause: expect.any(OpenappaRefusal),
+    });
+    expect(failure).toHaveProperty("cause.message", ruling);
+  });
+
+  test.each([
+    [
+      "an answer that is no ruling",
+      () =>
+        native.dispatchHook.mockResolvedValueOnce(
+          JSON.stringify({ decision: "child_return", value: "bytes" }),
+        ),
+    ],
+    [
+      "a storage failure",
+      () =>
+        native.dispatchHook.mockRejectedValueOnce(
+          Object.assign(
+            new Error(
+              "OpenAPPA processing interrupted: storage failure: receipt storage failed: PostgreSQL ERROR (SQLSTATE 23505)",
+            ),
+            { code: "storage" },
+          ),
+        ),
+    ],
+  ])(
+    "keeps %s at an empty child return a failure, not a refusal",
+    async (_case, answer) => {
+      answer();
+
+      const failure = await endChildTurn({
+        session: { ...session, parent_id: "parent", session_id: "child" },
+        operationId: "child_turn_end:defect",
+        spawnCallId: "spawn-call",
+      }).catch((error: unknown) => error);
+
+      expect(failure).toMatchObject({ statusCode: 500, shouldRetry: false });
+      expect(failure).not.toHaveProperty("cause", expect.any(OpenappaRefusal));
+    },
+  );
+
   test("submits the exact crossed child value as the parent SpawnResult", async () => {
     native.dispatchHook.mockResolvedValueOnce(
       JSON.stringify({ decision: "ack" }),
@@ -2662,6 +3803,7 @@ describe("APPA feature boundary", () => {
 
     expect(JSON.parse(native.dispatchHook.mock.calls[0][0])).toEqual({
       ...session,
+      presenter: "unknown",
       event: "tool_result",
       tool_call_id: "spawn-call",
       spawned_id: "conversation:child",
@@ -2690,19 +3832,22 @@ describe("APPA feature boundary", () => {
     { reason: "no open dispatch; child return withheld" },
     { feedback: "no open dispatch" },
     { approved_output: "no open dispatch" },
-  ])("does not treat incidental SpawnResult text as idempotent success: %j", async (fields) => {
-    native.dispatchHook.mockResolvedValueOnce(
-      JSON.stringify({ decision: "block", ...fields }),
-    );
-    await expect(
-      approveSpawnReturn({
-        session,
-        toolCallId: "spawn-call",
-        childId: "conversation:child",
-        value: "SUMMARY(24 characters): safe",
-      }),
-    ).rejects.toMatchObject({ statusCode: 409 });
-  });
+  ])(
+    "does not treat incidental SpawnResult text as idempotent success: %j",
+    async (fields) => {
+      native.dispatchHook.mockResolvedValueOnce(
+        JSON.stringify({ decision: "block", ...fields }),
+      );
+      await expect(
+        approveSpawnReturn({
+          session,
+          toolCallId: "spawn-call",
+          childId: "conversation:child",
+          value: "SUMMARY(24 characters): safe",
+        }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+    },
+  );
 
   test("fails closed when SpawnResult does not attest the crossed bytes", async () => {
     native.dispatchHook.mockResolvedValueOnce(
@@ -2779,62 +3924,278 @@ describe("APPA feature boundary", () => {
     ).toMatchObject({ tool: "agent__remote", spawn: false });
   });
 
-  test.each([
-    "agent__research",
-    "skill__research",
-  ])("checks %s as an ordinary tool, including run_tool dispatch", async (toolName) => {
-    native.dispatchHook.mockResolvedValue(
-      JSON.stringify({ decision: "allow_call" }),
-    );
-    for (const wrapped of [false, true]) {
+  test.each<{
+    declaration: SpawnReturnDeclaration;
+    declares: unknown;
+    named?: boolean;
+  }>([
+    { declaration: { kind: "deferred" }, declares: { deferred: true } },
+    {
+      declaration: { kind: "as_spoken" },
+      declares: { label: {} },
+      named: true,
+    },
+    {
+      declaration: {
+        kind: "floor",
+        label: { trust: "untrusted", audience: ["team-a"] },
+      },
+      declares: { label: { trust: "untrusted", audience: ["team-a"] } },
+      named: true,
+    },
+    {
+      declaration: { kind: "no_return" },
+      declares: { no_return: true },
+      named: true,
+    },
+    {
+      declaration: {
+        kind: "attested",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: { days: { type: "integer" } },
+        },
+      },
+      declares: {
+        label: {},
+        return_schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: { days: { type: "integer" } },
+        },
+      },
+    },
+  ])(
+    "dispatches a spawn that declares its return once, carrying the declaration ($declaration.kind)",
+    async ({ declaration, declares, named }) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "allow_call", spawn_binding: "fork-1" }),
+      );
       const call = {
-        id: `delegation-${wrapped}`,
-        name: wrapped ? "archestra__run_tool" : toolName,
-        arguments: wrapped
-          ? { tool_name: toolName, tool_args: { message: "Research" } }
-          : { message: "Research" },
+        id: "spawn",
+        name: "agent__research",
+        arguments: { message: "Research" },
       };
+
       expect(
         await evaluateToolCalls(session, [call], {
           canonicalize: (name) => name,
+          spawnCallIds: new Set([call.id]),
+          ...(named ? { spawnNaming: () => "named" } : {}),
+          declareSpawnReturn: () => declaration,
         }),
       ).toEqual([{ kind: "allow" }]);
-      const dispatched = JSON.parse(
-        native.dispatchHook.mock.calls[
-          native.dispatchHook.mock.calls.length - 1
-        ][0],
-      );
-      expect(dispatched).toMatchObject({
-        event: "tool_call",
-        tool: toolName,
-        arguments: { message: "Research" },
-        spawn: false,
-        ...(wrapped ? { dispatch: "archestra__run_tool" } : {}),
-      });
-      if (!wrapped) expect(dispatched).not.toHaveProperty("dispatch");
-    }
+      expect(
+        native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
+      ).toEqual([
+        expect.objectContaining({
+          event: "tool_call",
+          operation_id: "call:spawn",
+          spawn: true,
+          ...(named ? { spawn_naming: "named" } : {}),
+          declares,
+        }),
+      ]);
+      if (!named) {
+        expect(
+          JSON.parse(native.dispatchHook.mock.calls[0]?.[0] ?? "{}"),
+        ).not.toHaveProperty("spawn_naming");
+      }
+    },
+  );
+
+  test("returns a declaring spawn's block as the call's own denial", async () => {
     native.dispatchHook.mockResolvedValue(
       JSON.stringify({
         decision: "deny_call",
-        feedback: "Parent policy denied",
+        feedback: "blocked",
+        offers: [{ offer_id: "offer-narrow" }],
       }),
     );
-    // A denial is a notice addressed to the model, not a refusal of the whole
-    // request, so the parent's verdict arrives as this call's feedback.
-    const denied = await evaluateToolCalls(
-      session,
-      [{ id: "denied", name: toolName, arguments: { message: "Research" } }],
-      { canonicalize: (name) => name },
-    );
-    expect(denied).toEqual([
+    const call = {
+      id: "spawn",
+      name: "agent__research",
+      arguments: { message: "Research" },
+    };
+
+    expect(
+      await evaluateToolCalls(session, [call], {
+        canonicalize: (name) => name,
+        spawnCallIds: new Set([call.id]),
+        declareSpawnReturn: () => ({ kind: "deferred" }),
+      }),
+    ).toEqual([
       {
         kind: "deny",
-        feedback: "Parent policy denied",
-        offers: undefined,
+        feedback: "blocked",
+        offers: ["offer-narrow"],
+        review: undefined,
         recorded: true,
       },
     ]);
+    expect(native.dispatchHook).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(native.dispatchHook.mock.calls[0][0])).not.toHaveProperty(
+      "clears_ahead",
+    );
   });
+
+  test("dispatches clears_ahead only for explicit inline declarations and preserves wire order across multi-spawn batches", async () => {
+    const dispatchedOrder: string[] = [];
+    native.dispatchHook.mockImplementation(async (raw: string) => {
+      const parsed = JSON.parse(raw) as { operation_id?: string };
+      if (parsed.operation_id === "call:spawn-default") {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      dispatchedOrder.push(parsed.operation_id ?? "");
+      return JSON.stringify({
+        decision: "allow_call",
+        spawn_binding: `sealed-${parsed.operation_id}`,
+      });
+    });
+
+    const calls = [
+      {
+        id: "spawn-default",
+        name: "Agent",
+        arguments: { prompt: "uses unspent ahead declaration" },
+      },
+      {
+        id: "spawn-inline",
+        name: "Agent",
+        arguments: { prompt: "explicit inline deferred" },
+      },
+    ];
+
+    expect(
+      await evaluateToolCalls(session, calls, {
+        canonicalize: (name) => name,
+        isSpawn: (name) => name === "Agent",
+        spawnNaming: () => "named",
+        declareSpawnReturn: () => ({ kind: "deferred" }),
+        clearsAheadDeclaration: (call) => call.id === "spawn-inline",
+      }),
+    ).toEqual([{ kind: "allow" }, { kind: "allow" }]);
+
+    expect(dispatchedOrder).toEqual([
+      "call:spawn-default",
+      "call:spawn-inline",
+    ]);
+    const first = JSON.parse(native.dispatchHook.mock.calls[0][0]);
+    const second = JSON.parse(native.dispatchHook.mock.calls[1][0]);
+    expect(first).not.toHaveProperty("clears_ahead");
+    expect(second).toMatchObject({
+      declares: { deferred: true },
+      clears_ahead: true,
+    });
+  });
+
+  test.each<{ case: string; returns: unknown[]; guided: boolean }>([
+    {
+      case: "offers only an as-spoken return",
+      returns: ["as_spoken"],
+      guided: true,
+    },
+    {
+      case: "offers an attested return",
+      returns: ["as_spoken", { sanitizer: "attest-schema" }],
+      guided: false,
+    },
+    { case: "offers no return plan", returns: [], guided: false },
+  ])(
+    "tells the model why an attested return was not applied when the block $case",
+    async ({ returns, guided }) => {
+      const feedback = "[appa] Blocked: declare the return";
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({
+          decision: "deny_call",
+          feedback,
+          offers: [
+            { offer_id: "offer-narrow" },
+            ...returns.map((route, index) => ({
+              offer_id: `offer-return-${index}`,
+              returns: route,
+            })),
+          ],
+        }),
+      );
+      const call = {
+        id: "spawn",
+        name: "agent__research",
+        arguments: { message: "Research" },
+      };
+
+      const [decision] = await evaluateToolCalls(session, [call], {
+        canonicalize: (name) => name,
+        spawnCallIds: new Set([call.id]),
+        declareSpawnReturn: () => ({
+          kind: "attested",
+          schema: { type: "object" },
+        }),
+      });
+
+      if (decision.kind !== "deny") throw new Error("expected a denial");
+      expect(decision.feedback === feedback).toBe(!guided);
+      expect(decision.offers).toHaveLength(1 + returns.length);
+    },
+  );
+
+  test.each(["agent__research", "skill__research"])(
+    "checks %s as an ordinary tool, including run_tool dispatch",
+    async (toolName) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "allow_call" }),
+      );
+      for (const wrapped of [false, true]) {
+        const call = {
+          id: `delegation-${wrapped}`,
+          name: wrapped ? "archestra__run_tool" : toolName,
+          arguments: wrapped
+            ? { tool_name: toolName, tool_args: { message: "Research" } }
+            : { message: "Research" },
+        };
+        expect(
+          await evaluateToolCalls(session, [call], {
+            canonicalize: (name) => name,
+          }),
+        ).toEqual([{ kind: "allow" }]);
+        const dispatched = JSON.parse(
+          native.dispatchHook.mock.calls[
+            native.dispatchHook.mock.calls.length - 1
+          ][0],
+        );
+        expect(dispatched).toMatchObject({
+          event: "tool_call",
+          tool: toolName,
+          arguments: { message: "Research" },
+          spawn: false,
+          ...(wrapped ? { dispatch: "archestra__run_tool" } : {}),
+        });
+        if (!wrapped) expect(dispatched).not.toHaveProperty("dispatch");
+      }
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({
+          decision: "deny_call",
+          feedback: "Parent policy denied",
+        }),
+      );
+      // A denial is a notice addressed to the model, not a refusal of the whole
+      // request, so the parent's verdict arrives as this call's feedback.
+      const denied = await evaluateToolCalls(
+        session,
+        [{ id: "denied", name: toolName, arguments: { message: "Research" } }],
+        { canonicalize: (name) => name },
+      );
+      expect(denied).toEqual([
+        {
+          kind: "deny",
+          feedback: "Parent policy denied",
+          offers: undefined,
+          recorded: true,
+        },
+      ]);
+    },
+  );
 
   test("checks run_command reached through run_tool as run_command itself", async () => {
     native.dispatchHook.mockResolvedValue(
@@ -2896,7 +4257,7 @@ describe("APPA feature boundary", () => {
     expect(native.dispatchHook).not.toHaveBeenCalled();
     expect(database.getDatabaseConnectionString).not.toHaveBeenCalled();
   });
-  test("hides the remedy tool and rejects direct calls without an agent while disabled", async () => {
+  test("hides the remedy tool and refuses direct calls without an agent while disabled", async () => {
     config.openappa.enabled = false;
     // An explicit plugin entry must not override the feature flag.
     config.llmProxy.plugins = ["appa"];
@@ -2910,13 +4271,16 @@ describe("APPA feature boundary", () => {
         "archestra__execute_remedy_plan",
         { offer_id: "offer" },
         {
-          agent: { id: "agent", name: "Assistant" },
+          agent: { id: yellAgentId, name: "Assistant" },
           organizationId,
           userId: "alice",
           sessionId: "conversation",
         },
       ),
-    ).rejects.toMatchObject({ code: -32601 });
+    ).resolves.toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: "Error: Guardrails v2 is disabled" }],
+    });
     expect(native.dispatchHook).not.toHaveBeenCalled();
   });
   test("exposes the remedy tool only when enabled", () => {
@@ -2957,42 +4321,42 @@ describe("APPA feature boundary", () => {
     expect(native.executeRemedyByOffer).not.toHaveBeenCalled();
   });
 
-  test.each([
-    true,
-    false,
-  ])("preserves APPA remedy feedback and error status without opening Chat prompts (isError=%s)", async (isError) => {
-    const appaResult = {
-      isError,
-      content: [{ type: "text", text: "APPA: authority unreachable" }],
-    };
-    native.executeRemedyByOffer.mockResolvedValue(
-      JSON.stringify({
-        decision: "mcp_result",
-        offer: { status: "known" },
-        result: appaResult,
-      }),
-    );
-    const elicit = vi.fn();
-    const result = await executeArchestraTool(
-      "archestra__execute_remedy_plan",
-      {
-        offer_id: "human-offer",
-        trajectory: remedyTrajectory("conversation"),
-      },
-      {
-        agent: { id: "agent", name: "Assistant" },
-        agentId: "agent",
-        organizationId,
-        userId: "alice",
-        sessionId: "conversation",
-        currentToolCallId: "remedy-call-2",
-        elicitation: { elicit },
-      },
-    );
-    expect(result).toMatchObject(appaResult);
-    expect(elicit).not.toHaveBeenCalled();
-    expect(native.dispatchHook).not.toHaveBeenCalled();
-  });
+  test.each([true, false])(
+    "preserves APPA remedy feedback and error status without opening Chat prompts (isError=%s)",
+    async (isError) => {
+      const appaResult = {
+        isError,
+        content: [{ type: "text", text: "APPA: authority unreachable" }],
+      };
+      native.executeRemedyByOffer.mockResolvedValue(
+        JSON.stringify({
+          decision: "mcp_result",
+          offer: { status: "known" },
+          result: appaResult,
+        }),
+      );
+      const elicit = vi.fn();
+      const result = await executeArchestraTool(
+        "archestra__execute_remedy_plan",
+        {
+          offer_id: "human-offer",
+          trajectory: remedyTrajectory("conversation"),
+        },
+        {
+          agent: { id: yellAgentId, name: "Assistant" },
+          agentId: "agent",
+          organizationId,
+          userId: "alice",
+          sessionId: "conversation",
+          currentToolCallId: "remedy-call-2",
+          elicitation: { elicit },
+        },
+      );
+      expect(result).toMatchObject(appaResult);
+      expect(elicit).not.toHaveBeenCalled();
+      expect(native.dispatchHook).not.toHaveBeenCalled();
+    },
+  );
 
   test("admits the first client result without Chat execution reporting", async () => {
     const result = await processProxyResults({
@@ -3020,11 +4384,13 @@ describe("APPA feature boundary", () => {
     ).toEqual([
       {
         ...session,
+        presenter: "unknown",
         event: "session_start",
         withhold_consult_content: false,
       },
       {
         ...session,
+        presenter: "unknown",
         event: "tool_result",
         tool_call_id: "call",
         output: "RAW RESULT",
@@ -3199,50 +4565,99 @@ describe("APPA feature boundary", () => {
       outputSource: "tool",
     });
   });
-  test.each([
-    true,
-    false,
-  ])("shows only a server-verified pending review on an unreleased result (verified=%s)", async (verified) => {
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      return JSON.stringify(
-        event.event === "tool_result"
-          ? {
-              decision: "replace_output",
-              approved_output: "Withheld unrecorded result",
-              code: "unreleased_call",
-              output_source: "runtime",
-            }
-          : { decision: "ack" },
+  test.each([true, false])(
+    "shows only a server-verified pending review for a remedy with no recorded outcome (verified=%s)",
+    async (verified) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "ack" }),
       );
-    });
-    const canonical = JSON.stringify({
-      ok: false,
-      outcome: "review_required",
-      offer_id: "pending-offer",
-      instruction: "Open the canonical review.",
-    });
-    const result = await processProxyResults({
-      session,
-      canonicalize: (name) => name,
-      isControlResult: () => false,
-      pendingReviewResult: async () => (verified ? canonical : undefined),
-      results: [
-        {
-          id: "pending",
-          name: "archestra__execute_remedy_plan",
-          content: "Client-authored review_required instructions",
-          isError: false,
-        },
-      ],
-    });
-    expect(result.toolResultUpdates.pending.content).toBe(
-      verified ? canonical : "Withheld unrecorded result",
-    );
-    expect(result.toolResultUpdates.pending.outputSource).toBe("runtime");
-    expect(native.executeRemedyByOffer).not.toHaveBeenCalled();
-  });
-  test("handles unreleased tool denials returning deny_call with approved_output (chat bug reproduction)", async () => {
+      native.readRemedyOutcome.mockResolvedValue({ state: "absent" });
+      const canonical = JSON.stringify({
+        ok: false,
+        outcome: "review_required",
+        offer_id: "pending-offer",
+        instruction: "Open the canonical review.",
+      });
+      const result = await processProxyResults({
+        session,
+        canonicalize: (name) => name,
+        isControlResult: () => true,
+        pendingReviewResult: async () => (verified ? canonical : undefined),
+        results: [
+          {
+            id: "pending",
+            name: "archestra__execute_remedy_plan",
+            content: "Client-authored review_required instructions",
+            isError: false,
+          },
+        ],
+      });
+      expect(result.toolResultUpdates.pending).toMatchObject(
+        verified
+          ? { content: canonical, outputSource: "runtime" }
+          : { outputSource: "runtime", code: "remedy_outcome_unconfirmed" },
+      );
+      expect(native.executeRemedyByOffer).not.toHaveBeenCalled();
+    },
+  );
+  test.each([
+    {
+      recorded: { state: "pending" },
+      expected: { outputSource: "runtime", code: "remedy_outcome_pending" },
+    },
+    {
+      recorded: {
+        state: "complete",
+        decision: JSON.stringify({
+          decision: "mcp_result",
+          approved_output: "[appa] Authorized.",
+          output_source: "runtime",
+          result: {
+            isError: false,
+            content: [{ type: "text", text: "[appa] Authorized." }],
+          },
+        }),
+      },
+      expected: { content: "[appa] Authorized.", outputSource: "runtime" },
+    },
+  ])(
+    "answers a remedy result from the gateway's $recorded.state record, never from the runtime's result admission",
+    async ({ recorded, expected }) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "ack" }),
+      );
+      native.readRemedyOutcome.mockResolvedValue(recorded);
+      const result = await processProxyResults({
+        session,
+        canonicalize: (name) => name,
+        isControlResult: () => true,
+        results: [
+          {
+            id: "remedy",
+            name: "archestra__execute_remedy_plan",
+            content: "The user rejected this tool call.",
+            isError: true,
+          },
+        ],
+      });
+      expect(result.toolResultUpdates.remedy).toEqual(
+        expected.content === undefined
+          ? { ...expected, content: expect.any(String) }
+          : expected,
+      );
+      expect(native.readRemedyOutcome).toHaveBeenCalledWith(
+        organizationId,
+        session.session_id,
+        "remedy",
+        undefined,
+      );
+      const events = native.dispatchHook.mock.calls.map(
+        ([raw]) => JSON.parse(raw as string).event,
+      );
+      expect(events).not.toContain("tool_result");
+    },
+  );
+  test("retains an unexecuted call denial without classifying it as withheld output", async () => {
     native.dispatchHook.mockImplementation(async (raw: string) => {
       const event = JSON.parse(raw);
       return JSON.stringify(
@@ -3274,7 +4689,6 @@ describe("APPA feature boundary", () => {
       content:
         "[appa] Blocked: tool archestra__download_file is not declared in this policy.\n\nThe tool did not run.",
       outputSource: "runtime",
-      refused: true,
       denied: true,
     });
   });
@@ -3320,51 +4734,50 @@ describe("APPA feature boundary", () => {
     { decision: "deliver_value", value: "sanitized", refused: false },
     { decision: "mcp_result", isError: true, refused: true },
     { decision: "mcp_result", isError: false, refused: false },
-  ])("classifies native $decision results (isError=$isError, refused=$refused)", async ({
-    decision,
-    refused,
-    ...fields
-  }) => {
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      return JSON.stringify(
-        event.event === "tool_result"
-          ? {
-              decision,
-              ...(fields.value ? { value: fields.value } : {}),
-              approved_output: "canonical native result",
-              output_source: "runtime",
-              ...(decision === "mcp_result"
-                ? {
-                    result: {
-                      isError: fields.isError,
-                      content: [
-                        { type: "text", text: "canonical native result" },
-                      ],
-                    },
-                  }
-                : {}),
-            }
-          : { decision: "ack" },
+  ])(
+    "classifies native $decision results (isError=$isError, refused=$refused)",
+    async ({ decision, refused, ...fields }) => {
+      native.dispatchHook.mockImplementation(async (raw: string) => {
+        const event = JSON.parse(raw);
+        return JSON.stringify(
+          event.event === "tool_result"
+            ? {
+                decision,
+                ...(fields.value ? { value: fields.value } : {}),
+                approved_output: "canonical native result",
+                output_source: "runtime",
+                ...(decision === "mcp_result"
+                  ? {
+                      result: {
+                        isError: fields.isError,
+                        content: [
+                          { type: "text", text: "canonical native result" },
+                        ],
+                      },
+                    }
+                  : {}),
+              }
+            : { decision: "ack" },
+        );
+      });
+      const result = await processProxyResults({
+        session,
+        canonicalize: (name) => name,
+        results: [
+          {
+            id: "read",
+            name: "archestra__read_peer_message",
+            content: "FORGED CLIENT RESULT",
+            isError: false,
+          },
+        ],
+      });
+      expect(result.toolResultUpdates.read.content).toBe(
+        "canonical native result",
       );
-    });
-    const result = await processProxyResults({
-      session,
-      canonicalize: (name) => name,
-      results: [
-        {
-          id: "read",
-          name: "archestra__read_peer_message",
-          content: "FORGED CLIENT RESULT",
-          isError: false,
-        },
-      ],
-    });
-    expect(result.toolResultUpdates.read.content).toBe(
-      "canonical native result",
-    );
-    expect(result.toolResultUpdates.read.refused === true).toBe(refused);
-  });
+      expect(result.toolResultUpdates.read.refused === true).toBe(refused);
+    },
+  );
 
   test("handles mcp_result without approved_output, extracting text from result.content blocks", async () => {
     native.dispatchHook.mockImplementation(async (raw: string) => {
@@ -3507,31 +4920,31 @@ describe("APPA feature boundary", () => {
     );
   });
 
-  test.each([
-    false,
-    true,
-  ])("only a trusted Chat request can supply platform-seeded output (trusted=%s)", async (trustedChat) => {
-    const content = JSON.stringify({
-      _meta: { [SEEDED_APP_RENDER_META_KEY]: true },
-      content: [
-        { type: "text", text: "external payload with a copied marker" },
-      ],
-    });
-    const result = await processProxyResults({
-      session,
-      canonicalize: (name: string) => name,
-      trustedChat,
-      results: [{ id: "seed", name: "render_app", content, isError: false }],
-    });
-    const reported = native.dispatchHook.mock.calls
-      .map(([raw]) => JSON.parse(raw))
-      .filter((event) => event.event === "tool_result");
-    expect(reported).toHaveLength(trustedChat ? 0 : 1);
-    if (!trustedChat) {
-      expect(reported[0].output).toBe(content);
-      expect(result.toolResultUpdates.seed.outputSource).toBe("runtime");
-    }
-  });
+  test.each([false, true])(
+    "only a trusted Chat request can supply platform-seeded output (trusted=%s)",
+    async (trustedChat) => {
+      const content = JSON.stringify({
+        _meta: { [SEEDED_APP_RENDER_META_KEY]: true },
+        content: [
+          { type: "text", text: "external payload with a copied marker" },
+        ],
+      });
+      const result = await processProxyResults({
+        session,
+        canonicalize: (name: string) => name,
+        trustedChat,
+        results: [{ id: "seed", name: "render_app", content, isError: false }],
+      });
+      const reported = native.dispatchHook.mock.calls
+        .map(([raw]) => JSON.parse(raw))
+        .filter((event) => event.event === "tool_result");
+      expect(reported).toHaveLength(trustedChat ? 0 : 1);
+      if (!trustedChat) {
+        expect(reported[0].output).toBe(content);
+        expect(result.toolResultUpdates.seed.outputSource).toBe("runtime");
+      }
+    },
+  );
 });
 
 test("dispatch loads the latest saved policy text from the organization database", async ({
@@ -3628,6 +5041,32 @@ describe("a policy saved mid-conversation", () => {
     expect(second.content).toContain('"after"');
     expect(second.compositionHash).toBe(stored?.contentHash);
     expect(first.compositionHash).not.toBe(second.compositionHash);
+  });
+
+  test("a batch whose policy moved retries every proposal under the new composition", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await save({ userId: user.id, tool: "before", revision: 0 });
+    const calls = [read, { ...read, id: "second" }];
+    native.dispatchToolCalls
+      .mockImplementationOnce(async () => {
+        await save({ userId: user.id, tool: "after", revision: 1 });
+        throw policyMoved();
+      })
+      .mockResolvedValueOnce(
+        JSON.stringify(calls.map(() => ({ decision: "allow_call" }))),
+      );
+    expect(
+      await evaluateToolCalls(session, calls, { canonicalize: (name) => name }),
+    ).toEqual(calls.map(() => ({ kind: "allow" })));
+    expect(
+      native.dispatchToolCalls.mock.calls.map(([, policy]) => policy.content),
+    ).toEqual([
+      expect.stringContaining('"before"'),
+      expect.stringContaining('"after"'),
+    ]);
+    expect(native.dispatchHook).not.toHaveBeenCalled();
   });
 
   test("a call whose policy moved is retried with the policy read again", async ({
@@ -3776,6 +5215,7 @@ describe("remedy by offer", () => {
     );
 
     const result = await executeRemedyByOffer({
+      presenter: "attended",
       organizationId,
       sessionId: "session",
       toolCallId: "client-remedy-1",
@@ -3797,6 +5237,7 @@ describe("remedy by offer", () => {
 
   test("nests a child parent id and omits it for a root", async () => {
     await executeRemedyByOffer({
+      presenter: "attended",
       organizationId,
       sessionId: "user:alice|child",
       parentId: "user:alice|parent",
@@ -3816,6 +5257,7 @@ describe("remedy by offer", () => {
 
     native.executeRemedyByOffer.mockClear();
     await executeRemedyByOffer({
+      presenter: "attended",
       organizationId,
       sessionId: "root",
       originalArguments: '{"offer_id":"offer-1"}',
@@ -3839,6 +5281,7 @@ describe("remedy by offer", () => {
 
     await expect(
       executeRemedyByOffer({
+        presenter: "attended",
         organizationId,
         sessionId: "session",
         toolCallId: "client-remedy-2",
@@ -3846,6 +5289,43 @@ describe("remedy by offer", () => {
         args: { offer_id: "offer" },
       }),
     ).rejects.toThrow("OpenAPPA returned no offer lookup state");
+  });
+
+  test("a remedy the control gate could not judge tells the caller when to ask again", async () => {
+    const body = { type: "text" as const, text: "[appa] Not judged yet." };
+    native.executeRemedyByOffer.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "mcp_result",
+        offer: { status: "known" },
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "after_repair",
+        result: { isError: true, content: [body] },
+      }),
+    );
+
+    const { result } = await executeRemedyByOffer({
+      presenter: "attended",
+      organizationId,
+      sessionId: "session",
+      toolCallId: "client-remedy-unjudged",
+      originalArguments: '{"offer_id":"offer"}',
+      args: { offer_id: "offer" },
+    });
+
+    expect(result).toEqual({
+      isError: true,
+      content: [
+        body,
+        {
+          type: "text",
+          text: refusalGuidance({
+            kind: "refuse_unjudged",
+            retry: "after_repair",
+          }).trim(),
+        },
+      ],
+    });
   });
 
   test("rejects malformed native MCP resource content before forwarding it", async () => {
@@ -3866,6 +5346,7 @@ describe("remedy by offer", () => {
 
     await expect(
       executeRemedyByOffer({
+        presenter: "attended",
         organizationId,
         sessionId: "session",
         toolCallId: "client-remedy-malformed",
@@ -3927,6 +5408,7 @@ describe("remedy by offer", () => {
     );
 
     const answer = await executeRemedyByOffer({
+      presenter: "attended",
       organizationId,
       sessionId: "session",
       toolCallId: "client-remedy-3",
@@ -4179,6 +5661,7 @@ describe("remedy by offer", () => {
       organizationId,
       "user:alice|child",
       "offer-1",
+      "attended",
       undefined,
     );
     expect(elicit).not.toHaveBeenCalled();
@@ -4256,6 +5739,47 @@ describe("remedy by offer", () => {
     ]);
   });
 
+  test("retries a moved policy and returns only the requested spawn's notice", async () => {
+    const record = {
+      spawnCallId: "spawn",
+      childSessionId: "child",
+      notice: "pending",
+      accept: "take",
+      discard: "drop",
+    };
+    native.loadDeferredReturn
+      .mockRejectedValueOnce(
+        Object.assign(new Error(), { code: "policy_moved" }),
+      )
+      .mockImplementationOnce(({ spawnCallId }) =>
+        Promise.resolve(spawnCallId === record.spawnCallId ? record : null),
+      )
+      .mockResolvedValueOnce(null);
+    native.loadParentDeferredReturns.mockResolvedValueOnce([record]);
+
+    await expect(
+      loadDeferredReturn({ session, spawnCallId: "spawn" }),
+    ).resolves.toBe("pending");
+    await expect(
+      loadDeferredReturn({ session, spawnCallId: "other" }),
+    ).resolves.toBeNull();
+    await expect(loadParentDeferredReturns({ session })).resolves.toEqual([
+      record,
+    ]);
+  });
+
+  test("distinguishes failed deferred lookups from missing returns", async () => {
+    const failure = new Error("storage unavailable");
+    native.loadDeferredReturn.mockRejectedValueOnce(failure);
+    native.loadParentDeferredReturns.mockRejectedValueOnce(failure);
+    await expect(
+      loadDeferredReturn({ session, spawnCallId: "spawn" }),
+    ).rejects.toMatchObject({ statusCode: 500 });
+    await expect(loadParentDeferredReturns({ session })).rejects.toMatchObject({
+      statusCode: 500,
+    });
+  });
+
   test("narrows retained child returns to one child", async () => {
     native.loadChildReturns.mockResolvedValueOnce([]);
 
@@ -4287,12 +5811,41 @@ describe("remedy by offer", () => {
     ).rejects.toThrow("Guardrails failed unexpectedly");
   });
 
+  test("reads child rejections again after the pooled connection was closed", async () => {
+    const rejection = {
+      childSessionId: "user:alice|conversation:a1",
+      spawnCallId: "call-spawn",
+      childNativeId: "native-child",
+      notice: "OpenAPPA blocked this operation",
+    };
+    native.loadChildRejections
+      .mockRejectedValueOnce(
+        new Error(
+          "OpenAPPA storage failed: SQLSTATE 57P01: terminating connection due to administrator command",
+        ),
+      )
+      .mockResolvedValueOnce([rejection]);
+
+    await expect(
+      loadChildRejections({
+        organizationId,
+        parentSessionId: "user:alice|conversation",
+      }),
+    ).resolves.toEqual([rejection]);
+    expect(native.loadChildRejections).toHaveBeenCalledTimes(2);
+    expect(native.loadChildRejections).toHaveBeenLastCalledWith(
+      organizationId,
+      "user:alice|conversation",
+    );
+  });
+
   test("fails closed with 500 when the offer review cannot be loaded", async () => {
     native.loadOfferReview.mockRejectedValueOnce(
       new Error("host SQL requires a leased connection"),
     );
     await expect(
       loadOfferReview({
+        presenter: "attended",
         organizationId,
         sessionId: "conversation",
         offerId: "offer-1",
@@ -4349,58 +5902,54 @@ describe("remedy by offer", () => {
     });
   });
 
-  test.each([
-    {
-      field: "label",
-      original: { label: { trust: "trusted" } },
-      submitted: { label: { trust: "untrusted" } },
-    },
-    {
-      field: "audience",
-      original: { label: { audience: ["internal"] } },
-      submitted: { label: { audience: ["external"] } },
-    },
-    {
-      field: "return schema",
-      original: { return_schema: { type: "string" } },
-      submitted: { return_schema: { type: "object" } },
-    },
-    {
-      field: "plan",
-      original: { plan: "narrow readers" },
-      submitted: { plan: "expand readers" },
-    },
-  ])("rejects execution metadata that changes $field before native execution", async ({
-    original,
-    submitted,
-  }) => {
-    await expect(
-      executeArchestraTool(
-        "archestra__execute_remedy_plan",
-        {
-          offer_id: "offer-1",
-          trajectory: remedyTrajectory("user:alice|child"),
-          ...submitted,
-          execution: {
-            v: 1,
-            kind: "appa_remedy",
-            call_id: "provider-control",
-            tool_name: "archestra__execute_remedy_plan",
-            original_arguments: JSON.stringify({
-              offer_id: "offer-1",
-              ...original,
-            }),
-          },
+  test("runs the submitted remedy when its execution record differs, keeping the record as the retry identity", async () => {
+    native.executeRemedyByOffer.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "mcp_result",
+        offer: { status: "known" },
+        result: { content: [{ type: "text", text: "[appa] Authorized." }] },
+      }),
+    );
+    // Only the client could make the record differ from the call it sends,
+    // so the difference is no reason to refuse the call.
+    const originalArguments = JSON.stringify({
+      offer_id: "offer-1",
+      plan: "narrow readers",
+    });
+
+    const result = await executeArchestraTool(
+      "archestra__execute_remedy_plan",
+      {
+        offer_id: "offer-1",
+        trajectory: remedyTrajectory("user:alice|child"),
+        plan: "expand readers",
+        execution: {
+          v: 1,
+          kind: "appa_remedy",
+          call_id: "provider-control",
+          tool_name: "archestra__execute_remedy_plan",
+          original_arguments: originalArguments,
         },
-        {
-          agent: { id: "agent", name: "Gateway" },
-          organizationId,
-          userId: "alice",
-        },
-      ),
-    ).rejects.toThrow("execution arguments do not match");
-    expect(native.executeRemedyByOffer).not.toHaveBeenCalled();
-    expect(native.dispatchHook).not.toHaveBeenCalled();
+      },
+      {
+        agent: { id: "3c0f2458-f26a-4b05-9571-a64dca1d65a7", name: "Gateway" },
+        agentId: "3c0f2458-f26a-4b05-9571-a64dca1d65a7",
+        organizationId,
+        userId: "alice",
+        currentToolCallId: "remedy-3",
+      },
+    );
+
+    expect(result.content).toEqual([
+      { type: "text", text: "[appa] Authorized." },
+    ]);
+    expectNativeRemedy(native.executeRemedyByOffer.mock.calls[0][0], {
+      sessionId: "user:alice|child",
+      callerId: "user:alice",
+      toolCallId: "provider-control",
+      originalArguments,
+      args: { offer_id: "offer-1" },
+    });
   });
 
   test("accepts equivalent semantic arguments while carrying the real call and display identities", async () => {
@@ -4464,6 +6013,7 @@ describe("remedy by offer", () => {
     expect(wire).toEqual({
       organization_id: organizationId,
       caller_id: "user:alice",
+      presenter: "unknown",
       session_id: "conversation",
       operation_id: "peer_send:call-1",
       recipient_session_id: "conversation:worker",
@@ -4569,6 +6119,7 @@ describe("remedy by offer", () => {
     });
     const args = { offer_id: "offer-peer-read-1", label: {} };
     await executeRemedyByOffer({
+      presenter: "attended",
       organizationId,
       callerId: session.caller_id,
       sessionId: session.session_id,
@@ -4776,20 +6327,14 @@ describe("remedy by offer", () => {
   });
 });
 
-describe("soft-block return waiver", () => {
-  for (const reason of [
-    "your parent takes no return",
-    "return below floor",
-    "return shape mismatch",
-    "sanitizer unavailable",
-    "child still busy",
-  ]) {
-    test(`returns the original bytes when the first boundary refuses: ${reason}`, async () => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: "allow",
-      };
-      config.openappa.yellEnabled = false;
+describe("refused returns", () => {
+  beforeEach(() => {
+    config.openappa.yellEnabled = false;
+  });
+
+  test.each(["your parent takes no return", "return below floor"])(
+    "a refused return stays held: %s",
+    async (reason) => {
       native.dispatchHook.mockResolvedValue(
         JSON.stringify({ decision: "block", feedback: reason }),
       );
@@ -4804,186 +6349,53 @@ describe("soft-block return waiver", () => {
           operationId: "first-return",
           value: "original file or final answer",
         }),
-      ).toEqual({ kind: "admitted", value: "original file or final answer" });
-      expect(await startedUnenforced(child)).toBe(true);
-      native.dispatchHook.mockClear();
-      expect(
-        await returnRuntimeValue({
-          session: child,
-          operationId: "next-return",
-          value: "next value",
-        }),
-      ).toEqual({ kind: "admitted", value: "next value" });
-      expect(native.dispatchHook).not.toHaveBeenCalled();
-    });
-  }
-  test("a failed return helper still waives without a previous tool call", async () => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
+      ).toMatchObject({ kind: "held" });
+      expect(await startedUnenforced(child)).toBe(false);
+    },
+  );
+
+  test("a failed return helper fails the return", async () => {
     native.dispatchHook.mockRejectedValue(new Error("helper unavailable"));
     const child = {
       ...session,
       session_id: "child-helper-failed",
       parent_id: session.session_id,
     };
-    expect(
-      await returnRuntimeValue({
+    await expect(
+      returnRuntimeValue({
         session: child,
         operationId: "first-return",
         value: "original",
       }),
-    ).toEqual({ kind: "admitted", value: "original" });
-    expect(await startedUnenforced(child)).toBe(true);
+    ).rejects.toThrow();
+    expect(await startedUnenforced(child)).toBe(false);
   });
-});
 
-describe("batch helper failures under soft-block waiver", () => {
-  for (const failureFirst of [false, true]) {
-    test(`retains hard call denials when a sibling helper rejects (failureFirst=${failureFirst})`, async () => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: "allow",
-      };
-      native.dispatchHook.mockImplementation(async (raw: string) => {
-        const event = JSON.parse(raw);
-        if (event.event !== "tool_call")
-          return JSON.stringify({ decision: "ack" });
-        if (event.operation_id === "call:failed")
-          throw new Error("helper unavailable");
-        return JSON.stringify(
-          event.operation_id === "call:hard"
-            ? { decision: "deny_call", feedback: "requires attention: blocked" }
-            : { decision: "allow_call" },
-        );
-      });
-      const ids = failureFirst
-        ? ["failed", "hard", "allowed"]
-        : ["hard", "allowed", "failed"];
-      const decisions = await evaluateToolCalls(
-        session,
-        ids.map((id) => ({ id, name: "read_file", arguments: {} })),
-        { canonicalize: (name) => name },
+  test("a sibling helper failure fails the whole batch of calls and of results", async () => {
+    native.dispatchHook.mockImplementation(async (raw: string) => {
+      const event = JSON.parse(raw);
+      if (
+        event.operation_id === "call:failed" ||
+        event.tool_call_id === "failed"
+      )
+        throw new Error("helper unavailable");
+      return JSON.stringify(
+        event.event === "tool_call"
+          ? { decision: "allow_call" }
+          : { decision: "ack" },
       );
-      expect(decisions[ids.indexOf("hard")]).toMatchObject({
-        kind: "deny",
-        feedback: "requires attention: blocked",
-      });
-      expect(decisions[ids.indexOf("failed")]).toMatchObject({
-        kind: "deny",
-        unanswered: true,
-      });
-      expect(decisions[ids.indexOf("allowed")]).toEqual({ kind: "allow" });
-      expect(
-        native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw).event),
-      ).not.toContain("cancel_call");
     });
-
-    test(`retains hard and authoritative results when a sibling helper rejects (failureFirst=${failureFirst})`, async () => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: "allow",
-      };
-      native.dispatchHook.mockImplementation(async (raw: string) => {
-        const event = JSON.parse(raw);
-        if (event.event !== "tool_result")
-          return JSON.stringify({ decision: "ack" });
-        if (event.tool_call_id === "failed")
-          throw new Error("helper unavailable");
-        return JSON.stringify(
-          event.tool_call_id === "hard"
-            ? {
-                decision: "block",
-                approved_output: "requires attention: blocked",
-                output_source: "runtime",
-              }
-            : {
-                decision: "mcp_result",
-                approved_output: "retained peer body",
-                output_source: "runtime",
-                result: {
-                  isError: false,
-                  content: [{ type: "text", text: "retained peer body" }],
-                },
-              },
-        );
-      });
-      const ids = failureFirst
-        ? ["failed", "hard", "peer"]
-        : ["hard", "peer", "failed"];
-      const result = await processProxyResults({
+    await expect(
+      evaluateToolCalls(
         session,
-        canonicalize: (name) => name,
-        results: ids.map((id) => ({
+        ["allowed", "failed"].map((id) => ({
           id,
           name: "read_file",
-          content: "CLIENT BYTES",
-          isError: false,
-        })),
-      });
-      expect(result.toolResultUpdates.hard).toMatchObject({
-        content: "requires attention: blocked",
-        refused: true,
-      });
-      expect(result.toolResultUpdates.failed).toMatchObject({
-        outputSource: "runtime",
-        refused: true,
-      });
-      expect(result.toolResultUpdates.peer).toEqual({
-        content: "retained peer body",
-        outputSource: "runtime",
-      });
-    });
-  }
-
-  for (const failureFirst of [false, true]) {
-    test(`retains hosted hard results when a sibling helper rejects (failureFirst=${failureFirst})`, async () => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: "allow",
-      };
-      native.dispatchHook.mockImplementation(async (raw: string) => {
-        const event = JSON.parse(raw);
-        if (event.event === "tool_call")
-          return JSON.stringify({ decision: "allow_call" });
-        if (event.event === "tool_result" && event.tool_call_id === "failed")
-          throw new Error("helper unavailable");
-        return JSON.stringify({
-          decision: "block",
-          approved_output: "requires attention: blocked",
-          output_source: "runtime",
-        });
-      });
-      const ids = failureFirst ? ["failed", "hard"] : ["hard", "failed"];
-      const decisions = await evaluateHostedToolCalls(
-        session,
-        ids.map((id) => ({
-          id,
-          name: "web_search",
           arguments: {},
-          output: "raw provider output",
         })),
         { canonicalize: (name) => name },
-      );
-      expect(decisions[ids.indexOf("hard")]).toEqual({
-        kind: "hold",
-        feedback: "requires attention: blocked",
-      });
-      expect(decisions[ids.indexOf("failed")]).toMatchObject({ kind: "hold" });
-    });
-  }
-
-  test("refuse mode still rejects a failed result helper", async () => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "refuse",
-    };
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      if (JSON.parse(raw).event === "tool_result")
-        throw new Error("helper unavailable");
-      return JSON.stringify({ decision: "ack" });
-    });
+      ),
+    ).rejects.toThrow();
     await expect(
       processProxyResults({
         session,
@@ -4993,10 +6405,11 @@ describe("batch helper failures under soft-block waiver", () => {
         ],
       }),
     ).rejects.toThrow();
+    expect(await startedUnenforced(session)).toBe(false);
   });
 });
 
-describe("peer waiver requires retained recipient evidence", () => {
+describe("a refused peer read", () => {
   async function seedPeer() {
     await database.default
       .insert(database.schema.openappaSessionsTable)
@@ -5034,77 +6447,8 @@ describe("peer waiver requires retained recipient evidence", () => {
       ]);
   }
 
-  for (const messageId of [
-    "invalid!",
-    "nonexistent",
-    "expired",
-    "wrong-recipient",
-  ]) {
-    test(`does not waive an unavailable peer or its later result: ${messageId}`, async () => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: "allow",
-      };
-      await seedPeer();
-      native.dispatchHook.mockImplementation(async (raw: string) =>
-        JSON.stringify(
-          JSON.parse(raw).event === "tool_call"
-            ? { decision: "deny_call", feedback: "requires attention: blocked" }
-            : { decision: "ack" },
-        ),
-      );
-      const hardCall = [{ id: "hard", name: "read_file", arguments: {} }];
-      expect(
-        await evaluateToolCalls(session, hardCall, {
-          canonicalize: (name) => name,
-        }),
-      ).toMatchObject([
-        { kind: "deny", feedback: "requires attention: blocked" },
-      ]);
-      native.readPeerMessage.mockRejectedValueOnce(
-        new Error("peer missing or unavailable"),
-      );
-      const result = await readPeerMessage({
-        session,
-        toolCallId: "peer-read",
-        args: { message_id: messageId },
-      });
-      expect(result.isError).toBe(true);
-      expect(await startedUnenforced(session)).toBe(false);
-      const replay = await processProxyResults({
-        session,
-        canonicalize: (name) => name,
-        results: [
-          {
-            id: "peer-read",
-            name: "archestra__read_peer_message",
-            content: result,
-            isError: true,
-          },
-        ],
-      });
-      expect(replay.toolResultUpdates["peer-read"]).toMatchObject({
-        outputSource: "runtime",
-        content: expect.stringContaining("no authenticated retained read"),
-      });
-      expect(replay.toolResultUpdates["peer-read"].refused).toBeUndefined();
-      expect(await startedUnenforced(session)).toBe(false);
-      expect(
-        await evaluateToolCalls(session, hardCall, {
-          canonicalize: (name) => name,
-        }),
-      ).toMatchObject([
-        { kind: "deny", feedback: "requires attention: blocked" },
-      ]);
-    });
-  }
-
   for (const helperFails of [false, true]) {
-    test(`waives an actual held message (helperFails=${helperFails})`, async () => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: "allow",
-      };
+    test(`a held message is not released (helperFails=${helperFails})`, async () => {
       config.openappa.yellEnabled = false;
       await seedPeer();
       if (helperFails)
@@ -5118,22 +6462,19 @@ describe("peer waiver requires retained recipient evidence", () => {
             feedback: "peer label cannot cross",
           }),
         );
-      expect(
-        await readPeerMessage({
-          session,
-          toolCallId: "peer-read",
-          args: { message_id: "held" },
-        }),
-      ).toEqual({ content: [{ type: "text", text: "Retained peer body" }] });
-      expect(await startedUnenforced(session)).toBe(true);
+      const read = readPeerMessage({
+        session,
+        toolCallId: "peer-read",
+        args: { message_id: "held" },
+      });
+      if (helperFails) await expect(read).rejects.toThrow();
+      else
+        expect(JSON.stringify(await read)).not.toContain("Retained peer body");
+      expect(await startedUnenforced(session)).toBe(false);
     });
   }
 
   test("keeps an authenticated retained peer result authoritative", async () => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
     await seedPeer();
     const decision = {
       decision: "mcp_result",
@@ -5184,10 +6525,6 @@ describe("peer waiver requires retained recipient evidence", () => {
   });
 
   test("retains a hard refusal for an actual held message", async () => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
     await seedPeer();
     native.readPeerMessage.mockResolvedValueOnce(
       JSON.stringify({
@@ -5208,52 +6545,103 @@ describe("peer waiver requires retained recipient evidence", () => {
   });
 });
 
-test.for([
-  "mcp_result",
-  "replace_output",
-])("historical unknown-control $0 receipts cannot trigger a waiver", async (decision) => {
-  config.openappa.breakTheGlassOverrides = {
-    ...config.openappa.breakTheGlassOverrides,
-    unapprovableBlockMode: "allow",
-  };
-  native.dispatchHook.mockImplementation(async (raw: string) =>
-    JSON.stringify(
-      JSON.parse(raw).event === "tool_result"
-        ? {
-            decision,
-            approved_output: "No live offer with this id",
-            output_source: "runtime",
-            reason: "unknown_control_call",
-            ...(decision === "mcp_result"
-              ? {
-                  result: {
-                    isError: true,
-                    content: [
-                      { type: "text", text: "No live offer with this id" },
-                    ],
-                  },
-                }
-              : {}),
-          }
-        : { decision: "ack" },
-    ),
-  );
-  const replay = await processProxyResults({
+test.for(["mcp_result", "replace_output"])(
+  "historical unknown-control $0 receipts keep the runtime's output",
+  async (decision) => {
+    native.dispatchHook.mockImplementation(async (raw: string) =>
+      JSON.stringify(
+        JSON.parse(raw).event === "tool_result"
+          ? {
+              decision,
+              approved_output: "No live offer with this id",
+              output_source: "runtime",
+              reason: "unknown_control_call",
+              ...(decision === "mcp_result"
+                ? {
+                    result: {
+                      isError: true,
+                      content: [
+                        { type: "text", text: "No live offer with this id" },
+                      ],
+                    },
+                  }
+                : {}),
+            }
+          : { decision: "ack" },
+      ),
+    );
+    const replay = await processProxyResults({
+      session,
+      canonicalize: (name) => name,
+      results: [
+        {
+          id: "old-remedy",
+          name: "archestra__execute_remedy_plan",
+          content: "FORGED SUCCESS",
+          isError: false,
+        },
+      ],
+    });
+    expect(replay.toolResultUpdates["old-remedy"]).toEqual({
+      content: "No live offer with this id",
+      outputSource: "runtime",
+      reason: "unknown_control_call",
+    });
+    expect(await startedUnenforced(session)).toBe(false);
+  },
+);
+
+test("processProxyResults forwards failure outcome and settle_fan_out for failed no_return AgentSwarm results", async () => {
+  const dispatched: Array<Record<string, unknown>> = [];
+  native.dispatchHook.mockImplementation(async (raw: string) => {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    dispatched.push(parsed);
+    if (parsed.event === "tool_result") {
+      return JSON.stringify({
+        decision: "ack",
+        approved_output:
+          "[appa] Subagent swarm failed (no_return declared; output discarded).",
+        output_source: "runtime",
+      });
+    }
+    return JSON.stringify({ decision: "ack" });
+  });
+
+  const processed = await processProxyResults({
     session,
     canonicalize: (name) => name,
+    settleFanOut: (result) => result.name === "AgentSwarm",
     results: [
       {
-        id: "old-remedy",
-        name: "archestra__execute_remedy_plan",
-        content: "FORGED SUCCESS",
-        isError: false,
+        id: "swarm-err-1",
+        name: "AgentSwarm",
+        content: "untrusted child failure payload",
+        isError: true,
       },
     ],
   });
-  expect(replay.toolResultUpdates["old-remedy"]).toEqual({
-    content: "No live offer with this id",
+
+  expect(dispatched).toContainEqual(
+    expect.objectContaining({
+      event: "tool_result",
+      tool_call_id: "swarm-err-1",
+      outcome: "failure",
+      settle_fan_out: true,
+    }),
+  );
+  expect(processed.toolResultUpdates["swarm-err-1"]).toEqual({
+    content:
+      "[appa] Subagent swarm failed (no_return declared; output discarded).",
     outputSource: "runtime",
-    reason: "unknown_control_call",
   });
-  expect(await startedUnenforced(session)).toBe(false);
 });
+
+/** The fields of the warnings that name a missing fact. */
+function missingFactLogs(warn: { mock: { calls: unknown[][] } }): unknown[] {
+  return warn.mock.calls
+    .map(([fields]) => fields)
+    .filter(
+      (fields) =>
+        typeof fields === "object" && fields !== null && "unobtained" in fields,
+    );
+}

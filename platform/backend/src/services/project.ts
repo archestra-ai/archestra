@@ -6,7 +6,10 @@ import {
 } from "@archestra/shared";
 import { sql } from "drizzle-orm";
 import { isGlobalAdmin } from "@/auth";
-import { isServiceAccountUserId } from "@/auth/service-account-user-id";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { withDbTransaction } from "@/database";
 import logger from "@/logging";
 import {
@@ -34,6 +37,7 @@ import ResourcePermissionSubjectModel, {
   type GrantPrincipal,
   type ResourceAccessSelection,
 } from "@/models/resource-permission-subject";
+import { assertProjectHoldsNothingManaged } from "@/services/iac-managed-children";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { validateProjectName } from "@/skills-sandbox/project-name";
@@ -82,9 +86,12 @@ class ProjectService {
     /** Explicit starting audience; validated by the caller before it lands. */
     initialPermissionGrants?: ResourcePermissionGrant[];
   }): Promise<Project> {
-    if (isServiceAccountUserId(params.userId)) {
-      throw new ApiError(400, "Projects require a personal user account.");
-    }
+    await assertLabelsWritable({
+      organizationId: params.organizationId,
+      kind: "project",
+      currentIds: [],
+      nextLabels: params.labels,
+    });
     const name = params.name.trim();
     const invalid = validateProjectName(name);
     if (invalid) {
@@ -142,6 +149,12 @@ class ProjectService {
     icon?: string | null;
     labels?: LabelWithDetails[];
   }): Promise<{ project: Project; filesMoved: number }> {
+    await assertLabelsWritable({
+      organizationId: params.organizationId,
+      kind: "project",
+      currentIds: [],
+      nextLabels: params.labels,
+    });
     const meta = await ConversationModel.getOwnedMeta({
       id: params.conversationId,
       userId: params.userId,
@@ -447,6 +460,12 @@ class ProjectService {
     labels?: LabelWithDetails[];
   }): Promise<void> {
     const project = await this.requireManageable(params);
+    await assertLabelsWritable({
+      organizationId: params.organizationId,
+      kind: "project",
+      currentIds: [project.id],
+      nextLabels: params.labels,
+    });
     const fields: {
       name?: string;
       description?: string | null;
@@ -531,7 +550,8 @@ class ProjectService {
   /**
    * Whether the caller may manage the project (owner or project admin) — the
    * gate {@link setInstructions} applies, for callers that write the
-   * instructions file through another path (the agent file tools).
+   * instructions file through another path (the agent file tools). A project
+   * managed as code throws the lock's refusal rather than answering false.
    */
   async canManage(params: {
     id: string;
@@ -593,6 +613,15 @@ class ProjectService {
     ) {
       throw new ApiError(404, "Project not found");
     }
+    await assertNotManaged({
+      organizationId: params.organizationId,
+      kind: "project",
+      ids: [project.id],
+    });
+    await assertProjectHoldsNothingManaged({
+      organizationId: params.organizationId,
+      projectId: project.id,
+    });
     await ProjectModel.delete(params.id);
   }
 
@@ -725,6 +754,18 @@ class ProjectService {
     if (!(await isGlobalAdmin(params.userId, params.organizationId))) {
       throw new ApiError(404, "Project not found");
     }
+    // The project is out of the code's hands, but its schedules may not be.
+    // Only a trashed project is asked: a live one is a 404 below.
+    if (
+      await ProjectModel.findDeletedByIdForOrganization({
+        id: params.id,
+        organizationId: params.organizationId,
+      })
+    )
+      await assertProjectHoldsNothingManaged({
+        organizationId: params.organizationId,
+        projectId: params.id,
+      });
 
     const purged = await withDbTransaction(async (tx) => {
       // `sql.raw`, not an interpolated value: SET is a utility command and
@@ -1216,24 +1257,18 @@ class ProjectService {
     return audienceForPin(await ProjectAccessModel.findAudience(project));
   }
 
-  /** Project the caller may read, by id; "no access" reads as 404. */
+  /**
+   * Project the caller may read, by id: the owner, or someone it is shared
+   * with; "no access" reads as 404. Ownership counts without a grant: an object
+   * a service account created and then shared, as Terraform does, keeps no
+   * grant for the account.
+   */
   private async requireReadable(params: {
     id: string;
     organizationId: string;
     userId: string;
   }): Promise<Project> {
-    const project = await ProjectModel.findById(params.id);
-    if (
-      !project ||
-      !(await ProjectAccessModel.userCanAccessProject({
-        project,
-        userId: params.userId,
-        organizationId: params.organizationId,
-      }))
-    ) {
-      throw new ApiError(404, "Project not found");
-    }
-    return project;
+    return (await this.requireViewable(params)).project;
   }
 
   /**
@@ -1281,6 +1316,22 @@ class ProjectService {
     organizationId: string;
     userId: string;
   }): Promise<Project> {
+    const project = await this.findManageable(params);
+    if (!project) throw new ApiError(404, "Project not found");
+    // Every caller edits the project (fields, sharing, instructions).
+    await assertNotManaged({
+      organizationId: params.organizationId,
+      kind: "project",
+      ids: [project.id],
+    });
+    return project;
+  }
+
+  private async findManageable(params: {
+    id: string;
+    organizationId: string;
+    userId: string;
+  }): Promise<Project | null> {
     const owned = await ProjectModel.findByIdForOwner({
       id: params.id,
       userId: params.userId,
@@ -1295,7 +1346,7 @@ class ProjectService {
     ) {
       return project;
     }
-    throw new ApiError(404, "Project not found");
+    return null;
   }
 
   private async callerIsProjectAdmin(params: {

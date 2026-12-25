@@ -1,7 +1,15 @@
 import { ArchestraInternalErrorCode } from "@archestra/shared";
+import { type SQL, sql } from "drizzle-orm";
+import { DrizzleQueryError } from "drizzle-orm/errors";
 import { describe, expect, test } from "vitest";
 import config from "@/config";
-import { ApiError, SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE } from "@/types";
+import db from "@/database";
+import { openappaFailure } from "@/openappa/failure";
+import {
+  ApiError,
+  MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
+  SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
+} from "@/types";
 import { ServerDrainingError } from "@/types/server-draining-error";
 import { classifyErrorForTracking } from "./error-tracking-policy";
 
@@ -18,6 +26,18 @@ function statusError(statusCode: number): Error & { statusCode: number } {
 }
 
 describe("classifyErrorForTracking", () => {
+  test("drops a route's deliberate 501 refusal, preserving other 5xx", () => {
+    expect(
+      classifyErrorForTracking(
+        new ApiError(501, "Uploading battery packages is not supported"),
+      ),
+    ).toEqual({ report: false });
+    expect(
+      classifyErrorForTracking(new ApiError(500, "Internal server error"))
+        .report,
+    ).toBe(true);
+  });
+
   test("drops only the intentional shutdown refusal, preserving unrelated 503s", () => {
     expect(classifyErrorForTracking(new ServerDrainingError())).toEqual({
       report: false,
@@ -28,6 +48,23 @@ describe("classifyErrorForTracking", () => {
     ).toBe(true);
     expect(
       classifyErrorForTracking(namedError("ServerDrainingError")).report,
+    ).toBe(true);
+  });
+  test("drops the MCP gateway's authentication load shedding, not its other 503s", () => {
+    expect(
+      classifyErrorForTracking(
+        new ApiError(
+          503,
+          "Gateway authentication is busy. Retry shortly.",
+          MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
+        ),
+      ),
+    ).toEqual({ report: false });
+    // Rate-limit storage being down is an outage, not load shedding.
+    expect(
+      classifyErrorForTracking(
+        new ApiError(503, "Gateway authentication is temporarily unavailable"),
+      ).report,
     ).toBe(true);
   });
   test("reports a genuine server-side bug (generic 500) without grouping", () => {
@@ -81,7 +118,7 @@ describe("classifyErrorForTracking", () => {
 
     expect(classifyErrorForTracking(relay)).toEqual({ report: false });
     expect(
-      classifyErrorForTracking(new Error("Failed query", { cause })),
+      classifyErrorForTracking(new DrizzleQueryError("select 1", [], cause)),
     ).toMatchObject({
       report: true,
       fingerprint: ["db-transient", "ECONNRESET"],
@@ -132,18 +169,18 @@ describe("classifyErrorForTracking", () => {
     });
     expect(classifyErrorForTracking(connectTimeout).report).toBe(false);
 
-    // A bare libuv errno (ECONNREFUSED in the cause chain) is claimed first
-    // by the transient-DB classification, which matches network codes without
-    // DB context — kept and grouped rather than dropped. Pinned so the
-    // precedence between the two rules stays explicit.
+    // A bare libuv errno that names no endpoint is not a database outage
+    // unless the database client raised it.
     const refused = Object.assign(new Error("fetch failed"), {
       cause: Object.assign(new Error("connect ECONNREFUSED"), {
         code: "ECONNREFUSED",
       }),
     });
-    const refusedDecision = classifyErrorForTracking(refused);
-    expect(refusedDecision.report).toBe(true);
-    expect(refusedDecision.fingerprint?.[0]).toBe("db-transient");
+    expect(classifyErrorForTracking(refused)).toEqual({ report: false });
+    const clientTimeout = Object.assign(new Error("Request timed out"), {
+      code: "ETIMEDOUT",
+    });
+    expect(classifyErrorForTracking(clientTimeout)).toEqual({ report: false });
   });
 
   test("does not group outbound failures to other hosts as database outages", () => {
@@ -164,7 +201,7 @@ describe("classifyErrorForTracking", () => {
     ).toEqual({ report: false });
     // The same network failure from a database operation must still report.
     expect(
-      classifyErrorForTracking(new Error("Failed query", { cause })),
+      classifyErrorForTracking(new DrizzleQueryError("select 1", [], cause)),
     ).toMatchObject({
       report: true,
       fingerprint: ["db-transient", "ETIMEDOUT"],
@@ -188,6 +225,21 @@ describe("classifyErrorForTracking", () => {
     expect(classifyErrorForTracking(internal).report).toBe(true);
   });
 
+  test("drops text the database cannot store, not other failed queries", async () => {
+    // The real failure: PostgreSQL refusing the character, in the ORM's wrapper.
+    const failedQuery = async (query: SQL) =>
+      db.execute(query).then(
+        () => expect.unreachable("the query must fail"),
+        (error: unknown) => error,
+      );
+
+    const unstorable = await failedQuery(sql`select ${"a\u0000b"}::text`);
+    expect(classifyErrorForTracking(unstorable)).toEqual({ report: false });
+
+    const broken = await failedQuery(sql`select * from no_such_table`);
+    expect(classifyErrorForTracking(broken).report).toBe(true);
+  });
+
   test("keeps and groups the chat MCP-gateway-unavailable condition", () => {
     const error = new ApiError(
       503,
@@ -197,6 +249,55 @@ describe("classifyErrorForTracking", () => {
     const decision = classifyErrorForTracking(error);
     expect(decision.report).toBe(true);
     expect(decision.fingerprint).toEqual(["mcp_tools_unavailable"]);
+  });
+
+  test("groups transient Guardrails failures by class, whatever request they name", () => {
+    // The LLM proxy rethrows the classified failure as its own ApiError.
+    const proxied = (code: string, message: string) => {
+      const failure = openappaFailure(
+        Object.assign(new Error(message), { code }),
+      );
+      const relayed = new ApiError(failure.statusCode, failure.message);
+      relayed.cause = failure;
+      return relayed;
+    };
+
+    const busyDatabase = [
+      proxied("storage", "storage failure: connection reset"),
+      proxied("storage", "storage failure: connection refused"),
+    ].map(classifyErrorForTracking);
+    expect(busyDatabase[0]).toEqual({
+      report: true,
+      fingerprint: ["openappa-transient", "storage"],
+      tags: { error_type: "openappa_transient", openappa_code: "storage" },
+    });
+    expect(busyDatabase[1]).toEqual(busyDatabase[0]);
+
+    expect(
+      classifyErrorForTracking(
+        proxied(
+          "storage",
+          "storage failure: another step of this process held the root for 30s",
+        ),
+      ).fingerprint,
+    ).toEqual(["openappa-transient", "root_busy"]);
+    expect(
+      classifyErrorForTracking(proxied("pool_exhausted", "pool exhausted"))
+        .fingerprint,
+    ).toEqual(["openappa-transient", "pool_exhausted"]);
+    expect(
+      classifyErrorForTracking(proxied("lease_lost", "lease lost")).fingerprint,
+    ).toEqual(["openappa-transient", "lease_lost"]);
+  });
+
+  test("leaves Guardrails defects to the default grouping", () => {
+    const failure = openappaFailure(
+      Object.assign(new Error("invariant broken"), {
+        code: "engine_invariant",
+      }),
+    );
+    expect(failure.statusCode).toBe(500);
+    expect(classifyErrorForTracking(failure)).toEqual({ report: true });
   });
 
   test("drops MCP-server-unreachable errors by name", () => {
@@ -246,12 +347,25 @@ describe("classifyErrorForTracking", () => {
     });
   });
 
-  test("groups database resource exhaustion by root cause", () => {
-    // One full disk (or exhausted memory/connection slots) fails every
-    // in-flight query; per-statement wrappers must not fragment it.
+  test("does not report a full database disk", () => {
+    // The operator's capacity to free or expand, not a defect of ours.
     const pgError = Object.assign(
       new Error("could not write init file: No space left on device"),
       { code: "53100" },
+    );
+    const dbError = new Error(
+      'Failed query: select "id" from "agents" where "slug" = $1',
+      { cause: pgError },
+    );
+    expect(classifyErrorForTracking(dbError).report).toBe(false);
+  });
+
+  test("groups other database resource exhaustion by root cause", () => {
+    // Exhausted connection slots fail every in-flight query; per-statement
+    // wrappers must not fragment it.
+    const pgError = Object.assign(
+      new Error("sorry, too many clients already"),
+      { code: "53300" },
     );
     const dbError = new Error(
       'Failed query: select "id" from "agents" where "slug" = $1',
@@ -261,11 +375,11 @@ describe("classifyErrorForTracking", () => {
     expect(decision.report).toBe(true);
     expect(decision.fingerprint).toEqual([
       "db-resource-exhaustion",
-      "disk_full",
+      "too_many_connections",
     ]);
     expect(decision.tags).toMatchObject({
       error_type: "db_resource_exhaustion",
-      db_error_code: "disk_full",
+      db_error_code: "too_many_connections",
     });
   });
 

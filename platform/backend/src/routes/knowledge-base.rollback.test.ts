@@ -167,6 +167,60 @@ describe("knowledge base routes", () => {
     expect(JSON.stringify(audit)).not.toContain("local-fixture-token");
   });
 
+  test("GitHub file filters reject unsupported patterns on create and update without altering stored config", async () => {
+    const config = {
+      type: "github",
+      githubUrl: "https://api.github.com",
+      owner: "example-org",
+      fileTypes: ["*.md", "Dockerfile"],
+    };
+    const invalid = await app.inject({
+      method: "POST",
+      url: "/api/connectors",
+      payload: {
+        name: "Invalid filter",
+        connectorType: "github",
+        config: { ...config, fileTypes: ["docs/*.md"] },
+        credentials: { apiToken: "fixture" },
+        enabled: false,
+      },
+    });
+    expect(invalid.statusCode, invalid.body).toBe(400);
+    expect(invalid.body).toContain("Paths and glob patterns are not supported");
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/connectors",
+      payload: {
+        name: "Valid filters",
+        connectorType: "github",
+        config,
+        credentials: { apiToken: "fixture" },
+        enabled: false,
+      },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const id = created.json().id;
+    const updated = await app.inject({
+      method: "PUT",
+      url: `/api/connectors/${id}`,
+      payload: {
+        config: {
+          ...config,
+          repositoryOverrides: [
+            { repository: "example-org/docs", fileTypes: ["Dockerfile*"] },
+          ],
+        },
+      },
+    });
+    expect(updated.statusCode, updated.body).toBe(400);
+    const read = await app.inject({
+      method: "GET",
+      url: `/api/connectors/${id}`,
+    });
+    expect(read.json().config).toMatchObject(config);
+    expect(read.json().config.repositoryOverrides).toBeUndefined();
+  });
+
   test("single-resource responses expose persisted labels and label drift", async () => {
     const created = await app.inject({
       method: "POST",
@@ -221,7 +275,6 @@ describe("knowledge base routes", () => {
   // made one could not reach it before.
   describe("creator access", () => {
     test("a non-admin creator reaches the knowledge base and connector they create, and others do not", async ({
-      makeMember,
       makeUser,
     }) => {
       await MemberModel.updateRole(user.id, organizationId, "editor");
@@ -357,7 +410,6 @@ describe("knowledge base routes", () => {
     });
 
     test("scope and owner filters agree with pagination and keep other personal bases out of the default admin view", async ({
-      makeMember,
       makeUser,
       makeKnowledgeBase,
       makeTeam,
@@ -415,7 +467,6 @@ describe("knowledge base routes", () => {
 
     test("refuses the retired sharing fields on an update and changes nothing", async ({
       makeTeam,
-      makeMember,
       makeKnowledgeBase,
     }) => {
       await MemberModel.updateRole(user.id, organizationId, "admin");
@@ -441,7 +492,6 @@ describe("knowledge base routes", () => {
     });
 
     test("filters before pagination, hides direct reads and mutations, and inherits parent-team access", async ({
-      makeMember,
       makeTeam,
       makeTeamMember,
       makeKnowledgeBase,
@@ -501,10 +551,7 @@ describe("knowledge base routes", () => {
       ).toBe(0);
     });
 
-    test("creates a KB shared with multiple teams", async ({
-      makeTeam,
-      makeMember,
-    }) => {
+    test("creates a KB shared with multiple teams", async ({ makeTeam }) => {
       await MemberModel.updateRole(user.id, organizationId, "admin");
       const first = await makeTeam(organizationId, user.id);
       const second = await makeTeam(organizationId, user.id);
@@ -1830,6 +1877,55 @@ describe("knowledge base routes", () => {
       }
     });
 
+    test("stores optional web crawler basic auth as a connector secret", async () => {
+      const config = {
+        type: "web_crawler",
+        startUrl: "http://127.0.0.1:1/",
+        allowPrivateNetwork: true,
+      };
+      const anonymous = await app.inject({
+        method: "POST",
+        url: "/api/connectors",
+        payload: { name: "Public site", connectorType: "web_crawler", config },
+      });
+      expect(anonymous.statusCode).toBe(200);
+      expect(anonymous.json().secretId).toBeNull();
+
+      const withAuth = await app.inject({
+        method: "POST",
+        url: "/api/connectors",
+        payload: {
+          name: "Protected site",
+          connectorType: "web_crawler",
+          config,
+          credentials: { email: "crawler", apiToken: "site-password" },
+        },
+      });
+      expect(withAuth.statusCode).toBe(200);
+      expect(JSON.stringify(withAuth.json())).not.toContain("site-password");
+      expect(withAuth.json().config).not.toHaveProperty("username");
+      expect(
+        (await secretManager().getSecret(withAuth.json().secretId))?.secret,
+      ).toEqual({ email: "crawler", apiToken: "site-password" });
+
+      for (const credentials of [
+        { apiToken: "password-without-username" },
+        { email: "user:name", apiToken: "password" },
+      ]) {
+        const rejected = await app.inject({
+          method: "POST",
+          url: "/api/connectors",
+          payload: {
+            name: "Invalid auth",
+            connectorType: "web_crawler",
+            config,
+            credentials,
+          },
+        });
+        expect(rejected.statusCode).toBe(400);
+      }
+    });
+
     test("rejects auto-sync-permissions for a connector type that does not support it", async () => {
       // A crawled site has no upstream ACL to mirror, so web_crawler is the
       // stable stand-in here: connectors gaining permission sync one by one
@@ -1852,9 +1948,25 @@ describe("knowledge base routes", () => {
       );
     });
 
-    test("allows connector creators to enable permission sync", async ({
-      makeMember,
-    }) => {
+    test("answers 400 for a web crawler origin that is not a URL", async () => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/connectors",
+        payload: {
+          name: "Web Crawler",
+          connectorType: "web_crawler",
+          config: {
+            type: "web_crawler",
+            startUrl: "https://example.com",
+            allowedOrigins: ["not a url"],
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("allows connector creators to enable permission sync", async () => {
       // The member's ordinary connector create permission is sufficient.
       await MemberModel.updateRole(user.id, organizationId, "member");
       const response = await app.inject({
@@ -1878,9 +1990,7 @@ describe("knowledge base routes", () => {
       expect(response.json().syncPermissionsFromSource).toBe(true);
     });
 
-    test("allows an admin to create an auto-sync-permissions connector", async ({
-      makeMember,
-    }) => {
+    test("allows an admin to create an auto-sync-permissions connector", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const response = await app.inject({
         method: "POST",
@@ -2209,7 +2319,6 @@ describe("knowledge base routes", () => {
     test("shows auto-sync-permissions connectors to knowledgeSource admins", async ({
       makeKnowledgeBase,
       makeKnowledgeBaseConnector,
-      makeMember,
     }) => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const kb = await makeKnowledgeBase(organizationId);
@@ -2320,6 +2429,77 @@ describe("knowledge base routes", () => {
   });
 
   describe("PUT /api/connectors/:id", () => {
+    test("adds, rotates, and removes web crawler basic auth", async () => {
+      const connector = await KnowledgeBaseConnectorModel.create({
+        organizationId,
+        name: "Crawled site",
+        connectorType: "web_crawler",
+        config: {
+          type: "web_crawler",
+          startUrl: "http://127.0.0.1:1/",
+          allowPrivateNetwork: true,
+        },
+        secretId: null,
+      });
+      const update = (payload: Record<string, unknown>) =>
+        app.inject({
+          method: "PUT",
+          url: `/api/connectors/${connector.id}`,
+          payload,
+        });
+
+      const added = await update({
+        credentials: { email: "crawler", apiToken: "first-password" },
+      });
+      expect(added.statusCode).toBe(200);
+      const secretId = added.json().secretId as string;
+      expect((await secretManager().getSecret(secretId))?.secret).toEqual({
+        email: "crawler",
+        apiToken: "first-password",
+      });
+
+      // Only the re-entered field changes; the username is kept.
+      const rotated = await update({
+        credentials: { apiToken: "second-password" },
+      });
+      expect(rotated.statusCode).toBe(200);
+      expect(rotated.json().secretId).toBe(secretId);
+      expect((await secretManager().getSecret(secretId))?.secret).toEqual({
+        email: "crawler",
+        apiToken: "second-password",
+      });
+
+      // An unrelated edit keeps the credentials.
+      const renamed = await update({ name: "Renamed site" });
+      expect(renamed.json().secretId).toBe(secretId);
+
+      const removed = await update({ credentials: null });
+      expect(removed.statusCode).toBe(200);
+      expect(removed.json().secretId).toBeNull();
+      expect(await secretManager().getSecret(secretId)).toBeNull();
+    });
+
+    test("only web crawler connectors can remove their credentials", async () => {
+      const secret = await secretManager().createSecret(
+        { apiToken: "token" },
+        "linear-token",
+      );
+      const connector = await KnowledgeBaseConnectorModel.create({
+        organizationId,
+        name: "Linear",
+        connectorType: "linear",
+        config: { type: "linear", linearApiUrl: "https://api.linear.app" },
+        secretId: secret.id,
+      });
+      const response = await app.inject({
+        method: "PUT",
+        url: `/api/connectors/${connector.id}`,
+        payload: { credentials: null },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(await secretManager().getSecret(secret.id)).not.toBeNull();
+    });
+
     test("requires an explicit Salesforce OAuth migration and never reuses a stored password", async () => {
       const secret = await secretManager().createSecret(
         { email: "legacy@example.com", apiToken: "old-password" },
@@ -2594,9 +2774,7 @@ describe("knowledge base routes", () => {
       expect(aboveCeiling.statusCode).toBe(400);
     });
 
-    test("switching a connector to auto-sync-permissions enqueues an immediate deduped permission sync", async ({
-      makeMember,
-    }) => {
+    test("switching a connector to auto-sync-permissions enqueues an immediate deduped permission sync", async () => {
       // Switching into auto-sync (and touching the connector afterwards)
       // uses the ordinary connector update permission (admin role here).
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
@@ -2639,9 +2817,7 @@ describe("knowledge base routes", () => {
       expect(rows[0]?.count).toBe(1);
     });
 
-    test("editing an auto-sync connector stops the pass computed against its old settings", async ({
-      makeMember,
-    }) => {
+    test("editing an auto-sync connector stops the pass computed against its old settings", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const connector = await KnowledgeBaseConnectorModel.create({
         organizationId,
@@ -2797,9 +2973,7 @@ describe("knowledge base routes", () => {
       );
     });
 
-    test("rejects inline credentials on a GitHub App connector update", async ({
-      makeMember,
-    }) => {
+    test("rejects inline credentials on a GitHub App connector update", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const appConfig = await GithubAppConfigModel.create({
         organizationId,
@@ -2830,9 +3004,7 @@ describe("knowledge base routes", () => {
       expect(response.statusCode).toBe(400);
     });
 
-    test("switching a GitHub App connector to PAT without credentials is rejected", async ({
-      makeMember,
-    }) => {
+    test("switching a GitHub App connector to PAT without credentials is rejected", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const appConfig = await GithubAppConfigModel.create({
         organizationId,
@@ -2870,9 +3042,7 @@ describe("knowledge base routes", () => {
       expect(response.statusCode).toBe(400);
     });
 
-    test("a rejected App switch does not drop the connector's existing secret", async ({
-      makeMember,
-    }) => {
+    test("a rejected App switch does not drop the connector's existing secret", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const appConfig = await GithubAppConfigModel.create({
         organizationId,
@@ -2923,9 +3093,7 @@ describe("knowledge base routes", () => {
       expect(await secretManager().getSecret(secret.id)).not.toBeNull();
     });
 
-    test("a GitHub App connector adopts the App config's host", async ({
-      makeMember,
-    }) => {
+    test("a GitHub App connector adopts the App config's host", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const appConfig = await GithubAppConfigModel.create({
         organizationId,
@@ -3926,7 +4094,7 @@ describe("knowledge base routes", () => {
 
   describe("POST /api/connectors/:id/permission-sync", () => {
     // The admin has ordinary connector update permission and reach.
-    beforeEach(async ({ makeMember }) => {
+    beforeEach(async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
     });
 
@@ -4032,7 +4200,7 @@ describe("knowledge base routes", () => {
   });
 
   describe("GET /api/connectors/:id/permission-coverage", () => {
-    beforeEach(async ({ makeMember }) => {
+    beforeEach(async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
     });
 
@@ -4215,7 +4383,7 @@ describe("knowledge base routes", () => {
   });
 
   describe("GET /api/connectors/:id/user-groups", () => {
-    beforeEach(async ({ makeMember }) => {
+    beforeEach(async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
     });
 
@@ -4467,7 +4635,7 @@ describe("knowledge base routes", () => {
   });
 
   describe("PUT/DELETE /api/connectors/:id/member-overrides", () => {
-    beforeEach(async ({ makeMember }) => {
+    beforeEach(async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
     });
 
@@ -4797,16 +4965,14 @@ describe("knowledge base routes", () => {
 
 describe("knowledge base permission configuration", () => {
   test("member permissions only allow read and query for knowledgeSource", async () => {
-    const { memberPermissions } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { memberPermissions } =
+      await import("@archestra/shared/access-control");
     expect(memberPermissions.knowledgeSource).toEqual(["read", "query"]);
   });
 
   test("admin permissions include full CRUD for knowledgeSource", async () => {
-    const { adminPermissions } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { adminPermissions } =
+      await import("@archestra/shared/access-control");
     expect(adminPermissions.knowledgeSource).toContain("read");
     expect(adminPermissions.knowledgeSource).toContain("create");
     expect(adminPermissions.knowledgeSource).toContain("update");
@@ -4815,9 +4981,8 @@ describe("knowledge base permission configuration", () => {
   });
 
   test("knowledge base routes require correct permissions", async () => {
-    const { requiredEndpointPermissionsMap } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { requiredEndpointPermissionsMap } =
+      await import("@archestra/shared/access-control");
     const { RouteId } = await import("@archestra/shared");
 
     // Read routes require knowledgeSource:read

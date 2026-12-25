@@ -1,7 +1,7 @@
 "use client";
 
 import { E2eTestId, providerSupportsChat } from "@archestra/shared";
-import { useEffect, useMemo, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { FormDialog } from "@/components/form-dialog";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
@@ -24,13 +24,16 @@ import { useUpdateAgentSettings } from "@/lib/organization.query";
  * throwaway task. Setting a default here closes that trap; each built-in agent
  * can still be given its own model at /agents?scope=built_in.
  *
- * Mirrors the "Add an LLM Provider Key" step: a centered card whose button
- * opens the picker dialog. Dismissing the dialog (Cancel, Esc, click-outside)
- * returns to the card — it does not leave onboarding. "Skip for now" or a
+ * Mirrors the "Add an LLM Provider Key" step: a centered card with a button
+ * for the picker dialog. The dialog opens as soon as the step appears, since
+ * the admin has just added a key in order to pick a model. Dismissing it
+ * (Cancel, Esc, click-outside) returns to the card — it does not leave
+ * onboarding — and moves focus to "Choose model". "Skip for now" or a
  * successful save advances to chat via onDone.
  */
 export function DefaultModelOnboardingStep({ onDone }: { onDone: () => void }) {
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(true);
+  const chooseModelButtonRef = useRef<HTMLButtonElement>(null);
 
   return (
     <div className="flex h-full w-full items-center justify-center p-8">
@@ -44,6 +47,7 @@ export function DefaultModelOnboardingStep({ onDone }: { onDone: () => void }) {
         </div>
         <div className="flex flex-col items-center gap-2">
           <Button
+            ref={chooseModelButtonRef}
             type="button"
             onClick={() => setDialogOpen(true)}
             data-testid={E2eTestId.OnboardingDefaultModelOpen}
@@ -65,6 +69,7 @@ export function DefaultModelOnboardingStep({ onDone }: { onDone: () => void }) {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         onSaved={onDone}
+        returnFocusRef={chooseModelButtonRef}
       />
     </div>
   );
@@ -74,10 +79,12 @@ function SetDefaultModelDialog({
   open,
   onOpenChange,
   onSaved,
+  returnFocusRef,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
+  returnFocusRef: RefObject<HTMLButtonElement | null>;
 }) {
   const appName = useAppName();
   const { data: fetchedKeys = [] } = useAvailableLlmProviderApiKeys({
@@ -156,6 +163,7 @@ function SetDefaultModelDialog({
       open={open}
       onOpenChange={onOpenChange}
       size="small"
+      returnFocusRef={returnFocusRef}
       title="Choose a default model"
       description={
         <>

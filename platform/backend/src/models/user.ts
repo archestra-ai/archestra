@@ -4,17 +4,29 @@ import {
   type Permissions,
   type PredefinedRoleName,
 } from "@archestra/shared";
-import { and, count, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from "drizzle-orm";
 import config from "@/config";
-import db, { schema, type Transaction } from "@/database";
+import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import { PreparedQuery } from "@/database/prepared-query";
 import logger from "@/logging";
 import type { UpdateUser } from "@/types";
 import AgentModel from "./agent";
 import InteractionUserActivityModel from "./interaction-user-activity";
+import KbFileModel from "./kb-file";
 import McpServerModel from "./mcp-server";
 import MemberModel from "./member";
+import { retractNocturneUser } from "./nocturne-evidence";
 import { port } from "./ports";
+import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import RoleCompositionModel from "./role-composition";
 import SkillModel from "./skill";
 
@@ -51,7 +63,9 @@ class UserModel {
       // UserModel does not construct the Better Auth instance (which eagerly
       // initializes its context and requires the auth secret). This keeps
       // UserModel usable from standalone scripts that never sign anyone up.
-      const result = await (await port("authAccounts")).signUpEmail({
+      const result = await (
+        await port("authAccounts")
+      ).signUpEmail({
         body: {
           email,
           password,
@@ -142,25 +156,108 @@ class UserModel {
   }
 
   /**
-   * Total number of user rows. Used by the enterprise-tier service to apply
-   * the small-team free tier (every row counts, banned or not).
+   * Number of users who are not soft-deleted. Used by the enterprise-tier
+   * service to apply the small-team free tier: banned users and users who have
+   * not signed up yet count, users the identity provider removed do not.
    */
-  static async countAll(): Promise<number> {
-    const [row] = await db.select({ count: count() }).from(schema.usersTable);
+  static async countNotSoftDeleted(): Promise<number> {
+    const [row] = await db
+      .select({ count: count() })
+      .from(schema.usersTable)
+      .where(isNull(schema.usersTable.softDeleted));
     return row?.count ?? 0;
   }
 
   /**
    * Find a user by their email address
    */
+  /**
+   * Emails are stored lowercase, so the lookup lowercases its input: an IdP
+   * such as Entra sends the email claim with the directory's capitals.
+   */
   static async findByEmail(email: string) {
     logger.debug({ email }, "UserModel.findByEmail: fetching user");
     const [user] = await db
       .select()
       .from(schema.usersTable)
-      .where(eq(schema.usersTable.email, email))
+      .where(eq(schema.usersTable.email, email.toLowerCase()))
       .limit(1);
     logger.debug({ email, found: !!user }, "UserModel.findByEmail: completed");
+    return user;
+  }
+
+  /** When the user was soft-deleted, or `null` when they are active. */
+  static async getSoftDeleted(userId: string): Promise<Date | null> {
+    const [row] = await db
+      .select({ softDeleted: schema.usersTable.softDeleted })
+      .from(schema.usersTable)
+      .where(eq(schema.usersTable.id, userId))
+      .limit(1);
+    return row?.softDeleted ?? null;
+  }
+
+  /** Which of the given users are soft-deleted. */
+  static async findSoftDeletedIds(userIds: string[]): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const rows = await db
+      .select({ id: schema.usersTable.id })
+      .from(schema.usersTable)
+      .where(
+        and(
+          inArray(schema.usersTable.id, userIds),
+          isNotNull(schema.usersTable.softDeleted),
+        ),
+      );
+    return new Set(rows.map((row) => row.id));
+  }
+
+  /** The given users, by user id. */
+  static async findByIds(userIds: string[]) {
+    const rows =
+      userIds.length === 0
+        ? []
+        : await db
+            .select()
+            .from(schema.usersTable)
+            .where(inArray(schema.usersTable.id, userIds));
+    return new Map(rows.map((row) => [row.id, row] as const));
+  }
+
+  /** Set when the user was soft-deleted, or `null` to make them active again. */
+  static async setSoftDeleted(params: {
+    userId: string;
+    softDeleted: Date | null;
+  }) {
+    await db
+      .update(schema.usersTable)
+      .set({ softDeleted: params.softDeleted, updatedAt: new Date() })
+      .where(eq(schema.usersTable.id, params.userId));
+  }
+
+  /**
+   * Create a user with no `account` row: no password and no linked identity
+   * provider yet. The first SSO sign-in with the same email links onto this
+   * user (see `accountLinking` in better-auth.ts). Throws on a duplicate email.
+   */
+  static async createWithoutAccount(params: {
+    name: string;
+    email: string;
+    /** Marks the user as created by SCIM provisioning. */
+    scimProvisioned?: boolean;
+  }) {
+    const now = new Date();
+    const [user] = await db
+      .insert(schema.usersTable)
+      .values({
+        id: crypto.randomUUID(),
+        name: params.name,
+        email: params.email.toLowerCase(),
+        emailVerified: false,
+        createdAt: now,
+        updatedAt: now,
+        scimProvisioned: params.scimProvisioned ? now : null,
+      })
+      .returning();
     return user;
   }
 
@@ -240,6 +337,8 @@ class UserModel {
       await AgentModel.deletePersonalMcpGatewaysForUser(userId, tx);
       await AgentModel.deletePersonalAgentsForUser({ userId, tx });
       await SkillModel.deletePersonalSkillsForUser(userId, tx);
+      await ResourcePermissionPolicyModel.removeUserGrants({ userId, tx });
+      await retractNocturneUser(tx, userId);
       const result = await tx
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))
@@ -299,13 +398,51 @@ class UserModel {
       );
     }
 
-    const result = await db
-      .delete(schema.usersTable)
-      .where(eq(schema.usersTable.id, userId))
-      .returning();
-    const deleted = result.length > 0;
+    try {
+      await UserModel.removeGrants({ userId });
+    } catch (error) {
+      logger.error(
+        { err: error, userId },
+        "UserModel.delete: failed to remove the user's permission grants",
+      );
+    }
+
+    const deleted = await UserModel.deleteRowWithNocturneEvidence(userId);
     logger.debug({ deleted }, "UserModel.delete: completed");
     return deleted;
+  }
+
+  /**
+   * Delete the user row, their nocturne evidence leaving every proposal and
+   * label with it, in one transaction: a failure keeps the user rather than
+   * half of them. Also the last step of better-auth's deletion hook, whose
+   * own delete then finds no row.
+   */
+  static async deleteRowWithNocturneEvidence(userId: string): Promise<boolean> {
+    const result = await withDbTransaction(async (deleting) => {
+      await retractNocturneUser(deleting, userId);
+      return deleting
+        .delete(schema.usersTable)
+        .where(eq(schema.usersTable.id, userId))
+        .returning();
+    });
+    return result.length > 0;
+  }
+
+  /**
+   * Take the user's grants out of every permission policy, in one
+   * organization (they left it) or in all of them (they are being deleted),
+   * and rewrite the retrieval ACLs of the knowledge files and bases that
+   * named them. A deactivated user keeps theirs, so restoring them gives
+   * their access back.
+   */
+  static async removeGrants(params: {
+    userId: string;
+    organizationId?: string;
+  }): Promise<void> {
+    const changed =
+      await ResourcePermissionPolicyModel.removeUserGrants(params);
+    await KbFileModel.refreshDocumentAclForPolicies(changed);
   }
   private static readonly byId = new PreparedQuery((database) =>
     database

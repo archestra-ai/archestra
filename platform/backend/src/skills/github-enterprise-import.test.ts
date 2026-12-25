@@ -86,75 +86,83 @@ describe("Enterprise skill imports", () => {
       "https://acme.ghe.com/enterprise-cloud/skills/tree/main/nested",
       "enterprise-cloud",
     ],
-  ])("discovers and imports from %s", async (apiUrl, webOrigin, repoUrl, owner) => {
-    const githubSource = githubSkillSourceFromApiUrl(apiUrl);
-    const binary = new Uint8Array([0x89, 0x00, 0xff]);
-    const requests = serveRepository({
-      apiBaseUrl: githubSource.apiBaseUrl,
-      owner,
-      files: {
-        "nested/skill/SKILL.md": manifest("enterprise-skill"),
-        "nested/skill/scripts/run.py": "print('enterprise')",
-        "nested/skill/assets/image.bin": binary,
-        "elsewhere/SKILL.md": manifest("outside-skill"),
-      },
-    });
-    const discovered = await discoverSkills({
-      repoUrl,
-      access: enterpriseAccess(githubSource.apiBaseUrl),
-    });
-    expect(discovered.skills.map((skill) => skill.name)).toEqual([
-      "enterprise-skill",
-    ]);
-    const [imported] = await importSkills({
-      repoUrl,
-      access: enterpriseAccess(githubSource.apiBaseUrl),
-      skillPaths: ["nested/skill"],
-    });
-    expect(imported).toMatchObject({
-      sourceOrigin: webOrigin,
-      sourceRef: `${owner}/skills@main:nested/skill`,
-      requestedRef: "main",
-      sourceCommit: "enterprise-commit",
-      skippedFiles: [],
-      files: [
-        {
-          path: "scripts/run.py",
-          content: "print('enterprise')",
-          encoding: "utf8",
+  ])(
+    "discovers and imports from %s",
+    async (apiUrl, webOrigin, repoUrl, owner) => {
+      const githubSource = githubSkillSourceFromApiUrl(apiUrl);
+      const binary = new Uint8Array([0x89, 0x00, 0xff]);
+      const requests = serveRepository({
+        apiBaseUrl: githubSource.apiBaseUrl,
+        owner,
+        files: {
+          "nested/skill/SKILL.md": manifest("enterprise-skill"),
+          "nested/skill/scripts/run.py": "print('enterprise')",
+          "nested/skill/assets/image.bin": binary,
+          "elsewhere/SKILL.md": manifest("outside-skill"),
         },
-        {
-          path: "assets/image.bin",
-          content: Buffer.from(binary).toString("base64"),
-          encoding: "base64",
-        },
-      ],
-    });
-    expect(requests).toHaveLength(5);
-    expect(
-      requests.every((request) =>
-        request.headers.get("authorization")?.endsWith(githubToken),
-      ),
-    ).toBe(true);
-  });
+      });
+      const discovered = await discoverSkills({
+        repoUrl,
+        access: enterpriseAccess(githubSource.apiBaseUrl),
+      });
+      expect(discovered.skills.map((skill) => skill.name)).toEqual([
+        "enterprise-skill",
+      ]);
+      const [imported] = await importSkills({
+        repoUrl,
+        access: enterpriseAccess(githubSource.apiBaseUrl),
+        skillPaths: ["nested/skill"],
+      });
+      expect(imported).toMatchObject({
+        sourceOrigin: webOrigin,
+        sourceRef: `${owner}/skills@main:nested/skill`,
+        requestedRef: "main",
+        sourceCommit: "enterprise-commit",
+        skippedFiles: [],
+        files: [
+          {
+            path: "scripts/run.py",
+            content: "print('enterprise')",
+            encoding: "utf8",
+          },
+          {
+            path: "assets/image.bin",
+            content: Buffer.from(binary).toString("base64"),
+            encoding: "base64",
+          },
+        ],
+      });
+      expect(requests).toHaveLength(5);
+      expect(
+        requests.every((request) =>
+          request.headers.get("authorization")?.endsWith(githubToken),
+        ),
+      ).toBe(true);
+    },
+  );
 
   it.each([
     "https://github.com/acme/skills",
     "https://another.example.test/acme/skills",
     "https://git.example.test:444/acme/skills",
-  ])("rejects a different repository origin before sending credentials: %s", async (repoUrl) => {
-    const requests = serveRepository({
-      apiBaseUrl: "https://git.example.test/api/v3",
-      owner: "acme",
-    });
-    await expect(
-      discoverSkills({
-        repoUrl,
-        access: enterpriseAccess("https://git.example.test/api/v3"),
-      }),
-    ).rejects.toThrow("Repository URL must belong to https://git.example.test");
-    expect(requests).toHaveLength(0);
-  });
+  ])(
+    "rejects a different repository origin before sending credentials: %s",
+    async (repoUrl) => {
+      const requests = serveRepository({
+        apiBaseUrl: "https://git.example.test/api/v3",
+        owner: "acme",
+      });
+      await expect(
+        discoverSkills({
+          repoUrl,
+          access: enterpriseAccess("https://git.example.test/api/v3"),
+        }),
+      ).rejects.toThrow(
+        "Repository URL must belong to https://git.example.test",
+      );
+      expect(requests).toHaveLength(0);
+    },
+  );
 
   it("does not follow authenticated API redirects to another host", async () => {
     const githubSource = githubSkillSourceFromApiUrl(

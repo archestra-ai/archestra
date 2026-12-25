@@ -5,9 +5,18 @@ import { type Mock, vi } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
+import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
+import SecretModel from "@/models/secret";
 import { secretManager } from "@/secrets-manager";
 import { consumeMcpOAuthCredentialGrant } from "@/services/mcp-oauth-credential-grant";
-import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  type TestFixtures,
+  test,
+} from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { useRouteTestApp } from "@/test/route-test-app";
 import oauthRoutes, {
@@ -819,7 +828,11 @@ describe("OAuth helper functions", () => {
     });
 
     test("throws when discovery fails and only one explicit endpoint is configured", async () => {
-      globalThis.fetch = vi.fn().mockRejectedValue(new Error("404")) as Mock;
+      globalThis.fetch = vi
+        .fn()
+        .mockImplementation(
+          async () => new Response(null, { status: 404 }),
+        ) as Mock;
 
       await expect(
         discoverOAuthEndpoints({
@@ -904,6 +917,132 @@ describe("OAuth routes", () => {
     expect(response.statusCode, response.body).toBe(400);
     expect(response.json().error.message).toContain(
       "Invalid or expired OAuth state",
+    );
+  });
+
+  test("rejects incomplete required app credentials before OAuth discovery", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const serverUrl = "https://mcp.example.com/mcp";
+    const fetchMock = vi.fn<typeof fetch>();
+    globalThis.fetch = fetchMock;
+
+    for (const [name, client_id] of [
+      ["Configured OAuth without either credential", ""],
+      ["Configured OAuth without a secret", "fixture-client-id"],
+    ]) {
+      const catalog = await makeInternalMcpCatalog({
+        name,
+        organizationId,
+        serverType: "remote",
+        serverUrl,
+        oauthConfig: {
+          name,
+          server_url: serverUrl,
+          grant_type: "authorization_code",
+          requires_client_credentials: true,
+          client_id,
+          redirect_uris: ["http://localhost:3000/oauth-callback"],
+          scopes: [],
+          default_scopes: [],
+          supports_resource_metadata: true,
+        },
+      });
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/oauth/initiate",
+        payload: { catalogId: catalog.id },
+      });
+      expect(response.statusCode, response.body).toBe(400);
+      expect(response.json().error.message).toContain(
+        "add the Client ID and Client Secret",
+      );
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("starts configured OAuth authorization with a stored app secret", async ({
+    makeInternalMcpCatalog,
+    makeSecret,
+  }) => {
+    const origin = "https://mcp.example.com";
+    const serverUrl = `${origin}/mcp`;
+    const authorizationEndpoint = "https://mcp.example.com/authorize";
+    const secret = await makeSecret({
+      secret: { client_secret: "fixture-oauth-secret" },
+    });
+    const catalog = await makeInternalMcpCatalog({
+      name: "Configured OAuth with saved credentials",
+      organizationId,
+      serverType: "remote",
+      serverUrl,
+      oauthConfig: {
+        name: "Configured OAuth",
+        server_url: serverUrl,
+        grant_type: "authorization_code",
+        requires_client_credentials: true,
+        client_id: "fixture-client-id",
+        redirect_uris: ["http://localhost:3000/oauth-callback"],
+        scopes: [],
+        default_scopes: [],
+        supports_resource_metadata: false,
+      },
+    });
+    await InternalMcpCatalogModel.update(catalog.id, {
+      clientSecretId: secret.id,
+    });
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async () =>
+      Response.json({
+        issuer: origin,
+        authorization_endpoint: authorizationEndpoint,
+        token_endpoint: "https://mcp.example.com/token",
+      }),
+    );
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/oauth/initiate",
+      payload: { catalogId: catalog.id },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const url = new URL(response.json().authorizationUrl);
+    expect(url.origin + url.pathname).toBe(authorizationEndpoint);
+    expect(url.searchParams.get("client_id")).toBe("fixture-client-id");
+  });
+
+  test("asks Google for a sign-in that lasts, which it gives only on request", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const serverUrl = "https://gmailmcp.googleapis.com/mcp/v1";
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "remote",
+      serverUrl,
+      oauthConfig: {
+        name: "Google",
+        server_url: serverUrl,
+        grant_type: "authorization_code",
+        client_id: "fixture-client-id",
+        client_secret: "fixture-oauth-secret",
+        redirect_uris: ["http://localhost:3000/oauth-callback"],
+        scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+        default_scopes: [],
+        supports_resource_metadata: false,
+        authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+        token_endpoint: "https://oauth2.googleapis.com/token",
+      },
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/oauth/initiate",
+      payload: { catalogId: catalog.id },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const asked = new URL(response.json().authorizationUrl).searchParams;
+    expect(asked.get("access_type")).toBe("offline");
+    expect(asked.get("prompt")).toBe("consent");
+    // Google refuses a request that names `offline_access`.
+    expect(asked.get("scope")).toBe(
+      "https://www.googleapis.com/auth/gmail.readonly",
     );
   });
 
@@ -1535,7 +1674,7 @@ describe("OAuth routes", () => {
         new Headers(refreshRequest?.[1]?.headers).get("authorization"),
       ).toBe(expectedAuthorization);
       expect(
-        (refreshRequest?.[1]?.body as URLSearchParams).has("client_secret"),
+        (refreshRequest?.[1]?.body as URLSearchParams)?.has("client_secret"),
       ).toBe(authMethod === "client_secret_post");
     });
   }
@@ -1720,6 +1859,166 @@ describe("OAuth routes", () => {
       kind: "terminal",
       category: "refresh_failed",
       message: "refresh_failed",
+    });
+  });
+
+  describe("refreshOAuthToken across replicas", () => {
+    const tokenEndpoint = "https://login.example.com/token";
+
+    async function makeRefreshCatalog(
+      makeInternalMcpCatalog: TestFixtures["makeInternalMcpCatalog"],
+    ) {
+      return makeInternalMcpCatalog({
+        organizationId,
+        name: "Rotating Refresh MCP",
+        serverType: "remote",
+        serverUrl: "https://mcp.example.com/mcp",
+        oauthConfig: {
+          name: "Rotating Refresh MCP",
+          server_url: "https://mcp.example.com/mcp",
+          grant_type: "authorization_code",
+          token_endpoint: tokenEndpoint,
+          client_id: "public-client-id",
+          redirect_uris: ["http://localhost:3000/oauth-callback"],
+          scopes: [],
+          default_scopes: [],
+          supports_resource_metadata: false,
+        },
+      });
+    }
+
+    /**
+     * A token endpoint that rotates refresh tokens: each one is accepted once,
+     * and a spent one is answered with invalid_grant.
+     */
+    function mockRotatingTokenEndpoint(validRefreshToken: string) {
+      let valid = validRefreshToken;
+      let generation = 0;
+      const presented: string[] = [];
+      globalThis.fetch = vi.fn(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (url !== tokenEndpoint || init?.method !== "POST") {
+            return new Response("not found", { status: 404 });
+          }
+          const refreshToken =
+            new URLSearchParams(String(init.body)).get("refresh_token") ?? "";
+          presented.push(refreshToken);
+          if (refreshToken !== valid) {
+            return new Response(JSON.stringify({ error: "invalid_grant" }), {
+              status: 400,
+            });
+          }
+          generation++;
+          valid = `refresh-${generation}`;
+          return new Response(
+            JSON.stringify({
+              access_token: `access-${generation}`,
+              refresh_token: valid,
+              expires_in: 3600,
+            }),
+            { status: 200 },
+          );
+        },
+      ) as Mock;
+      return { presented };
+    }
+
+    test("presents the stored refresh token, not one in the secrets cache", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const catalog = await makeRefreshCatalog(makeInternalMcpCatalog);
+      const secret = await secretManager().createSecret(
+        { access_token: "access-0", refresh_token: "refresh-0" },
+        "rotated-elsewhere-token",
+      );
+      // This replica caches the secret, then another replica rotates it.
+      await secretManager().getSecret(secret.id);
+      await SecretModel.update(secret.id, {
+        secret: { access_token: "access-x", refresh_token: "refresh-x" },
+      });
+      const { presented } = mockRotatingTokenEndpoint("refresh-x");
+
+      await expect(
+        refreshOAuthToken({ secretId: secret.id, catalogId: catalog.id }),
+      ).resolves.toEqual({ ok: true });
+      expect(presented).toEqual(["refresh-x"]);
+      expect(
+        (await secretManager().getSecret(secret.id, { skipCache: true }))
+          ?.secret,
+      ).toMatchObject({ access_token: "access-1", refresh_token: "refresh-1" });
+    });
+
+    test("keeps tokens another caller already refreshed", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const catalog = await makeRefreshCatalog(makeInternalMcpCatalog);
+      const secret = await secretManager().createSecret(
+        {
+          access_token: "access-new",
+          refresh_token: "refresh-new",
+          expires_at: Date.now() + 60 * 60 * 1000,
+        },
+        "already-refreshed-token",
+      );
+      const { presented } = mockRotatingTokenEndpoint("refresh-new");
+
+      await expect(
+        refreshOAuthToken({
+          secretId: secret.id,
+          catalogId: catalog.id,
+          staleAccessToken: "access-old",
+        }),
+      ).resolves.toEqual({ ok: true });
+      expect(presented).toEqual([]);
+    });
+
+    test("refreshes again when the stored token is the stale one", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const catalog = await makeRefreshCatalog(makeInternalMcpCatalog);
+      const secret = await secretManager().createSecret(
+        { access_token: "access-0", refresh_token: "refresh-0" },
+        "stale-token",
+      );
+      const { presented } = mockRotatingTokenEndpoint("refresh-0");
+
+      await expect(
+        refreshOAuthToken({
+          secretId: secret.id,
+          catalogId: catalog.id,
+          staleAccessToken: "access-0",
+        }),
+      ).resolves.toEqual({ ok: true });
+      expect(presented).toEqual(["refresh-0"]);
+    });
+
+    test("concurrent refreshes of one secret spend its refresh token once", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const catalog = await makeRefreshCatalog(makeInternalMcpCatalog);
+      const secret = await secretManager().createSecret(
+        { access_token: "access-0", refresh_token: "refresh-0" },
+        "concurrent-refresh-token",
+      );
+      const { presented } = mockRotatingTokenEndpoint("refresh-0");
+
+      const outcomes = await Promise.all(
+        [1, 2, 3].map(() =>
+          refreshOAuthToken({
+            secretId: secret.id,
+            catalogId: catalog.id,
+            staleAccessToken: "access-0",
+          }),
+        ),
+      );
+
+      expect(outcomes).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+      expect(presented).toEqual(["refresh-0"]);
+      expect(
+        (await secretManager().getSecret(secret.id, { skipCache: true }))
+          ?.secret,
+      ).toMatchObject({ access_token: "access-1", refresh_token: "refresh-1" });
     });
   });
 

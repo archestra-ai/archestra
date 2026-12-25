@@ -48,6 +48,7 @@ import type {
   UsageView,
 } from "@/types";
 import { extractCommonMessageText } from "@/types";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import { toOpenAiStreamUsage } from "./openai-sse-chunk";
 import { PROXY_SDK_MAX_RETRIES } from "./sdk-retry-policy";
@@ -66,9 +67,10 @@ type PerplexityStreamChunk = Perplexity.Types.ChatCompletionChunk;
 // REQUEST ADAPTER
 // =============================================================================
 
-class PerplexityRequestAdapter
-  implements LLMRequestAdapter<PerplexityRequest, PerplexityMessages>
-{
+class PerplexityRequestAdapter implements LLMRequestAdapter<
+  PerplexityRequest,
+  PerplexityMessages
+> {
   readonly provider = "perplexity" as const;
   private request: PerplexityRequest;
   private modifiedModel: string | null = null;
@@ -194,9 +196,7 @@ class PerplexityRequestAdapter
 // RESPONSE ADAPTER
 // =============================================================================
 
-class PerplexityResponseAdapter
-  implements LLMResponseAdapter<PerplexityResponse>
-{
+class PerplexityResponseAdapter implements LLMResponseAdapter<PerplexityResponse> {
   readonly provider = "perplexity" as const;
   private response: PerplexityResponse;
 
@@ -269,9 +269,10 @@ class PerplexityResponseAdapter
 // STREAM ADAPTER
 // =============================================================================
 
-class PerplexityStreamAdapter
-  implements LLMStreamAdapter<PerplexityStreamChunk, PerplexityResponse>
-{
+class PerplexityStreamAdapter implements LLMStreamAdapter<
+  PerplexityStreamChunk,
+  PerplexityResponse
+> {
   readonly provider = "perplexity" as const;
   readonly state: StreamAccumulatorState;
   /** Whether a <think> block has been opened downstream but not yet closed. */
@@ -584,6 +585,8 @@ export const perplexityAdapterFactory: LLMProvider<
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
+    assertProviderApiKey(apiKey, "perplexity");
+
     // Use observable fetch for request duration metrics if agent is provided
     const customFetch = options.agent
       ? metrics.llm.getObservableFetch(

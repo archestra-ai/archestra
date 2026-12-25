@@ -1,10 +1,10 @@
 "use client";
 
-import { DEFAULT_ADMIN_EMAIL, DocsPage } from "@archestra/shared";
+import { DEFAULT_ADMIN_EMAIL } from "@archestra/shared";
 import { AlertTriangle } from "lucide-react";
-import Link from "next/link";
 import { GuardrailsDisabledWarning } from "@/app/openappa/_parts/guardrails-deployment-toggle";
 import { IntentPrefetchLink } from "@/components/intent-prefetch-link";
+import Link from "@/components/link";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,7 +25,6 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useDisableBasicAuth, useFeature } from "@/lib/config/config.query";
-import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useK8sCapabilities } from "@/lib/environment.query";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useShellReady } from "@/lib/shell-deferral";
@@ -89,23 +88,22 @@ export function SidebarWarningsAccordion({
   const showNetworkPolicyWarning =
     capabilities?.networkPolicy?.enforcementStatus === "verified-not-enforced";
 
-  // Null under full white-labeling, where the environments screen carries the
-  // same explanation and stays reachable.
-  const networkPolicyDocsUrl = getFrontendDocsUrl(
-    DocsPage.PlatformDeploymentNetworking,
-    "enforce-workload-egress",
-  );
+  const isCollapsed = sidebarState === "collapsed";
 
   const warnings = [
-    showDefaultCredsWarning && {
-      label: "Change default credentials",
-      href: "/account?highlight=change-password",
-      external: false,
-    },
+    // Expanded, this one is a card of its own (below); the icon rail has no
+    // room for a sentence, so there it joins the warnings menu.
+    showDefaultCredsWarning &&
+      isCollapsed && {
+        label: "Change default credentials",
+        href: DEFAULT_CREDENTIALS_HREF,
+        external: false,
+      },
     showNetworkPolicyWarning && {
+      // The Environments page explains what this means and links the docs.
       label: "Network policy not enforced",
-      href: networkPolicyDocsUrl ?? "/settings/environments",
-      external: networkPolicyDocsUrl !== null,
+      href: "/settings/environments",
+      external: false,
     },
   ].filter((w): w is Warning => Boolean(w));
 
@@ -116,76 +114,98 @@ export function SidebarWarningsAccordion({
     openappaEnabled === true &&
     showGuardrailsStatus &&
     guardrailsDeployment.data?.enabled === false;
-  if (warnings.length === 0 && !showGuardrails) {
+  const showDefaultCredsCard = showDefaultCredsWarning && !isCollapsed;
+  if (warnings.length === 0 && !showGuardrails && !showDefaultCredsCard) {
     return null;
   }
 
-  const isCollapsed = sidebarState === "collapsed";
-
   return (
-    <SidebarGroup className="p-0 ">
-      <SidebarGroupContent>
-        <SidebarMenu>
-          {isCollapsed && warnings.length > 0 ? (
-            <SidebarMenuItem>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <SidebarMenuButton className="text-destructive hover:text-destructive">
-                    <AlertTriangle className="shrink-0" />
-                    <span>Security warnings</span>
-                  </SidebarMenuButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent side="right" align="end">
-                  {warnings.map((w) => (
-                    <DropdownMenuItem
-                      asChild
-                      key={w.label}
-                      className="cursor-pointer"
-                    >
-                      {/* A plain Link: menu items exist only once the menu is
-                          opened, which is already intent. */}
-                      <Link
-                        href={w.href}
-                        {...externalLinkProps(w.label, w.external)}
+    <SidebarGroup className="gap-2 p-0">
+      {showDefaultCredsCard && <DefaultCredentialsCard />}
+      {(warnings.length > 0 || showGuardrails) && (
+        <SidebarGroupContent>
+          <SidebarMenu>
+            {isCollapsed && warnings.length > 0 ? (
+              <SidebarMenuItem>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <SidebarMenuButton className="text-destructive hover:text-destructive">
+                      <AlertTriangle className="shrink-0" />
+                      <span>Security warnings</span>
+                    </SidebarMenuButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent side="right" align="end">
+                    {warnings.map((w) => (
+                      <DropdownMenuItem
+                        asChild
+                        key={w.label}
+                        className="cursor-pointer"
                       >
-                        <span>{w.label}</span>
-                      </Link>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <div
-                data-sidebar="menu-badge"
-                className={cn(
-                  "pointer-events-none absolute right-1 top-1.5 flex h-5 min-w-5 select-none items-center justify-center rounded-md px-1 text-xs font-medium tabular-nums",
-                  "text-destructive",
-                  "group-data-[collapsible=icon]:hidden",
-                )}
-              >
-                {warnings.length}
-              </div>
+                        {/* A plain Link: menu items exist only once the menu is
+                          opened, which is already intent. */}
+                        <Link
+                          href={w.href}
+                          {...externalLinkProps(w.label, w.external)}
+                        >
+                          <span>{w.label}</span>
+                        </Link>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <div
+                  data-sidebar="menu-badge"
+                  className={cn(
+                    "pointer-events-none absolute right-1 top-1.5 flex h-5 min-w-5 select-none items-center justify-center rounded-md px-1 text-xs font-medium tabular-nums",
+                    "text-destructive",
+                    "group-data-[collapsible=icon]:hidden",
+                  )}
+                >
+                  {warnings.length}
+                </div>
 
-              <span
-                className={cn(
-                  "pointer-events-none absolute top-0.5 right-0.5 z-10",
-                  "hidden group-data-[collapsible=icon]:flex",
-                  "h-3.5 min-w-3.5 items-center justify-center rounded-full",
-                  "bg-destructive text-[9px] font-bold leading-none",
-                  "text-destructive-foreground",
-                )}
-              >
-                {warnings.length}
-              </span>
-            </SidebarMenuItem>
-          ) : (
-            warnings.map((w) => <WarningItem key={w.label} {...w} />)
-          )}
-          {showGuardrails && <GuardrailsDisabledWarning />}
-        </SidebarMenu>
-      </SidebarGroupContent>
+                <span
+                  className={cn(
+                    "pointer-events-none absolute top-0.5 right-0.5 z-10",
+                    "hidden group-data-[collapsible=icon]:flex",
+                    "h-3.5 min-w-3.5 items-center justify-center rounded-full",
+                    "bg-destructive text-[9px] font-bold leading-none",
+                    "text-destructive-foreground",
+                  )}
+                >
+                  {warnings.length}
+                </span>
+              </SidebarMenuItem>
+            ) : (
+              warnings.map((w) => <WarningItem key={w.label} {...w} />)
+            )}
+            {showGuardrails && <GuardrailsDisabledWarning />}
+          </SidebarMenu>
+        </SidebarGroupContent>
+      )}
     </SidebarGroup>
   );
 }
+
+/**
+ * A full sentence in a warning-tone card, never cut off, until the password
+ * is changed. The only bordered thing in the sidebar besides its edge.
+ */
+function DefaultCredentialsCard() {
+  return (
+    <div className="rounded-md border border-banner-warning-border bg-banner-warning-bg px-3 py-2 text-xs text-banner-warning-text">
+      The default admin password is still set.{" "}
+      <IntentPrefetchLink
+        href={DEFAULT_CREDENTIALS_HREF}
+        className="font-medium underline underline-offset-2"
+      >
+        Change it
+      </IntentPrefetchLink>
+    </div>
+  );
+}
+
+const DEFAULT_CREDENTIALS_HREF = "/account?highlight=change-password";
 
 function WarningItem({ label, href, external }: Warning) {
   return (

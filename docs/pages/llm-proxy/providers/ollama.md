@@ -2,10 +2,10 @@
 title: Ollama
 description: Connect an Ollama server and choose its native or OpenAI-compatible transport
 order: 6
-lastUpdated: 2026-11-03
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Run models on your own server with Ollama, and use them like any cloud model, with no API key. Pull a model with `ollama pull <model-name>` before you connect it.
 
@@ -28,7 +28,7 @@ Native model IDs cannot be used through the Unified Model API. For that endpoint
 
 ## Generation Parameters
 
-Under **Models**, edit a native model and set **Model parameters**, including `num_ctx`, `num_predict`, temperature, and thinking. Empty fields inherit Ollama's defaults. The OpenAI-compatible transport does not carry these Ollama-specific options.
+Under **Models**, edit a native model and set **Model parameters**, including `num_ctx`, `num_predict`, temperature, and thinking. Empty fields inherit Ollama's defaults. The OpenAI-compatible transport does not carry these Ollama-specific options, except thinking: on a model that reasons, set its [default reasoning effort](/docs/llm-proxy/providers#model-pricing-limits-and-modalities).
 
 If you cap the server's context with `OLLAMA_CONTEXT_LENGTH`, also set `num_ctx` on the model. The server does not report that global cap to Archestra. Models marked **Limited for complex tasks** may be less reliable for agents that call tools.
 

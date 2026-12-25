@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigserial,
+  boolean,
   index,
   inet,
   integer,
@@ -67,6 +68,13 @@ const auditLogsTable = pgTable(
     requestId: text("request_id"),
     sourceIp: inet("source_ip"),
     userAgent: text("user_agent"),
+    /**
+     * Written while audit OTLP export is active and cleared once the
+     * destination accepts the event (observability/audit-log-export.ts), so
+     * an outage or restart resends it instead of losing it. Rows written while
+     * export was off stay false: enabling export does not replay history.
+     */
+    exportPending: boolean("export_pending").notNull().default(false),
   },
   (table) => [
     // Primary list query with same-ms tiebreak.
@@ -122,6 +130,10 @@ const auditLogsTable = pgTable(
     ),
     // Retention sweep.
     index("audit_logs_created_at_idx").on(table.createdAt),
+    // The export worker's queue, oldest first. Empty once export catches up.
+    index("audit_logs_export_pending_seq_idx")
+      .on(table.eventSequence)
+      .where(sql`${table.exportPending}`),
   ],
 );
 

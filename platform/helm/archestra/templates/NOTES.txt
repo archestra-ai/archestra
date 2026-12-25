@@ -1,17 +1,51 @@
 Archestra Platform has been installed!
 
+{{- /*
+  On the first upgrade into a new stable line (for example 1.4.x to 1.5.0), link
+  that line's upgrade guide. The running platform Deployment's version label is
+  the version being replaced. `lookup` returns nothing under `helm template` and
+  dry runs, so Argo CD, Flux and CI renders print nothing extra, and nothing here
+  waits for input.
+*/}}
+{{- $current := .Chart.AppVersion }}
+{{- if and .Release.IsUpgrade (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $current) }}
+{{- $deployment := lookup "apps/v1" "Deployment" .Release.Namespace (include "archestra-platform.fullname" .) }}
+{{- $previous := "" }}
+{{- if $deployment }}
+{{- $previous = index ($deployment.metadata.labels | default dict) "app.kubernetes.io/version" | default "" }}
+{{- end }}
+{{- if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" $previous }}
+{{- $to := semver $current }}
+{{- $from := semver $previous }}
+{{- if semverCompare (printf "<%d.%d.0-0" $to.Major $to.Minor) $previous }}
+{{- $docs := printf "https://archestra.ai/docs/v%d.%d" $to.Major $to.Minor }}
+
+Upgrading from v{{ $from.Major }}.{{ $from.Minor }} to v{{ $to.Major }}.{{ $to.Minor }}:
+{{- if and (eq $from.Major $to.Major) (eq (add1 $from.Minor) $to.Minor) }}
+  Read the upgrade guide before using this release:
+  {{ $docs }}/admin/upgrade-v{{ $from.Major }}-{{ $from.Minor }}-to-v{{ $to.Major }}-{{ $to.Minor }}
+{{- else }}
+  This upgrade skips at least one stable line. Read the upgrade guide of each
+  line in between, starting from the v{{ $to.Major }}.{{ $to.Minor }} docs:
+  {{ $docs }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{- $frontendUrl := index .Values.archestra.env "ARCHESTRA_FRONTEND_URL" | default "" }}
 
 {{- if not $frontendUrl }}
 To access the platform, run the following commands:
 
-  # Forward the backend API (port 9000) and frontend (port 3000)
-  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "archestra-platform.fullname" . }} 9000:9000 3000:3000
+  # Forward the platform (web app and API, port 3000)
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "archestra-platform.fullname" . }} 3000:3000
 {{- end }}
 
 Then visit:
-  - Backend API: http://localhost:9000
-  - Frontend: {{ $frontendUrl | default "http://localhost:3000" }}
+  {{ $frontendUrl | default "http://localhost:3000" }}
+The API is on the same address. Port 9000, the API's former port, still
+answers but is deprecated.
 
 {{- if .Values.archestra.worker.enabled }}
 
@@ -24,14 +58,49 @@ Background worker: running in-process (worker Deployment disabled)
 {{- end }}
 
 {{- $iamAuth := (.Values.archestra.database).iamAuth | default dict }}
+{{- $entraAuth := (.Values.archestra.database).entraAuth | default dict }}
 {{- if or .Values.postgresql.external_database_url (not .Values.postgresql.enabled) }}
 
-Using external PostgreSQL database{{- if $iamAuth.enabled }} (RDS IAM authentication enabled){{- end }}
+Using external PostgreSQL database{{- if $iamAuth.enabled }} (RDS IAM authentication enabled){{- else if $entraAuth.enabled }} (Microsoft Entra ID authentication enabled){{- end }}
 {{- else }}
 
 Using internal PostgreSQL database:
   Database: {{ .Values.postgresql.auth.database }}
   Username: {{ .Values.postgresql.auth.username }}
+{{- end }}
+
+{{- /*
+  Warn, without failing the render, when the connection budget leaves each
+  backend pod a query pool too small for readiness probes and ordinary load.
+  An explicit poolMax or an ARCHESTRA_DATABASE_POOL_MAX from env is the
+  operator's choice and is not checked.
+*/}}
+{{- $minQueryPool := 5 }}
+{{- $database := .Values.archestra.database }}
+{{- if and (ne (toString $database.connectionBudget) "<nil>") (eq (toString $database.poolMax) "<nil>") (ne (include "archestra-platform.databasePoolProvided" . | trim) "true") }}
+{{- $split := include "archestra-platform.databaseBudgetSplit" . | fromJson }}
+{{- if lt (int $split.poolMax) $minQueryPool }}
+
+Database connection pool warning:
+  Each backend pod gets a query pool of {{ int $split.poolMax }} connections, below the recommended minimum of {{ $minQueryPool }}.
+  archestra.database.connectionBudget ({{ int $split.budget }}) split across {{ int $split.peakPods }} peak backend pods
+  is {{ int $split.connectionsPerPod }} connections per pod, and {{ int $split.reserved }} of them are reserved ({{ int $split.cache }} cache,
+  {{ int $split.listeners }} listeners, {{ int $split.guardrails }} Guardrails). Readiness probes use the query pool, so a
+  pool this small can fill under ordinary load and take pods out of service.
+  Do one of these:
+  - Raise archestra.database.connectionBudget, and PostgreSQL max_connections with it.
+  - Lower the peak pod count: HPA maxReplicas, worker replicas, or rollout surge.
+  - Set archestra.database.poolMax explicitly.
+{{- end }}
+{{- end }}
+
+{{- if not .Values.archestra.authSecret.existingSecretName }}
+
+Authentication and encryption keys:
+  The chart generated them in Secret {{ include "archestra-platform.authSecretName" . }}. Back it up with your database.
+  Tools that render this chart with `helm template`, such as Argo CD, cannot read that
+  Secret and would replace the keys on every sync, leaving stored credentials unreadable.
+  With such a tool, create the Secret yourself and set archestra.authSecret.existingSecretName.
 {{- end }}
 
 {{- $legacyOverrides := list }}
@@ -51,4 +120,57 @@ Registry migration notice:
   New companion images are published at ghcr.io/archestra-ai.
   Update these overrides to use this release's images, or your internal mirror.
   Existing versions remain available at their original addresses.
+{{- end }}
+
+{{- /* Deprecated in 1.5.0, removed in 1.6.0. */}}
+{{- $reviewSummaryVars := list }}
+{{- range $name := list "ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER" "ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL" }}
+{{- if index $.Values.archestra.env $name }}
+{{- $reviewSummaryVars = append $reviewSummaryVars (printf "archestra.env.%s" $name) }}
+{{- end }}
+{{- end }}
+{{- if $reviewSummaryVars }}
+
+Deprecated review summary variables:
+{{- range $reviewSummaryVars }}
+  - {{ . }}
+{{- end }}
+  These are removed in 1.6.0. Pick the review summary model in Settings > Guardrails instead.
+  On startup, this release saves them there when an organization key serves the model.
+  Once the setting shows your model, remove these variables.
+{{- end }}
+
+{{- /* Deprecated in 1.6.0, removed in 1.7.0. */}}
+{{- $fileStorageVars := list }}
+{{- range $name := list "ARCHESTRA_FILE_STORAGE_PROVIDER" "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT" "ARCHESTRA_FILE_STORAGE_S3_BUCKET" "ARCHESTRA_FILE_STORAGE_S3_REGION" "ARCHESTRA_FILE_STORAGE_S3_ENDPOINT" "ARCHESTRA_FILE_STORAGE_S3_FORCE_PATH_STYLE" "ARCHESTRA_FILE_STORAGE_S3_ACCESS_KEY_ID" "ARCHESTRA_FILE_STORAGE_S3_SECRET_ACCESS_KEY" "ARCHESTRA_FILE_STORAGE_S3_KEY_PREFIX" }}
+{{- if index $.Values.archestra.env $name }}
+{{- $fileStorageVars = append $fileStorageVars (printf "archestra.env.%s" $name) }}
+{{- end }}
+{{- end }}
+{{- if $fileStorageVars }}
+
+Deprecated file storage variables:
+{{- range $fileStorageVars }}
+  - {{ . }}
+{{- end }}
+  These are removed in 1.7.0. Uploaded files are stored in a blob provider picked in Settings > Agents > File Storage.
+  On startup, this release creates a blob provider from these variables and selects it there.
+  Once the setting shows that blob provider, remove these variables.
+{{- end }}
+{{- if and (eq .Values.archestra.fileStorage.provider "filesystem") (ne .Values.archestra.fileStorage.filesystem.mountPath "/data/archestra_results") }}
+
+File storage volume path:
+  archestra.fileStorage.filesystem.mountPath is {{ .Values.archestra.fileStorage.filesystem.mountPath | quote }}.
+  From 1.7.0, filesystem blob providers only use /data/archestra_results.
+  Mount the volume there before upgrading to 1.7.0.
+{{- end }}
+
+{{- /* Remove after 1.5.0, when the Artifact Registry chart stops getting versions. */}}
+{{- if semverCompare "<1.5.1-0" .Chart.Version }}
+
+Chart registry notice:
+  This chart is published at oci://ghcr.io/archestra-ai/helm-charts/archestra-platform.
+  oci://europe-west1-docker.pkg.dev/friendly-path-465518-r6/archestra-public/helm-charts/archestra-platform
+  gets no versions after 1.5.0. If you install, upgrade, or sync (Argo CD, Flux, Terraform)
+  from that address, switch to the GHCR address. Versions already there stay available.
 {{- end }}

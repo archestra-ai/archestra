@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { AgentCard } from "@a2a-js/sdk";
 import { DefaultAgentCardResolver } from "@a2a-js/sdk/client";
 import { and, eq } from "drizzle-orm";
-import type { Agent as UndiciAgent } from "undici";
+import type { Dispatcher } from "undici";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import db, { schema } from "@/database";
 import { A2aConnectionModel, A2aRemoteAgentModel, ToolModel } from "@/models";
@@ -587,10 +587,11 @@ function inspectResolvedCard(params: {
   authType?: A2aConnectionAuthType;
   apiKeyHeader?: string;
 }): A2aRemoteAgentInspection {
-  const card = structuredClone(params.card) as unknown as Record<
-    string,
-    unknown
-  >;
+  // The card is whatever JSON the discovery URL answered, `null` included.
+  const card: unknown = structuredClone(params.card);
+  if (!isRecord(card)) {
+    throw new ApiError(400, "The Agent Card must be a JSON object");
+  }
   const name = typeof card.name === "string" ? card.name.trim() : "";
   if (!name) throw new ApiError(400, "Agent Card name is required");
   const description =
@@ -922,7 +923,7 @@ async function fetchA2a(params: {
 
 async function createPinnedA2aDispatcher(
   hostname: string,
-): Promise<UndiciAgent> {
+): Promise<Dispatcher> {
   const pinned = await createPinnedOutboundDispatcher({ hostname });
   if (!pinned.ok) {
     if (pinned.reason === "unresolved_host") {

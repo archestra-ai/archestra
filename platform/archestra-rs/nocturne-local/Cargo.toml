@@ -1,0 +1,35 @@
+[package]
+name = "nocturne-local"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+indexmap = { version = "2", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+nocturne_core = { path = "../nocturne-core", features = ["clap"] }
+nocturne-curator-agent = { path = "../nocturne-curator-agent", features = ["claude"] }
+getrandom = "0.3"
+nitpicker-agent = "0.8"
+reqwest = { version = "0.13", features = ["json"] }
+rig-core = "0.47"
+# The local app's one database file: SQLite compiled in, no system library.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+toml = "1.1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "time", "sync", "fs"] }
+# Stopping a run: the runner cancels, the pipeline drops its work at the next await.
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+# A loopback decision endpoint for the decision client's tests.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+
+[features]
+# A scripted model with no network and no spend (`fake::FakeModel`) and a synthetic home to run
+# it over, for programs that drive a whole run in their own tests. Never in a release build.
+fake-model = []

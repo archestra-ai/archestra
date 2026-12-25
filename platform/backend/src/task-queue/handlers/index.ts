@@ -1,4 +1,5 @@
 import { runBackfill } from "@/auto-routing/backfill";
+import { port } from "@/models/ports";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { threadStates } from "@/openappa/thread-state";
 import { deleteExpiredUnenforcedRecords } from "@/openappa/unenforced";
@@ -12,6 +13,7 @@ import { runAutomaticOpenAppaPolicyTests } from "@/services/openappa-policy-test
 import type { TaskQueueService } from "../task-queue";
 import { handleAgentRunAttentionNotice } from "./agent-run-attention-notice-handler";
 import { handleAuditLogCleanup } from "./audit-log-cleanup-handler";
+import { handleAuditLogExport } from "./audit-log-export-handler";
 import { autoRoutingDispatcher } from "./auto-routing-dispatch-handler";
 import { handleAutoRoutingFit } from "./auto-routing-fit-handler";
 import { handleBatchEmbedding } from "./batch-embedding-handler";
@@ -21,24 +23,29 @@ import { handleCheckDuePluginGithubSyncs } from "./check-due-plugin-github-syncs
 import { handleCheckDueScheduleTriggers } from "./check-due-schedule-triggers-handler";
 import { handleCheckDueSkillGithubSyncs } from "./check-due-skill-github-syncs-handler";
 import { handleConnectorSync } from "./connector-sync-handler";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed, no-op unless the feature is enabled
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed, no-op unless the feature is enabled
 import { handleContentEncryptionBackfill } from "./content-encryption-backfill-handler.ee";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed, gated at boot by the retention license gate
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed, gated at boot by the retention license gate
 import { handleContentRetentionCleanup } from "./content-retention-cleanup-handler.ee";
+import { handleCostExport, handleCostExportRun } from "./cost-export-handler";
 import { handleHeadlessSandboxCleanup } from "./headless-sandbox-cleanup-handler";
 import { handleInteractionSessionPreviewBackfill } from "./interaction-session-preview-backfill-handler";
 import { handleInteractionUserActivityRebuild } from "./interaction-user-activity-rebuild-handler";
 import { handleKbBm25StatsRefresh } from "./kb-bm25-stats-refresh-handler";
 import { handleLlmModelSync } from "./llm-model-sync-handler";
 import { handleLlmUsageRollup } from "./llm-usage-rollup-handler";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed, a no-op until the archive is configured
+import { handleLogArchive } from "./log-archive-handler.ee";
 import { handleMcpToolDescriptionBackfill } from "./mcp-tool-description-backfill-handler";
 import { handleModelCostBackfill } from "./model-cost-backfill-handler";
+import { handleNocturneTrajectoryCleanup } from "./nocturne-trajectory-cleanup-handler";
 import { handleP4ShimReconcile } from "./p4-shim-reconcile-handler";
 import { handlePermissionSync } from "./permission-sync-handler";
 import { handlePluginGithubSync } from "./plugin-github-sync-handler";
 import { handleScheduleTriggerRunExecution } from "./schedule-trigger-run-handler";
 import { handleSkillGithubSync } from "./skill-github-sync-handler";
 import { handleSkillPublicationBackfill } from "./skill-publication-backfill-handler";
+import { handleTaskHistoryCleanup } from "./task-history-cleanup-handler";
 import { reconcileToolSearchTexts } from "./tool-search-text-reconcile-handler";
 
 export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
@@ -46,6 +53,9 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
   taskQueueService.registerHandler(
     "jira_chatops_event",
     handleJiraChatOpsEvent,
+  );
+  taskQueueService.registerHandler("chatops_message_replay", async (payload) =>
+    (await port("chatOpsMessageReplay")).handleChatOpsMessageReplay(payload),
   );
   taskQueueService.registerHandler(
     "agent_run_attention_notice",
@@ -56,6 +66,9 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
     handleInteractionUserActivityRebuild,
   );
   taskQueueService.registerHandler("llm_usage_rollup", handleLlmUsageRollup);
+  taskQueueService.registerHandler("cost_export", handleCostExport);
+  taskQueueService.registerHandler("cost_export_run", handleCostExportRun);
+  taskQueueService.registerHandler("log_archive", handleLogArchive);
   taskQueueService.registerHandler("connector_sync", handleConnectorSync);
   taskQueueService.registerHandler("batch_embedding", handleBatchEmbedding);
   taskQueueService.registerHandler("permission_sync", handlePermissionSync);
@@ -75,11 +88,34 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
     "schedule_trigger_run_execute",
     handleScheduleTriggerRunExecution,
   );
+  taskQueueService.registerHandler(
+    "webhook_trigger_delivery_execute",
+    async (payload) =>
+      (await port("webhookTriggerDelivery")).handleWebhookTriggerDelivery(
+        payload,
+      ),
+  );
+  taskQueueService.registerHandler(
+    "webhook_trigger_delivery_cleanup",
+    async () =>
+      (
+        await port("webhookTriggerDelivery")
+      ).handleWebhookTriggerDeliveryCleanup(),
+  );
   taskQueueService.registerHandler("p4_shim_reconcile", handleP4ShimReconcile);
   taskQueueService.registerHandler("audit_log_cleanup", handleAuditLogCleanup);
   taskQueueService.registerHandler(
+    "nocturne_trajectory_cleanup",
+    handleNocturneTrajectoryCleanup,
+  );
+  taskQueueService.registerHandler("audit_log_export", handleAuditLogExport);
+  taskQueueService.registerHandler(
     "headless_sandbox_cleanup",
     handleHeadlessSandboxCleanup,
+  );
+  taskQueueService.registerHandler(
+    "task_history_cleanup",
+    handleTaskHistoryCleanup,
   );
   taskQueueService.registerHandler(
     "kb_bm25_stats_refresh",
@@ -154,6 +190,11 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
     reconcileToolSearchTexts,
   );
   taskQueueService.registerHandler("llm_model_sync", handleLlmModelSync);
+  taskQueueService.registerHandler(
+    "nocturne_run_v2",
+    async (payload, context) =>
+      (await port("nocturneRun")).handleNocturneRun(payload, context),
+  );
   taskQueueService.registerHandler("auto_routing_dispatch", () =>
     autoRoutingDispatcher.dispatch(),
   );

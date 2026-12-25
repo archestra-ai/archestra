@@ -1,5 +1,6 @@
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
+import { z } from "zod";
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
@@ -11,6 +12,8 @@ export async function recordOpenAppaClientFailure(params: {
   session: OpenAppaSession;
   toolCallId: string;
   ruling: string;
+  /** The agent or LLM proxy the request came through. */
+  agentId: string;
 }) {
   if (!enterpriseTier.isOpenappaActive() || !config.openappa.yellEnabled)
     return;
@@ -24,6 +27,11 @@ export async function recordOpenAppaClientFailure(params: {
       toolCallId: `client-failure:${params.toolCallId}`,
       message,
       withTrajectory: false,
+      // The Guardrails log names the agent beside the report. An id that is
+      // not an agent's must not cost the report itself.
+      agentId: z.uuid().safeParse(params.agentId).success
+        ? params.agentId
+        : undefined,
     });
     // Host integration diagnostics stay local: these are not an agent-vouched
     // upstream report. Include no prompts, arguments, outputs, or credentials.

@@ -8,7 +8,6 @@ import type { Azure } from "@/types";
 import { azureAdapterFactory } from "./azure";
 import { azureRealtimeAdapterFactory } from "./azure-realtime";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: MSW helper registers test lifecycle hooks.
 const server = useMswServer();
 
 describe("Azure audio streaming", () => {

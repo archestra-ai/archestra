@@ -342,7 +342,7 @@ export function LogsBody({
       >
         {logs.lines.map((line, i) => (
           <div
-            // biome-ignore lint/suspicious/noArrayIndexKey: log lines are append-only
+            // oxlint-disable-next-line react/no-array-index-key -- log lines are append-only
             key={i}
             data-n={i + 1}
             className={cn(

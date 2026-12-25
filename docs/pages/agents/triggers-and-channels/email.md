@@ -2,10 +2,10 @@
 title: Incoming Email
 description: Give each agent an email address that runs the agent and replies in the thread
 order: 2
-lastUpdated: 2026-10-05
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Give each agent an email address. Send it an email, and the agent answers in the same thread. The email is its prompt.
 
@@ -19,7 +19,7 @@ You need:
 
 - **A Microsoft 365 mailbox** for agent mail, such as `agents@example.com`.
 - A Microsoft Entra app registration with the Microsoft Graph application permissions `Mail.Read` and `Mail.Send`, admin consent, and a client secret.
-- **A public HTTPS URL** for Archestra, so Microsoft can tell it about new mail. A local instance can use a tunnel, such as ngrok.
+- **A public HTTPS URL** for Archestra's [mail webhook](/docs/admin/deployment/networking#public-webhook-endpoints), so Microsoft can tell it about new mail. A local instance can use a tunnel, such as ngrok.
 
 1. Set these on the backend, and restart it:
 
@@ -35,7 +35,9 @@ You need:
 
 ![The incoming email setup steps in Settings](/docs/automated_screenshots/agents-triggers-and-channels-email_setup.webp)
 
-Archestra renews the subscription before it expires. To skip the wizard, set [`ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_WEBHOOK_URL`](/docs/admin/deployment/configuration#ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_WEBHOOK_URL) to `https://<your-archestra-host>/api/webhooks/incoming-email`. For another domain in agent addresses, set [`ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_EMAIL_DOMAIN`](/docs/admin/deployment/configuration#ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_EMAIL_DOMAIN).
+Archestra renews the subscription before it expires, and accepts only notifications signed by Microsoft. Keep **Assignment required** off for the Entra app, or Microsoft can't sign them. You can also [limit the webhook to Microsoft's addresses](/docs/admin/deployment/networking#allow-only-known-senders).
+
+To skip the wizard, set [`ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_WEBHOOK_URL`](/docs/admin/deployment/configuration#ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_WEBHOOK_URL) to `https://<your-archestra-host>/api/webhooks/incoming-email`. For another domain in agent addresses, set [`ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_EMAIL_DOMAIN`](/docs/admin/deployment/configuration#ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_EMAIL_DOMAIN).
 
 ## Give an Agent an Address
 

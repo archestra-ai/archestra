@@ -18,13 +18,13 @@ import {
 const API_ORIGIN = "http://localhost:9000";
 const PROVIDER_KEY_ID = "11111111-2222-4333-8444-555555555555";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
 vi.mock("@/lib/hooks/use-app-name");
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props
@@ -33,9 +33,9 @@ vi.mock("next/image", () => ({
   ),
 }));
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import VirtualKeysPage from "./page";
 
@@ -179,6 +179,165 @@ describe("VirtualKeysPage provider-key filter", () => {
     ).toHaveTextContent("All provider keys");
   });
 
+  it("opens the key a link names with ?edit=", async () => {
+    virtualKeys = [
+      {
+        id: "22222222-3333-4444-8555-666666666666",
+        name: "Regional key",
+        keyType: "standard",
+        tokenStart: "arch_abc",
+        authorId: "user-1",
+        authorName: "Current User",
+        scope: "personal",
+        teams: [],
+        providerApiKeys: [],
+        expiresAt: null,
+        lastUsedAt: null,
+        labels: [],
+      },
+    ];
+
+    // Editing a key is granted per key, not organization-wide.
+    vi.mocked(useHasPermissions).mockImplementation(
+      (permissions, scope) =>
+        ({
+          data:
+            !(
+              "llmVirtualKey" in permissions &&
+              permissions.llmVirtualKey?.includes("update")
+            ) || scope === "22222222-3333-4444-8555-666666666666",
+          isPending: false,
+        }) as unknown as ReturnType<typeof useHasPermissions>,
+    );
+
+    renderPage(
+      "keyType=standard&search=Regional%20key&edit=22222222-3333-4444-8555-666666666666",
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: "Regional key" }),
+    ).toBeInTheDocument();
+  });
+
+  it("only filters to the key a link names without the right to edit it", async () => {
+    virtualKeys = [
+      {
+        id: "22222222-3333-4444-8555-666666666666",
+        name: "Regional key",
+        keyType: "standard",
+        tokenStart: "arch_abc",
+        authorId: "user-1",
+        authorName: "Current User",
+        scope: "personal",
+        teams: [],
+        providerApiKeys: [],
+        expiresAt: null,
+        lastUsedAt: null,
+        labels: [],
+      },
+    ];
+
+    vi.mocked(useHasPermissions).mockImplementation(
+      (permissions) =>
+        ({
+          data: !(
+            "llmVirtualKey" in permissions &&
+            permissions.llmVirtualKey?.includes("update")
+          ),
+          isPending: false,
+        }) as unknown as ReturnType<typeof useHasPermissions>,
+    );
+
+    renderPage(
+      "keyType=standard&search=Regional%20key&edit=22222222-3333-4444-8555-666666666666",
+    );
+
+    expect(await screen.findByText("Regional key")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("names the model pools and auto routers a key without provider keys runs on", async () => {
+    window.localStorage.setItem("archestra-llm-virtual-keys-view", "table");
+    const id = "33333333-3333-4444-8555-666666666666";
+    virtualKeys = [
+      {
+        id,
+        name: "Pool key",
+        keyType: "standard",
+        tokenStart: "arch_abc",
+        authorId: "user-1",
+        authorName: "Current User",
+        scope: "personal",
+        teams: [],
+        providerApiKeys: [],
+        expiresAt: null,
+        lastUsedAt: null,
+        labels: [],
+      },
+    ];
+    server.use(
+      http.get(`${API_ORIGIN}/api/model-pools`, () =>
+        HttpResponse.json([
+          { id: "pool-1", name: "fast-pool", virtualApiKeyIds: [id] },
+          { id: "pool-2", name: "other-pool", virtualApiKeyIds: [] },
+        ]),
+      ),
+      http.get(`${API_ORIGIN}/api/auto-routing/routers/available`, () =>
+        HttpResponse.json([
+          { id: "router-1", name: "auto:support", virtualApiKeyIds: [id] },
+        ]),
+      ),
+    );
+
+    renderPage("");
+
+    const table = await screen.findByRole("table");
+    expect(
+      await within(table).findByText("fast-pool, auto:support"),
+    ).toBeInTheDocument();
+    expect(within(table).queryByText("None")).not.toBeInTheDocument();
+  });
+
+  it("does not say None for a key whose pools the viewer cannot read", async () => {
+    window.localStorage.setItem("archestra-llm-virtual-keys-view", "table");
+    virtualKeys = [
+      {
+        id: "44444444-3333-4444-8555-666666666666",
+        name: "Pool key",
+        keyType: "standard",
+        tokenStart: "arch_abc",
+        authorId: "user-1",
+        authorName: "Current User",
+        scope: "personal",
+        teams: [],
+        providerApiKeys: [],
+        expiresAt: null,
+        lastUsedAt: null,
+        labels: [],
+      },
+    ];
+    vi.mocked(useHasPermissions).mockImplementation(
+      (permissions) =>
+        ({
+          data: !("llmModel" in permissions),
+          isPending: false,
+        }) as unknown as ReturnType<typeof useHasPermissions>,
+    );
+    server.use(
+      http.get(`${API_ORIGIN}/api/auto-routing/routers/available`, () =>
+        HttpResponse.json([]),
+      ),
+    );
+
+    renderPage("");
+
+    const table = await screen.findByRole("table");
+    const row = (await within(table).findByText("Pool key")).closest("tr");
+    if (!row) throw new Error("Missing row");
+    expect(within(row).getByText("—")).toBeInTheDocument();
+    expect(within(row).queryByText("None")).not.toBeInTheDocument();
+  });
+
   it("keeps identity, access, and activity scannable without separate metadata columns", async () => {
     window.localStorage.setItem("archestra-llm-virtual-keys-view", "table");
     virtualKeys = [
@@ -200,8 +359,12 @@ describe("VirtualKeysPage provider-key filter", () => {
 
     renderPage("");
 
-    const table = await screen.findByRole("table");
-    expect(await within(table).findByText("Regional key")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("table")).getByText("Regional key"),
+      ).toBeInTheDocument(),
+    );
+    const table = screen.getByRole("table");
     expect(
       within(table).getByRole("button", { name: "View 1 label" }),
     ).toBeInTheDocument();

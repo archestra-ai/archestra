@@ -67,15 +67,20 @@ describe("WebSocketService", () => {
   beforeEach(() => {
     FakeWebSocket.instances = [];
     globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    // The socket's address is the page's own origin.
+    vi.stubGlobal("window", {
+      location: { protocol: "http:", host: "localhost:3000" },
+    });
   });
 
   afterEach(() => {
     globalThis.WebSocket = OriginalWebSocket;
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   test("does not connect to the HTTP-only MSW integration backend", async () => {
-    vi.stubEnv("NEXT_PUBLIC_API_MOCKING", "enabled");
+    vi.stubEnv("VITE_API_MOCKING", "enabled");
     vi.resetModules();
     const { default: websocketService } = await import("./websocket");
 

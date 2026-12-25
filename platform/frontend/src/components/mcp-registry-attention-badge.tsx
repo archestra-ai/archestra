@@ -1,17 +1,24 @@
 "use client";
 
-import Link from "next/link";
+import { DEFAULT_RESOURCE_ACCESS_RELATIONS } from "@archestra/shared";
+import Link from "@/components/link";
+import {
+  RESOURCE_ACCESS_PARAM,
+  serializeAccess,
+} from "@/components/resource-access-params";
 import { SidebarMenuAction } from "@/components/ui/sidebar";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useMcpDeploymentStatuses } from "@/lib/mcp/mcp-server.query";
 import {
+  attentionCatalogIds,
   attentionKindCounts,
+  type McpServerIssue,
   type McpServerIssueKind,
 } from "@/lib/mcp/mcp-server-issues";
+import { useMcpDeploymentStatuses } from "@/lib/mcp/mcp-server.query";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
 import { useShellReady } from "@/lib/shell-deferral";
 
@@ -20,9 +27,9 @@ import { useShellReady } from "@/lib/shell-deferral";
  * running, needs re-authentication), so problems are visible from any page. Reads the same cached registry queries the
  * registry page uses; renders nothing while the fleet is clean.
  *
- * The count links to the rows it is counting. The registry's default Action
- * required ordering also puts them first instead of hiding them behind
- * pagination. It renders as a `SidebarMenuAction` — a sibling of the nav
+ * The count links to the rows it is counting (see `attentionListHref`). The
+ * registry's default Action required ordering also puts them first instead of
+ * hiding them behind pagination. It renders as a `SidebarMenuAction` — a sibling of the nav
  * item's own link, not a child of it — because an anchor may not contain
  * another anchor.
  *
@@ -51,20 +58,15 @@ export function McpRegistryAttentionBadge() {
       <TooltipTrigger asChild>
         <SidebarMenuAction
           asChild
-          // `SidebarMenuAction` is shadcn's square icon-button slot, so it
-          // arrives `rounded-md` and `aspect-square`. Neither suits a count:
-          // badges in this design system are circles (`Badge`, the
-          // collapsed-rail warning count, the registry filter count), and a
-          // square-aspect box grows *taller* as the number gets wider, so a
-          // three-digit count outgrew the 20px row. Fixing the height and
-          // rounding it fully gives a circle at one digit and a pill beyond
-          // that, which is what every other count here does. Colours come from
-          // the theme's destructive hue as a soft tinted chip, matching the
-          // sidebar's other chips rather than a solid red disc.
-          className="aspect-auto h-5 w-auto min-w-5 rounded-full bg-sidebar-attention px-1 text-[11px] font-semibold tabular-nums text-sidebar-attention-foreground hover:bg-sidebar-attention hover:text-sidebar-attention-foreground"
+          // A neutral, muted number rather than a red badge: the tooltip says
+          // what it counts, and red stays for warnings the reader must act on
+          // now. `SidebarMenuAction` arrives square (`aspect-square`), which
+          // grows taller as the number gets wider; a fixed height keeps it in
+          // the 32px row.
+          className="aspect-auto h-5 w-auto min-w-5 px-1 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
         >
           <Link
-            href="/mcp/registry?status=needs-my-action"
+            href={attentionListHref(issuesByCatalog)}
             data-testid="sidebar-mcp-registry-attention-count"
             aria-label={`${summary}, show them`}
           >
@@ -90,6 +92,30 @@ export function McpRegistryAttentionBadge() {
 // ============================================================================
 // Internal
 // ============================================================================
+
+/**
+ * The registry list the count opens: the viewer's Action required facet. The
+ * default list leaves out items the viewer reaches only through Admin access.
+ * The count includes one only when the viewer's own connection or install on
+ * it needs them, and then the link turns Admin access on, so the rows it
+ * opens are the rows it counted.
+ */
+function attentionListHref(
+  issuesByCatalog: Map<string, McpServerIssue[]>,
+): string {
+  const href = "/mcp/registry?status=needs-my-action";
+  const needsAdminAccess = attentionCatalogIds(issuesByCatalog, {
+    audience: "you",
+  }).some((catalogId) =>
+    issuesByCatalog.get(catalogId)?.some((issue) => issue.adminAccessOnly),
+  );
+  if (!needsAdminAccess) return href;
+  const access = serializeAccess([
+    ...DEFAULT_RESOURCE_ACCESS_RELATIONS,
+    "others",
+  ]);
+  return `${href}&${RESOURCE_ACCESS_PARAM}=${access}`;
+}
 
 /** The predicate after a count, e.g. "3 failed to start". */
 const KIND_PHRASE: Record<McpServerIssueKind, (count: number) => string> = {

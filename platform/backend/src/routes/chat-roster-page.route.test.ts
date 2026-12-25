@@ -234,380 +234,384 @@ describe("bounded chat roster", () => {
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  test.for([
-    "admin",
-    "member",
-  ] as const)("preserves %s audience visibility and cursor ordering across grant subjects", async (role, {
-    makeMember,
-    makeUser,
-    makeAgent,
-    makeTeam,
-    makeTeamMember,
-    makeOrganization,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role });
-    const other = await makeUser();
-    await makeMember(other.id, ctx.organizationId);
-    const team = await makeTeam(ctx.organizationId, ctx.user.id);
-    await makeTeamMember(team.id, ctx.user.id);
-    const foreignOrg = await makeOrganization();
-    const unrelatedTeam = await makeTeam(ctx.organizationId, other.id);
-    const subjectCases: Array<{
-      name: string;
-      grants: ResourcePermissionGrant[];
-    }> = [
+  test.for(["admin", "member"] as const)(
+    "preserves %s audience visibility and cursor ordering across grant subjects",
+    async (
+      role,
       {
-        name: "Organization read",
-        grants: [
-          { subject: { type: "organization", id: "*" }, actions: ["read"] },
-        ],
+        makeMember,
+        makeUser,
+        makeAgent,
+        makeTeam,
+        makeTeamMember,
+        makeOrganization,
       },
-      {
-        name: "Role read",
-        grants: [{ subject: { type: "role", id: role }, actions: ["read"] }],
-      },
-      {
-        name: "Team read",
-        grants: [{ subject: { type: "team", id: team.id }, actions: ["read"] }],
-      },
-      {
-        name: "Unrelated role read",
-        grants: [
-          {
-            subject: { type: "role", id: "unrelated-role" },
-            actions: ["read"],
-          },
-        ],
-      },
-      {
-        name: "Unrelated team read",
-        grants: [
-          {
-            subject: { type: "team", id: unrelatedTeam.id },
-            actions: ["read"],
-          },
-        ],
-      },
-      {
-        name: "Named user read",
-        grants: [
-          { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
-        ],
-      },
-      {
-        name: "Service account read",
-        grants: [
-          {
-            subject: { type: "serviceAccount", id: crypto.randomUUID() },
-            actions: ["read"],
-          },
-        ],
-      },
-      {
-        name: "Organization use only",
-        grants: [
-          { subject: { type: "organization", id: "*" }, actions: ["use"] },
-        ],
-      },
-      {
-        name: "Role use with named reader",
-        grants: [
-          { subject: { type: "role", id: role }, actions: ["use"] },
-          { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
-        ],
-      },
-      {
-        name: "Team update with named reader",
-        grants: [
-          { subject: { type: "team", id: team.id }, actions: ["update"] },
-          { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
-        ],
-      },
-      {
-        name: "Mixed organization and team read",
-        grants: [
-          { subject: { type: "team", id: team.id }, actions: ["read"] },
-          { subject: { type: "organization", id: "*" }, actions: ["read"] },
-        ],
-      },
-      {
-        name: "Duplicate team read",
-        grants: Array.from({ length: 2 }, () => ({
-          subject: { type: "team" as const, id: team.id },
-          actions: ["read" as const],
-        })),
-      },
-      {
-        name: "Foreign scope policy",
-        grants: [
-          { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
-        ],
-      },
-      {
-        name: "Other resource policy",
-        grants: [
-          { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
-        ],
-      },
-    ];
-    for (const action of ResourcePermissionActionSchema.options.filter(
-      (action) => action !== "read",
-    )) {
-      subjectCases.push({
-        name: `Organization ${action} with named reader`,
-        grants: [
-          { subject: { type: "organization", id: "*" }, actions: [action] },
-          { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
-        ],
-      });
-    }
-    const expectedShared = new Set<string>();
-    // Personal agents whose own policy names the caller as a reader.
-    const namedShares = new Set<string>();
-    for (const item of subjectCases) {
-      const agent = await makeAgent({
-        organizationId: ctx.organizationId,
-        authorId: other.id,
-        agentType: "agent",
-        access: "personal",
-        name: item.name,
-      });
-      await db.transaction(async (tx) =>
-        ResourcePermissionPolicyModel.updatePresetUpgradePolicy({
-          tx,
-          policy: {
-            organizationId: ctx.organizationId,
-            resource: "agent",
-            scope: agent.id,
-          },
-          grants: [
-            { subject: { type: "user", id: other.id }, actions: ["read"] },
-            ...item.grants,
-          ],
-        }),
-      );
-      if (
-        item.name === "Foreign scope policy" ||
-        item.name === "Other resource policy"
-      ) {
-        await ResourcePermissionPolicyModel.replace({
-          organizationId:
-            item.name === "Foreign scope policy"
-              ? foreignOrg.id
-              : ctx.organizationId,
-          resource:
-            item.name === "Other resource policy" ? "mcpGateway" : "agent",
-          scope: agent.id,
-          revision: 0,
+    ) => {
+      await makeMember(ctx.user.id, ctx.organizationId, { role });
+      const other = await makeUser();
+      await makeMember(other.id, ctx.organizationId);
+      const team = await makeTeam(ctx.organizationId, ctx.user.id);
+      await makeTeamMember(team.id, ctx.user.id);
+      const foreignOrg = await makeOrganization();
+      const unrelatedTeam = await makeTeam(ctx.organizationId, other.id);
+      const subjectCases: Array<{
+        name: string;
+        grants: ResourcePermissionGrant[];
+      }> = [
+        {
+          name: "Organization read",
           grants: [
             { subject: { type: "organization", id: "*" }, actions: ["read"] },
           ],
+        },
+        {
+          name: "Role read",
+          grants: [{ subject: { type: "role", id: role }, actions: ["read"] }],
+        },
+        {
+          name: "Team read",
+          grants: [
+            { subject: { type: "team", id: team.id }, actions: ["read"] },
+          ],
+        },
+        {
+          name: "Unrelated role read",
+          grants: [
+            {
+              subject: { type: "role", id: "unrelated-role" },
+              actions: ["read"],
+            },
+          ],
+        },
+        {
+          name: "Unrelated team read",
+          grants: [
+            {
+              subject: { type: "team", id: unrelatedTeam.id },
+              actions: ["read"],
+            },
+          ],
+        },
+        {
+          name: "Named user read",
+          grants: [
+            { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
+          ],
+        },
+        {
+          name: "Service account read",
+          grants: [
+            {
+              subject: { type: "serviceAccount", id: crypto.randomUUID() },
+              actions: ["read"],
+            },
+          ],
+        },
+        {
+          name: "Organization use only",
+          grants: [
+            { subject: { type: "organization", id: "*" }, actions: ["use"] },
+          ],
+        },
+        {
+          name: "Role use with named reader",
+          grants: [
+            { subject: { type: "role", id: role }, actions: ["use"] },
+            { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
+          ],
+        },
+        {
+          name: "Team update with named reader",
+          grants: [
+            { subject: { type: "team", id: team.id }, actions: ["update"] },
+            { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
+          ],
+        },
+        {
+          name: "Mixed organization and team read",
+          grants: [
+            { subject: { type: "team", id: team.id }, actions: ["read"] },
+            { subject: { type: "organization", id: "*" }, actions: ["read"] },
+          ],
+        },
+        {
+          name: "Duplicate team read",
+          grants: Array.from({ length: 2 }, () => ({
+            subject: { type: "team" as const, id: team.id },
+            actions: ["read" as const],
+          })),
+        },
+        {
+          name: "Foreign scope policy",
+          grants: [
+            { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
+          ],
+        },
+        {
+          name: "Other resource policy",
+          grants: [
+            { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
+          ],
+        },
+      ];
+      for (const action of ResourcePermissionActionSchema.options.filter(
+        (action) => action !== "read",
+      )) {
+        subjectCases.push({
+          name: `Organization ${action} with named reader`,
+          grants: [
+            { subject: { type: "organization", id: "*" }, actions: [action] },
+            { subject: { type: "user", id: ctx.user.id }, actions: ["read"] },
+          ],
         });
       }
-      if (
-        [
-          "Organization read",
-          "Role read",
-          "Team read",
-          "Mixed organization and team read",
-          "Duplicate team read",
-        ].includes(item.name) ||
-        (role === "admin" &&
-          ["Unrelated role read", "Unrelated team read"].includes(item.name))
-      )
-        expectedShared.add(agent.id);
-      else if (
-        item.grants.some(
-          (grant) =>
-            grant.subject.type === "user" &&
-            grant.subject.id === ctx.user.id &&
-            grant.actions.includes("read"),
-        )
-      )
-        namedShares.add(agent.id);
-    }
-    const own = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      access: "personal",
-      name: "Own personal",
-    });
-    const foreign = await makeAgent({
-      organizationId: foreignOrg.id,
-      agentType: "agent",
-      access: "org",
-    });
-    const deleted = await makeAgent({
-      organizationId: ctx.organizationId,
-      agentType: "agent",
-      access: "org",
-    });
-    await AgentModel.delete(deleted.id);
-    const builtin = await makeAgent({
-      organizationId: ctx.organizationId,
-      agentType: "agent",
-      access: "org",
-      builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG },
-    });
-    const legacy = await get("/api/agents/chat-roster");
-    const expected = legacy.filter(
-      (agent: {
-        id: string;
-        builtIn: boolean;
-        scope: string;
-        authorId: string | null;
-      }) =>
-        (!agent.builtIn || agent.id === builtin.id) &&
-        (agent.scope !== "personal" ||
-          agent.authorId === ctx.user.id ||
-          agent.id === builtin.id ||
-          namedShares.has(agent.id)),
-    );
-    expected.sort(
-      (
-        a: { scope: string; name: string; id: string },
-        b: { scope: string; name: string; id: string },
-      ) => {
-        const rank = (scope: string) =>
-          scope === "personal" ? 0 : scope === "team" ? 1 : 2;
-        return (
-          rank(a.scope) - rank(b.scope) ||
-          Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)) ||
-          a.id.localeCompare(b.id)
+      const expectedShared = new Set<string>();
+      // Personal agents whose own policy names the caller as a reader.
+      const namedShares = new Set<string>();
+      for (const item of subjectCases) {
+        const agent = await makeAgent({
+          organizationId: ctx.organizationId,
+          authorId: other.id,
+          agentType: "agent",
+          access: "personal",
+          name: item.name,
+        });
+        await db.transaction(async (tx) =>
+          ResourcePermissionPolicyModel.updatePresetUpgradePolicy({
+            tx,
+            policy: {
+              organizationId: ctx.organizationId,
+              resource: "agent",
+              scope: agent.id,
+            },
+            grants: [
+              { subject: { type: "user", id: other.id }, actions: ["read"] },
+              ...item.grants,
+            ],
+          }),
         );
-      },
-    );
-    expect(new Set(expected.map((agent: { id: string }) => agent.id))).toEqual(
-      new Set([own.id, builtin.id, ...expectedShared, ...namedShares]),
-    );
-    const actual = [];
-    let cursor: string | null = null;
-    do {
-      const page = await get(
-        `/api/agents/chat-roster/page?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
-      );
-      actual.push(...page.data);
-      cursor = page.pagination.nextCursor;
-    } while (cursor);
-    expect(actual).toEqual(expected);
-    for (const agent of [foreign, deleted])
-      expect(actual.map((row) => row.id)).not.toContain(agent.id);
-    expect(
-      (await get("/api/agents/chat-roster/page?search=read&limit=100")).data,
-    ).toEqual(
-      expected.filter((agent: { name: string }) =>
-        agent.name.toLowerCase().includes("read"),
-      ),
-    );
-  });
-  // SPDX-SnippetEnd
-  test.for([
-    "admin",
-    "member",
-  ] as const)("lists another user's personal agent shared with a %s by name", async (role, {
-    makeMember,
-    makeUser,
-    makeAgent,
-    makeTeam,
-    makeTeamMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role });
-    const other = await makeUser();
-    await makeMember(other.id, ctx.organizationId);
-    const team = await makeTeam(ctx.organizationId, ctx.user.id);
-    await makeTeamMember(team.id, ctx.user.id);
-    const make = (
-      name: string,
-      authorId: string,
-      access: NonNullable<Parameters<typeof makeAgent>[0]>["access"],
-    ) =>
-      makeAgent({
+        if (
+          item.name === "Foreign scope policy" ||
+          item.name === "Other resource policy"
+        ) {
+          await ResourcePermissionPolicyModel.replace({
+            organizationId:
+              item.name === "Foreign scope policy"
+                ? foreignOrg.id
+                : ctx.organizationId,
+            resource:
+              item.name === "Other resource policy" ? "mcpGateway" : "agent",
+            scope: agent.id,
+            revision: 0,
+            grants: [
+              { subject: { type: "organization", id: "*" }, actions: ["read"] },
+            ],
+          });
+        }
+        if (
+          [
+            "Organization read",
+            "Role read",
+            "Team read",
+            "Mixed organization and team read",
+            "Duplicate team read",
+          ].includes(item.name) ||
+          (role === "admin" &&
+            ["Unrelated role read", "Unrelated team read"].includes(item.name))
+        )
+          expectedShared.add(agent.id);
+        else if (
+          item.grants.some(
+            (grant) =>
+              grant.subject.type === "user" &&
+              grant.subject.id === ctx.user.id &&
+              grant.actions.includes("read"),
+          )
+        )
+          namedShares.add(agent.id);
+      }
+      const own = await makeAgent({
         organizationId: ctx.organizationId,
-        authorId,
+        authorId: ctx.user.id,
         agentType: "agent",
-        name,
-        access,
+        access: "personal",
+        name: "Own personal",
       });
-    const own = await make("Own", ctx.user.id, "personal");
-    const sharedWithMe = await make("Shared with me", other.id, {
-      users: [ctx.user.id],
-      preset: "use",
-    });
-    const sharedWithSomeoneElse = await make("Shared elsewhere", other.id, {
-      users: [(await makeUser()).id],
-      preset: "use",
-    });
-    const unshared = await make("Unshared", other.id, "personal");
-    const teamAgent = await make("Team", other.id, {
-      teams: [team.id],
-      level: "use",
-    });
-    const orgAgent = await make("Org", other.id, "org");
-
-    const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
-    // The chat order keeps a named share with the personal agents, ahead of
-    // the team and organization ones.
-    expect(
-      ids((await get("/api/agents/chat-roster/page?limit=100")).data),
-    ).toEqual([own.id, sharedWithMe.id, teamAgent.id, orgAgent.id]);
-    for (const sortBy of ["name", "createdAt"]) {
-      const listed = ids(
-        (await get(`/api/agents/chat-roster/page?limit=100&sortBy=${sortBy}`))
-          .data,
+      const foreign = await makeAgent({
+        organizationId: foreignOrg.id,
+        agentType: "agent",
+        access: "org",
+      });
+      const deleted = await makeAgent({
+        organizationId: ctx.organizationId,
+        agentType: "agent",
+        access: "org",
+      });
+      await AgentModel.delete(deleted.id);
+      const builtin = await makeAgent({
+        organizationId: ctx.organizationId,
+        agentType: "agent",
+        access: "org",
+        builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG },
+      });
+      const legacy = await get("/api/agents/chat-roster");
+      const expected = legacy.filter(
+        (agent: {
+          id: string;
+          builtIn: boolean;
+          scope: string;
+          authorId: string | null;
+        }) =>
+          (!agent.builtIn || agent.id === builtin.id) &&
+          (agent.scope !== "personal" ||
+            agent.authorId === ctx.user.id ||
+            agent.id === builtin.id ||
+            namedShares.has(agent.id)),
       );
-      expect(listed).toContain(sharedWithMe.id);
-      expect(listed).not.toContain(sharedWithSomeoneElse.id);
-      expect(listed).not.toContain(unshared.id);
-    }
-    expect(
-      ids(
-        (await get("/api/agents/chat-roster/page?limit=100&search=shared"))
-          .data,
-      ),
-    ).toEqual([sharedWithMe.id]);
-
-    // An explicit reference (a pin, the saved agent) marks only the named
-    // share as one; the user's own and the team agent are not shares by name.
-    const referenced = async () =>
-      Object.fromEntries(
+      expected.sort(
         (
-          (await get(
-            `/api/agents/chat-roster?ids=${[own.id, sharedWithMe.id, unshared.id, teamAgent.id].join(",")}`,
-          )) as { id: string; sharedByName: boolean }[]
-        ).map((row) => [row.id, row.sharedByName]),
+          a: { scope: string; name: string; id: string },
+          b: { scope: string; name: string; id: string },
+        ) => {
+          const rank = (scope: string) =>
+            scope === "personal" ? 0 : scope === "team" ? 1 : 2;
+          return (
+            rank(a.scope) - rank(b.scope) ||
+            Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)) ||
+            a.id.localeCompare(b.id)
+          );
+        },
       );
-    expect(await referenced()).toEqual({
-      [own.id]: false,
-      [sharedWithMe.id]: true,
-      [teamAgent.id]: false,
-      // An admin still reads the unshared agent through oversight.
-      ...(role === "admin" ? { [unshared.id]: false } : {}),
-    });
+      expect(
+        new Set(expected.map((agent: { id: string }) => agent.id)),
+      ).toEqual(
+        new Set([own.id, builtin.id, ...expectedShared, ...namedShares]),
+      );
+      const actual = [];
+      let cursor: string | null = null;
+      do {
+        const page = await get(
+          `/api/agents/chat-roster/page?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+        );
+        actual.push(...page.data);
+        cursor = page.pagination.nextCursor;
+      } while (cursor);
+      expect(actual).toEqual(expected);
+      for (const agent of [foreign, deleted])
+        expect(actual.map((row) => row.id)).not.toContain(agent.id);
+      expect(
+        (await get("/api/agents/chat-roster/page?search=read&limit=100")).data,
+      ).toEqual(
+        expected.filter((agent: { name: string }) =>
+          agent.name.toLowerCase().includes("read"),
+        ),
+      );
+    },
+  );
+  // SPDX-SnippetEnd
+  test.for(["admin", "member"] as const)(
+    "lists another user's personal agent shared with a %s by name",
+    async (
+      role,
+      { makeMember, makeUser, makeAgent, makeTeam, makeTeamMember },
+    ) => {
+      await makeMember(ctx.user.id, ctx.organizationId, { role });
+      const other = await makeUser();
+      await makeMember(other.id, ctx.organizationId);
+      const team = await makeTeam(ctx.organizationId, ctx.user.id);
+      await makeTeamMember(team.id, ctx.user.id);
+      const make = (
+        name: string,
+        authorId: string,
+        access: NonNullable<Parameters<typeof makeAgent>[0]>["access"],
+      ) =>
+        makeAgent({
+          organizationId: ctx.organizationId,
+          authorId,
+          agentType: "agent",
+          name,
+          access,
+        });
+      const own = await make("Own", ctx.user.id, "personal");
+      const sharedWithMe = await make("Shared with me", other.id, {
+        users: [ctx.user.id],
+        preset: "use",
+      });
+      const sharedWithSomeoneElse = await make("Shared elsewhere", other.id, {
+        users: [(await makeUser()).id],
+        preset: "use",
+      });
+      const unshared = await make("Unshared", other.id, "personal");
+      const teamAgent = await make("Team", other.id, {
+        teams: [team.id],
+        level: "use",
+      });
+      const orgAgent = await make("Org", other.id, "org");
 
-    // Once the owner revokes the share, an admin's saved reference still
-    // resolves, but no longer as a share; a member loses it.
-    const policy = await ResourcePermissionPolicyModel.find({
-      organizationId: ctx.organizationId,
-      resource: "agent",
-      scope: sharedWithMe.id,
-    });
-    await ResourcePermissionPolicyModel.replace({
-      organizationId: ctx.organizationId,
-      resource: "agent",
-      scope: sharedWithMe.id,
-      revision: policy?.revision ?? 0,
-      grants: (policy?.grants ?? []).filter(
-        (grant) => grant.subject.id !== ctx.user.id,
-      ),
-    });
-    expect((await referenced())[sharedWithMe.id]).toBe(
-      role === "admin" ? false : undefined,
-    );
-    expect(
-      ids((await get("/api/agents/chat-roster/page?limit=100")).data),
-    ).not.toContain(sharedWithMe.id);
-  });
+      const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+      // The chat order keeps a named share with the personal agents, ahead of
+      // the team and organization ones.
+      expect(
+        ids((await get("/api/agents/chat-roster/page?limit=100")).data),
+      ).toEqual([own.id, sharedWithMe.id, teamAgent.id, orgAgent.id]);
+      for (const sortBy of ["name", "createdAt"]) {
+        const listed = ids(
+          (await get(`/api/agents/chat-roster/page?limit=100&sortBy=${sortBy}`))
+            .data,
+        );
+        expect(listed).toContain(sharedWithMe.id);
+        expect(listed).not.toContain(sharedWithSomeoneElse.id);
+        expect(listed).not.toContain(unshared.id);
+      }
+      expect(
+        ids(
+          (await get("/api/agents/chat-roster/page?limit=100&search=shared"))
+            .data,
+        ),
+      ).toEqual([sharedWithMe.id]);
+
+      // An explicit reference (a pin, the saved agent) marks only the named
+      // share as one; the user's own and the team agent are not shares by name.
+      const referenced = async () =>
+        Object.fromEntries(
+          (
+            (await get(
+              `/api/agents/chat-roster?ids=${[own.id, sharedWithMe.id, unshared.id, teamAgent.id].join(",")}`,
+            )) as { id: string; sharedByName: boolean }[]
+          ).map((row) => [row.id, row.sharedByName]),
+        );
+      expect(await referenced()).toEqual({
+        [own.id]: false,
+        [sharedWithMe.id]: true,
+        [teamAgent.id]: false,
+        // An admin still reads the unshared agent through oversight.
+        ...(role === "admin" ? { [unshared.id]: false } : {}),
+      });
+
+      // Once the owner revokes the share, an admin's saved reference still
+      // resolves, but no longer as a share; a member loses it.
+      const policy = await ResourcePermissionPolicyModel.find({
+        organizationId: ctx.organizationId,
+        resource: "agent",
+        scope: sharedWithMe.id,
+      });
+      await ResourcePermissionPolicyModel.replace({
+        organizationId: ctx.organizationId,
+        resource: "agent",
+        scope: sharedWithMe.id,
+        revision: policy?.revision ?? 0,
+        grants: (policy?.grants ?? []).filter(
+          (grant) => grant.subject.id !== ctx.user.id,
+        ),
+      });
+      expect((await referenced())[sharedWithMe.id]).toBe(
+        role === "admin" ? false : undefined,
+      );
+      expect(
+        ids((await get("/api/agents/chat-roster/page?limit=100")).data),
+      ).not.toContain(sharedWithMe.id);
+    },
+  );
   test("resumes the chat order from a rank and name cursor", async ({
     makeMember,
     makeAgent,

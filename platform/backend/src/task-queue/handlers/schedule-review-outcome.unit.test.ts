@@ -35,11 +35,14 @@ describe("hasUnavailableScheduleReview", () => {
     unavailable,
     JSON.stringify(unavailable),
     { content: JSON.stringify(unavailable), _meta: {} },
-  ])("recognizes a closed platform review in supported tool output shapes", (output) => {
-    expect(
-      hasUnavailableScheduleReview(message(output), getToolShortName),
-    ).toBe(true);
-  });
+  ])(
+    "recognizes a closed platform review in supported tool output shapes",
+    (output) => {
+      expect(
+        hasUnavailableScheduleReview(message(output), getToolShortName),
+      ).toBe(true);
+    },
+  );
 
   test("recognizes static tools and the run_tool dispatch used in auto mode", () => {
     const staticMessage: UIMessage = {
@@ -80,11 +83,14 @@ describe("hasUnavailableScheduleReview", () => {
     { ...unavailable, ok: true },
     { ...unavailable, offer_id: "different-review" },
     null,
-  ])("does not turn recoverable notices or unrelated results into failed runs", (output) => {
-    expect(
-      hasUnavailableScheduleReview(message(output), getToolShortName),
-    ).toBe(false);
-  });
+  ])(
+    "does not turn recoverable notices or unrelated results into failed runs",
+    (output) => {
+      expect(
+        hasUnavailableScheduleReview(message(output), getToolShortName),
+      ).toBe(false);
+    },
+  );
 
   test("ignores the same text in assistant prose or another server's output", () => {
     expect(

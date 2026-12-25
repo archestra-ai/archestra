@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { hasPermission } from "@/auth";
 import { isMcpInstallationAdmin } from "@/auth/mcp-catalog-permissions";
+import { userHasPermission } from "@/auth/utils";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import McpServerModel from "@/models/mcp-server";
 import TeamModel from "@/models/team";
@@ -66,26 +67,33 @@ export async function assertScopedLifecycleAuthorization(params: {
   };
   userId: string;
   organizationId: string;
-  headers: IncomingHttpHeaders;
   action:
     | "revoke"
     | "restore"
     | "re-authenticate"
     | "reinstall"
-    | "reload tools for";
+    | "reload tools for"
+    // Publishing an installation's skills through a gateway serves them, read
+    // with the installation's own credential, to every holder of that
+    // gateway's token — the same reach as managing the connection itself.
+    | "publish skills of";
   authorization?: { isAdmin: boolean; canUpdate: boolean; teamIds: string[] };
 }): Promise<void> {
-  const { mcpServer, userId, organizationId, headers, action } = params;
+  const { mcpServer, userId, organizationId, action } = params;
+  const canUpdateInstallations = async () =>
+    params.authorization?.canUpdate ??
+    (await userHasPermission(
+      userId,
+      organizationId,
+      "mcpServerInstallation",
+      "update",
+    ));
 
   switch (mcpServer.scope) {
     case "personal": {
       if (mcpServer.ownerId === userId) return;
       if (action === "revoke" || action === "restore") {
-        const hasMcpServerUpdate =
-          params.authorization?.canUpdate ??
-          (await hasPermission({ mcpServerInstallation: ["update"] }, headers))
-            .success;
-        if (hasMcpServerUpdate) return;
+        if (await canUpdateInstallations()) return;
         throw new ApiError(
           403,
           `Only the connection owner or an editor/admin can ${action} personal connections`,
@@ -125,11 +133,7 @@ export async function assertScopedLifecycleAuthorization(params: {
         );
       }
 
-      const hasMcpServerUpdate =
-        params.authorization?.canUpdate ??
-        (await hasPermission({ mcpServerInstallation: ["update"] }, headers))
-          .success;
-      if (!hasMcpServerUpdate) {
+      if (!(await canUpdateInstallations())) {
         throw new ApiError(
           403,
           `You don't have permission to ${action} team connections`,
@@ -160,5 +164,51 @@ export async function assertScopedLifecycleAuthorization(params: {
       }
       return;
     }
+  }
+}
+
+/**
+ * Whether the user would pass every check the re-authenticate route makes for
+ * this connection, for a caller that has no request of its own, such as a tool
+ * call deciding whether to offer the re-authentication link. The route
+ * requires `mcpServerInstallation:create` before its handler runs (which also
+ * satisfies {@link assertLifecycleRoutePermission}), then applies
+ * {@link assertScopedLifecycleAuthorization}.
+ *
+ * The registry's attention badge states the same rule for a viewer in
+ * `canReauthenticateConnection` (`@archestra/shared`); change both together.
+ */
+export async function userMayReauthenticateConnection(params: {
+  mcpServer: Parameters<
+    typeof assertScopedLifecycleAuthorization
+  >[0]["mcpServer"];
+  userId: string;
+  organizationId: string;
+}): Promise<boolean> {
+  const { userId, organizationId } = params;
+  if (
+    !(await userHasPermission(
+      userId,
+      organizationId,
+      "mcpServerInstallation",
+      "create",
+    ))
+  ) {
+    return false;
+  }
+  try {
+    await assertScopedLifecycleAuthorization({
+      ...params,
+      action: "re-authenticate",
+    });
+    return true;
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.statusCode === 403 || error.statusCode === 404)
+    ) {
+      return false;
+    }
+    throw error;
   }
 }

@@ -37,7 +37,10 @@ import {
 } from "./utils";
 
 type ListHandler = (request: unknown) => Promise<ListToolsResult>;
-type SearchResult = { tools: Array<{ toolName: string }> };
+type SearchResult = {
+  tools: Array<{ toolName: string }>;
+  nextOffset: number | null;
+};
 
 const READ = IMPLICIT_OPENAPPA_READ_TOOL_SHORT_NAMES.map((shortName) =>
   archestraMcpBranding.getToolName(shortName),
@@ -122,16 +125,22 @@ async function listed(params: {
   return response.tools.map((tool) => tool.name);
 }
 
+/** Every tool the search offers for the Guardrails query, page by page. */
 async function searched(context: ArchestraContext): Promise<string[]> {
-  const result = await executeArchestraTool(
-    archestraMcpBranding.getToolName("search_tools"),
-    { query: "guardrails|openappa", mode: "regex", limit: 20 },
-    context,
-  );
-  expect(result.isError).toBeFalsy();
-  return (result.structuredContent as SearchResult).tools.map(
-    (tool) => tool.toolName,
-  );
+  const names: string[] = [];
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const result = await executeArchestraTool(
+      archestraMcpBranding.getToolName("search_tools"),
+      { query: "guardrails|openappa", mode: "regex", limit: 20, offset },
+      context,
+    );
+    expect(result.isError).toBeFalsy();
+    const page = result.structuredContent as SearchResult;
+    names.push(...page.tools.map((tool) => tool.toolName));
+    offset = page.nextOffset;
+  }
+  return names;
 }
 
 type Admission = "admitted" | "not_assigned" | "denied";
@@ -196,41 +205,39 @@ describe("implicit OpenAPPA policy read tools", () => {
     { agentType: "agent", toolExposureMode: "full" },
     { agentType: "mcp_gateway", toolExposureMode: "full" },
     { agentType: "mcp_gateway", toolExposureMode: "search_and_run_only" },
-  ] as const)("an unassigned $agentType ($toolExposureMode) lists, finds and runs the read set but no write", async (surface, {
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const { organizationId, userId } = await contextFor({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      role: "admin",
-    });
-    const agent = await makeAgent({ organizationId, ...surface });
-    const context = {
-      agent: { id: agent.id, name: agent.name },
-      agentId: agent.id,
-      organizationId,
-      userId,
-    };
+  ] as const)(
+    "an unassigned $agentType ($toolExposureMode) lists, finds and runs the read set but no write",
+    async (surface, { makeOrganization, makeUser, makeMember, makeAgent }) => {
+      const { organizationId, userId } = await contextFor({
+        makeOrganization,
+        makeUser,
+        makeMember,
+        role: "admin",
+      });
+      const agent = await makeAgent({ organizationId, ...surface });
+      const context = {
+        agent: { id: agent.id, name: agent.name },
+        agentId: agent.id,
+        organizationId,
+        userId,
+      };
 
-    const names = await listed({ agentId: agent.id, organizationId, userId });
-    for (const read of READ) {
-      expect(names.includes(read)).toBe(
-        surface.agentType === "agent" || surface.toolExposureMode === "full",
-      );
-    }
-    for (const write of WRITE) expect(names).not.toContain(write);
+      const names = await listed({ agentId: agent.id, organizationId, userId });
+      for (const read of READ) {
+        expect(names.includes(read)).toBe(
+          surface.agentType === "agent" || surface.toolExposureMode === "full",
+        );
+      }
+      for (const write of WRITE) expect(names).not.toContain(write);
 
-    const found = await searched(context);
-    expect(found).toEqual(expect.arrayContaining(READ));
-    for (const write of WRITE) expect(found).not.toContain(write);
+      const found = await searched(context);
+      expect(found).toEqual(expect.arrayContaining(READ));
+      for (const write of WRITE) expect(found).not.toContain(write);
 
-    expect(await admission(context, GET_POLICY)).toBe("admitted");
-    expect(await admission(context, UPDATE_POLICY)).toBe("not_assigned");
-  });
+      expect(await admission(context, GET_POLICY)).toBe("admitted");
+      expect(await admission(context, UPDATE_POLICY)).toBe("not_assigned");
+    },
+  );
 
   test("nothing is implicit while OpenAPPA is disabled", async ({
     makeOrganization,

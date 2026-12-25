@@ -1,14 +1,14 @@
 "use client";
 
 import { act, renderHook } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDialogFlagUrlParam,
   useDialogUrlParam,
 } from "./use-dialog-url-param";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const mockReplace = vi.fn();
 

@@ -1,6 +1,8 @@
+import type { GeneratedImageSink } from "@/agents/generated-images";
 import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import type { ChatTaskBridge } from "@/clients/chat-task-bridge";
 import type { TokenAuthContext } from "@/clients/mcp-client";
+import type { BuiltInFiles } from "@/clients/mcp-files/built-in-files";
 import type { SubagentToolStreamBridge } from "@/clients/subagent-tool-stream";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
 
@@ -16,6 +18,10 @@ export interface ArchestraContext {
     spawn: boolean;
     /** Signed while enforcement was off; no policy ruled the call. */
     observed?: true;
+    /** The spawn was released under a deferred return: its parent decides on the answer. */
+    defersReturn?: true;
+    /** The spawn was released under a void (`no_return`) contract: nothing crosses to the parent. */
+    noReturn?: true;
   };
   /**
    * The child trajectory an OpenAPPA spawn bound this delegated run to, minted
@@ -80,8 +86,16 @@ export interface ArchestraContext {
   parentLlm?: import("@archestra/shared").ModelSelection;
   /** Schedule trigger run ID — identifies the scheduled run this execution belongs to */
   scheduleTriggerRunId?: string;
+  /**
+   * Set when the call arrived through the MCP gateway (`/v1/mcp/<agentId>`)
+   * from an outside MCP client or a runtime container, rather than from the
+   * agent's own model inside Archestra (a chat, a mention, a schedule).
+   */
+  mcpGatewayCall?: true;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container. */
   runId?: string;
+  /** The A2A run a delegated subagent's usage is recorded under; see A2AExecuteParams. */
+  usageRunId?: string;
   /** Explicit runtime tier of the calling instance, when available. */
   agentRuntimeTier?: string;
   /** Optional cancellation signal from parent chat/tool execution */
@@ -95,12 +109,36 @@ export interface ArchestraContext {
    */
   elicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
   /**
+   * Shows an ordinary ask_user question where no chat form exists, such as
+   * buttons in a Slack thread. Never used for guardrail reviews, which keep
+   * their own approval flow there.
+   */
+  questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
+  /**
+   * The client shows a form's message as one paragraph and cannot be handed
+   * assistant text (Cursor). A guardrail review then asks with a short form
+   * that offers Inspect, and returns the complete review as the asking
+   * tool's result.
+   */
+  inspectableReviewForm?: boolean;
+  /**
+   * Answers `elicitation/create` from an upstream MCP server that run_tool
+   * dispatches to, as a direct chat call would. Absent where no viewer can
+   * answer.
+   */
+  upstreamElicitation?: Pick<ChatMcpElicitationBridge, "createHandler">;
+  /**
    * Bridge that surfaces a delegated child agent's tool calls on the caller's
    * conversation surface. Present only when a chat stream is driving the call;
    * absent in headless executions (no conversation surface to render onto). One
    * instance is shared down the delegation chain so nested calls surface too.
    */
   subagentToolStream?: SubagentToolStreamBridge;
+  /**
+   * Collects images a model draws in this run and in every subagent it
+   * delegates to. One instance is shared down the delegation chain.
+   */
+  generatedImages?: GeneratedImageSink;
   /**
    * Bridge that detaches a long-running dispatched call into a durable,
    * cancellable task. Matters most for `run_tool`: in `search_and_run_only`
@@ -110,6 +148,13 @@ export interface ArchestraContext {
    */
   taskBridge?: ChatTaskBridge;
   /**
+   * Told `true` when a call `run_tool` dispatched has to wait for a free place
+   * on its server, then `false` when it starts, so its circle in the chat
+   * reads "queued" in between. Separate from `taskBridge`: a call waits for
+   * its turn whether or not it may detach into a task.
+   */
+  onUpstreamQueueChange?: (queued: boolean) => void;
+  /**
    * MRTR context for multi-round tool requests (human-in-the-loop elicitation).
    */
   mrtr?: {
@@ -118,6 +163,12 @@ export interface ArchestraContext {
     clientCapabilities?: unknown;
     round?: number;
   };
+  /**
+   * Files sent to a built-in tool under the MCP File Uploads extension. Set
+   * only by the MCP gateway; absent elsewhere (chat, apps), where a tool's
+   * file argument cannot arrive and is refused.
+   */
+  files?: BuiltInFiles;
   /**
    * The host-issued id of the tool call currently executing. Set on the
    * delegation path so the child's surfaced tool calls can be attributed to
@@ -156,4 +207,10 @@ export interface ArchestraContext {
    * new call site is image-free until it opts in deliberately.
    */
   deliversMediaAsImageParts?: boolean;
+  /**
+   * The most UTF-8 bytes of result text the caller passes on; it cuts the rest
+   * off. A tool that returns a ranked list can leave out whole items to fit.
+   * Absent when the caller hands the result back whole, as the gateway does.
+   */
+  maxResultTextBytes?: number;
 }

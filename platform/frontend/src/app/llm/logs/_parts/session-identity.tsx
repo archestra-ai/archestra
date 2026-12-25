@@ -6,7 +6,7 @@ import {
   type InteractionSource,
 } from "@archestra/shared";
 import { Bot, Cpu, Globe, KeyRound, Users, UserX } from "lucide-react";
-import Image from "next/image";
+import Image from "@/components/image";
 import { ClientIcon } from "@/components/provider-icon";
 import { SourceIcon } from "@/components/source-badge";
 import {
@@ -15,7 +15,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import type { UnattributedReason } from "@/components/unattributed-user-badge";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { providerLogoUrl } from "@/lib/provider-logos";
 import { cn } from "@/lib/utils/tailwind";
@@ -26,6 +25,18 @@ import {
   sourceLabel,
   uniqueSources,
 } from "./logs-table-format";
+
+/**
+ * Mirrors the API's `unattributedReason`. A blank user is otherwise
+ * indistinguishable from a bug, when it almost always means the request
+ * arrived on a credential that identifies nobody.
+ */
+type UnattributedReason =
+  | "shared_virtual_key"
+  | "provider_key"
+  | "client_credentials"
+  | "internal"
+  | "unknown";
 
 // Who ran a session and through what, shared by the logs table's Session cell
 // and the session page's header: the client's tile with the acting person
@@ -181,7 +192,7 @@ export function SessionAvatar({
             </div>
             <ul className="space-y-1">
               {actor.names.map((name, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: two people can share a display name, and the list never reorders.
+                // oxlint-disable-next-line react/no-array-index-key -- two people can share a display name, and the list never reorders.
                 <li key={index} className="flex items-center gap-1.5">
                   <PersonAvatar name={name} size={18} ring={false} />
                   <span>{name}</span>

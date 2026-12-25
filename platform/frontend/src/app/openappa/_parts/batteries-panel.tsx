@@ -1,18 +1,23 @@
 "use client";
 
+import { isBuiltInCatalogId, type Permissions } from "@archestra/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   BatteryCharging,
   ExternalLink,
+  FileCode,
+  FolderGit2,
+  Info,
   KeyRound,
   Loader2,
   Pencil,
   Plus,
   RefreshCw,
+  TriangleAlert,
+  Undo2,
   Unlink,
 } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 import { useSettingsAreaAccess } from "@/app/_parts/use-settings-area-access";
 import { AgentNameCell } from "@/components/agent-name-cell";
@@ -27,6 +32,7 @@ import {
   FilterSelect,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
@@ -67,6 +73,7 @@ import {
   useMcpServers,
   useReloadMcpServerTools,
 } from "@/lib/mcp/mcp-server.query";
+import { useRouter } from "@/lib/navigation";
 import {
   ATTACH_NOTES,
   type BatterySummary,
@@ -80,7 +87,15 @@ import {
   useRemoveBatteryInclude,
   useSetCredentialBinding,
 } from "@/lib/openappa-batteries.query";
-import { useAppaGithubSync } from "@/lib/openappa-github-sync.query";
+import {
+  type OpenAppaBatteryChange,
+  REPOSITORY_BATTERIES_ENTRY,
+} from "@/lib/openappa-chat-prompts";
+import {
+  useAppaGithubSync,
+  useAppaSelfService,
+} from "@/lib/openappa-github-sync.query";
+import { useOpenAppaPolicyTests } from "@/lib/openappa-policy-tests.query";
 import {
   type RuntimeCredentialDefinition,
   useCanUseEveryCredential,
@@ -89,22 +104,33 @@ import {
 import { cn } from "@/lib/utils/tailwind";
 import {
   type BatteryCredential,
+  type BatteryCredentialNote,
   batteryCredentials,
 } from "./battery-credentials";
 import { BatteryIcon, type CatalogEntry } from "./battery-icon";
+import { BatterySourceDialog } from "./battery-source-dialog";
 import {
   BATTERY_STATUS_GROUPS,
   BATTERY_TABLE_STATUS,
   type EnforcedStatus,
 } from "./battery-status";
-import { batteryStatusHint, batteryTableStatus } from "./battery-table-status";
+import {
+  batteryStatusHint,
+  batteryTableStatus,
+  missingSharedKeyNote,
+} from "./battery-table-status";
 import { enforcedStatus } from "./composition-view";
 import { DialogSection } from "./dialog-section";
 import {
   GithubManagedPolicyNotice,
   githubPolicyFileUrl,
 } from "./github-managed-policy-notice";
+import {
+  OpenAppaChatButton,
+  useOpenAppaChatLaunch,
+} from "./openappa-chat-button";
 import { batteryStatusBadge } from "./policy-decorations";
+import { policyLineHref } from "./policy-line-href";
 
 const STATUS_OPTIONS = [
   { value: DEFAULT_FILTER_ALL, label: "All statuses" },
@@ -125,7 +151,88 @@ const knownFilter = (
  * battery list is a read of the document, not of a table: an entry is included
  * because a line spells it, and every control here edits that line.
  */
-export function BatteriesPanel() {
+/**
+ * One battery's dialog on its own, for a page that names a battery and wants
+ * what is wrong with it fixed where the reader is. Renders nothing until the
+ * battery is known.
+ */
+export function BatteryEditDialog({
+  name,
+  onClose,
+}: {
+  name: string;
+  onClose: () => void;
+}) {
+  const {
+    declarations,
+    batteries,
+    catalog,
+    servers,
+    canManage,
+    canBind,
+    selfService,
+    editable,
+  } = useBatteryData();
+  const policy = declarations.data;
+  const summary = batteries.data?.find((battery) => battery.name === name);
+  if (!policy || !summary) return null;
+  const included =
+    policy.batteries.find((entry) => entry.name === name) ?? null;
+  return (
+    <BatteryDialog
+      row={{ name, summary, included }}
+      catalog={catalog.data ?? []}
+      installedCatalogIds={
+        servers.data
+          ? new Set(servers.data.map((server) => server.catalogId))
+          : null
+      }
+      credentials={batteryCredentials({
+        declarations: policy,
+        name,
+        variables: summary.credentials ?? [],
+        optional: summary.optionalCredentials,
+      })}
+      catalogName={(catalogId) =>
+        catalog.data
+          ? (catalog.data.find((entry) => entry.id === catalogId)?.name ??
+            "Removed server")
+          : ""
+      }
+      status={included ? enforcedStatus(policy, included) : null}
+      changes={batteryChanges({
+        canManage,
+        managedInGithub: policy.managedInGithub,
+        selfService,
+      })}
+      editable={editable}
+      bindable={canBind}
+      managedInGithub={policy.managedInGithub}
+      onClose={onClose}
+    />
+  );
+}
+
+/**
+ * How this reader changes a battery: by writing the policy directly, by asking
+ * the configuration agent for a pull request while Git sync owns the policy,
+ * as a server's editor through the agent while MCP Guardrails Self-Service is
+ * on (attach and detach, for the servers they may edit), or not at all.
+ */
+export type BatteryChanges = "direct" | "agent" | "owner" | "none";
+
+export function batteryChanges(params: {
+  canManage: boolean | undefined;
+  managedInGithub: boolean;
+  selfService: boolean;
+}): BatteryChanges {
+  if (params.canManage === true)
+    return params.managedInGithub ? "agent" : "direct";
+  return params.managedInGithub && params.selfService ? "owner" : "none";
+}
+
+/** What the batteries, and one battery's dialog, are drawn from. */
+export function useBatteryData() {
   const declarations = usePolicyDeclarations();
   const batteries = useBatteries();
   // Battery matching reads each entry's server URL and image, which only the
@@ -150,6 +257,41 @@ export function BatteriesPanel() {
   // package may carry such code, so both take Can use on every credential too.
   const { data: canUseEveryCredential } = useCanUseEveryCredential();
   const canBind = canManage === true && canUseEveryCredential === true;
+  // A server's editor attaches and detaches its batteries through the agent
+  // while self-service is on, as they change its rules.
+  const selfService = useAppaSelfService(canManage === false).data?.enabled;
+  const editable = new Set(
+    (catalog.data ?? [])
+      .filter(
+        (entry) =>
+          !isBuiltInCatalogId(entry.id) &&
+          (entry.effectiveActions?.includes("update") ?? false),
+      )
+      .map((entry) => entry.id),
+  );
+  return {
+    declarations,
+    batteries,
+    catalog,
+    servers,
+    canManage,
+    canBind,
+    selfService: selfService === true,
+    editable,
+  };
+}
+
+export function BatteriesPanel() {
+  const {
+    declarations,
+    batteries,
+    catalog,
+    servers,
+    canManage,
+    canBind,
+    selfService,
+    editable,
+  } = useBatteryData();
   // Filters and page live in the URL, so a reload or a shared link keeps them.
   const {
     searchParams,
@@ -188,12 +330,20 @@ export function BatteriesPanel() {
     );
   const policy = declarations.data;
   const { managedInGithub } = policy;
+  // A line of the policy's aliases that names a battery the policy does not
+  // include: it does nothing, and the policy is where it is removed.
+  const { unusedAliases } = policy;
+  const unusedAliasNote = `${
+    unusedAliases.length === 1
+      ? "One alias in the policy names a battery it does not include"
+      : `${unusedAliases.length} aliases in the policy name batteries it does not include`
+  }: ${unusedAliases.map((alias) => alias.namespace).join(", ")}.`;
   const included = policy.batteries;
   const statusOf = (entry: PolicyBattery) => enforcedStatus(policy, entry);
   // The repository owns the text while it syncs: an edit here would be undone
-  // by the next pull, so the panel only reads it. Bindings live beside the
-  // text, so they stay open.
-  const writable = canManage === true && !managedInGithub;
+  // by the next pull, so each change goes to the configuration agent, which
+  // opens a pull request. Bindings live beside the text, so they stay open.
+  const changes = batteryChanges({ canManage, managedInGithub, selfService });
   const bindable = canBind === true;
   // Unknown while the catalog loads; only a loaded catalog can say a server is gone.
   const catalogName = (catalogId: string) =>
@@ -254,7 +404,7 @@ export function BatteriesPanel() {
       ),
     },
     // A read-only reader opens a battery by clicking its row: no action is left.
-    ...(writable
+    ...(changes === "direct" || changes === "agent"
       ? [
           {
             id: "actions",
@@ -263,6 +413,7 @@ export function BatteriesPanel() {
             cell: ({ row }: { row: { original: BatteryTableRow } }) => (
               <BatteryRowActions
                 row={row.original}
+                changes={changes}
                 onEdit={() => setEditing(row.original.name)}
                 onRemove={() => setRemoving(row.original.name)}
               />
@@ -273,36 +424,60 @@ export function BatteriesPanel() {
   ];
   return (
     <section aria-label="OpenAPPA batteries" className="space-y-4">
-      {managedInGithub && <GithubManagedPolicyNotice />}
-      {writable && servers.data?.length === 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          <span>
-            There is no installed MCP server to attach a battery to yet.
-          </span>
-          <Button asChild variant="outline" size="sm">
-            <Link href="/mcp/registry">Browse MCP servers</Link>
-          </Button>
-        </div>
-      )}
+      {/* A healthy sync is a chip in the toolbar; only what asks for something takes a row. */}
+      {managedInGithub && <GithubManagedPolicyNotice hideHealthy />}
+      {(changes === "direct" || changes === "agent") &&
+        servers.data?.length === 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <span>
+              There is no installed MCP server to attach a battery to yet.
+            </span>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/mcp/registry">Browse MCP servers</Link>
+            </Button>
+          </div>
+        )}
       <CollectionFilters>
-        <FilterBar
-          onClearFilters={hasActiveFilters ? clearFilters : undefined}
-          search={
-            <SearchInput
-              objectNamePlural="batteries"
-              searchFields={["name", "description", "namespace"]}
-              className={filterSearchClass}
-            />
-          }
-        >
-          <FilterSelect
-            value={statusFilter}
-            showSearch={false}
-            onValueChange={(value) => setFilter("status", value)}
-            placeholder="Filter by status"
-            items={STATUS_OPTIONS}
-          />
-        </FilterBar>
+        {/* What the page has to say beside its filters stays on their row. */}
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <FilterBar
+              onClearFilters={hasActiveFilters ? clearFilters : undefined}
+              search={
+                <SearchInput
+                  objectNamePlural="batteries"
+                  searchFields={["name", "description", "namespace"]}
+                  className={filterSearchClass}
+                />
+              }
+            >
+              <FilterSelect
+                value={statusFilter}
+                showSearch={false}
+                onValueChange={(value) => setFilter("status", value)}
+                placeholder="Filter by status"
+                items={STATUS_OPTIONS}
+              />
+            </FilterBar>
+          </div>
+          {managedInGithub && <GithubManagedPolicyNotice healthyOnly />}
+          {unusedAliases.length > 0 && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link
+                  href={`/openappa/policy?line=${unusedAliases[0].line}`}
+                  aria-label={unusedAliasNote}
+                  className="flex size-7 shrink-0 items-center justify-center rounded-md text-amber-600 outline-none hover:bg-amber-500/10 focus-visible:bg-amber-500/10 dark:text-amber-400"
+                >
+                  <TriangleAlert className="size-4" aria-hidden />
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" align="end" className="max-w-60">
+                {`${unusedAliasNote} Click to see it in the policy.`}
+              </TooltipContent>
+            </Tooltip>
+          )}
+        </div>
       </CollectionFilters>
       <DataTable
         columns={columns}
@@ -336,10 +511,12 @@ export function BatteriesPanel() {
             declarations: declarations.data,
             name: editingRow.name,
             variables: editingRow.summary?.credentials ?? [],
+            optional: editingRow.summary?.optionalCredentials,
           })}
           catalogName={catalogName}
           status={editingRow.included ? statusOf(editingRow.included) : null}
-          writable={writable}
+          changes={changes}
+          editable={editable}
           bindable={bindable}
           managedInGithub={managedInGithub}
           onClose={() => {
@@ -355,35 +532,20 @@ export function BatteriesPanel() {
           onClose={() => setRemoving(null)}
         />
       )}
-      {declarations.data.unusedAliases.length > 0 && (
-        <div className="space-y-2 border-t pt-3">
-          <h3 className="text-sm font-medium">Unused aliases</h3>
-          {declarations.data.unusedAliases.map((alias) => (
-            <div
-              key={alias.namespace}
-              className="flex flex-wrap items-center gap-2 text-sm"
-            >
-              <span className="font-mono text-xs">{alias.namespace}</span>
-              <span className="text-muted-foreground">→</span>
-              <span className="text-muted-foreground">
-                {alias.servers.join(", ")}
-              </span>
-            </div>
-          ))}
-          <p className="text-xs text-muted-foreground">
-            No included battery declares this namespace.
-          </p>
-        </div>
-      )}
     </section>
   );
 }
 
-type BatteryTableRow = {
+export type BatteryTableRow = {
   name: string;
   summary: BatterySummary | null;
   included: PolicyBattery | null;
 };
+
+/** Whether the battery is a folder of the policy repository. */
+export function isRepositoryBattery(row: BatteryTableRow): boolean {
+  return (row.included?.source ?? row.summary?.source) === "repository";
+}
 
 /** A row's status badge; a problem status says on hover what it means. */
 function BatteryStatusCell({
@@ -436,7 +598,9 @@ function RowBatteryIcon({
 
 /**
  * Everything one battery lets you change, in one place: where it applies and
- * which keys its helpers read. Each action writes directly to the policy.
+ * which keys its helpers read, with a link to its source once the policy
+ * includes it. Each change writes directly to the policy, or, while Git sync
+ * owns it, opens the configuration agent on that change.
  */
 function BatteryDialog({
   row,
@@ -445,7 +609,8 @@ function BatteryDialog({
   credentials,
   catalogName,
   status,
-  writable,
+  changes,
+  editable,
   bindable,
   managedInGithub,
   onClose,
@@ -457,20 +622,83 @@ function BatteryDialog({
   catalogName: (catalogId: string) => string;
   /** How the enforced composition holds it; null when it is not included. */
   status: EnforcedStatus | null;
-  writable: boolean;
+  changes: BatteryChanges;
+  /** The catalogs the reader may edit, whose batteries an owner may change. */
+  editable: ReadonlySet<string>;
   bindable: boolean;
   managedInGithub: boolean;
   onClose: () => void;
 }) {
   const { summary, included } = row;
+  const personalCredentials = (included ?? summary)?.principalCredentials ?? [];
+  const fallbacks = (included ?? summary)?.principalFallbacks ?? {};
+  // The policy repository's own battery is attached like any other, but its
+  // rules, and whether it is there at all, change by its files alone.
+  const inRepository = isRepositoryBattery(row);
+  const router = useRouter();
   const create = useCreateBatteryInstall();
   const bind = useSetCredentialBinding();
   const detach = useDeleteBatteryInstall();
   const remove = useRemoveBatteryInclude();
   const pending =
     create.isPending || bind.isPending || detach.isPending || remove.isPending;
+  const writable = changes === "direct";
+  const battery = launchBattery(row);
   const organizationWide =
     (included?.scope ?? summary?.scope) === "organization";
+  // Under Git sync the dialog's changes wait for Save, which asks the
+  // configuration agent for all of them at once: one proposal to approve,
+  // one pull request. A server's editor changes only servers, never the
+  // organization's batteries, and only a bundled battery: an uploaded
+  // package stays with who may update guardrails.
+  const staging =
+    changes === "agent" ||
+    (changes === "owner" &&
+      !organizationWide &&
+      editable.size > 0 &&
+      (included?.source ?? summary?.source) !== "upload");
+  // The server this dialog attached last, for the offer to check it.
+  const [attached, setAttached] = useState<string | null>(null);
+  const [staged, setStaged] = useState<StagedChanges>(NOTHING_STAGED);
+  const stagedChanges = stagedBatteryChanges(staged, battery);
+  // A server's editor saves through one tool call, which changes a bounded
+  // number of servers: past it, nothing more is staged until Save.
+  const stagingFull =
+    changes === "owner" &&
+    staged.attach.length + staged.detach.length >= MAX_SERVER_EDITOR_CHANGES;
+  const saveLaunch = useOpenAppaChatLaunch({
+    subject: {
+      kind: "batteryChanges",
+      changes: stagedChanges,
+      serverEditor: changes === "owner",
+    },
+    permissions: agentPermissions(changes),
+    enabled: staging,
+  });
+  const reload = useReloadMcpServerTools();
+  const [saving, setSaving] = useState(false);
+  // The server whose tools Save could not sync, by name.
+  const [syncFailed, setSyncFailed] = useState<string | null>(null);
+  const save = async () => {
+    const href = saveLaunch.href;
+    if (!href) return;
+    setSaving(true);
+    setSyncFailed(null);
+    // A server whose tools were never synced has no prefix to point the
+    // battery at: its tools are synced first.
+    for (const { entry, syncFrom } of staged.attach) {
+      if (!syncFrom) continue;
+      try {
+        await reload.mutateAsync(syncFrom);
+      } catch {
+        // The staged changes stay, for another try or an Undo.
+        setSyncFailed(entry.name);
+        setSaving(false);
+        return;
+      }
+    }
+    router.push(href);
+  };
   const badge = status ? batteryStatusBadge(status) : null;
   const installs = summary?.installs ?? [];
   const servers = included?.servers ?? [];
@@ -479,6 +707,15 @@ function BatteryDialog({
       .map((server) => server.catalogId)
       .filter((id): id is string => id !== null),
   );
+  // Inspecting a battery: its file on the Policy page, once the policy includes it.
+  const viewSource = included ? (
+    <Button asChild variant="link" size="sm" className="h-auto p-0">
+      <Link href={policyLineHref({ entry: included.entry, line: null })}>
+        <FileCode className="size-3.5" />
+        <span>View source</span>
+      </Link>
+    </Button>
+  ) : null;
   return (
     <StandardDialog
       open
@@ -502,10 +739,41 @@ function BatteryDialog({
       // it is too, at every width.
       headerClassName="text-left"
       bodyClassName="space-y-6"
-      footer={<DialogCancelButton>Close</DialogCancelButton>}
+      isDirty={stagedChanges.length > 0}
+      footer={
+        staging ? (
+          <>
+            <DialogCancelButton />
+            <PermissionButton
+              type="button"
+              permissions={saveLaunch.permissions}
+              disabled={
+                stagedChanges.length === 0 || !saveLaunch.href || saving
+              }
+              onClick={() => void save()}
+            >
+              {saving && <Loader2 className="size-4 animate-spin" />}
+              <span>Save</span>
+            </PermissionButton>
+          </>
+        ) : (
+          <DialogCancelButton>Close</DialogCancelButton>
+        )
+      }
     >
+      {summary && !included && <BatteryPreviewSection summary={summary} />}
+      {inRepository && (
+        <InlineNotice variant="neutral">
+          <FolderGit2 />
+          <InlineNoticeText>
+            This battery is in the policy repository, in{" "}
+            <code className="font-mono">{`batteries/${row.name}`}</code>. Change
+            its rules or remove it there.
+          </InlineNoticeText>
+        </InlineNotice>
+      )}
       {organizationWide ? (
-        <DialogSection title="Scope">
+        <DialogSection title="Scope" action={viewSource}>
           <div className="flex items-center justify-between gap-4 rounded-md border px-3 py-3">
             <div className="space-y-0.5">
               <Label htmlFor={`battery-include-${row.name}`}>
@@ -515,28 +783,46 @@ function BatteryDialog({
                 Its rules check every tool call in the organization.
               </p>
             </div>
-            <Switch
-              id={`battery-include-${row.name}`}
-              checked={included !== null}
-              disabled={!writable || !summary || pending}
-              onCheckedChange={(enabled) =>
-                enabled
-                  ? create.mutate({ batteryName: row.name })
-                  : remove.mutate(row.name)
-              }
-            />
+            {staging && !inRepository ? (
+              // The switch shows the change Save asks for; the pull request
+              // makes it.
+              <Switch
+                id={`battery-include-${row.name}`}
+                checked={staged.include ?? included !== null}
+                disabled={!summary || saving}
+                onCheckedChange={(enabled) =>
+                  setStaged((current) => ({
+                    ...current,
+                    include: enabled === (included !== null) ? null : enabled,
+                  }))
+                }
+              />
+            ) : (
+              <Switch
+                id={`battery-include-${row.name}`}
+                checked={included !== null}
+                disabled={!writable || inRepository || !summary || pending}
+                onCheckedChange={(enabled) =>
+                  enabled
+                    ? create.mutate({ batteryName: row.name })
+                    : remove.mutate(row.name)
+                }
+              />
+            )}
           </div>
-          {managedInGithub && (
-            <p className="text-xs text-muted-foreground">
-              <span>
-                The policy repository decides which batteries are included. Add
-                it to{" "}
-              </span>
-              <code className="font-mono">include</code>
-              <span> there. </span>
-              <PolicyFileLink />
-            </p>
-          )}
+          {managedInGithub &&
+            !inRepository &&
+            (changes === "none" || changes === "owner") && (
+              <p className="text-xs text-muted-foreground">
+                <span>
+                  The policy repository decides which batteries are included.
+                  Add it to{" "}
+                </span>
+                <code className="font-mono">include</code>
+                <span> there. </span>
+                <PolicyFileLink />
+              </p>
+            )}
           {status === "unrouted" && (
             <p className="text-xs text-muted-foreground">
               No policy rule routes a tool to its annotators yet. Add one to the
@@ -550,12 +836,13 @@ function BatteryDialog({
         <DialogSection
           title="Servers"
           description={
-            writable && servers.length === 1
-              ? "Its rules check tool calls on these servers. Detaching the last one also removes the battery from the policy."
-              : "Its rules check tool calls on these servers."
+            writable && !inRepository && servers.length === 1
+              ? "The battery checks tool calls to these servers. Detaching the last one also removes the battery from the policy."
+              : "The battery checks tool calls to these servers."
           }
+          action={viewSource}
         >
-          {servers.length === 0 ? (
+          {servers.length === 0 && staged.attach.length === 0 ? (
             <p className="rounded-md border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
               Not attached to a server yet.
             </p>
@@ -570,6 +857,11 @@ function BatteryDialog({
                   server.catalogId === null
                     ? "Removed server"
                     : catalogName(server.catalogId);
+                const detachLabel = `Detach ${row.name} from ${name}`;
+                const serverId = server.catalogId;
+                const detaching =
+                  serverId !== null &&
+                  staged.detach.some(({ id }) => id === serverId);
                 return (
                   <ServerRow
                     key={server.target}
@@ -578,58 +870,279 @@ function BatteryDialog({
                       null
                     }
                     name={name}
-                    detail={`${server.target}__*`}
+                    detail={
+                      detaching
+                        ? "Detached when you save"
+                        : `${server.target}__*`
+                    }
                     action={
-                      writable && install !== null && server.catalogId ? (
+                      writable && install !== null && serverId ? (
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
                           disabled={pending}
-                          aria-label={`Detach ${row.name} from ${name}`}
+                          aria-label={detachLabel}
                           onClick={() => detach.mutate(install.id)}
                         >
                           <Unlink className="size-4" />
                           <span>Detach</span>
                         </Button>
+                      ) : staging &&
+                        serverId &&
+                        (changes === "agent" || editable.has(serverId)) ? (
+                        detaching ? (
+                          <UndoButton
+                            label={`Keep ${row.name} on ${name}`}
+                            disabled={saving}
+                            onClick={() =>
+                              setStaged((current) => ({
+                                ...current,
+                                detach: current.detach.filter(
+                                  ({ id }) => id !== serverId,
+                                ),
+                              }))
+                            }
+                          />
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={saving || stagingFull}
+                            aria-label={detachLabel}
+                            onClick={() =>
+                              setStaged((current) => ({
+                                ...current,
+                                detach: [
+                                  ...current.detach,
+                                  {
+                                    id: serverId,
+                                    name,
+                                    toolPrefix: server.target,
+                                  },
+                                ],
+                              }))
+                            }
+                          >
+                            <Unlink className="size-4" />
+                            <span>Detach</span>
+                          </Button>
+                        )
                       ) : null
                     }
                   />
                 );
               })}
+              {staged.attach.map(({ entry }) => (
+                <ServerRow
+                  key={entry.id}
+                  catalogEntry={entry}
+                  name={entry.name}
+                  detail="Attached when you save"
+                  action={
+                    <UndoButton
+                      label={`Do not attach ${row.name} to ${entry.name}`}
+                      disabled={saving}
+                      onClick={() =>
+                        setStaged((current) => ({
+                          ...current,
+                          attach: current.attach.filter(
+                            (attach) => attach.entry.id !== entry.id,
+                          ),
+                        }))
+                      }
+                    />
+                  }
+                />
+              ))}
             </ul>
           )}
-          {writable && summary && (
+          {syncFailed !== null && (
+            <p role="alert" className="text-sm text-destructive">
+              Could not sync the tools of {syncFailed}, so nothing was saved.
+              Check the server's connection and save again, or undo that server.
+            </p>
+          )}
+          {stagingFull && (
+            <p className="text-sm text-muted-foreground">
+              One save changes up to {MAX_SERVER_EDITOR_CHANGES} servers. Save
+              these changes to change more.
+            </p>
+          )}
+          {attached !== null && governed.has(attached) && (
+            <ValidateAttachedNotice
+              battery={battery}
+              server={{ id: attached, name: catalogName(attached) }}
+              prefix={
+                servers.find(({ catalogId }) => catalogId === attached)?.target
+              }
+            />
+          )}
+          {summary && (writable || staging) && (
             <AttachServerPicker
               batteryName={summary.name}
-              catalog={catalog}
+              // A server's editor attaches to the servers they may edit.
+              catalog={
+                changes === "owner"
+                  ? catalog.filter((entry) => editable.has(entry.id))
+                  : catalog
+              }
               installedCatalogIds={installedCatalogIds}
-              taken={governed}
-              pending={pending}
-              onAttach={(catalogId, onSuccess) =>
-                create.mutate(
-                  { batteryName: row.name, catalogId },
-                  { onSuccess },
-                )
+              taken={
+                new Set([
+                  ...governed,
+                  ...staged.attach.map(({ entry }) => entry.id),
+                ])
+              }
+              pending={pending || saving || stagingFull}
+              attach={
+                writable
+                  ? {
+                      kind: "direct",
+                      onAttach: (catalogId, onSuccess) =>
+                        create.mutate(
+                          { batteryName: row.name, catalogId },
+                          {
+                            onSuccess: () => {
+                              setAttached(catalogId);
+                              onSuccess();
+                            },
+                          },
+                        ),
+                    }
+                  : {
+                      kind: "staged",
+                      onStage: (entry, syncFrom) =>
+                        setStaged((current) => ({
+                          ...current,
+                          attach: [...current.attach, { entry, syncFrom }],
+                        })),
+                    }
               }
             />
           )}
         </DialogSection>
       )}
-      {credentials.length > 0 && (
+      {(credentials.length > 0 || personalCredentials.length > 0) && (
         <CredentialsSection
           batteryName={row.name}
           credentials={credentials}
+          personal={personalCredentials}
+          fallbacks={fallbacks}
+          missingSharedKey={included?.missingSharedKey?.variable ?? null}
+          sharedKeyNote={missingSharedKeyNote(included, "dialog")}
+          serverNames={servers.flatMap(({ catalogId }) =>
+            catalogId ? [catalogName(catalogId)] : [],
+          )}
+          notes={(included ?? summary)?.credentialNotes ?? []}
           onChange={(variable, key) =>
             bind.mutate({ variable, key: key === UNBOUND ? null : key })
           }
           bindable={bindable}
           managedInGithub={managedInGithub}
+          agentBattery={changes === "agent" ? battery : null}
           pending={pending}
         />
       )}
     </StandardDialog>
   );
+}
+
+/**
+ * A look at a battery the policy does not include yet: where it applies, the
+ * namespaces and annotators its rules use, with its source a click away in a
+ * dialog of its own.
+ */
+function BatteryPreviewSection({ summary }: { summary: BatterySummary }) {
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const names = (values: string[]) =>
+    values.length === 0 ? (
+      <span className="text-muted-foreground">None</span>
+    ) : (
+      <span className="font-mono text-xs">{values.join(", ")}</span>
+    );
+  const facts: [string, ReactNode][] = [
+    [
+      "Applies to",
+      <span key="scope">
+        {summary.scope === "organization"
+          ? "Every tool call in the organization"
+          : "Tool calls on the servers it is attached to"}
+      </span>,
+    ],
+    ["Namespaces", names(summary.namespaces)],
+    ["Annotators", names(summary.annotators)],
+  ];
+  return (
+    <DialogSection
+      title="What it checks"
+      action={
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="h-auto p-0"
+          onClick={() => setSourceOpen(true)}
+        >
+          <FileCode className="size-3.5" />
+          <span>Preview source</span>
+        </Button>
+      }
+    >
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-md border px-3 py-2.5 text-sm">
+        {facts.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {sourceOpen && (
+        <BatterySourceDialog
+          name={summary.name}
+          onClose={() => setSourceOpen(false)}
+        />
+      )}
+    </DialogSection>
+  );
+}
+
+/**
+ * A battery as a change names it. A battery the policy does not include yet
+ * has no entry of its own, so it gets the one an include would spell: the
+ * same spelling the backend gives a bundled battery or an uploaded package.
+ * The policy repository's batteries share the one entry the policy file holds.
+ */
+export function launchBattery(row: BatteryTableRow) {
+  if (isRepositoryBattery(row))
+    return {
+      name: row.name,
+      entry: REPOSITORY_BATTERIES_ENTRY,
+      namespaces: row.summary?.namespaces ?? [],
+    };
+  const hash =
+    row.summary && row.summary.source !== "bundled"
+      ? row.summary.contentHash
+      : null;
+  return {
+    name: row.name,
+    entry:
+      row.included?.entry ??
+      (hash
+        ? `batteries/${row.name}@sha256-${hash}/appa.toml`
+        : `batteries/${row.name}/appa.toml`),
+    namespaces: row.summary?.namespaces ?? [],
+  };
+}
+
+/**
+ * What a chat launch for a battery change takes: the permission to update
+ * guardrails for a manager, none beyond reading for a server's editor, whose
+ * edit access to the server the agent and the policy check hold them to.
+ */
+function agentPermissions(changes: BatteryChanges): Permissions {
+  return changes === "owner" ? {} : { guardrailsPolicy: ["update"] };
 }
 
 /** One server in the battery's list and the tools it governs. */
@@ -671,25 +1184,46 @@ function ServerRow({
   );
 }
 
-/** Pick an installed server the battery does not govern yet and add it to the list. */
+/**
+ * Pick an installed server the battery does not govern yet and add it to the
+ * list, or, while Git sync owns the policy, stage it for the dialog's Save.
+ * A server whose tools were never synced has them synced on the way: at
+ * once here, or on Save for a staged one.
+ */
 function AttachServerPicker({
   batteryName,
   catalog,
   installedCatalogIds,
   taken,
   pending,
-  onAttach,
+  attach: action,
 }: {
   batteryName: string;
   catalog: CatalogEntry[];
   installedCatalogIds: Set<string> | null;
   taken: Set<string>;
   pending: boolean;
-  onAttach: (catalogId: string, onSuccess: () => void) => void;
+  attach:
+    | {
+        kind: "direct";
+        onAttach: (catalogId: string, onSuccess: () => void) => void;
+      }
+    | {
+        kind: "staged";
+        /** The server, and the install whose tools Save syncs first, if any. */
+        onStage: (entry: CatalogEntry, syncFrom: SyncTarget | null) => void;
+      };
 }) {
+  const client = useQueryClient();
   const [catalogId, setCatalogId] = useState("");
   const readiness = useBatteryMatches(catalogId, catalogId !== "");
   const attach = readiness.data?.attach ?? null;
+  const syncTarget = useSyncTarget(catalogId);
+  const canSync =
+    useHasPermissions({ mcpServerInstallation: ["create"] }).data === true;
+  const reload = useReloadMcpServerTools();
+  // The server whose sync on Attach failed: it shows why it cannot attach.
+  const [syncFailed, setSyncFailed] = useState("");
   const options = catalog.filter(
     (entry) =>
       (installedCatalogIds === null || installedCatalogIds.has(entry.id)) &&
@@ -711,12 +1245,46 @@ function AttachServerPicker({
       </p>
     );
   const id = `battery-server-${batteryName}`;
+  const picked = options.find((entry) => entry.id === catalogId) ?? null;
+  // Unsynced tools are synced on Attach, by whoever may sync them.
+  const syncs =
+    attach === "unsynced" &&
+    canSync &&
+    syncTarget !== null &&
+    syncFailed !== catalogId;
+  const ready =
+    !pending &&
+    !reload.isPending &&
+    picked !== null &&
+    (attach === "ready" || syncs);
+  const busy = (catalogId !== "" && readiness.isFetching) || reload.isPending;
+  const onAttach = async () => {
+    if (!picked) return;
+    const reset = () => setCatalogId("");
+    if (action.kind === "staged") {
+      action.onStage(picked, syncs ? syncTarget : null);
+      reset();
+      return;
+    }
+    if (syncs && syncTarget) {
+      try {
+        await reload.mutateAsync(syncTarget);
+      } catch {
+        setSyncFailed(picked.id);
+        return;
+      }
+      await client.invalidateQueries({
+        queryKey: batteryMatchesQueryKey(picked.id),
+      });
+    }
+    action.onAttach(picked.id, reset);
+  };
   return (
     <div className="space-y-2">
       <div className="space-y-0.5">
         <Label htmlFor={id}>Attach to a server</Label>
         <p className="text-xs text-muted-foreground">
-          Points the battery's rules at this server's tools. The server itself
+          The battery checks calls to this server's tools. The server itself
           doesn't change.
         </p>
       </div>
@@ -738,12 +1306,10 @@ function AttachServerPicker({
         <Button
           type="button"
           variant="outline"
-          disabled={pending || !catalogId || attach !== "ready"}
-          onClick={() => {
-            onAttach(catalogId, () => setCatalogId(""));
-          }}
+          disabled={!ready}
+          onClick={() => void onAttach()}
         >
-          {catalogId && readiness.isFetching ? (
+          {busy ? (
             <Loader2 className="size-4 animate-spin" />
           ) : (
             <Plus className="size-4" />
@@ -751,12 +1317,16 @@ function AttachServerPicker({
           <span>Attach</span>
         </Button>
       </div>
-      {attach !== null && attach !== "ready" && (
+      {attach !== null && attach !== "ready" && !syncs && (
         <p
           role="note"
           className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
         >
-          <span>{ATTACH_NOTES[attach]}</span>
+          <span>
+            {syncFailed === catalogId
+              ? "Could not sync this server's tools, so the battery has no tools to attach to yet. Check the server's connection, then sync again."
+              : ATTACH_NOTES[attach]}
+          </span>
           {attach === "unsynced" && <SyncToolsButton catalogId={catalogId} />}
         </p>
       )}
@@ -778,6 +1348,31 @@ function AttachServerPicker({
   );
 }
 
+/** Undo a change the dialog staged for Save. */
+function UndoButton({
+  label,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={disabled}
+      aria-label={label}
+      onClick={onClick}
+    >
+      <Undo2 className="size-4" />
+      <span>Undo</span>
+    </Button>
+  );
+}
+
 function ServerOption({ entry }: { entry: CatalogEntry }) {
   return (
     <span className="flex items-center gap-2">
@@ -788,8 +1383,9 @@ function ServerOption({ entry }: { entry: CatalogEntry }) {
 }
 
 /**
- * The keys a battery's helpers read, each picked from the organization's
- * credentials. Those are set up on the Credentials settings page, which opens
+ * The keys a battery's helpers read: what each is, whether the battery needs
+ * it, and who supplies it. A person's own key comes from their connection. A
+ * shared one is picked from the organization's credentials. Those are set up on the Credentials settings page, which opens
  * in a new tab so the dialog's edits survive; the list reloads on return.
  *
  * Anyone who can read credentials sees the list, so a bound key reads as what
@@ -800,16 +1396,36 @@ function ServerOption({ entry }: { entry: CatalogEntry }) {
 function CredentialsSection({
   batteryName,
   credentials,
+  personal,
+  fallbacks,
+  missingSharedKey,
+  sharedKeyNote,
+  serverNames,
+  notes,
   onChange,
   bindable,
   managedInGithub,
+  agentBattery,
   pending,
 }: {
   batteryName: string;
   credentials: BatteryCredential[];
+  /** The variables each person's own connection fills, so nobody binds them here. */
+  personal: string[];
+  /** The shared variable that serves people without their own, by the variable of their own. */
+  fallbacks: Record<string, string>;
+  /** The shared variable the battery needs on its servers and lacks, if it names one. */
+  missingSharedKey: string | null;
+  /** What the battery cannot do on several servers without a shared key. */
+  sharedKeyNote: string | null;
+  /** The MCP servers the battery is attached to, where people connect their accounts. */
+  serverNames: string[];
+  notes: BatteryCredentialNote[];
   onChange: (variable: string, key: string) => void;
   bindable: boolean;
   managedInGithub: boolean;
+  /** The battery, when a policy line's removal goes to the configuration agent. */
+  agentBattery: OpenAppaBatteryChange["battery"] | null;
   pending: boolean;
 }) {
   const { data: canRead } = useHasPermissions({ credential: ["read"] });
@@ -824,18 +1440,27 @@ function CredentialsSection({
     return () => window.removeEventListener("focus", reload);
   }, [listable, refetch]);
   const options = available.data ?? [];
+  const standsIn = new Set(Object.values(fallbacks));
+  const attachedTo =
+    serverNames.length > 0
+      ? `the ${serverNames.join(" or ")} MCP server`
+      : "the MCP server this battery is attached to";
+  const noteOf = (variable: string) =>
+    notes.find((note) => note.variable === variable) ?? null;
+  const personalOnly = personal.filter((variable) => !(variable in fallbacks));
   return (
     <DialogSection
       title="Credentials"
       description={
-        bindable
-          ? credentials.length === 1
-            ? "This battery needs an API token. Choose a saved credential for it."
-            : "This battery needs API tokens. Choose a saved credential for each one."
-          : "Changing a key takes permission to update guardrails and credentials."
+        credentials.length > 0 && !bindable ? (
+          <span className="block">
+            To change a key, you need permission to update guardrails and
+            credentials.
+          </span>
+        ) : undefined
       }
       action={
-        canSeeSettings ? (
+        canSeeSettings && credentials.length > 0 ? (
           <Button asChild variant="link" size="sm" className="h-auto p-0">
             <Link href="/settings/credentials" target="_blank" rel="noreferrer">
               <span>Manage credentials</span>
@@ -845,25 +1470,52 @@ function CredentialsSection({
         ) : null
       }
     >
-      {bindable && available.isSuccess && options.length === 0 && (
-        <InlineNotice variant="info">
-          <KeyRound />
-          <span className="font-medium">No credentials yet</span>
-          <InlineNoticeText>
-            Add one in Credentials, then pick it here.
-          </InlineNoticeText>
+      {credentials.some((credential) => !credential.optional) &&
+        bindable &&
+        available.isSuccess &&
+        options.length === 0 && (
+          <InlineNotice variant="info">
+            <KeyRound />
+            <span className="font-medium">No credentials yet</span>
+            <InlineNoticeText>
+              Add one in Credentials, then pick it here.
+            </InlineNoticeText>
+          </InlineNotice>
+        )}
+      {sharedKeyNote !== null && (
+        <InlineNotice>
+          <TriangleAlert />
+          <span className="font-medium">
+            {missingSharedKey === null
+              ? "No shared key for several servers"
+              : "Shared key needed"}
+          </span>
+          <InlineNoticeText>{sharedKeyNote}</InlineNoticeText>
         </InlineNotice>
       )}
       <div className="space-y-4">
+        {personalOnly.map((variable) => (
+          <CredentialHeading
+            key={variable}
+            variable={variable}
+            note={noteOf(variable)}
+            need="required"
+            supply={`Nothing to set here. Each person connects their account to ${attachedTo} in MCP Registry. Their calls are blocked until they do.`}
+          />
+        ))}
         {credentials.map((credential) => (
           <CredentialRow
             key={credential.variable}
             batteryName={batteryName}
             credential={credential}
+            note={noteOf(credential.variable)}
+            standsIn={standsIn.has(credential.variable)}
+            needed={credential.variable === missingSharedKey}
             value={credential.key ?? UNBOUND}
             options={options}
             listed={available.isSuccess}
             managedInGithub={managedInGithub}
+            agentBattery={agentBattery}
             disabled={!bindable || pending || credential.source === "policy"}
             onChange={(key) => onChange(credential.variable, key)}
           />
@@ -873,23 +1525,96 @@ function CredentialsSection({
   );
 }
 
+/** Whether the battery needs a key. */
+const NEEDS = {
+  required: "Required",
+  optional: "Optional",
+};
+
+const CREDENTIAL_DESCRIPTION_OVERRIDES: Record<string, string> = {
+  APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY:
+    "Checks file permissions and workspace members across your Google Workspace.",
+};
+
+/** What a credential is, whether the battery needs it, and who supplies it. */
+function CredentialHeading({
+  variable,
+  note,
+  need,
+  supply,
+  controlId,
+}: {
+  variable: string;
+  note: BatteryCredentialNote | null;
+  need: keyof typeof NEEDS | null;
+  supply: string | null;
+  /** The control that sets it, when this dialog does. */
+  controlId?: string;
+}) {
+  const name = note ? (
+    <span>{note.label}</span>
+  ) : (
+    <span className="break-all font-mono">{variable}</span>
+  );
+  const description =
+    CREDENTIAL_DESCRIPTION_OVERRIDES[variable] ?? note?.description ?? null;
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-4">
+        {controlId ? (
+          <Label htmlFor={controlId}>{name}</Label>
+        ) : (
+          <span className="text-sm font-medium leading-none">{name}</span>
+        )}
+        {need && (
+          <Badge
+            variant={need === "required" ? "secondary" : "outline"}
+            className="font-normal"
+          >
+            <span>{NEEDS[need]}</span>
+          </Badge>
+        )}
+      </div>
+      {(description || supply) && (
+        <div
+          id={controlId && `${controlId}-about`}
+          className="space-y-1 text-xs text-muted-foreground"
+        >
+          {description && <p>{description}</p>}
+          {supply && <p>{supply}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CredentialRow({
   batteryName,
   credential,
+  note,
+  standsIn,
+  needed,
   value,
   options,
   listed,
   managedInGithub,
+  agentBattery,
   disabled,
   onChange,
 }: {
   batteryName: string;
   credential: BatteryCredential;
+  note: BatteryCredentialNote | null;
+  /** Whether it serves people who have no key of their own. */
+  standsIn: boolean;
+  /** Whether the battery needs it on the servers it is attached to, and lacks it. */
+  needed: boolean;
   value: string;
   options: RuntimeCredentialDefinition[];
   /** The organization's credentials loaded, so a key missing from them is gone. */
   listed: boolean;
   managedInGithub: boolean;
+  agentBattery: OpenAppaBatteryChange["battery"] | null;
   disabled: boolean;
   onChange: (key: string) => void;
 }) {
@@ -904,11 +1629,32 @@ function CredentialRow({
       ? credential.key
       : null;
   const id = `${batteryName}-${credential.variable}`;
+  const hasDescription = Boolean(
+    CREDENTIAL_DESCRIPTION_OVERRIDES[credential.variable] ?? note?.description,
+  );
   return (
     <div className="space-y-2">
-      <Label htmlFor={id} className="font-mono text-xs">
-        {credential.variable}
-      </Label>
+      <CredentialHeading
+        variable={credential.variable}
+        note={note}
+        need={
+          needed
+            ? "required"
+            : standsIn
+              ? null
+              : credential.optional
+                ? "optional"
+                : "required"
+        }
+        supply={
+          standsIn
+            ? hasDescription
+              ? null
+              : "Choose a saved credential."
+            : "One key for everyone. Choose a saved credential."
+        }
+        controlId={id}
+      />
       <Select
         value={value}
         disabled={disabled}
@@ -921,7 +1667,11 @@ function CredentialRow({
           onChange(next);
         }}
       >
-        <SelectTrigger id={id} className="w-full">
+        <SelectTrigger
+          id={id}
+          aria-describedby={`${id}-about`}
+          className="w-full"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent
@@ -949,10 +1699,10 @@ function CredentialRow({
                 <span className="line-clamp-2 whitespace-normal">
                   <span>
                     {!entry.allowOrganization
-                      ? "Personal credential · batteries need an organization credential"
+                      ? "Personal credential. A battery needs an organization credential."
                       : entry.organizationConfigured
                         ? "Organization credential"
-                        : "Organization credential · no organization value yet"}
+                        : "Organization credential. No value is set yet."}
                   </span>
                   {entry.description && (
                     <span>{` · ${entry.description}`}</span>
@@ -976,6 +1726,24 @@ function CredentialRow({
               here.
             </span>
             <span> </span>
+            {agentBattery && (
+              <>
+                <OpenAppaChatButton
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-xs"
+                  permissions={{ guardrailsPolicy: ["update"] }}
+                  batteryChange={{
+                    promptKey: "removeCredentialLine",
+                    battery: agentBattery,
+                    variable: credential.variable,
+                  }}
+                >
+                  <span>Remove it by pull request</span>
+                </OpenAppaChatButton>
+                <span> </span>
+              </>
+            )}
             <PolicyFileLink />
           </p>
         ) : (
@@ -986,15 +1754,14 @@ function CredentialRow({
         ))}
       {others.length > 0 && (
         <p className="text-xs text-muted-foreground">
-          Also read by: {others.join(", ")}
+          Also used by: {others.join(", ")}
         </p>
       )}
       {kept && (
         <InlineNotice variant="neutral">
-          <span className="font-medium">The key stays</span>
+          <span className="font-medium">Key not removed</span>
           <InlineNoticeText>
-            {others.join(", ")} still read this variable. Remove those batteries
-            to unbind it.
+            Also used by: {others.join(", ")}. Remove those batteries first.
           </InlineNoticeText>
         </InlineNotice>
       )}
@@ -1039,15 +1806,83 @@ function CredentialOptionLabel({
   );
 }
 
+/** After a direct attach: the assistant writes and runs the server's validation. */
+function ValidateAttachedNotice({
+  battery,
+  server,
+  prefix,
+}: {
+  battery: ReturnType<typeof launchBattery>;
+  server: { id: string; name: string };
+  /** What the server's tools are named under in a validation. */
+  prefix: string | undefined;
+}) {
+  const { data: saved } = useOpenAppaPolicyTests(true);
+  const checked = saved?.files.some(({ content }) =>
+    content.includes(`mcp/${prefix}/`),
+  );
+  if (!saved || checked) return null;
+  return (
+    <InlineNotice
+      variant="info"
+      action={
+        <OpenAppaChatButton
+          batteryChange={{ promptKey: "validateBattery", battery, server }}
+          permissions={{ guardrailsPolicy: ["update"] }}
+          variant="outline"
+          size="xs"
+        >
+          <span>Write validation</span>
+        </OpenAppaChatButton>
+      }
+    >
+      <Info />
+      <span className="font-medium">
+        No validation checks {server.name} yet
+      </span>
+    </InlineNotice>
+  );
+}
+
+/**
+ * Edit, and Remove from policy for an included battery: a confirmation that
+ * writes the policy, or, while Git sync owns it, the configuration agent.
+ */
 function BatteryRowActions({
   row,
+  changes,
   onEdit,
   onRemove,
 }: {
   row: BatteryTableRow;
+  changes: BatteryChanges;
   onEdit: () => void;
   onRemove: () => void;
 }) {
+  const removeLaunch = useOpenAppaChatLaunch({
+    subject: {
+      kind: "battery",
+      change: { promptKey: "removeBattery", battery: launchBattery(row) },
+    },
+    permissions: { guardrailsPolicy: ["update"] },
+    enabled: changes === "agent" && row.included !== null,
+  });
+  const remove =
+    changes === "agent"
+      ? {
+          icon: <Unlink className="size-4" />,
+          label: "Remove from policy",
+          href: removeLaunch.href ?? undefined,
+          disabled: !removeLaunch.href,
+          permissions: removeLaunch.permissions,
+          variant: "destructive" as const,
+        }
+      : {
+          icon: <Unlink className="size-4" />,
+          label: "Remove from policy",
+          onClick: onRemove,
+          variant: "destructive" as const,
+        };
   return (
     <RowClickShield>
       <TableRowActions
@@ -1058,19 +1893,10 @@ function BatteryRowActions({
             label: "Edit",
             onClick: onEdit,
           },
+          // One more action stays in the row: a menu holding one item hides
+          // it and saves no width.
+          ...(row.included && !isRepositoryBattery(row) ? [remove] : []),
         ]}
-        dropdownActions={
-          row.included
-            ? [
-                {
-                  icon: <Unlink className="size-4" />,
-                  label: "Remove from policy",
-                  onClick: onRemove,
-                  variant: "destructive" as const,
-                },
-              ]
-            : []
-        }
       />
     </RowClickShield>
   );
@@ -1110,44 +1936,33 @@ function RemoveBatteryDialog({
 
 /**
  * Re-discover the tools of the picked server, which is what gives an alias a
- * target. The reload endpoint takes an install, not the catalog entry: the
- * newest install of the entry stands for it, and without one there is
- * nothing to sync from.
+ * target. Shown where Attach cannot sync them itself: without the permission
+ * to, or without a connection to sync from.
  */
 function SyncToolsButton({ catalogId }: { catalogId: string }) {
   const client = useQueryClient();
-  // Only this entry's installs, without agents.
-  const servers = useMcpServers({ includeAssignedAgents: false, catalogId });
+  const target = useSyncTarget(catalogId);
   const reload = useReloadMcpServerTools();
-  const target = (servers.data ?? [])
-    .filter((server) => server.catalogId === catalogId)
-    .sort(
-      (a, b) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    )[0];
   return (
     <PermissionButton
       permissions={{ mcpServerInstallation: ["create"] }}
       type="button"
       variant="outline"
       size="sm"
-      disabled={reload.isPending || target === undefined}
+      disabled={reload.isPending || target === null}
       tooltip={
-        target === undefined
+        target === null
           ? "Connect this server first: syncing tools needs a live connection"
           : undefined
       }
       onClick={() =>
         target &&
-        reload.mutate(
-          { id: target.id, name: target.name, catalogId },
-          {
-            onSuccess: () =>
-              client.invalidateQueries({
-                queryKey: batteryMatchesQueryKey(catalogId),
-              }),
-          },
-        )
+        reload.mutate(target, {
+          onSuccess: () =>
+            client.invalidateQueries({
+              queryKey: batteryMatchesQueryKey(catalogId),
+            }),
+        })
       }
     >
       {reload.isPending ? (
@@ -1158,4 +1973,72 @@ function SyncToolsButton({ catalogId }: { catalogId: string }) {
       <span>Sync tools</span>
     </PermissionButton>
   );
+}
+
+/** The install a catalog entry's tools are synced from. */
+type SyncTarget = { id: string; name: string; catalogId: string };
+
+/**
+ * The install that stands for a catalog entry when its tools are synced: the
+ * reload endpoint takes an install, not the entry, so the newest one stands
+ * for it. Null without one, or before an entry is picked.
+ */
+function useSyncTarget(catalogId: string): SyncTarget | null {
+  // Only this entry's installs, without agents.
+  const servers = useMcpServers({
+    includeAssignedAgents: false,
+    catalogId,
+    enabled: catalogId !== "",
+  });
+  if (!catalogId) return null;
+  const newest = (servers.data ?? [])
+    .filter((server) => server.catalogId === catalogId)
+    .sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    )[0];
+  return newest ? { id: newest.id, name: newest.name, catalogId } : null;
+}
+
+/** What a battery's dialog holds for Save while Git sync owns the policy. */
+type StagedChanges = {
+  attach: { entry: CatalogEntry; syncFrom: SyncTarget | null }[];
+  detach: { id: string; name: string; toolPrefix: string }[];
+  /** The Include switch's new state, or null when it is left as it is. */
+  include: boolean | null;
+};
+
+const NOTHING_STAGED: StagedChanges = { attach: [], detach: [], include: null };
+
+/**
+ * The servers one battery change of a server's editor may name: the
+ * self-service battery tool takes one server and up to 20 others.
+ */
+const MAX_SERVER_EDITOR_CHANGES = 21;
+
+/** The staged changes as the configuration agent is asked for them. */
+function stagedBatteryChanges(
+  staged: StagedChanges,
+  battery: OpenAppaBatteryChange["battery"],
+): OpenAppaBatteryChange[] {
+  return [
+    ...(staged.include === null
+      ? []
+      : [
+          {
+            promptKey: staged.include ? "includeBattery" : "removeBattery",
+            battery,
+          } as const,
+        ]),
+    ...staged.attach.map(({ entry }) => ({
+      promptKey: "attachBattery" as const,
+      battery,
+      server: { id: entry.id, name: entry.name },
+    })),
+    ...staged.detach.map((server) => ({
+      promptKey: "detachBattery" as const,
+      battery,
+      server,
+    })),
+  ];
 }

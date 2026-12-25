@@ -2,6 +2,12 @@
 export function buildTerminalRecorderScript(): string {
   const dollar = "$";
   return String.raw`set -eu
+# Read bytes, not characters. tmux splits long output across %output lines
+# anywhere, including inside a UTF-8 character. A multibyte-aware read (bash
+# in a UTF-8 locale) takes the newline after a partial character as part of
+# it and returns two events as one, recording the second's "%output %N "
+# prefix as terminal text.
+export LC_ALL=C
 turn="$1"
 pane=""
 window=""
@@ -9,10 +15,9 @@ geometry=""
 trap 'exit 1' HUP INT TERM
 detached=0
 emit() {
-  # Keep encoded bytes in shell variables; decode directly at each destination
-  # so NUL survives and either failed write stops this process.
+  # Decode directly into the recording so NUL survives. Keep content out of
+  # container logs; a failed recording write still stops this process.
   printf '%b' "$1" >> "$turn.log"
-  printf '%b' "$1"
 }
 record_size() {
   if [ -n "$1" ] && [ "$geometry" != "$1" ]; then

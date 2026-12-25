@@ -41,6 +41,7 @@ import type {
 } from "@/utils/billable-usage";
 
 import type { GatewayAgent } from "./agent";
+import type { AzureIdentity, VertexAiSettings } from "./llm-provider-api-key";
 
 /**
  * GenAI operation names for tracing span names.
@@ -74,6 +75,21 @@ export type HostedToolCall = {
 export interface CreateClientOptions {
   /** Request-local native Azure SDK deployment and original query. */
   azureRequest?: Readonly<{ deployment?: string; rawQuery: string }>;
+  /**
+   * Verified backing model of the selected Azure deployment. Deployment names
+   * are free-form aliases, so routing that depends on the model reads this.
+   */
+  azureBackingModel?: string;
+  /**
+   * The Entra identity the request's Azure AI Foundry connection signs in as,
+   * when it names one and has no API key.
+   */
+  azureIdentity?: AzureIdentity | null;
+  /**
+   * The project, location and identity the request's Gemini connection uses
+   * on Vertex AI, when it names its own.
+   */
+  vertexAiSettings?: VertexAiSettings | null;
   /** Base URL override for the provider API */
   baseUrl?: string;
   /**

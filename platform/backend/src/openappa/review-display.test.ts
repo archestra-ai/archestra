@@ -6,6 +6,7 @@ import {
   redactCredentials,
   reviewedToolLabel,
 } from "./review-display";
+import { parseReviewScope } from "./review-scope";
 
 describe("approvalPromptCall", () => {
   test("shows the reviewed call instead of the remedy call", () => {
@@ -17,11 +18,63 @@ describe("approvalPromptCall", () => {
           text: "Approve this call?",
           tool: "mcp/context7/query-docs",
           arguments: '{"libraryId":"/node"}',
+          scope: [],
         },
       }),
     ).toEqual({
       toolName: "context7__query-docs",
       toolArgs: { libraryId: "/node" },
+    });
+  });
+
+  test("lists what approving also accepts, without the person's attention", () => {
+    expect(
+      approvalPromptCall({
+        toolName: "archestra__execute_remedy_plan",
+        review: {
+          text: "Approve this call?",
+          tool: "send_email",
+          scope: [
+            { kind: "attention", mark: "email-review", text: "attention" },
+            {
+              kind: "requirement",
+              requirement: { type: "public_audience" },
+              text: "the result may be shared publicly",
+            },
+          ],
+        },
+      }).alsoAccepts,
+    ).toEqual(["the result may be shared publicly"]);
+  });
+
+  test("shows no narrowing from a review staged before the upgrade", () => {
+    const scope = parseReviewScope(
+      JSON.stringify([
+        { kind: "attention", mark: "email-review", text: "attention" },
+        {
+          kind: "narrowing",
+          narrowing: { type: "sign_off", tools: ["send_email"] },
+          text: "later send_email calls need sign-off",
+        },
+      ]),
+    );
+    expect(
+      approvalPromptCall({
+        toolName: "archestra__execute_remedy_plan",
+        review: { text: "Approve this call?", tool: "send_email", scope },
+      }),
+    ).toEqual({ toolName: "send_email" });
+  });
+
+  test("falls back to the review text when its scope is unknown", () => {
+    expect(
+      approvalPromptCall({
+        toolName: "archestra__execute_remedy_plan",
+        review: { text: "Approve this call?", tool: "send_email" },
+      }),
+    ).toEqual({
+      toolName: "archestra__execute_remedy_plan",
+      reviewText: "Approve this call?",
     });
   });
 

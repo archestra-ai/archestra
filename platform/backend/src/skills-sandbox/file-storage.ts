@@ -1,32 +1,31 @@
-import { randomUUID } from "node:crypto";
-import { type Dirent, constants as fsConstants } from "node:fs";
-import * as fs from "node:fs/promises";
-import path from "node:path";
-import type { S3Client } from "@aws-sdk/client-s3";
-import config from "@/config";
-import type { StoredBlobRow } from "@/types";
-import { resolveWithinRoot, safeSegment, UnsafePathError } from "./file-path";
+import { resolveBlobProvider } from "@/blob-providers/resolve";
+import type db from "@/database";
+import type { Transaction } from "@/database";
+import logger from "@/logging";
+import { OrganizationModel } from "@/models";
+import type { StoredBlobRow, StoredBytes } from "@/types";
 import {
-  type EnumerableObjectStore,
-  FileBytesMissingError,
-  FilePathConflictError,
-  type OwnerScope,
-  type StoredObject,
-  scopeFolder,
-} from "./object-store";
-import { buildS3Client, S3ObjectStore } from "./s3-storage";
+  BlobProviderObjectStore,
+  type ReservedFolder,
+} from "./blob-provider-object-store";
+import { findFileStorageEnvBlobProvider } from "./file-storage-env";
+import { FileBytesMissingError } from "./object-store";
 
 export { FileBytesMissingError } from "./object-store";
 
 /**
- * Filesystem byte backend + provider dispatch. The provider-agnostic seam
- * (`ObjectStore`/`EnumerableObjectStore`) lives in `./object-store`; this module
- * implements it for a mounted filesystem (`FilesystemObjectStore`), selects the
- * active backend (`objectStoreFor`/`getObjectStore`), and dispatches a row's bytes
- * per `storageProvider` via `readRowBytes`/`deleteRowBytes`. Postgres `bytea` is
- * NOT an `ObjectStore`: bytes live inline in the row, so it has no external key
- * namespace and nothing can be dropped in out of band.
+ * Where an uploaded file's bytes go and come from. New files go to the blob
+ * provider the organization picked in its settings, or inline into Postgres
+ * when it picked none. A row records the provider it was written to, so reads
+ * and deletes follow the row and a file outlives a change of the setting.
+ * Postgres `bytea` is not an object store: the bytes are in the row itself.
  */
+
+/** An organization's store for new files, with the blob provider behind it. */
+export type ActiveFileStore = {
+  store: BlobProviderObjectStore;
+  blobProviderId: string;
+};
 
 /**
  * Filename a stored file is addressed by: the caller-provided original name when
@@ -41,231 +40,195 @@ export function storageFilename(params: {
   return basename || "file";
 }
 
-/** The configured external store, or null when bytes live inline in Postgres. */
-export function getObjectStore(): EnumerableObjectStore | null {
-  return objectStoreFor(config.fileStorage.provider);
+/** The store new files are written to, or null when they go into Postgres. */
+export async function activeFileStore(
+  organizationId: string,
+): Promise<ActiveFileStore | null> {
+  const blobProviderId =
+    await OrganizationModel.getFileStorageBlobProviderId(organizationId);
+  if (!blobProviderId) return null;
+  return {
+    store: await storeOf({ organizationId, blobProviderId }),
+    blobProviderId,
+  };
 }
 
-/** Read a row's bytes — inline (`db`) or via the row's external store. */
-export async function readRowBytes(row: StoredBlobRow): Promise<Buffer> {
-  const store = objectStoreFor(row.storageProvider);
-  if (store) {
-    if (!row.objectKey) throw new FileBytesMissingError(row.id);
-    return store.read(row.objectKey);
+/**
+ * Store a new file's bytes where the organization keeps files, in a
+ * feature's reserved folder at `path`, then insert its row with `insert`.
+ * When the insert throws or returns null (nothing inserted), the bytes are
+ * removed again and the result is that of `insert`.
+ */
+export async function insertWithBytes<T>(
+  params: {
+    organizationId: string;
+    folder: ReservedFolder;
+    path: string[];
+    data: Buffer;
+  },
+  insert: (bytes: StoredBytes) => Promise<T | null>,
+): Promise<T | null> {
+  const active = await activeFileStore(params.organizationId);
+  if (!active) {
+    return insert({
+      storageProvider: "db",
+      data: params.data,
+      objectKey: null,
+      blobProviderId: null,
+    });
   }
-  // inline db bytes: pg returns Buffer, PGlite returns Uint8Array.
-  if (row.data == null) throw new FileBytesMissingError(row.id);
-  return Buffer.isBuffer(row.data)
-    ? row.data
-    : Buffer.from(row.data as unknown as Uint8Array);
+  const { key } = await active.store.writeReserved(params);
+  const bytes: StoredBytes = {
+    storageProvider: "blob_provider",
+    data: null,
+    objectKey: key,
+    blobProviderId: active.blobProviderId,
+  };
+  const removeBytes = () =>
+    removeStoredBytes([{ ...bytes, organizationId: params.organizationId }]);
+  let row: T | null;
+  try {
+    row = await insert(bytes);
+  } catch (error) {
+    await removeBytes();
+    throw error;
+  }
+  if (row === null) await removeBytes();
+  return row;
+}
+
+/**
+ * Remove the stored bytes of rows that are gone or were never written. A
+ * failure leaves an orphaned object, not a broken file, so it is logged with
+ * the object's key rather than thrown.
+ */
+export async function removeStoredBytes(rows: ExternalBytes[]): Promise<void> {
+  // Chunked: a room or an organization can hold thousands of files.
+  for (let i = 0; i < rows.length; i += STORED_BYTES_REMOVAL_CHUNK) {
+    await Promise.all(
+      rows.slice(i, i + STORED_BYTES_REMOVAL_CHUNK).map((row) =>
+        deleteRowBytes(row).catch((error) => {
+          logger.warn(
+            { err: error, objectKey: row.objectKey },
+            "Could not remove a file's stored bytes; the object is orphaned",
+          );
+        }),
+      ),
+    );
+  }
+}
+
+/** Read a row's bytes: inline (`db`), or from the blob provider it names. */
+export async function readRowBytes(row: StoredBlobRow): Promise<Buffer> {
+  if (!row.storageProvider || row.storageProvider === "db") {
+    // inline db bytes: pg returns Buffer, PGlite returns Uint8Array.
+    if (row.data == null) throw new FileBytesMissingError(row.id);
+    return Buffer.isBuffer(row.data)
+      ? row.data
+      : Buffer.from(row.data as unknown as Uint8Array);
+  }
+  const store = await rowStore(row);
+  if (!store || !row.objectKey) throw new FileBytesMissingError(row.id);
+  return store.read(row.objectKey);
 }
 
 /** Remove a row's external bytes; inline `db` bytes die with the row (no-op). */
-export async function deleteRowBytes(blob: {
-  provider: string;
-  objectKey: string | null;
-}): Promise<void> {
-  const store = objectStoreFor(blob.provider);
-  if (store && blob.objectKey) await store.remove(blob.objectKey);
+export async function deleteRowBytes(row: ExternalBytes): Promise<void> {
+  if (row.storageProvider === "db" || !row.objectKey) return;
+  const store = await rowStore(row);
+  // No provider holds this row's bytes, so there is nothing to remove.
+  if (store) await store.remove(row.objectKey);
 }
+
+/**
+ * The blob provider holding a row's external bytes, or null when none does.
+ * A `filesystem` or `s3` row that startup has not yet pointed at a blob
+ * provider (a pod of the previous release wrote it during a rolling upgrade)
+ * belongs to the provider created from the deprecated
+ * ARCHESTRA_FILE_STORAGE_* variables.
+ */
+export async function blobProviderIdOf(
+  row: ExternalBytes,
+  executor?: Executor,
+): Promise<string | null> {
+  if (!row.storageProvider || row.storageProvider === "db") return null;
+  if (row.blobProviderId) return row.blobProviderId;
+  if (!row.organizationId) {
+    throw new Error(
+      "A file stored outside the database needs its organization",
+    );
+  }
+  return (
+    (await findFileStorageEnvBlobProvider(row.organizationId, executor))?.id ??
+    null
+  );
+}
+
+/**
+ * A remover of rows' external bytes whose stores are all found here, through
+ * `executor`. For a caller that removes bytes while its transaction is still
+ * open: the removals then touch only the stores, never a second database
+ * connection that would wait on the transaction's own.
+ */
+export async function prepareBytesRemoval(
+  rows: ExternalBytes[],
+  executor: Executor,
+): Promise<(row: ExternalBytes) => Promise<void>> {
+  const stores = new Map<ExternalBytes, BlobProviderObjectStore | null>();
+  // One lookup per provider, however many rows it holds.
+  const byProvider = new Map<string, BlobProviderObjectStore>();
+  for (const row of rows) {
+    if (row.storageProvider === "db" || !row.objectKey) continue;
+    const blobProviderId = await blobProviderIdOf(row, executor);
+    if (!blobProviderId || !row.organizationId) {
+      stores.set(row, null);
+      continue;
+    }
+    let store = byProvider.get(blobProviderId);
+    if (!store) {
+      store = await storeOf(
+        { organizationId: row.organizationId, blobProviderId },
+        executor,
+      );
+      byProvider.set(blobProviderId, store);
+    }
+    stores.set(row, store);
+  }
+  return async (row) => {
+    const store = stores.get(row);
+    if (store && row.objectKey) await store.remove(row.objectKey);
+  };
+}
+
+/** The columns that say where a row's bytes are. */
+export type ExternalBytes = Pick<
+  StoredBlobRow,
+  "organizationId" | "storageProvider" | "blobProviderId" | "objectKey"
+>;
 
 // === internal ===
 
-/**
- * Bytes on a mounted filesystem, laid out `<root>/<folder>/<name>` (the folder is
- * the owner's email — optionally `/conversationId` — or project slug). Writes are atomic + exclusive (temp file +
- * `link`), reads refuse symlinks (`O_NOFOLLOW`), and every path is confined to
- * the root.
- *
- * @public — constructed directly in tests against a temp root.
- */
-export class FilesystemObjectStore implements EnumerableObjectStore {
-  constructor(private readonly getRoot: () => string) {}
-
-  async write(params: {
-    scope: OwnerScope;
-    name: string;
-    data: Buffer;
-    overwrite?: boolean;
-  }): Promise<{ key: string }> {
-    const root = this.getRoot();
-    const folder = scopeFolder(params.scope);
-    const filename = safeSegment(params.name);
-    const key = `${folder}/${filename}`;
-    const finalPath = resolveWithinRoot(root, ...folder.split("/"), filename);
-    const dir = path.dirname(finalPath);
-    await fs.mkdir(dir, { recursive: true });
-    // the owner folder itself must not be a symlink escaping the root.
-    await this.assertRealWithinRoot(root, dir);
-
-    // write fully to a temp file, then publish atomically. Default publish is
-    // exclusive (`link` fails EEXIST if taken, so we never clobber a row-backed
-    // or hand-dropped object); `overwrite` (edit_file) replaces in place via
-    // `rename`, which atomically swaps the destination.
-    const tmpPath = `${finalPath}.${randomUUID()}.tmp`;
-    const handle = await fs.open(tmpPath, "wx");
-    try {
-      await handle.writeFile(params.data);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    if (params.overwrite) {
-      try {
-        await fs.rename(tmpPath, finalPath);
-      } catch (error) {
-        await fs.unlink(tmpPath).catch(() => {});
-        throw error;
-      }
-      return { key };
-    }
-    try {
-      await fs.link(tmpPath, finalPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-        throw new FilePathConflictError(key);
-      }
-      throw error;
-    } finally {
-      await fs.unlink(tmpPath).catch(() => {});
-    }
-    return { key };
-  }
-
-  async read(key: string): Promise<Buffer> {
-    const root = this.getRoot();
-    const full = resolveWithinRoot(root, ...key.split("/"));
-    await this.assertRealWithinRoot(root, full);
-    try {
-      const handle = await fs.open(
-        full,
-        fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW,
-      );
-      try {
-        return await handle.readFile();
-      } finally {
-        await handle.close();
-      }
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ELOOP") {
-        throw new FileBytesMissingError(key);
-      }
-      throw error;
-    }
-  }
-
-  async remove(key: string): Promise<void> {
-    const root = this.getRoot();
-    const full = resolveWithinRoot(root, ...key.split("/"));
-    await this.assertRealWithinRoot(root, path.dirname(full));
-    await fs.unlink(full).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-    });
-    // best-effort: drop the owner folder once its last object is gone.
-    await fs.rmdir(path.dirname(full)).catch(() => {});
-  }
-
-  async enumerate(scope: OwnerScope): Promise<StoredObject[]> {
-    const root = this.getRoot();
-    let folder: string;
-    try {
-      folder = scopeFolder(scope);
-    } catch {
-      return [];
-    }
-    const dir = resolveWithinRoot(root, ...folder.split("/"));
-    try {
-      await this.assertRealWithinRoot(root, dir);
-    } catch {
-      // a symlinked folder escaping the root surfaces nothing, never throws.
-      return [];
-    }
-    let entries: Dirent[];
-    try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
-    // keep only addressable, top-level regular files, then stat in parallel.
-    const names = entries
-      .filter((entry) => entry.isFile()) // skips subdirectories and symlinks
-      .map((entry) => entry.name)
-      .filter((name) => {
-        try {
-          // un-addressable (control chars) or trimmed names can't round-trip.
-          return safeSegment(name) === name;
-        } catch {
-          return false;
-        }
-      });
-    const stats = await Promise.all(
-      names.map((name) => fs.lstat(path.join(dir, name))),
-    );
-    return names.map((name, i) => ({
-      key: `${folder}/${name}`,
-      name,
-      size: stats[i].size,
-      modifiedAt: stats[i].mtime,
-    }));
-  }
-
-  /**
-   * Defend against a symlinked owner folder: resolve symlinks in `target` and
-   * confirm the real path is still within the real root. A non-existent target
-   * is fine (the lexical guard already ran; the op itself handles ENOENT). This
-   * closes static-symlink escapes; a concurrent swap (TOCTOU) is out of scope.
-   */
-  private async assertRealWithinRoot(
-    root: string,
-    target: string,
-  ): Promise<void> {
-    const realRoot = await fs.realpath(root);
-    let real: string;
-    try {
-      real = await fs.realpath(target);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
-    }
-    if (real !== realRoot && !real.startsWith(realRoot + path.sep)) {
-      throw new UnsafePathError("resolved path escapes the storage root");
-    }
-  }
+/** The store holding a row's external bytes, or null when none does. */
+async function rowStore(
+  row: ExternalBytes,
+): Promise<BlobProviderObjectStore | null> {
+  const blobProviderId = await blobProviderIdOf(row);
+  if (!blobProviderId || !row.organizationId) return null;
+  return storeOf({ organizationId: row.organizationId, blobProviderId });
 }
 
-const filesystemStore = new FilesystemObjectStore(
-  () => config.fileStorage.filesystemRoot,
-);
+type Executor = typeof db | Transaction;
 
-// The real S3 client is built once from config (memoized); a test may inject a
-// fake via __setS3ClientForTests. Both are read lazily through thunks so the
-// singleton tracks config mutations in tests.
-let cachedS3Client: S3Client | null = null;
-let s3ClientOverride: S3Client | null = null;
+const STORED_BYTES_REMOVAL_CHUNK = 20;
 
-/** @public — test seam: inject a fake S3 client (or null to reset) for the store. */
-export function __setS3ClientForTests(client: S3Client | null): void {
-  s3ClientOverride = client;
-  cachedS3Client = null;
-}
-
-const s3Store = new S3ObjectStore({
-  getClient: () => {
-    if (s3ClientOverride) return s3ClientOverride;
-    if (!cachedS3Client) cachedS3Client = buildS3Client(config.fileStorage.s3);
-    return cachedS3Client;
-  },
-  getBucket: () => config.fileStorage.s3.bucket,
-  getKeyPrefix: () => config.fileStorage.s3.keyPrefix,
-});
-
-/** The store a given provider's rows live in; null = inline Postgres (`db`). */
-function objectStoreFor(
-  provider: string | null | undefined,
-): EnumerableObjectStore | null {
-  if (provider === "filesystem") return filesystemStore;
-  if (provider === "s3") return s3Store;
-  return null;
+async function storeOf(
+  params: { organizationId: string; blobProviderId: string },
+  executor?: Executor,
+): Promise<BlobProviderObjectStore> {
+  return new BlobProviderObjectStore(
+    await resolveBlobProvider(
+      { id: params.blobProviderId, organizationId: params.organizationId },
+      executor,
+    ),
+  );
 }

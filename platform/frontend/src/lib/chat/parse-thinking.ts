@@ -33,7 +33,6 @@ export function parseThinkingTags(text: string): ParsedThinkingPart[] {
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
-  // biome-ignore lint/suspicious/noAssignInExpressions: Standard regex exec pattern
   while ((match = thinkRegex.exec(text)) !== null) {
     // Add any text before this think block
     if (match.index > lastIndex) {

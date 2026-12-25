@@ -3,6 +3,9 @@ import { sanitizeLabelValue } from "@/k8s/shared";
 /** The A2A task this pod carries — the pod's stable selector identity. */
 export const AGENT_RUNTIME_TASK_LABEL = "archestra.io/agent-run-task-id";
 export const AGENT_RUNTIME_WORKSPACE_LABEL = "archestra.io/agent-workspace";
+/** The turn whose credentials the Pod was last asked to load. */
+export const AGENT_RUNTIME_CREDENTIALS_TASK_ANNOTATION =
+  "archestra.io/agent-run-credentials-task-id";
 
 /** The Agent Runtime definition the pod was launched from, for fleet-wide sweeps. */
 const AGENT_RUNTIME_DEFINITION_LABEL = "archestra.io/agent-runtime-id";

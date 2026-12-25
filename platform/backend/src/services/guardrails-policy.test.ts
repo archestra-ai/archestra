@@ -9,6 +9,10 @@ import { afterEach, describe, expect, test } from "vitest";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import { openappaDeclarations } from "@/openappa/declarations";
+import {
+  withHostClientCodingAliases,
+  withHostClientToolRules,
+} from "@/openappa/host-tool-rules";
 import { initialPolicy, UNDECLARED_TOOL_ANNOTATOR } from "./guardrails-policy";
 
 describe("initialPolicy", () => {
@@ -120,59 +124,87 @@ describe("initialPolicy", () => {
     });
   });
 
-  test.each([
-    ["the default branding", null],
-    ["a white-labeled deployment", "Acme Hub"],
-  ])("under %s, run_command goes to the archestra annotator, control tools carry no label, and other tools go to the default model", (_, appName) => {
-    config.enterpriseFeatures.fullWhiteLabeling = appName !== null;
-    archestraMcpBranding.syncFromOrganization({ appName, iconLogo: null });
-
+  test("the docs servers' tools keep an empty label and are not left to the model that labels unnamed tools", () => {
     const { policy } = parse(initialPolicy()) as unknown as {
-      policy: {
-        annotator: Array<{ name: string; builtin?: string }>;
-        tool: Array<{
-          name: string;
-          annotator?: string;
-          delta?: Record<string, unknown>;
-          requires?: Record<string, unknown>;
-        }>;
-      };
+      policy: { tool: Array<{ name: string; annotator?: string }> };
     };
     // The runtime picks the first rule that matches a call.
     const rule = (tool: string) =>
       policy.tool.find((r) => r.name === tool || r.name === "*");
-    const governing = (tool: string) =>
-      policy.annotator.find((a) => a.name === rule(tool)?.annotator);
-
-    expect(
-      governing(archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME)),
-    ).toEqual(expect.objectContaining({ builtin: "archestra" }));
-    expect(
-      rule(archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME)),
-    ).toEqual({
-      name: archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME),
+    for (const tool of [
+      "archestra_docs__list_docs",
+      "archestra_docs__read_doc",
+      "archestra_docs__search_docs",
+      "openappa_docs__list_docs",
+      "openappa_docs__read_doc",
+      "openappa_docs__search_docs",
+    ])
+      expect(rule(tool)).toEqual({ name: tool, delta: {} });
+    // The same for the tool that installs and signs in Cursor's CLI.
+    expect(rule("host/archestra/CursorWebSetup")).toEqual({
+      name: "host/archestra/CursorWebSetup",
       delta: {},
     });
-    expect(rule("host/archestra/mcp__ccd_turn__wrap_up")).toEqual({
-      name: "host/archestra/mcp__ccd_turn__wrap_up",
-      delta: {},
-    });
-    expect(rule("host/archestra/mcp__ccd_turn__update_plan")).toEqual({
-      name: "host/archestra/mcp__ccd_turn__update_plan",
-      delta: {},
-    });
-    expect(
-      governing(archestraMcpBranding.getToolName(TOOL_TODO_WRITE_SHORT_NAME)),
-    ).toEqual(
-      expect.objectContaining({
-        name: UNDECLARED_TOOL_ANNOTATOR,
-        builtin: "archestra",
-        // The model may narrow who reads the result, never ask a person.
-        audiences: ["self", "internal"],
-        marks: [],
-      }),
-    );
   });
+
+  test.each([
+    ["the default branding", null],
+    ["a white-labeled deployment", "Acme Hub"],
+  ])(
+    "under %s, run_command goes to the archestra annotator, control tools carry no label, and other tools go to the default model",
+    (_, appName) => {
+      config.enterpriseFeatures.fullWhiteLabeling = appName !== null;
+      archestraMcpBranding.syncFromOrganization({ appName, iconLogo: null });
+
+      const { policy } = parse(initialPolicy()) as unknown as {
+        policy: {
+          annotator: Array<{ name: string; builtin?: string }>;
+          tool: Array<{
+            name: string;
+            annotator?: string;
+            delta?: Record<string, unknown>;
+            requires?: Record<string, unknown>;
+          }>;
+        };
+      };
+      // The runtime picks the first rule that matches a call.
+      const rule = (tool: string) =>
+        policy.tool.find((r) => r.name === tool || r.name === "*");
+      const governing = (tool: string) =>
+        policy.annotator.find((a) => a.name === rule(tool)?.annotator);
+
+      expect(
+        governing(
+          archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME),
+        ),
+      ).toEqual(expect.objectContaining({ builtin: "archestra" }));
+      expect(
+        rule(archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME)),
+      ).toEqual({
+        name: archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME),
+        delta: {},
+      });
+      expect(rule("host/archestra/mcp__ccd_turn__wrap_up")).toEqual({
+        name: "host/archestra/mcp__ccd_turn__wrap_up",
+        delta: {},
+      });
+      expect(rule("host/archestra/mcp__ccd_turn__update_plan")).toEqual({
+        name: "host/archestra/mcp__ccd_turn__update_plan",
+        delta: {},
+      });
+      expect(
+        governing(archestraMcpBranding.getToolName(TOOL_TODO_WRITE_SHORT_NAME)),
+      ).toEqual(
+        expect.objectContaining({
+          name: UNDECLARED_TOOL_ANNOTATOR,
+          builtin: "archestra",
+          // The model may narrow who reads the result, never ask a person.
+          audiences: ["self", "internal"],
+          marks: [],
+        }),
+      );
+    },
+  );
 
   test("the claude-code battery's model annotators answer through the archestra builtin under the battery's own mandate", async () => {
     const battery = (await openappaDeclarations.bundledBatteries()).find(
@@ -199,5 +231,17 @@ describe("initialPolicy", () => {
         builtin === undefined || builtin === "archestra" ? [] : [builtin],
       ),
     ).toEqual([]);
+  });
+
+  test("already carries every composition-time host client coding alias and session-local built-in rule", async () => {
+    const batteries = (await openappaDeclarations.bundledBatteries())
+      .filter(({ name }) => name === "coding" || name === "claude-code")
+      .map(({ name, base }) => ({ name, policy: base }));
+    const shipped = initialPolicy();
+
+    expect(withHostClientCodingAliases({ root: shipped, batteries })).toBe(
+      shipped,
+    );
+    expect(withHostClientToolRules({ root: shipped, batteries })).toBe(shipped);
   });
 });

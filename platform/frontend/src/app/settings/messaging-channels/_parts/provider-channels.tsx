@@ -27,6 +27,9 @@ import {
   ChannelDetailsDialog,
   channelDisplayName,
 } from "./channel-details-dialog";
+import { ChannelSection } from "./channel-layout";
+import { useChannelVariant } from "./channel-variant.context";
+import { KitProviderChannels } from "./kit-provider-channels";
 
 type Binding =
   archestraApiTypes.ListChatOpsBindingsResponses["200"]["data"][number];
@@ -38,6 +41,18 @@ type Binding =
  * until asked for.
  */
 export function ProviderChannels({
+  provider,
+}: {
+  provider: "ms-teams" | "telegram";
+}) {
+  return useChannelVariant() === "kit" ? (
+    <KitProviderChannels provider={provider} />
+  ) : (
+    <DefaultProviderChannels provider={provider} />
+  );
+}
+
+function DefaultProviderChannels({
   provider,
 }: {
   provider: "ms-teams" | "telegram";
@@ -87,15 +102,17 @@ export function ProviderChannels({
   }
 
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-lg font-semibold">
+    <ChannelSection
+      title={
+        <>
           Channels{" "}
           <span className="font-normal text-muted-foreground">
             {all.length - dmCount}
           </span>
-        </h3>
-        {all.length > 0 && (
+        </>
+      }
+      actions={
+        all.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -130,11 +147,11 @@ export function ProviderChannels({
               </Button>
             )}
           </div>
-        )}
-      </div>
-
+        )
+      }
+    >
       {all.length === 0 ? (
-        <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
+        <p className="rounded-xl border border-dashed bg-muted/30 p-6 text-center text-sm text-muted-foreground">
           No {label} channels yet. Add the bot to a{" "}
           {provider === "ms-teams" ? "team" : "group"} and @mention it.
         </p>
@@ -256,7 +273,7 @@ export function ProviderChannels({
           if (saved) setDetailsId(null);
         }}
       />
-    </section>
+    </ChannelSection>
   );
 }
 

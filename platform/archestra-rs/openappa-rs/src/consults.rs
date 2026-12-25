@@ -2,7 +2,7 @@
 //! `openappa_external_consults`: a dataset, never an input to a decision.
 use appa_eventlog::postgres::PostgresError;
 use appa_runtime::api::{
-    ConsultBackend, ConsultRecord, ConsultRecorder, ExternalOutcome, ExternalRole, NoAnswerClass,
+    ConsultBackend, ConsultRecord, ConsultTranscriber, ExternalOutcome, ExternalRole, NoAnswerClass,
 };
 use serde_json::{Value, json};
 use std::{
@@ -26,7 +26,7 @@ struct Buffered {
     dropped: usize,
 }
 
-impl ConsultRecorder for ConsultBuffer {
+impl ConsultTranscriber for ConsultBuffer {
     fn record(&self, record: ConsultRecord) {
         let mut buffered = self.buffered.lock().unwrap_or_else(PoisonError::into_inner);
         if buffered.records.len() < BUFFER_CAP {
@@ -41,6 +41,30 @@ impl ConsultBuffer {
     fn take(&self) -> Buffered {
         std::mem::take(&mut *self.buffered.lock().unwrap_or_else(PoisonError::into_inner))
     }
+
+    /// The consults this dispatch made so far that gave no answer, as the host's logs
+    /// name them: which external, in which role, failed how.
+    pub(crate) fn unobtained(&self, call_id: Option<&str>) -> Vec<Value> {
+        self.buffered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .records
+            .iter()
+            .filter(|record| call_id.is_none() || record.context.call_id.as_deref() == call_id)
+            .filter_map(|record| match record.outcome {
+                ExternalOutcome::Answered => None,
+                ExternalOutcome::NoAnswer(class) => Some(json!({
+                    "role": role_name(record.role),
+                    "external": record.external_name,
+                    "class": outcome_name(record.outcome),
+                    "status": match class {
+                        NoAnswerClass::NonSuccess { status } => Some(status),
+                        _ => None,
+                    },
+                })),
+            })
+            .collect()
+    }
 }
 
 /// Who a dispatch's consults are filed under.
@@ -48,6 +72,8 @@ pub(crate) struct Attribution {
     pub organization_id: String,
     pub session_id: String,
     pub caller_id: Option<String>,
+    /// The host's agent the dispatch came through, when the host named one.
+    pub agent_id: Option<String>,
     /// The host's Log Content mode is Metadata only for this dispatch.
     pub withhold_content: bool,
 }
@@ -118,11 +144,15 @@ fn insert(
             .transpose()
             .map_err(PostgresError::from)?;
     }
+    // The column is a UUID: a value that is not one would cost the whole batch.
+    let agent_id = attribution
+        .agent_id
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok());
     pg.with_client(move |client| {
         client
             .execute(
-                "INSERT INTO openappa_external_consults (id, organization_id, session_id, caller_id, started_at, duration_ms, role, external_name, backend, request, outcome, answer, raw_response, http_status, diagnostics, diagnostics_truncated, root, trajectory, call_id, offer_id, call_digest) \
-                 SELECT c.id::uuid, $2::text, $3::text, $4::text, c.started_at, c.duration_ms, c.role, c.external_name, c.backend, c.request, c.outcome, c.answer, c.raw_response, c.http_status, c.diagnostics, c.diagnostics_truncated, c.root, c.trajectory, c.call_id, c.offer_id, c.call_digest \
+                "INSERT INTO openappa_external_consults (id, organization_id, session_id, caller_id, agent_id, started_at, duration_ms, role, external_name, backend, request, outcome, answer, raw_response, http_status, diagnostics, diagnostics_truncated, root, trajectory, call_id, offer_id, call_digest) \
+                 SELECT c.id::uuid, $2::text, $3::text, $4::text, $22::text::uuid, c.started_at, c.duration_ms, c.role, c.external_name, c.backend, c.request, c.outcome, c.answer, c.raw_response, c.http_status, c.diagnostics, c.diagnostics_truncated, c.root, c.trajectory, c.call_id, c.offer_id, c.call_digest \
                  FROM UNNEST($1::text[], $5::timestamptz[], $6::int8[], $7::text[], $8::text[], $9::text[], $10::jsonb[], $11::text[], $12::jsonb[], $13::bytea[], $14::int4[], $15::bytea[], $16::bool[], $17::text[], $18::text[], $19::text[], $20::text[], $21::text[]) \
                  AS c(id, started_at, duration_ms, role, external_name, backend, request, outcome, answer, raw_response, http_status, diagnostics, diagnostics_truncated, root, trajectory, call_id, offer_id, call_digest)",
                 &[
@@ -147,6 +177,7 @@ fn insert(
                     &columns.call_id,
                     &columns.offer_id,
                     &columns.call_digest,
+                    &agent_id,
                 ],
             )
             .map(drop)
@@ -225,11 +256,11 @@ impl FromIterator<ConsultRecord> for Columns {
 const LOG_CONTENT_POLICY_REDACTED_VALUE: &str = "log_content_policy";
 
 /// `record` with its content dropped: the envelope sent to the external, its
-/// answer, raw response and diagnostics. The request keeps only its kind and the
-/// governed tool's name beside the not-stored marker; who consulted which
-/// external, when, how and with what outcome stays.
+/// answer, raw response and diagnostics. The request keeps only its kind, the
+/// governed tool's name and, for an authority, the requirements it was asked
+/// to waive, beside the not-stored marker; who consulted which external, when,
+/// how and with what outcome stays.
 fn without_content(record: ConsultRecord) -> ConsultRecord {
-    let not_stored = || json!({ "__redacted": LOG_CONTENT_POLICY_REDACTED_VALUE });
     let mut request = not_stored();
     if let Some(kind) = record.request.get("kind") {
         request["kind"] = kind.clone();
@@ -237,12 +268,48 @@ fn without_content(record: ConsultRecord) -> ConsultRecord {
     if let Some(name) = record.request.pointer("/artifact/args/name") {
         request["artifact"] = json!({ "args": { "name": name, "arguments": not_stored() } });
     }
+    if let Some(tool) = record.request.pointer("/artifact/tool") {
+        let requirements: Vec<Value> = record
+            .request
+            .pointer("/artifact/requirements")
+            .and_then(Value::as_array)
+            .map(|requirements| {
+                requirements
+                    .iter()
+                    .map(requirement_without_content)
+                    .collect()
+            })
+            .unwrap_or_default();
+        request["artifact"] = json!({
+            "tool": tool,
+            "arguments": not_stored(),
+            "requirements": requirements,
+        });
+    }
     ConsultRecord {
         request,
         answer: None,
         raw_response: None,
         diagnostics: None,
         ..record
+    }
+}
+
+fn not_stored() -> Value {
+    json!({ "__redacted": LOG_CONTENT_POLICY_REDACTED_VALUE })
+}
+
+/// A requirement names policy vocabulary: a trust rank, an effect, an approval
+/// mark, or `public`. A list of required readers can come from the call's own
+/// arguments, so it is content.
+fn requirement_without_content(requirement: &Value) -> Value {
+    match requirement.get("required") {
+        Some(Value::Array(_)) => {
+            let mut kept = requirement.clone();
+            kept["required"] = not_stored();
+            kept
+        }
+        _ => requirement.clone(),
     }
 }
 
@@ -268,6 +335,7 @@ fn backend_name(backend: ConsultBackend) -> &'static str {
         ConsultBackend::ClaudeCode => "claude_code",
         ConsultBackend::Hitl => "hitl",
         ConsultBackend::Archestra => "archestra",
+        ConsultBackend::Stock => "stock",
     }
 }
 
@@ -278,10 +346,14 @@ fn outcome_name(outcome: ExternalOutcome) -> &'static str {
         ExternalOutcome::Answered => "answered",
         ExternalOutcome::NoAnswer(class) => match class {
             NoAnswerClass::Unregistered => "unregistered",
+            NoAnswerClass::NoPrincipal => "no_principal",
+            NoAnswerClass::PrincipalCredentialMissing => "principal_credential_missing",
             NoAnswerClass::Unreachable => "unreachable",
             NoAnswerClass::Dismissed => "dismissed",
             NoAnswerClass::NonSuccess { .. } => "non_success",
+            NoAnswerClass::Refused { .. } => "refused",
             NoAnswerClass::Timeout => "timeout",
+            NoAnswerClass::Saturated => "saturated",
             NoAnswerClass::Transport => "transport",
             NoAnswerClass::Malformed => "malformed",
             NoAnswerClass::Oversized => "oversized",
@@ -296,7 +368,7 @@ fn outcome_name(outcome: ExternalOutcome) -> &'static str {
 mod tests {
     use super::{Attribution, BUFFER_CAP, ConsultBuffer, backend_name, outcome_name, role_name};
     use appa_runtime::api::{
-        ConsultBackend, ConsultContext, ConsultRecord, ConsultRecorder, Diagnostics,
+        ConsultBackend, ConsultContext, ConsultRecord, ConsultTranscriber, Diagnostics,
         ExternalOutcome, ExternalRole, NoAnswerClass,
     };
     use serde_json::{Value, json};
@@ -344,6 +416,34 @@ mod tests {
     }
 
     #[test]
+    fn the_unobtained_consults_are_those_that_gave_no_answer() {
+        let buffer = ConsultBuffer::default();
+        buffer.record(record());
+        buffer.record(ConsultRecord {
+            role: ExternalRole::AudienceSource,
+            external_name: "github-members".into(),
+            outcome: ExternalOutcome::NoAnswer(NoAnswerClass::NonSuccess { status: 503 }),
+            ..record()
+        });
+        buffer.record(ConsultRecord {
+            outcome: ExternalOutcome::NoAnswer(NoAnswerClass::Timeout),
+            ..record()
+        });
+        assert_eq!(
+            json!(buffer.unobtained(None)),
+            json!([
+                { "role": "audience_source", "external": "github-members", "class": "non_success", "status": 503 },
+                { "role": "annotator", "external": "scan", "class": "timeout", "status": null },
+            ])
+        );
+        assert_eq!(
+            buffer.take().records.len(),
+            3,
+            "reading leaves the records to store"
+        );
+    }
+
+    #[test]
     fn stored_role_and_backend_names_are_the_runtime_serde_names() {
         for role in [
             ExternalRole::Authority,
@@ -362,6 +462,7 @@ mod tests {
             ConsultBackend::ClaudeCode,
             ConsultBackend::Hitl,
             ConsultBackend::Archestra,
+            ConsultBackend::Stock,
         ] {
             assert_eq!(
                 serde_json::to_value(backend).unwrap(),
@@ -381,7 +482,11 @@ mod tests {
             NoAnswerClass::Unreachable,
             NoAnswerClass::Dismissed,
             NoAnswerClass::NonSuccess { status: 503 },
+            NoAnswerClass::Refused {
+                retry: appa_runtime_api::RetryHint::Later,
+            },
             NoAnswerClass::Timeout,
+            NoAnswerClass::Saturated,
             NoAnswerClass::Transport,
             NoAnswerClass::Malformed,
             NoAnswerClass::Oversized,
@@ -403,6 +508,7 @@ mod tests {
             organization_id: "organization".into(),
             session_id: "session".into(),
             caller_id: None,
+            agent_id: None,
             withhold_content,
         }
     }
@@ -462,6 +568,43 @@ mod tests {
         assert_eq!(columns.call_id, [Some("call:1".to_owned())]);
         assert_eq!(columns.offer_id, [Some("offer".to_owned())]);
         assert_eq!(columns.call_digest, [Some("digest".to_owned())]);
+    }
+
+    #[test]
+    fn a_withheld_authority_consult_keeps_its_tool_and_requirements_never_readers() {
+        let request = json!({
+            "kind": "authority",
+            "name": "desk",
+            "declaration": { "permits": { "trust_below": "trusted" } },
+            "artifact": {
+                "tool": "send",
+                "arguments": { "to": "alice@corp.example" },
+                "requirements": [
+                    { "kind": "trust", "required": "trusted" },
+                    { "kind": "audience", "required": "public" },
+                    { "kind": "audience", "required": ["alice@corp.example"] },
+                    { "kind": "attention", "mark": "irreversible" },
+                ],
+            },
+        });
+        let columns = attribution(true).columns(vec![consulted(request)]);
+        assert_eq!(
+            columns.request,
+            [json!({
+                "__redacted": "log_content_policy",
+                "kind": "authority",
+                "artifact": {
+                    "tool": "send",
+                    "arguments": { "__redacted": "log_content_policy" },
+                    "requirements": [
+                        { "kind": "trust", "required": "trusted" },
+                        { "kind": "audience", "required": "public" },
+                        { "kind": "audience", "required": { "__redacted": "log_content_policy" } },
+                        { "kind": "attention", "mark": "irreversible" },
+                    ],
+                },
+            })]
+        );
     }
 
     #[test]

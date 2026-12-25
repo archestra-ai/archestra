@@ -355,18 +355,24 @@ const GITHUB_HTTPS_REQUIRED = "Use an https:// address for GitHub.";
 
 /** The GitHub account behind a login, from GitHub's public profile. */
 export async function lookupAccount(params: { api: string; login: string }) {
-  const { login } = params;
-  const response = await fetch(
-    `${params.api}/users/${encodeURIComponent(login)}`,
-    {
-      headers: {
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
+  const { api, login } = params;
+  const response = await fetch(`${api}/users/${encodeURIComponent(login)}`, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
     },
-  );
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  }).catch((error: unknown) => {
+    // The first request to an address a person typed. `fetch` rejects for a
+    // host, port or certificate it cannot use and for a redirect, often with
+    // no network error code to tell the failure from one of ours by.
+    logger.warn({ err: error, api }, "GitHub account lookup failed");
+    throw new ApiError(
+      502,
+      `Couldn't reach GitHub at ${new URL(api).host}. Check the address, and that this server can connect to it.`,
+    );
+  });
   // Private Enterprise Server instances need a sign-in to read profiles.
   if (response.status === 401 || response.status === 403)
     return { login, type: "Organization" as const };
@@ -443,6 +449,8 @@ type StoredPendingApp = z.infer<typeof StoredPendingAppSchema>;
 const AccountSchema = z.object({
   login: z.string(),
   type: z.enum(["User", "Organization"]),
+  /** The name GitHub shows for the account; often unset. */
+  name: z.string().nullish(),
 });
 
 /**

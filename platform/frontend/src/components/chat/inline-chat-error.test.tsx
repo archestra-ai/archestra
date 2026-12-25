@@ -17,6 +17,10 @@ vi.mock("@/lib/config/config.query", () => ({
 // The card brands the client-side fallback copy, which otherwise reaches for
 // the appearance-settings query and needs a QueryClientProvider.
 vi.mock("@/lib/hooks/use-app-name");
+// Every provider and personal subscription stays on: no admin turned any off.
+vi.mock("@/lib/organization.query", () => ({
+  useOrganization: () => ({ data: { modelProviderOverrides: null } }),
+}));
 
 vi.mock("@/lib/llm-provider-api-keys.query", () => ({
   useCreateLlmProviderApiKey: () => ({
@@ -96,37 +100,65 @@ describe("InlineChatError", () => {
     ).toBeInTheDocument();
   });
 
-  it.each([
-    false,
-    true,
-  ])("keeps output-limit guidance with slim mode=%s without offering an unchanged retry", (slim) => {
+  it("attributes a subagent's provider failure to the subagent and its model", () => {
     render(
       <InlineChatError
         error={
           new Error(
             JSON.stringify({
-              code: "incomplete_response",
-              message: OUTPUT_LIMIT_REACHED_MESSAGE,
-              isRetryable: false,
+              code: "rate_limit",
+              message: "Rate limit exceeded",
+              isRetryable: true,
+              subagent: { name: "Research Helper", model: "gpt-6.1-sol" },
+              originalError: { provider: "azure" },
             }),
           )
         }
-        onRetry={vi.fn()}
-        slimChatErrorUi={slim}
+        agentName="My Assistant"
+        selectedModel="DeepSeek-V4.1-Flash"
       />,
     );
 
-    expect(
-      screen.getByText(/output limit before producing a reply/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/try a smaller task/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/increase the output-token limit/),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /try again/i }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText("Failed in subagent")).toBeInTheDocument();
+    expect(screen.getByText("Research Helper")).toBeInTheDocument();
+    expect(screen.getByText("Subagent model")).toBeInTheDocument();
+    expect(screen.getByText("gpt-6.1-sol")).toBeInTheDocument();
+    // The conversation's own agent and model stay visible alongside.
+    expect(screen.getByText("My Assistant")).toBeInTheDocument();
+    expect(screen.getByText("DeepSeek-V4.1-Flash")).toBeInTheDocument();
   });
+
+  it.each([false, true])(
+    "keeps output-limit guidance with slim mode=%s without offering an unchanged retry",
+    (slim) => {
+      render(
+        <InlineChatError
+          error={
+            new Error(
+              JSON.stringify({
+                code: "incomplete_response",
+                message: OUTPUT_LIMIT_REACHED_MESSAGE,
+                isRetryable: false,
+              }),
+            )
+          }
+          onRetry={vi.fn()}
+          slimChatErrorUi={slim}
+        />,
+      );
+
+      expect(
+        screen.getByText(/output limit before producing a reply/),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/try a smaller task/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/increase the output-token limit/),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /try again/i }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("keeps other incomplete replies neutral in slim mode", () => {
     render(

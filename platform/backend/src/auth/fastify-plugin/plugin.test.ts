@@ -172,6 +172,38 @@ describe("authPlugin integration", () => {
       expect(reply.status).not.toHaveBeenCalled();
     });
 
+    test("authenticates a service-account token without a session lookup", async ({
+      makeOrganization,
+      makeServiceAccountToken,
+    }) => {
+      const org = await makeOrganization();
+      const { serviceAccount, value } = await makeServiceAccountToken({
+        organizationId: org.id,
+      });
+      // What Better Auth's api-key hook does with a token that is not an API
+      // key: every such lookup would surface as an error span.
+      mockBetterAuth.api.getSession.mockClear();
+      mockBetterAuth.api.getSession.mockRejectedValue(
+        new Error("Invalid API key."),
+      );
+      mockHasPermission.mockResolvedValue({ success: true, error: null });
+
+      const request = {
+        url: "/api/agents",
+        method: "GET",
+        headers: { authorization: `Bearer ${value}` },
+        routeOptions: { schema: { operationId: "getAgents" } },
+      } as unknown as FastifyRequest;
+      const reply = mockReply();
+
+      await authnz.handle(request, reply);
+
+      expect(reply.status).not.toHaveBeenCalled();
+      expect(request.authMethod).toBe("service_account");
+      expect(request.serviceAccount?.id).toBe(serviceAccount.id);
+      expect(mockBetterAuth.api.getSession).not.toHaveBeenCalled();
+    });
+
     test("should return 401 for invalid session", async () => {
       mockBetterAuth.api.getSession.mockResolvedValue(sessionResult(null));
 
@@ -533,56 +565,51 @@ describe("authPlugin integration", () => {
   });
 
   describe("request-local session reads", () => {
-    test.for([
-      "GET",
-      "HEAD",
-      "POST",
-    ] as const)("%s preserves refreshed cookies and reads again on the next request", async (method, {
-      makeOrganization,
-      makeUser,
-      makeMember,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id);
-      mockBetterAuth.api.getSession.mockResolvedValue({
-        response: {
-          user: { id: user.id },
-          session: { activeOrganizationId: org.id },
-        },
-        headers: new Headers({
-          "set-cookie": "session_data=refreshed; HttpOnly",
-        }),
-      } as unknown as Session);
-      mockHasPermission.mockResolvedValue({ success: true, error: null });
-      const app = createFastifyInstance();
-      await app.register(authPlugin);
-      app.route({
-        method,
-        url: "/api/agents",
-        schema: { operationId: "getAgents" },
-        handler: async (request) => ({ userId: request.user.id }),
-      });
-      try {
-        mockBetterAuth.api.getSession.mockClear();
-        const response = await app.inject({ method, url: "/api/agents" });
-        expect(response.statusCode, response.body).toBe(200);
-        expect(response.headers["set-cookie"]).toContain(
-          "session_data=refreshed; HttpOnly",
-        );
-        expect(mockBetterAuth.api.getSession).toHaveBeenCalledTimes(
-          method === "POST" ? 2 : 1,
-        );
-        mockBetterAuth.api.getSession.mockResolvedValue(sessionResult(null));
-        const revoked = await app.inject({ method, url: "/api/agents" });
-        expect(revoked.statusCode, revoked.body).toBe(401);
-        expect(mockBetterAuth.api.getSession).toHaveBeenCalledTimes(
-          method === "POST" ? 3 : 2,
-        );
-      } finally {
-        await app.close();
-      }
-    });
+    test.for(["GET", "HEAD", "POST"] as const)(
+      "%s preserves refreshed cookies and reads again on the next request",
+      async (method, { makeOrganization, makeUser, makeMember }) => {
+        const org = await makeOrganization();
+        const user = await makeUser();
+        await makeMember(user.id, org.id);
+        mockBetterAuth.api.getSession.mockResolvedValue({
+          response: {
+            user: { id: user.id },
+            session: { activeOrganizationId: org.id },
+          },
+          headers: new Headers({
+            "set-cookie": "session_data=refreshed; HttpOnly",
+          }),
+        } as unknown as Session);
+        mockHasPermission.mockResolvedValue({ success: true, error: null });
+        const app = createFastifyInstance();
+        await app.register(authPlugin);
+        app.route({
+          method,
+          url: "/api/agents",
+          schema: { operationId: "getAgents" },
+          handler: async (request) => ({ userId: request.user.id }),
+        });
+        try {
+          mockBetterAuth.api.getSession.mockClear();
+          const response = await app.inject({ method, url: "/api/agents" });
+          expect(response.statusCode, response.body).toBe(200);
+          expect(response.headers["set-cookie"]).toContain(
+            "session_data=refreshed; HttpOnly",
+          );
+          expect(mockBetterAuth.api.getSession).toHaveBeenCalledTimes(
+            method === "POST" ? 2 : 1,
+          );
+          mockBetterAuth.api.getSession.mockResolvedValue(sessionResult(null));
+          const revoked = await app.inject({ method, url: "/api/agents" });
+          expect(revoked.statusCode, revoked.body).toBe(401);
+          expect(mockBetterAuth.api.getSession).toHaveBeenCalledTimes(
+            method === "POST" ? 3 : 2,
+          );
+        } finally {
+          await app.close();
+        }
+      },
+    );
   });
 
   describe("plugin registration", () => {

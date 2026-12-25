@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { authQueryKeys } from "@/lib/auth/auth.query";
 import { reportBulkOutcome, runBulkAction } from "./bulk-action";
-import { handleApiError, throwOnApiError, toApiError } from "./utils";
+import { handleApiError, throwOnApiError, toApiError } from "./utils/api";
 
 export type ResourcePermissions =
   archestraApiTypes.GetResourcePermissionsResponses["200"];
@@ -124,6 +124,7 @@ export function useUpdateResourcePermissions(
         client.invalidateQueries({ queryKey: ["runtime-credentials"] }),
         client.invalidateQueries({ queryKey: ["github-app-configs"] }),
         client.invalidateQueries({ queryKey: ["github-pats"] }),
+        client.invalidateQueries({ queryKey: ["agent-runtime-access"] }),
       ]);
       toast.success("Permissions saved");
     },

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildMcpSkillUri,
   buildSkillManifestUri,
   buildSkillUri,
   isPlatformSkillUri,
+  parseMcpSkillUri,
   parseSkillUri,
 } from "./skill-uri";
 
@@ -35,6 +37,9 @@ describe("buildSkillUri", () => {
     expect(
       buildSkillManifestUri({ authorId: "personal", name: "refunds" }),
     ).toBe("skill://archestra/shared/refunds/SKILL.md");
+    expect(buildSkillManifestUri({ authorId: "mcp", name: "refunds" })).toBe(
+      "skill://archestra/shared/refunds/SKILL.md",
+    );
   });
 
   it("addresses supporting files as siblings of SKILL.md", () => {
@@ -307,5 +312,72 @@ describe("parseSkillUri", () => {
     // A null byte can never match stored content and Postgres rejects it in
     // text parameters, so it must die here rather than inside the DB lookup.
     expect(parseSkillUri("skill://archestra/shared/refunds/%00.md")).toBeNull();
+  });
+});
+
+describe("republished upstream MCP skill URIs", () => {
+  const publicationId = "0b9d8c1e-2f3a-4b5c-8d6e-7f8091a2b3c4";
+
+  it("puts the skill name last, under the gateway's publication id", () => {
+    expect(
+      buildMcpSkillUri({
+        publicationId,
+        name: "refunds",
+        filePath: "SKILL.md",
+      }),
+    ).toBe(`skill://archestra/mcp/${publicationId}/refunds/SKILL.md`);
+    expect(
+      buildMcpSkillUri({ publicationId, name: "refunds", filePath: "" }),
+    ).toBe(`skill://archestra/mcp/${publicationId}/refunds`);
+  });
+
+  it("round-trips files needing percent-encoding", () => {
+    const uri = buildMcpSkillUri({
+      publicationId,
+      name: "refunds",
+      filePath: "templates/eu notes.md",
+    });
+    expect(uri).toBe(
+      `skill://archestra/mcp/${publicationId}/refunds/templates/eu%20notes.md`,
+    );
+    expect(parseMcpSkillUri(uri)).toEqual({
+      publicationId,
+      name: "refunds",
+      filePath: "templates/eu notes.md",
+    });
+  });
+
+  it("is not an author URI, and an author URI is not an mcp one", () => {
+    // Read as the author form, this would be author "mcp", skill named by the
+    // publication id. Neither parser may claim the other's URIs.
+    const mcp = `skill://archestra/mcp/${publicationId}/refunds/SKILL.md`;
+    expect(parseSkillUri(mcp)).toBeNull();
+    expect(isPlatformSkillUri(mcp)).toBe(true);
+
+    expect(
+      parseMcpSkillUri("skill://archestra/user-1/refunds/SKILL.md"),
+    ).toBeNull();
+    expect(
+      parseMcpSkillUri("skill://archestra/shared/refunds/SKILL.md"),
+    ).toBeNull();
+  });
+
+  it("refuses non-canonical spellings and incomplete URIs", () => {
+    expect(
+      parseMcpSkillUri(
+        `skill://archestra/mcp//${publicationId}/refunds/SKILL.md`,
+      ),
+    ).toBeNull();
+    expect(
+      parseMcpSkillUri(
+        `skill://archestra/mcp/${publicationId}/refunds/SKILL%2Emd`,
+      ),
+    ).toBeNull();
+    expect(
+      parseMcpSkillUri(`skill://archestra/mcp/${publicationId}`),
+    ).toBeNull();
+    expect(
+      parseMcpSkillUri("skill://example/mcp/x/refunds/SKILL.md"),
+    ).toBeNull();
   });
 });

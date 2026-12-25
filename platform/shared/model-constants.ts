@@ -59,6 +59,9 @@ export const SupportedProvidersDiscriminatorSchema = z.enum([
   "perplexity:responses",
   "groq:chatCompletions",
   "xai:chatCompletions",
+  // Official managed native Grok sessions speak Responses. API-key and virtual
+  // paths stay on chat completions.
+  "xai:responses",
   "openrouter:chatCompletions",
   "vllm:chatCompletions",
   "ollama:chatCompletions",
@@ -71,15 +74,20 @@ export const SupportedProvidersDiscriminatorSchema = z.enum([
   "azure:chatCompletions",
   "azure:responses",
   "azure:images",
+  "azure:decisions",
+  "azure:rerank",
+  "azure:parse",
   "azure:audio",
   "openai:audio",
   "openai:images",
   "openai:passthrough",
   "anthropic:passthrough",
+  "gemini:passthrough",
   "openai:realtime",
   "azure:realtime",
   "github-copilot:chatCompletions",
   "github-copilot:responses",
+  "github-copilot:messages",
   "microsoft-365-copilot:chatCompletions",
   "archestra:chatCompletions",
   "voyage:embeddings",
@@ -110,12 +118,12 @@ export const OCR_PDF_INPUT_PROVIDERS: readonly SupportedProvider[] = [
 export type SupportedProvider = z.infer<typeof SupportedProvidersSchema>;
 
 /**
- * Providers whose shared keys can be model pool members. Per-user providers
- * (Copilot) and subscription-only ones are left out: their credential belongs
- * to one user. Cohere has no translator to or from the wires pooled clients
- * speak.
+ * Providers whose credentials can be model pool members. Personal credentials
+ * remain restricted to their owner when a request selects pool members. Cohere
+ * and Microsoft 365 Copilot have no translator for pooled request formats.
  */
 export const MODEL_POOL_PROVIDERS = [
+  "github-copilot",
   "anthropic",
   "bedrock",
   "openai",
@@ -124,6 +132,8 @@ export const MODEL_POOL_PROVIDERS = [
   "deepseek",
   "gemini",
   "groq",
+  "kimi",
+  "kimi-code",
   "minimax",
   "mistral",
   "ollama",
@@ -152,6 +162,15 @@ export function isClaudeOnBedrock(modelId: string): boolean {
 }
 
 /**
+ * Whether a GitHub Copilot model id names a Claude model, which Copilot also
+ * serves in Anthropic's own Messages format (`/v1/messages`). Copilot spells
+ * them as bare ids (`claude-sonnet-4.5`).
+ */
+export function isClaudeOnGithubCopilot(modelId: string): boolean {
+  return /^claude-/i.test(modelId.trim());
+}
+
+/**
  * The wire formats a single provider can serve one model catalog over, spelled
  * as the provider spells them. Only GitHub Copilot publishes this per model
  * today (`supported_endpoints` on its `/models` entries), and it is the only
@@ -167,6 +186,38 @@ export const ProviderEndpointSchema = z.enum([
   "/responses",
 ]);
 export type SupportedProviderEndpoint = z.infer<typeof ProviderEndpointSchema>;
+
+/**
+ * The `reasoning_effort` values a client can send on the OpenAI wire, from the
+ * shallowest to the deepest. Which of them a model accepts differs per model
+ * and per provider (GitHub Copilot answers an unlisted level with a 400), so
+ * the model catalogue reports the accepted subset per model.
+ */
+export const ReasoningEffortLevelSchema = z.enum([
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+export type ReasoningEffortLevel = z.infer<typeof ReasoningEffortLevelSchema>;
+
+/**
+ * The known levels among `values`, deduplicated and in
+ * {@link ReasoningEffortLevelSchema} order. A provider's own spelling is kept
+ * only when it is one of ours: an unknown level is something no client of
+ * this catalogue can send.
+ */
+export function toReasoningEffortLevels(
+  values: readonly unknown[],
+): ReasoningEffortLevel[] {
+  const present = new Set(values);
+  return ReasoningEffortLevelSchema.options.filter((level) =>
+    present.has(level),
+  );
+}
 
 /**
  * True for providers that serve one model catalog over more than one wire
@@ -362,7 +413,8 @@ export function providerSupportsChat(
 /**
  * Providers where an API key can be omitted when creating a provider key.
  * Self-hosted providers are always optional. Azure is optional only when
- * Microsoft Entra ID authentication is enabled in the backend environment.
+ * Microsoft Entra ID authentication is enabled in the backend environment, and
+ * Gemini only when it runs on Vertex AI.
  */
 const PROVIDERS_WITH_OPTIONAL_API_KEY = new Set<SupportedProvider>([
   "ollama",
@@ -464,10 +516,13 @@ export function isProviderApiKeyOptional(params: {
   anthropicKeylessAuthEnabled?: boolean;
   /** @deprecated Pass anthropicKeylessAuthEnabled instead. */
   anthropicWifEnabled?: boolean;
+  /** Gemini runs on Vertex AI, which signs in with Google Cloud credentials. */
+  geminiVertexAiEnabled?: boolean;
 }): boolean {
   return (
     PROVIDERS_WITH_OPTIONAL_API_KEY.has(params.provider) ||
     (params.provider === "azure" && params.azureEntraIdEnabled === true) ||
+    (params.provider === "gemini" && params.geminiVertexAiEnabled === true) ||
     (params.provider === "anthropic" &&
       (params.anthropicKeylessAuthEnabled === true ||
         params.anthropicWifEnabled === true))
@@ -596,6 +651,84 @@ export function isClaudeCodeRuntimeCommand(command?: string | null): boolean {
   );
 }
 
+export type ClaudeSubscriptionRuntime = {
+  command?: readonly string[] | null;
+  claudeCode?: { authentication: "provider" | "subscription" } | null;
+};
+
+/**
+ * An agent's runtime with the Claude account its runs read. An agent saved
+ * before people could choose its account stores no `accountLock`. On any
+ * image but the maintained Claude Code runtime, such an agent always ran on
+ * its provider connection, whatever Claude account it stored: it still does,
+ * and what it stores stays as it is, until someone saves its accounts.
+ */
+export function withClaudeAccountItRuns<
+  Runtime extends ClaudeSubscriptionRuntime,
+>(params: {
+  runtime: Runtime;
+  /** The agent was saved before people could choose its account. */
+  savedBeforeChoosing: boolean;
+}): Runtime {
+  const { runtime } = params;
+  if (
+    !params.savedBeforeChoosing ||
+    isClaudeCodeRuntimeCommand(runtime.command?.[0]) ||
+    runtime.claudeCode?.authentication !== "subscription"
+  ) {
+    return runtime;
+  }
+  return {
+    ...runtime,
+    claudeCode: { ...runtime.claudeCode, authentication: "provider" },
+  };
+}
+
+/**
+ * The Claude account a new agent starts on, from the settings of the runtime
+ * it is created on. A kind the runtime's account rule names is the account.
+ * Without a rule, the maintained Claude Code runtime starts new agents on the
+ * account its settings store. A custom image ran every agent on its provider
+ * connection whatever Claude account its settings stored, so there a stored
+ * subscription starts nobody on one.
+ */
+export function startingClaudeAuthentication(params: {
+  runtime: ClaudeSubscriptionRuntime;
+  /** The account kind the runtime's rule names, if it names one. */
+  ruleKind: "subscription" | "key" | null | undefined;
+}): "provider" | "subscription" | undefined {
+  if (params.ruleKind) {
+    return params.ruleKind === "subscription" ? "subscription" : "provider";
+  }
+  const authentication = params.runtime.claudeCode?.authentication;
+  return authentication === "subscription" &&
+    !isClaudeCodeRuntimeCommand(params.runtime.command?.[0])
+    ? "provider"
+    : authentication;
+}
+
+/** Whether a runtime command invokes the maintained Codex runtime or wrapper. */
+export function isCodexRuntimeCommand(command?: string | null): boolean {
+  return command === "archestra-codex" || command === "archestra-codex-runtime";
+}
+
+/** Whether a runtime command invokes the maintained Grok Build runtime or wrapper. */
+export function isGrokRuntimeCommand(command?: string | null): boolean {
+  return command === "archestra-grok" || command === "archestra-grok-runtime";
+}
+
+/** Whether a runtime command invokes the maintained Kimi Code runtime or wrapper. */
+export function isKimiRuntimeCommand(command?: string | null): boolean {
+  return command === "archestra-kimi" || command === "archestra-kimi-runtime";
+}
+
+/** Whether a runtime command invokes the maintained GitHub Copilot CLI runtime or wrapper. */
+export function isCopilotRuntimeCommand(command?: string | null): boolean {
+  return (
+    command === "archestra-copilot" || command === "archestra-copilot-runtime"
+  );
+}
+
 /** Protocols supported by the maintained runtime entrypoint, or all for custom images. */
 export function getAgentRuntimeAllowedProtocols(
   runtimeCommand?: readonly string[] | null,
@@ -604,17 +737,18 @@ export function getAgentRuntimeAllowedProtocols(
   if (isClaudeCodeRuntimeCommand(command)) {
     return ["anthropic"];
   }
-  switch (command) {
-    case "archestra-codex":
-      return ["openai_responses", "openai_chat"];
-    // These wrappers use Chat Completions on a custom model endpoint.
-    case "archestra-grok":
-    case "archestra-kimi":
-    case "archestra-copilot":
-      return ["openai_chat"];
-    default:
-      return ["openai_responses", "openai_chat", "anthropic"];
+  if (isCodexRuntimeCommand(command)) {
+    return ["openai_responses", "openai_chat"];
   }
+  // These runtimes and wrappers use Chat Completions on a custom model endpoint.
+  if (
+    isGrokRuntimeCommand(command) ||
+    isKimiRuntimeCommand(command) ||
+    isCopilotRuntimeCommand(command)
+  ) {
+    return ["openai_chat"];
+  }
+  return ["openai_responses", "openai_chat", "anthropic"];
 }
 
 /**
@@ -649,13 +783,13 @@ export function getAgentRuntimeProviderCompatibility(params: {
       message: `The maintained Claude Code runtime requires an Anthropic model or a Claude model on AWS Bedrock, but the Agent's selected model uses ${providerDisplayNames[params.provider]}.`,
     };
   }
-  if (runtimeCommand === "archestra-codex" && params.provider !== "openai") {
+  if (isCodexRuntimeCommand(runtimeCommand) && params.provider !== "openai") {
     return {
       compatible: false,
       message: `The maintained Codex runtime requires an OpenAI model, but the Agent's selected model uses ${providerDisplayNames[params.provider]}.`,
     };
   }
-  if (runtimeCommand === "archestra-kimi" && params.provider !== "kimi-code") {
+  if (isKimiRuntimeCommand(runtimeCommand) && params.provider !== "kimi-code") {
     return {
       compatible: false,
       message: `The maintained Kimi Code runtime requires a Kimi Code model, but the Agent's selected model uses ${providerDisplayNames[params.provider]}.`,
@@ -734,27 +868,68 @@ export function getAgentRuntimeModelCompatibility(params: {
 }
 
 /**
- * Whether an Agent Runtime agent that follows the organization's default model
- * can run `provider`/`modelId` as that default. A Claude Code runtime not set
- * to provider authentication runs a default it can't use from a provider on
- * the person's own Claude subscription instead, except a Bedrock model, which
- * it runs with provider billing (so that one must be a Claude model).
+ * Whether a model nobody set, the organization's default, fully fits an
+ * Agent Runtime: an agent runs it without anyone choosing it only then. A
+ * maintained runtime built for one provider family fits that family's
+ * models alone, served natively by its protocol; a provider-neutral harness
+ * (OpenCode, Hermes, OpenClaw, the Copilot CLI on a custom endpoint, a
+ * custom image) fits whatever it can run. A model someone set or chose is
+ * held to `getAgentRuntimeModelCompatibility` only.
  */
-export function getAgentRuntimeDefaultModelCompatibility(
-  params: Parameters<typeof getAgentRuntimeModelCompatibility>[0] & {
-    claudeCodeAuthentication?: "provider" | "subscription" | null;
-  },
+export function getAgentRuntimeDefaultModelFit(
+  params: Parameters<typeof getAgentRuntimeModelCompatibility>[0],
 ): { compatible: true } | { compatible: false; message: string } {
-  const { claudeCodeAuthentication, ...model } = params;
-  if (
-    isClaudeCodeRuntimeCommand(params.runtimeCommand?.[0]) &&
-    (claudeCodeAuthentication === "subscription" ||
-      (claudeCodeAuthentication !== "provider" &&
-        params.provider !== "bedrock"))
-  ) {
-    return { compatible: true };
+  const compatibility = getAgentRuntimeModelCompatibility(params);
+  if (!compatibility.compatible) return compatibility;
+  const native = nativeRuntimeProviders(params.runtimeCommand?.[0]);
+  if (native && !native.providers.includes(params.provider)) {
+    return {
+      compatible: false,
+      message: `The maintained ${native.runtime} runtime runs the organization's default model only when it is ${native.family}, but the default uses ${providerDisplayNames[params.provider]}.`,
+    };
   }
-  return getAgentRuntimeModelCompatibility(model);
+  return { compatible: true };
+}
+
+/**
+ * The provider family a maintained runtime is built for, or null for a
+ * provider-neutral one. The Copilot CLI runs any model on the custom
+ * OpenAI-compatible endpoint it is given, so it has none.
+ */
+function nativeRuntimeProviders(command?: string | null): {
+  runtime: string;
+  family: string;
+  providers: readonly SupportedProvider[];
+} | null {
+  if (isClaudeCodeRuntimeCommand(command)) {
+    return {
+      runtime: "Claude Code",
+      family: "an Anthropic model or a Claude model on AWS Bedrock",
+      providers: ["anthropic", "bedrock"],
+    };
+  }
+  if (isCodexRuntimeCommand(command)) {
+    return {
+      runtime: "Codex",
+      family: "an OpenAI model",
+      providers: ["openai"],
+    };
+  }
+  if (isGrokRuntimeCommand(command)) {
+    return {
+      runtime: "Grok Build",
+      family: "an xAI model",
+      providers: ["xai"],
+    };
+  }
+  if (isKimiRuntimeCommand(command)) {
+    return {
+      runtime: "Kimi Code",
+      family: "a Kimi Code model",
+      providers: ["kimi-code"],
+    };
+  }
+  return null;
 }
 
 export function getProvidersWithOptionalApiKey(params?: {
@@ -762,10 +937,14 @@ export function getProvidersWithOptionalApiKey(params?: {
   anthropicKeylessAuthEnabled?: boolean;
   /** @deprecated Pass anthropicKeylessAuthEnabled instead. */
   anthropicWifEnabled?: boolean;
+  geminiVertexAiEnabled?: boolean;
 }): SupportedProvider[] {
   const providers = [...PROVIDERS_WITH_OPTIONAL_API_KEY];
   if (params?.azureEntraIdEnabled === true) {
     providers.push("azure");
+  }
+  if (params?.geminiVertexAiEnabled === true) {
+    providers.push("gemini");
   }
   if (
     params?.anthropicKeylessAuthEnabled === true ||
@@ -1014,8 +1193,17 @@ export const PROVIDER_FAST_MODEL_PATTERNS: Partial<
   bedrock: ["claude-haiku-5-5"],
   openai: ["gpt-6-luna", "gpt-5.6-luna"],
   openrouter: ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"],
-  gemini: ["gemini-3.5-flash-lite"],
+  gemini: ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
 };
+
+/**
+ * Jev's versioned decision models. Jev publishes no model-listing endpoint, so
+ * this static list is its catalog. Pinned versions, not the moving
+ * `jev-latest` / `jev-preview` aliases: a stored scorer spec must keep meaning
+ * the same model.
+ */
+export const JEV_MODEL_IDS = ["jev-1.13.0", "jev-1.16.0"] as const;
+export type JevModelId = (typeof JEV_MODEL_IDS)[number];
 
 /**
  * The default trio per provider: what runs when no agent, organization or
@@ -1205,6 +1393,39 @@ export function lacksOpenAiChatCompletions(modelId: string): boolean {
   return (
     /(?:^|[-/])pro(?:[-/]|$)/i.test(modelId) ||
     /(?:^|\/)gpt-[^/]+-codex(?:$|[-.])/i.test(modelId)
+  );
+}
+
+/**
+ * True when the provider has no chat-completions endpoint for the model at
+ * all, so only a Responses request can reach it. A model served there only
+ * without function tools (gpt-5.6, gpt-6) is not one of them.
+ */
+export function modelLacksChatCompletions(model: {
+  provider: string;
+  modelId: string;
+  supportedEndpoints: readonly string[] | null | undefined;
+}): boolean {
+  return (
+    requiresResponsesApi(model.supportedEndpoints) ||
+    (model.provider === "openai" && lacksOpenAiChatCompletions(model.modelId))
+  );
+}
+
+/**
+ * True when a request with function tools can reach the model only on the
+ * Responses API: it has no chat-completions endpoint, or (gpt-5.6, gpt-6)
+ * that endpoint rejects tools. The platform's own chats and agents send
+ * tools on the chat wire, so they cannot run on such a model.
+ */
+export function modelRequiresResponsesApi(model: {
+  provider: string;
+  modelId: string;
+  supportedEndpoints: readonly string[] | null | undefined;
+}): boolean {
+  return (
+    requiresResponsesApi(model.supportedEndpoints) ||
+    (model.provider === "openai" && requiresOpenAiResponsesApi(model.modelId))
   );
 }
 

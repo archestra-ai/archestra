@@ -1,34 +1,21 @@
-import { redirect } from "next/navigation";
+import { ClientRedirect } from "@/components/client-redirect";
+import { useSearchParams } from "@/lib/navigation";
 
 /**
- * SSO Error Redirect Handler
- *
- * This route handles SSO authentication errors from Better Auth's SSO plugin.
- * When an internal SSO error occurs (e.g., JWKS endpoint not found, token verification failed),
- * Better Auth redirects to `{errorCallbackURL}/error?error=...&error_description=...`.
- *
- * This page captures those error parameters and redirects to /auth/sign-in where the
- * AuthViewWithErrorHandling component displays the appropriate error message.
+ * Better Auth's SSO plugin sends an internal SSO error (a JWKS endpoint not
+ * found, a token that failed verification) to
+ * `{errorCallbackURL}/error?error=...&error_description=...`. This page
+ * forwards those two parameters to the sign-in page, which shows the message.
  */
-export default async function SsoErrorPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ error?: string; error_description?: string }>;
-}) {
-  const params = await searchParams;
-  const { error, error_description } = params;
-
-  // Build the redirect URL with error params
-  const redirectUrl = new URL("/auth/sign-in", "http://localhost");
-
-  if (error) {
-    redirectUrl.searchParams.set("error", error);
+export default function SsoErrorPage() {
+  const searchParams = useSearchParams();
+  const forwarded = new URLSearchParams();
+  for (const key of ["error", "error_description"]) {
+    const value = searchParams.get(key);
+    if (value) forwarded.set(key, value);
   }
-  if (error_description) {
-    redirectUrl.searchParams.set("error_description", error_description);
-  }
-
-  // Redirect to the sign-in page with error params preserved
-  // The pathname + search gives us the relative URL
-  redirect(redirectUrl.pathname + redirectUrl.search);
+  const query = forwarded.toString();
+  return (
+    <ClientRedirect to={query ? `/auth/sign-in?${query}` : "/auth/sign-in"} />
+  );
 }

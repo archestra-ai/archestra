@@ -6,32 +6,35 @@ import {
 import * as Sentry from "@sentry/node";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { hasPermission } from "@/auth";
+import { recordAuthFailure } from "@/auth/auth-failure-rate-limit";
 import { auth as betterAuth } from "@/auth/better-auth";
 import { requestScope } from "@/auth/request-scope";
+import { serviceAccountEmail } from "@/auth/service-account-user-id";
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
-import {
-  OrganizationModel,
-  ServiceAccountModel,
-  SessionModel,
-  UserModel,
-} from "@/models";
+import { OrganizationModel, SessionModel, UserModel } from "@/models";
 import { getPublicRequestOrigin } from "@/routes/request-origin";
 import {
   AGENT_WORKSPACE_TRANSFER_PREFIX,
   ARCHESTRA_CATALOG_PROXY_PREFIX,
+  ARCHESTRA_CLI_DOWNLOAD_PREFIX,
   AUTH_STATE_PATH,
   CONNECTION_HEALTH_PATH,
+  CONNECTION_HOOKS_CURSOR_PATH,
   CONNECTION_INSTRUCTIONS_PATH,
   CONNECTION_RUNTIME_PATH,
   CONNECTION_SETUP_SCRIPT_PREFIX,
   CONNECTION_STARTUP_GUARD_PATH,
+  DESKTOP_DEVICE_GRANT_PATH,
+  RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH,
+  DESKTOP_TUNNEL_PREFIX,
   GITHUB_ACTIONS_TOKEN_PATH,
   GUARDRAILS_NOOP_ANNOTATOR_PATH,
   HEALTH_PATH,
   INCOMING_EMAIL_WEBHOOK_PREFIX,
   isLlmProxyPath,
+  MCP_OAUTH_CLIENT_METADATA_PATH,
   METRICS_PATH,
   MFILES_VAF_ADD_ON_PACKAGE_PATH,
   MFILES_VAF_ADD_ON_SCRIPT_PATH,
@@ -42,14 +45,20 @@ import {
   READY_PATH,
   SKILL_MARKETPLACE_PREFIX,
   SKILL_MARKETPLACE_STATIC_PATH,
+  SPIFFE_ISSUER_PATH,
+  WORKLOAD_GRANT_ISSUER_METADATA_PATH,
+  WORKLOAD_GRANT_ISSUER_PATH,
   WELL_KNOWN_ACME_PREFIX,
   WELL_KNOWN_OAUTH_PREFIX,
   WORKLOAD_IDENTITY_TOKEN_PATH,
+  WEBHOOK_TRIGGERS_PREFIX,
 } from "@/routes/route-paths";
+import { isUnknownPageRequest } from "@/server/spa/unknown-page";
 import {
   appIdFromConnectorPath,
   connectorWwwAuthenticate,
 } from "@/services/apps/app-connector-resource";
+import { verifyServiceAccountBearer } from "@/services/workload-identity/federated-bearer";
 import { ApiError } from "@/types";
 
 /**
@@ -84,6 +93,7 @@ export class Authnz {
       // challenge here (it has no Bearer header, so it was not skipped above and
       // never reaches the route); an invalid Bearer token is challenged in-route.
       this.maybeSetConnectorChallenge(request, reply);
+      recordAuthFailure(request);
       throw new ApiError(401, "Unauthenticated");
     }
 
@@ -102,6 +112,15 @@ export class Authnz {
         "[Authnz] Authentication succeeded but user info could not be populated",
       );
       throw new ApiError(401, "Unauthenticated");
+    }
+
+    // A user the identity provider deactivated (SCIM) keeps their data, but
+    // their existing sessions and API keys stop working.
+    if (request.user.softDeleted) {
+      throw new ApiError(
+        401,
+        "Your account was deactivated in your identity provider",
+      );
     }
 
     // Set Sentry user context after successful authentication
@@ -148,11 +167,19 @@ export class Authnz {
     throw new ApiError(403, error?.message || buildForbiddenErrorMessage({}));
   };
 
-  private shouldSkipAuthCheck = async ({
-    url,
-    method,
-    headers,
-  }: FastifyRequest): Promise<boolean> => {
+  private shouldSkipAuthCheck = async (
+    request: FastifyRequest,
+  ): Promise<boolean> => {
+    const { url, method, headers } = request;
+    // The frontend's documents and static files, and the not-found page for
+    // a URL that is neither a page nor a backend endpoint. Decided by the
+    // route that matched, never by a header the client sends.
+    if (
+      request.routeOptions?.config?.publicFrontendRoute === true ||
+      isUnknownPageRequest(request)
+    ) {
+      return true;
+    }
     // Skip CORS preflight. Fastify can route HEAD to a GET handler, so HEAD
     // must pass through the same authentication and authorization checks.
     if (method === "OPTIONS") {
@@ -195,11 +222,45 @@ export class Authnz {
       // validated in-route (HTTP Basic), or the org publishes it anonymously
       url === SKILL_MARKETPLACE_STATIC_PATH ||
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
-      // Public bootstrap endpoints have their own rate limits and polling proof.
-      (isGetOrHead && url === "/api/client-connections/installer") ||
+      // The `archestra` program's token, grant, plan, refresh, setups, setups
+      // check, reissue, result and revoke calls carry an authorization code with its PKCE
+      // verifier, a ticket, the device code, a legacy setup token or
+      // the CLI grant's connect token in the body instead.
       (method === "POST" &&
         (url === "/api/client-connections" ||
+          url === "/api/client-connections/token" ||
+          url === "/api/client-connections/grant" ||
+          url === "/api/client-connections/whoami" ||
+          url === "/api/client-connections/plan" ||
+          url === "/api/client-connections/refresh" ||
+          url === "/api/client-connections/setups" ||
+          url === "/api/client-connections/setups/check" ||
+          url === "/api/client-connections/reissue" ||
+          url === "/api/client-connections/result" ||
+          url === "/api/client-connections/revoke" ||
+          url === `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/known-origins`)) ||
+      // The `archestra` program's session uploads carry its device key,
+      // which the routes check.
+      ((isGetOrHead || method === "PUT") &&
+        url.startsWith("/api/session-uploads/")) ||
+      // So does its My AI report.
+      (method === "PUT" && url === "/api/my-ai/inventory") ||
+      // So do its calls for Nocturne proposals.
+      ((isGetOrHead || method === "PUT") &&
+        url.startsWith("/api/nocturne-device/")) ||
+      // Tunnel client of a desktop device: the tunnel endpoints check the
+      // device key or the CLI grant's connect token in-route.
+      url.startsWith(`${DESKTOP_TUNNEL_PREFIX}/`) ||
+      // The CLI grant's connect token in the body: checked in-route.
+      (method === "POST" && url === DESKTOP_DEVICE_GRANT_PATH) ||
+      // Programs from before the one login still call these: they answer
+      // that the program needs an update.
+      (method === "POST" &&
+        (url === RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH ||
+          url === `${RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH}/poll` ||
           url === "/api/client-connections/poll")) ||
+      // The download of the `archestra` program is not secret.
+      (isGetOrHead && url.startsWith(`${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/`)) ||
       // Public connection-setup script endpoint: one-time token in URL, no session
       (isGetOrHead && url.startsWith(`${CONNECTION_SETUP_SCRIPT_PREFIX}/`)) ||
       // Public Archestra VAF Add On install bootstrap and package proxy:
@@ -236,6 +297,8 @@ export class Authnz {
       (isGetOrHead && url === AUTH_STATE_PATH) ||
       // Managed instructions authenticate their installation credential in the handler.
       (isGetOrHead && url === CONNECTION_INSTRUCTIONS_PATH) ||
+      // Cursor hooks authenticate their installation credential in the handler.
+      (method === "POST" && url === CONNECTION_HOOKS_CURSOR_PATH) ||
       // Executable updates have a distinct installation capability and live access checks.
       (isGetOrHead && url === CONNECTION_RUNTIME_PATH) ||
       // Pure public code rendering: accepts no credential and grants no access.
@@ -246,6 +309,18 @@ export class Authnz {
       // Workload identity token exchange: the OIDC token in the body is the
       // proof, verified in-route against the account's federated credentials.
       (method === "POST" && url === WORKLOAD_IDENTITY_TOKEN_PATH) ||
+      // The SPIFFE issuer's discovery document, key set and trust bundle are
+      // public by design: verifiers fetch them to trust agents' JWT-SVIDs.
+      (isGetOrHead && url.startsWith(`${SPIFFE_ISSUER_PATH}/`)) ||
+      // The issuers of agents' Workload Authorization Grants: public
+      // metadata and keys, like the SPIFFE issuer's.
+      (isGetOrHead &&
+        (url.startsWith(`${WORKLOAD_GRANT_ISSUER_PATH}/`) ||
+          url.startsWith(`${WORKLOAD_GRANT_ISSUER_METADATA_PATH}/`))) ||
+      // This instance's OAuth Client ID Metadata Document: remote MCP
+      // servers' authorization servers fetch it without credentials. It holds
+      // no secret, only the client's name and redirect URI.
+      (isGetOrHead && url === MCP_OAUTH_CLIENT_METADATA_PATH) ||
       // Public existence check for connected remotes (Claude Code startup
       // guard) — the querystring rides along on request.url
       (isGetOrHead &&
@@ -262,6 +337,8 @@ export class Authnz {
       // ChatOps webhooks - Bot Framework calls these directly
       // JWT validation is handled by the Bot Framework adapter
       url.startsWith("/api/webhooks/chatops/") ||
+      // Webhook triggers: the route verifies the sender's signature.
+      (method === "POST" && url.startsWith(WEBHOOK_TRIGGERS_PREFIX)) ||
       // Workspace transfer bodies are moved by a plain HTTP client that holds
       // no session. The ticket on the request is the proof, and the route
       // re-runs the owner-only workspace gate before any byte moves. The
@@ -290,6 +367,21 @@ export class Authnz {
 
   private isAuthenticated = async (request: FastifyRequest) => {
     const headers = new Headers(request.headers as HeadersInit);
+    const authHeader = headers.get("authorization");
+
+    // Service-account tokens go before the session lookup. With
+    // enableSessionForAPIKeys, Better Auth's api-key hook reads the
+    // Authorization header on every getSession call and throws "Invalid API
+    // key" for anything that is not an API key, so a service-account request
+    // could never resolve a session anyway. Asking first spares each one a
+    // failed hook, which tracing records as an error span.
+    if (
+      authHeader &&
+      (await this.verifyServiceAccountToken(request, authHeader))
+    ) {
+      logger.trace("[Authnz] Service account token verification succeeded");
+      return true;
+    }
 
     try {
       logger.trace("[Authnz] Attempting session-based authentication");
@@ -312,19 +404,11 @@ export class Authnz {
       );
     }
 
-    const authHeader = headers.get("authorization");
     if (authHeader) {
-      // Service-account tokens go first. Both token kinds carry the platform
-      // prefix, but a service-account token is one indexed lookup by hash,
-      // while Better Auth's API-key check reads the apikey table by key and
-      // logs an error on every miss. Checking API keys first charged every
-      // service-account request that miss twice: here and again in
-      // populateUserInfo.
-      if (await this.verifyServiceAccountToken(request, authHeader)) {
-        logger.trace("[Authnz] Service account token verification succeeded");
-        return true;
-      }
-
+      // Service-account tokens were checked above. Both token kinds carry the
+      // platform prefix, but a service-account token is one indexed lookup by
+      // hash, while Better Auth's API-key check reads the apikey table by key
+      // and logs an error on every miss.
       const apiKey = await this.verifyApiKey(request, authHeader);
       if (apiKey?.valid) {
         logger.trace("[Authnz] API key verification succeeded");
@@ -537,9 +621,17 @@ export class Authnz {
     try {
       // RFC 6750 clients send `Bearer <token>`; the API has always taken the
       // bare token. Both name the same service-account token.
-      const result = await ServiceAccountModel.verifyToken(
-        authHeader.replace(/^Bearer\s+/i, ""),
-      );
+      const result = await verifyServiceAccountBearer({
+        token: authHeader.replace(/^Bearer\s+/i, ""),
+        request: {
+          method: request.method,
+          path: request.url.split("?")[0],
+          route: request.routeOptions.url ?? null,
+          requestId: request.id,
+          sourceIp: request.ip,
+          userAgent: request.headers["user-agent"] ?? null,
+        },
+      });
       if (result) {
         request.serviceAccountAuthResult = result;
       }
@@ -716,7 +808,7 @@ export class Authnz {
     request.user = {
       id: `service-account:${serviceAccount.id}`,
       name: serviceAccount.name,
-      email: `${serviceAccount.id}@service-account.local`,
+      email: serviceAccountEmail(serviceAccount.id),
       emailVerified: true,
       image: null,
       createdAt: serviceAccount.createdAt,
@@ -726,6 +818,8 @@ export class Authnz {
       banReason: null,
       banExpires: null,
       twoFactorEnabled: false,
+      softDeleted: null,
+      scimProvisioned: null,
     };
     request.organizationId = serviceAccount.organizationId;
     request.serviceAccount = serviceAccount;

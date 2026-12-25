@@ -21,6 +21,7 @@ import {
   filterToolNamesByPermission,
   getArchestraMcpTools,
 } from "@/archestra-mcp-server";
+import { personUserId } from "@/auth/service-account-user-id";
 import mcpClient, { type TokenAuthContext } from "@/clients/mcp-client";
 import config from "@/config";
 import logger from "@/logging";
@@ -36,6 +37,7 @@ import {
   UserModel,
   UserTokenModel,
 } from "@/models";
+import { productAnalytics } from "@/observability/product-analytics";
 import { appConnectorAudienceRef } from "@/services/apps/app-connector-resource";
 import {
   appLaunchToolDescription,
@@ -48,15 +50,18 @@ import {
 } from "@/services/apps/app-sdk-injection";
 import {
   isAppFileToolShortName,
+  isAppUsageReportToolShortName,
   isAppRuntimeBuiltinAvailable,
   redactAppBuiltinAuditResult,
 } from "@/services/apps/app-tool-runtime-gate";
 import { APP_PLATFORM_CSP } from "@/services/apps/app-ui-policy";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
 import type { CommonToolCall } from "@/types";
 import { ApiError, appOwner } from "@/types";
 import { APP_LAUNCH_TOOL_NAME, type App } from "@/types/app";
 import type { McpServerCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
+import { withAppFacingAuthErrorText } from "./mcp-app-auth-error.utils";
 import { RESOURCE_NOT_FOUND_ERROR_CODE } from "./mcp-gateway/protocol";
 import {
   deriveAuthMethod,
@@ -112,7 +117,7 @@ export async function createAppServer(
         method: "tools/list",
         durationMs: Math.max(0, Date.now() - startedAt),
         toolCall: null,
-        // biome-ignore lint/suspicious/noExplicitAny: toolResult shape varies by method
+        // oxlint-disable-next-line typescript/no-explicit-any -- toolResult shape varies by method
         toolResult: { tools } as any,
         userId: tokenAuth.userId ?? null,
         authMethod: deriveAuthMethod(tokenAuth) ?? null,
@@ -216,14 +221,14 @@ export async function createAppServer(
         tokenAuth,
         { abortSignal: extra.signal },
       );
-      return {
+      return withAppFacingAuthErrorText({
         content: Array.isArray(result.content)
           ? result.content
           : [{ type: "text", text: JSON.stringify(result.content) }],
         isError: result.isError,
         _meta: result._meta,
         structuredContent: result.structuredContent,
-      };
+      });
     },
   );
 
@@ -270,6 +275,13 @@ export async function buildAppUiResource(
   const viewer = tokenAuth.userId
     ? await UserModel.getById(tokenAuth.userId)
     : null;
+  productAnalytics.capture("app_opened", {
+    userId: personUserId(tokenAuth.userId),
+    properties: {
+      host: tokenAuth.isSessionAuth ? "archestra" : "external",
+      is_author: current?.authorId === tokenAuth.userId,
+    },
+  });
   return {
     contents: [
       {
@@ -326,6 +338,10 @@ export async function validateAppGatewayToken(
 ): Promise<AppGatewayTokenAuth> {
   const userToken = await UserTokenModel.validateToken(token);
   if (userToken) {
+    // Deactivated in the identity provider (SCIM): the token no longer works.
+    if (await softDeletedUsers.isSoftDeleted(userToken.userId)) {
+      return { ok: false, reason: "invalid" };
+    }
     return {
       ok: true,
       userId: userToken.userId,
@@ -384,6 +400,9 @@ export async function validateAppConnectorOAuthToken(params: {
   if (!accessToken.userId) {
     return { ok: false, reason: "no_viewer" };
   }
+  if (await softDeletedUsers.isSoftDeleted(accessToken.userId)) {
+    return { ok: false, reason: "invalid" };
+  }
   const app = await AppModel.findById(params.appId);
   if (!app) {
     return { ok: false, reason: "invalid" };
@@ -425,8 +444,9 @@ async function buildPermittedAppToolList(
  * The assigned-tool descriptors embedded into the SDK bootstrap for
  * `archestra.tools.list()`: only tools the app's HTML can actually call —
  * RBAC-permitted upstream tools that don't exclude the "app" surface via
- * `_meta.ui.visibility`, plus the file built-ins, which the app reaches through
- * `archestra.tools.call` and so must be able to discover. The App Data Store
+ * `_meta.ui.visibility`, plus the file built-ins and the usage reports, which
+ * the app reaches through `archestra.tools.call` and so must be able to
+ * discover. The App Data Store
  * built-ins stay absent (apps reach them through `archestra.storage`).
  */
 async function buildAppSdkTools(
@@ -438,7 +458,10 @@ async function buildAppSdkTools(
     .filter((tool) => {
       const shortName = archestraMcpBranding.getToolShortName(tool.name);
       if (shortName === null) return true;
-      return isAppFileToolShortName(shortName);
+      return (
+        isAppFileToolShortName(shortName) ||
+        isAppUsageReportToolShortName(shortName)
+      );
     })
     .filter((tool) => {
       const visibility = (
@@ -496,16 +519,19 @@ async function buildAppToolList(appId: string): Promise<McpListTool[]> {
       return shortName !== null && isAppRuntimeBuiltinAvailable(shortName);
     })
     .map((tool): McpListTool => {
-      // The runtime LLM completion and the file tools stay in tools/list (so an
-      // app's own tools/call is still relayed by a foreign host) but are marked
-      // app-only: a host's model must not spend the viewer's metered LLM budget
-      // or roam their app files directly. Other built-ins (the data store) stay
+      // The runtime LLM completion, the file tools and the usage reports stay
+      // in tools/list (so an app's own tools/call is still relayed by a foreign
+      // host) but are marked app-only: a host's model must not spend the
+      // viewer's metered LLM budget, roam their app files or read their cost
+      // data directly. Other built-ins (the data store) stay
       // model-visible.
       const shortName = archestraMcpBranding.getToolShortName(tool.name);
       if (
         shortName === TOOL_APP_LLM_COMPLETE_SHORT_NAME ||
         shortName === TOOL_LIST_AGENT_RUNS_SHORT_NAME ||
-        (shortName !== null && isAppFileToolShortName(shortName))
+        (shortName !== null &&
+          (isAppFileToolShortName(shortName) ||
+            isAppUsageReportToolShortName(shortName)))
       ) {
         return withAppOnlyVisibility(tool);
       }

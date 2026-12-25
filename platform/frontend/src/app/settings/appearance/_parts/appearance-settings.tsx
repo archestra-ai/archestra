@@ -2,7 +2,6 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import { Info } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -14,8 +13,9 @@ import { SmallTeamTierBanner } from "@/components/small-team-tier-banner";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { usePathname, useRouter } from "@/lib/navigation";
 import {
-  useOrganization,
+  useOrganizationWithImages,
   useUpdateAppearanceSettings,
 } from "@/lib/organization.query";
 import {
@@ -48,7 +48,7 @@ export function AppearanceSettings() {
     APPEARANCE_PAGES[0];
   const setPageHeader = useSetSettingsPageHeader();
   useEffect(() => {
-    setPageHeader({ title: "Appearance", description: page.description });
+    setPageHeader({ title: page.label, description: page.description });
     return () => setPageHeader(null);
   }, [page, setPageHeader]);
   const { data: canRead } = useHasPermissions({
@@ -57,7 +57,7 @@ export function AppearanceSettings() {
   const { data: canEdit } = useHasPermissions({
     organizationSettings: ["update"],
   });
-  const organization = useOrganization(canRead === true);
+  const organization = useOrganizationWithImages(canRead === true);
   const notification = useSiteNotification({ enabled: canRead === true });
   if (canRead === false)
     return (
@@ -167,6 +167,10 @@ function AppearanceForm({
     const notificationChanged = !!(
       dirtyFields.notificationContent ||
       dirtyFields.notificationExpiresAt ||
+      dirtyFields.notificationDismissible ||
+      dirtyFields.notificationTone ||
+      dirtyFields.notificationLinkText ||
+      dirtyFields.notificationLinkUrl ||
       dirtyFields.notificationDeleted
     );
     setSaving(true);
@@ -198,12 +202,18 @@ function AppearanceForm({
                   content,
                   expiresAt:
                     current.notificationExpiresAt?.toISOString() ?? null,
+                  dismissible: current.notificationDismissible,
+                  tone: current.notificationTone,
+                  ...notificationLink(current),
                   isActive: true,
                 },
               })
             : await createNotification.mutateAsync({
                 content,
                 expiresAt: current.notificationExpiresAt?.toISOString(),
+                dismissible: current.notificationDismissible,
+                tone: current.notificationTone,
+                ...notificationLink(current),
               });
           if (!result) return;
           savedNotification = result;
@@ -252,4 +262,13 @@ function AppearanceForm({
       />
     </SettingsSectionStack>
   );
+}
+
+/** The link only when both its text and its address are set. */
+function notificationLink(draft: AppearanceDraft) {
+  const text = draft.notificationLinkText.trim();
+  const url = draft.notificationLinkUrl.trim();
+  return text && url
+    ? { linkText: text, linkUrl: url }
+    : { linkText: null, linkUrl: null };
 }

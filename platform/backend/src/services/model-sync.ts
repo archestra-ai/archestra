@@ -8,16 +8,19 @@ import {
   MODELS_DEV_ENRICHMENT_PROVIDER_MAP,
   MODELS_DEV_PROVIDER_MAP,
   OPENROUTER_FREE_MODEL_ID,
+  type ReasoningEffortLevel,
   requiresPerplexityAgentApi,
   SUPPORTED_EMBEDDING_DIMENSIONS,
   type SupportedEmbeddingDimension,
   type SupportedProvider,
   type SupportedProviderEndpoint,
 } from "@archestra/shared";
+import { getBedrockRegion } from "@/clients/bedrock-credentials";
 import {
   type ModelsDevApiResponse,
   modelsDevClient,
   modelsDevCostToPerToken,
+  modelsDevLongContextPricing,
   sanitizeOutputLimit,
 } from "@/clients/models-dev-client";
 import config from "@/config";
@@ -36,7 +39,9 @@ import { modelFetchers } from "@/routes/chat/model-fetchers";
 import type { FetchedModelCapabilities } from "@/routes/chat/model-fetchers/types";
 import {
   type BedrockAwsPrices,
+  type BedrockAwsRegionalPrices,
   resolveBedrockAwsPrices,
+  resolveBedrockAwsRegionalPrices,
 } from "@/services/bedrock-aws-pricing";
 import {
   type CrossProviderMetadata,
@@ -105,13 +110,15 @@ class ModelSyncService {
     }
 
     const credentialRow = await LlmProviderApiKeyModel.findById(apiKeyId);
-    const configurationHash = credentialRow
-      ? azureCapabilityConfigurationHash({
-          ...credentialRow,
-          baseUrl: baseUrl || config.llm.azure.baseUrl,
-          extraHeaders: extraHeaders ?? credentialRow.extraHeaders,
-        })
-      : null;
+    const configurationHash =
+      provider === "azure" && credentialRow
+        ? azureCapabilityConfigurationHash({
+            ...credentialRow,
+            baseUrl: baseUrl || config.llm.azure.baseUrl,
+            extraHeaders: extraHeaders ?? credentialRow.extraHeaders,
+            azureIdentity: credentialRow.azureIdentity,
+          })
+        : null;
     const azureConfiguration =
       provider === "azure" && configurationHash
         ? { hash: configurationHash, defaultBaseUrl: config.llm.azure.baseUrl }
@@ -129,6 +136,8 @@ class ModelSyncService {
       // fetchers persist a rotated refresh token back to this key.
       const providerModels = await fetcher(apiKeyValue, baseUrl, extraHeaders, {
         providerApiKeyId: apiKeyId,
+        azureIdentity: credentialRow?.azureIdentity,
+        vertexAiSettings: credentialRow?.vertexAiSettings,
       });
       if (credentialRow?.requiresReauthentication) {
         await LlmProviderApiKeyModel.setRequiresReauthentication({
@@ -166,6 +175,7 @@ class ModelSyncService {
         provider,
         models: providerModels,
         modelsDevData,
+        baseUrl,
       });
 
       const upsertedModels = forceRefresh
@@ -186,6 +196,21 @@ class ModelSyncService {
       if (!forceRefresh && authoritativeIds.size > 0)
         await ModelModel.applyAuthoritativeCapabilities(
           modelsToUpsert.filter((model) => authoritativeIds.has(model.modelId)),
+        );
+      if (!forceRefresh)
+        await ModelModel.applyAuthoritativeContextLengths(
+          providerModels.flatMap((model) =>
+            model.capabilities?.authoritativeContextLength &&
+            model.capabilities.contextLength
+              ? [
+                  {
+                    provider,
+                    modelId: model.id,
+                    contextLength: model.capabilities.contextLength,
+                  },
+                ]
+              : [],
+          ),
         );
 
       logger.info(
@@ -387,10 +412,12 @@ interface ProviderModelCapabilities {
   supportsToolCalling: boolean | null;
   supportsReasoningEffort: boolean | null;
   supportedEndpoints: SupportedProviderEndpoint[] | null;
+  supportedReasoningEfforts: ReasoningEffortLevel[] | null;
   promptPricePerToken: string | null;
   completionPricePerToken: string | null;
   cacheReadPricePerToken: string | null;
   cacheWritePricePerToken: string | null;
+  syncedLongContextPricing?: ReturnType<typeof modelsDevLongContextPricing>;
 }
 
 export function buildModelsToUpsert(params: {
@@ -402,8 +429,10 @@ export function buildModelsToUpsert(params: {
     underlyingModelName?: string | null;
   }>;
   modelsDevData: ModelsDevApiResponse;
+  /** The key's own endpoint, which can name the Bedrock region it calls. */
+  baseUrl?: string | null;
 }): CreateModel[] {
-  const { provider, models, modelsDevData } = params;
+  const { provider, models, modelsDevData, baseUrl } = params;
   const capabilitiesMap = buildCapabilitiesMap(modelsDevData, provider);
 
   // A provider catalog can list the same model id more than once — Azure AI
@@ -440,6 +469,16 @@ export function buildModelsToUpsert(params: {
       modelId: model.id,
       underlyingModelName: model.underlyingModelName,
     });
+    // The registry has one rate per id, so it cannot tell one region's price
+    // from another's.
+    const awsRegionalPrices =
+      provider === "bedrock"
+        ? resolveBedrockAwsRegionalPrices({
+            modelId: model.id,
+            underlyingModelName: model.underlyingModelName,
+            region: getBedrockRegion(baseUrl ?? undefined),
+          })
+        : null;
     // Fills models the registry omits, or lists with an empty cost, from the
     // rate their own vendor publishes — otherwise they reach the same
     // fabricated estimate.
@@ -500,6 +539,7 @@ export function buildModelsToUpsert(params: {
       crossProviderPrices,
       crossProviderMetadata,
       awsPrices,
+      awsRegionalPrices,
       publishedPrices,
       underlyingModelName: model.underlyingModelName,
     });
@@ -516,10 +556,12 @@ export function buildModelsToUpsert(params: {
       supportsToolCalling: capabilities.supportsToolCalling,
       supportsReasoningEffort: capabilities.supportsReasoningEffort,
       supportedEndpoints: capabilities.supportedEndpoints,
+      supportedReasoningEfforts: capabilities.supportedReasoningEfforts,
       promptPricePerToken: capabilities.promptPricePerToken,
       completionPricePerToken: capabilities.completionPricePerToken,
       cacheReadPricePerToken: capabilities.cacheReadPricePerToken,
       cacheWritePricePerToken: capabilities.cacheWritePricePerToken,
+      syncedLongContextPricing: capabilities.syncedLongContextPricing ?? null,
       embeddingDimensions: resolveEmbeddingDimensions({
         modelId:
           provider === "azure" ? (model.underlyingModelName ?? "") : model.id,
@@ -861,6 +903,8 @@ export function resolveModelCapabilities(params: {
   selfHostedReasoning?: boolean | null;
   /** Prices published by AWS for a Bedrock model. Used where the registry has none. */
   awsPrices?: BedrockAwsPrices | null;
+  /** AWS prices of the region Bedrock is called in. Outranks the registry. */
+  awsRegionalPrices?: BedrockAwsRegionalPrices | null;
   /** Prices from a vendor's own list. Used where the registry has none. */
   publishedPrices?: VendorPublishedPrices | null;
   /** Underlying vendor model name, when the fetcher can determine it (Azure). */
@@ -875,6 +919,7 @@ export function resolveModelCapabilities(params: {
     crossProviderMetadata,
     selfHostedReasoning,
     awsPrices,
+    awsRegionalPrices,
     publishedPrices,
     underlyingModelName,
   } = params;
@@ -891,9 +936,11 @@ export function resolveModelCapabilities(params: {
   // provider, which the resold vendor entry cannot: an Azure embedding
   // deployment emits no output modality even though the OpenAI entry it
   // resolves to lists "text".
-  // Price priority: fetcher -> models.dev (same provider) -> cross-provider ->
-  // vendor-published (AWS, then the vendors' own lists) -> null. The published tiers rank last so
-  // they only fill what the registry omits.
+  // Price priority: fetcher -> AWS in the region Bedrock is called in ->
+  // models.dev (same provider) -> cross-provider -> vendor-published (AWS in
+  // us-east-1, then the vendors' own lists) -> null. The published tiers rank
+  // last so they only fill what the registry omits; the regional one outranks
+  // the registry, which has a single rate per model.
   return normalizeKnownModelCapabilities({
     provider,
     modelId,
@@ -912,14 +959,16 @@ export function resolveModelCapabilities(params: {
         inferredCapabilities.outputLength ??
         crossProviderMetadata?.outputLength ??
         null,
-      inputModalities:
+      inputModalities: applyVisionSupport(
+        fetched?.supportsVision,
         fetched?.inputModalities ??
-        capabilities?.inputModalities ??
-        inferredCapabilities.inputModalities ??
-        parseModalities(
-          crossProviderMetadata?.inputModalities,
-          ModelInputModalitySchema,
-        ),
+          capabilities?.inputModalities ??
+          inferredCapabilities.inputModalities ??
+          parseModalities(
+            crossProviderMetadata?.inputModalities,
+            ModelInputModalitySchema,
+          ),
+      ),
       outputModalities:
         fetched?.outputModalities ??
         capabilities?.outputModalities ??
@@ -949,8 +998,12 @@ export function resolveModelCapabilities(params: {
       // a given model over. models.dev describes the model, not the transport
       // a particular reseller exposes it on.
       supportedEndpoints: fetched?.supportedEndpoints ?? null,
+      // Fetcher-only too: models.dev says whether a model reasons, not which
+      // levels a given provider accepts for it.
+      supportedReasoningEfforts: fetched?.supportedReasoningEfforts ?? null,
       promptPricePerToken:
         fetched?.promptPricePerToken ??
+        awsRegionalPrices?.promptPricePerToken ??
         capabilities?.promptPricePerToken ??
         crossProviderPrices?.promptPricePerToken ??
         awsPrices?.promptPricePerToken ??
@@ -958,6 +1011,7 @@ export function resolveModelCapabilities(params: {
         null,
       completionPricePerToken:
         fetched?.completionPricePerToken ??
+        awsRegionalPrices?.completionPricePerToken ??
         capabilities?.completionPricePerToken ??
         crossProviderPrices?.completionPricePerToken ??
         awsPrices?.completionPricePerToken ??
@@ -965,12 +1019,32 @@ export function resolveModelCapabilities(params: {
         null,
       cacheReadPricePerToken:
         fetched?.cacheReadPricePerToken ??
+        awsRegionalPrices?.cacheReadPricePerToken ??
         capabilities?.cacheReadPricePerToken ??
         crossProviderPrices?.cacheReadPricePerToken ??
         publishedPrices?.cacheReadPricePerToken ??
         null,
+      // Keep the tier with its tariff. Metadata-only registry entries must not
+      // hide the fallback tier; an explicit same-provider price (including zero)
+      // without a tier must not borrow a different provider's long rates. AWS
+      // lists no long-context rate, so its regional price carries no tier.
+      syncedLongContextPricing:
+        fetched?.promptPricePerToken != null ||
+        fetched?.completionPricePerToken != null ||
+        fetched?.cacheReadPricePerToken != null ||
+        fetched?.cacheWritePricePerToken != null ||
+        awsRegionalPrices != null
+          ? null
+          : capabilities?.promptPricePerToken != null ||
+              capabilities?.completionPricePerToken != null
+            ? (capabilities.syncedLongContextPricing ?? null)
+            : capabilities?.cacheReadPricePerToken != null ||
+                capabilities?.cacheWritePricePerToken != null
+              ? null
+              : (crossProviderPrices?.syncedLongContextPricing ?? null),
       cacheWritePricePerToken:
         fetched?.cacheWritePricePerToken ??
+        awsRegionalPrices?.cacheWritePricePerToken ??
         capabilities?.cacheWritePricePerToken ??
         crossProviderPrices?.cacheWritePricePerToken ??
         null,
@@ -1047,15 +1121,37 @@ function buildCapabilitiesMap(
         // models.dev describes the model, not which transport a given provider
         // exposes it on — only a fetcher can know that.
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: prices.promptPricePerToken,
         completionPricePerToken: prices.completionPricePerToken,
         cacheReadPricePerToken: prices.cacheReadPricePerToken,
         cacheWritePricePerToken: prices.cacheWritePricePerToken,
+        syncedLongContextPricing: modelsDevLongContextPricing(model.cost),
       });
     }
   }
 
   return map;
+}
+
+/**
+ * The input modalities with `image` added or removed as the provider's own
+ * vision flag says. The registry can describe the same model id as text-only
+ * while the provider serves it images (or the reverse); the provider knows
+ * what it accepts, and everything else the list says (`pdf`, `audio`) stays.
+ */
+function applyVisionSupport(
+  supportsVision: boolean | null | undefined,
+  modalities: ModelInputModality[] | null,
+): ModelInputModality[] | null {
+  if (supportsVision === true) {
+    const base = modalities ?? ["text"];
+    return base.includes("image") ? base : [...base, "image"];
+  }
+  if (supportsVision === false && modalities?.includes("image")) {
+    return modalities.filter((modality) => modality !== "image");
+  }
+  return modalities;
 }
 
 /**
@@ -1238,6 +1334,62 @@ function inferAzureCapabilities(
   };
 }
 
+/**
+ * Named Gemini releases whose id says nothing about their limits, with the
+ * limits and modalities from each model page. Function calling and the
+ * thinking level are not supported on Nano Banana, and Robotics ER takes no
+ * documented thinking level, so neither offers a reasoning effort. Helium takes
+ * a thinking level.
+ */
+const NAMED_GEMINI_MODEL_CAPABILITIES: Record<
+  string,
+  Partial<ProviderModelCapabilities>
+> = {
+  // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-2-1
+  "gemini-nano-banana-2.1": {
+    description: "Nano Banana 2.1",
+    contextLength: 131_072,
+    outputLength: 32_768,
+    inputModalities: ["text", "image", "video", "pdf"],
+    outputModalities: ["text", "image"],
+    supportsToolCalling: false,
+    supportsReasoningEffort: false,
+  },
+  // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-3
+  "gemini-nano-banana-3": {
+    description: "Nano Banana 3",
+    contextLength: 131_072,
+    outputLength: 65_536,
+    inputModalities: ["text", "image", "video", "pdf"],
+    outputModalities: ["text", "image"],
+    supportsToolCalling: false,
+    supportsReasoningEffort: false,
+  },
+  // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/robotics-er-2
+  "gemini-robotics-er-2-preview": {
+    description: "Gemini Robotics ER 2",
+    contextLength: 131_072,
+    outputLength: 65_536,
+    inputModalities: ["text", "image", "audio", "video"],
+    outputModalities: ["text"],
+    supportsToolCalling: true,
+    supportsReasoningEffort: false,
+  },
+  // A 1,048,576-token window shared by input, thinking and output. A request
+  // returns up to 65,536 output tokens; only long decodes go past that.
+  // https://docs.cloud.google.com/gemini/platform/models/gemini/helium
+  // https://docs.cloud.google.com/gemini/platform/models/guides/gemini-helium
+  "gemini-helium": {
+    description: "Gemini Helium",
+    contextLength: 1_048_576,
+    outputLength: 65_536,
+    inputModalities: ["text", "image", "audio", "video", "pdf"],
+    outputModalities: ["text"],
+    supportsToolCalling: true,
+    supportsReasoningEffort: true,
+  },
+};
+
 function inferGeminiCapabilities(modelId: string): ProviderModelCapabilities {
   const normalizedModelId = modelId.toLowerCase();
 
@@ -1245,17 +1397,9 @@ function inferGeminiCapabilities(modelId: string): ProviderModelCapabilities {
     return emptyCapabilities();
   }
 
-  if (normalizedModelId === "gemini-nano-banana-2.1") {
-    return {
-      ...emptyCapabilities(),
-      description: "Nano Banana 2.1",
-      contextLength: 131_072,
-      outputLength: 32_768,
-      inputModalities: ["text", "image", "video", "pdf"],
-      outputModalities: ["text", "image"],
-      supportsToolCalling: false,
-      supportsReasoningEffort: false,
-    };
+  const namedModel = NAMED_GEMINI_MODEL_CAPABILITIES[normalizedModelId];
+  if (namedModel) {
+    return { ...emptyCapabilities(), ...namedModel };
   }
 
   if (normalizedModelId.includes("embedding")) {
@@ -1424,6 +1568,7 @@ function emptyCapabilities(): ProviderModelCapabilities {
     supportsReasoningEffort: null,
     supportsToolCalling: null,
     supportedEndpoints: null,
+    supportedReasoningEfforts: null,
     promptPricePerToken: null,
     completionPricePerToken: null,
     cacheReadPricePerToken: null,

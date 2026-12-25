@@ -1,6 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { autoModelChoice } from "@/lib/chat/auto-model";
+import { useFeature } from "@/lib/config/config.query";
 import type { LlmProviderApiKey } from "@/lib/llm-provider-api-keys.query";
 import { useOrganizationDefaultModelSummary } from "@/lib/organization.query";
 import { ChatSetupMenu, type ChatSetupMenuProps } from "./chat-setup-menu";
@@ -13,8 +15,13 @@ const {
   pools,
   mutateConversation,
   hiddenProviders,
+  hiddenCopilotPlans,
+  hiddenPersonalSubscriptions,
+  subscriptionNames,
   navigate,
+  pinnedIcons,
 } = vi.hoisted(() => ({
+  pinnedIcons: new Map<string, string | null>(),
   agents: [
     {
       id: "agent-mine",
@@ -70,6 +77,9 @@ const {
     },
   ],
   hiddenProviders: new Set<string>(),
+  hiddenCopilotPlans: new Set<string>(),
+  hiddenPersonalSubscriptions: new Set<string>(),
+  subscriptionNames: new Map<string, string>(),
   keys: [
     {
       id: "key-org",
@@ -94,12 +104,13 @@ const {
   navigate: vi.fn(),
 }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => ({ push: navigate }),
 }));
 
 vi.mock("@/lib/auth/auth.query", () => ({
   useSession: () => ({ data: { user: { id: "user-1" } } }),
+  useHasPermissions: () => ({ data: true }),
 }));
 
 vi.mock("@/lib/agent.query", () => ({
@@ -112,7 +123,10 @@ vi.mock("@/lib/agent.query", () => ({
     fetchNextPage: vi.fn(),
   }),
   useChatAgentReferences: () => ({ data: [] }),
-  usePinnedAgentIds: () => ({ data: [] }),
+  usePinnedAgentIds: () => ({
+    data: [...pinnedIcons.keys()],
+    icons: pinnedIcons,
+  }),
   useProfile: () => ({ data: undefined }),
   useAgentCredentialReadinessPages: () => ({ data: readiness }),
 }));
@@ -138,11 +152,25 @@ vi.mock("@/lib/chat/chat.query", () => ({
 }));
 
 vi.mock("@/lib/organization.query");
+vi.mock("@/lib/config/config.query");
 
 vi.mock("@/lib/integration-overrides", () => ({
   useModelProviderCatalog: () => ({
     label: (provider: string) => (provider === "vllm" ? "vLLM" : provider),
     isHidden: (provider: string) => hiddenProviders.has(provider),
+    isKeyHidden: (key: { provider: string; isGithubAppKey?: boolean }) =>
+      hiddenProviders.has(key.provider) ||
+      (key.provider === "github-copilot" &&
+        hiddenCopilotPlans.has(key.isGithubAppKey ? "enterprise" : "personal")),
+    canAddKey: (provider: string) =>
+      !hiddenProviders.has(provider) &&
+      !(provider === "github-copilot" && hiddenCopilotPlans.has("personal")),
+    canAddPersonalSubscription: (provider: string) =>
+      !hiddenProviders.has(provider) &&
+      !hiddenPersonalSubscriptions.has(provider) &&
+      !(provider === "github-copilot" && hiddenCopilotPlans.has("personal")),
+    personalSubscriptionLabel: (provider: string, fallback?: string) =>
+      subscriptionNames.get(provider) ?? fallback ?? provider,
   }),
 }));
 
@@ -158,11 +186,16 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  vi.mocked(useFeature).mockReturnValue(true);
   keys.splice(0, keys.length, ...originalKeys);
   hiddenProviders.clear();
+  hiddenCopilotPlans.clear();
+  hiddenPersonalSubscriptions.clear();
+  subscriptionNames.clear();
   navigate.mockClear();
   readiness.splice(0);
   pools.splice(0);
+  pinnedIcons.clear();
   mutateConversation.mockReset();
   vi.mocked(useOrganizationDefaultModelSummary).mockReturnValue({
     data: undefined,
@@ -170,6 +203,20 @@ beforeEach(() => {
 });
 
 describe("ChatSetupMenu", () => {
+  it("shows a pinned agent's uploaded logo in the composer's agent picker", async () => {
+    const icon = `data:image/png;base64,${"a".repeat(2048)}`;
+    pinnedIcons.set("agent-research", icon);
+    const user = userEvent.setup();
+    renderMenu();
+
+    await user.click(screen.getByRole("tab", { name: /^Agent:/ }));
+
+    const option = screen.getByRole("option", { name: /Research/ });
+    expect(
+      within(option).getByRole("img", { name: "Agent icon" }),
+    ).toHaveAttribute("src", icon);
+  });
+
   it("shows the current setup as tabs and applies a model choice", async () => {
     const user = userEvent.setup();
     const props = renderMenu();
@@ -206,6 +253,18 @@ describe("ChatSetupMenu", () => {
     expect(props.close).toHaveBeenCalled();
   });
 
+  it("keeps the model when a draft's current connection is picked again", async () => {
+    const user = userEvent.setup();
+    const props = renderMenu({
+      conversationId: undefined,
+      onApiKeyChange: vi.fn(),
+    });
+    await user.click(screen.getByRole("tab", { name: /^Key:/ }));
+    await user.click(screen.getByRole("option", { name: /Org vLLM/ }));
+    expect(props.onApiKeyChange).not.toHaveBeenCalled();
+    expect(props.onProviderChange).not.toHaveBeenCalled();
+  });
+
   it("switches a conversation's key in one update and stays open", async () => {
     const user = userEvent.setup();
     const props = renderMenu();
@@ -233,6 +292,110 @@ describe("ChatSetupMenu", () => {
 
     expect(props.onModelPoolChange).toHaveBeenCalledWith("pool-1");
     expect(props.close).toHaveBeenCalledOnce();
+  });
+
+  it("offers each auto router beside the keys while auto routing is on, and picks one at once", async () => {
+    const tier = (id: string, displayName: string) => ({
+      id,
+      provider: "vllm" as const,
+      displayName,
+    });
+    const tiers = {
+      fast: tier("model-fast", "Fast tier"),
+      normal: tier("model-plain", "Normal tier"),
+      smart: tier("model-smart", "Smart tier"),
+    };
+    const supportTiers = {
+      fast: tier("support-fast", "Support fast"),
+      normal: tier("support-plain", "Support normal"),
+      smart: tier("support-smart", "Support smart"),
+    };
+    vi.mocked(useOrganizationDefaultModelSummary).mockReturnValue({
+      data: {
+        model: tiers.normal,
+        defaultAutoRouterId: null,
+        autoRouters: [
+          { id: "router-a", name: "auto", tiers },
+          { id: "router-b", name: "auto:support", tiers: supportTiers },
+          {
+            id: "router-c",
+            name: "auto:restricted",
+            tiers,
+            unavailableReason: "Ask an admin for access to this router.",
+          },
+        ],
+      },
+    } as never);
+    const user = userEvent.setup();
+    const props = renderMenu({ onModelPoolChange: vi.fn() });
+
+    await user.click(screen.getByRole("tab", { name: /^Key:/ }));
+    expect(
+      screen.getByRole("option", { name: /^Auto\s*Fast tier/ }),
+    ).toHaveTextContent(/Fast tier.*Normal tier.*Smart tier/);
+    const support = screen.getByRole("option", { name: /^Auto · support/ });
+    expect(support).toHaveTextContent(
+      /Support fast.*Support normal.*Support smart/,
+    );
+    const restricted = screen.getByRole("option", {
+      name: /^Auto · restricted/,
+    });
+    expect(restricted).toHaveAttribute("aria-disabled", "true");
+    expect(restricted).toHaveTextContent(
+      "Ask an admin for access to this router.",
+    );
+    await user.click(restricted);
+    expect(props.onModelPoolChange).not.toHaveBeenCalled();
+    await user.click(support);
+
+    expect(props.onModelPoolChange).toHaveBeenCalledWith(
+      autoModelChoice("router-b"),
+    );
+    expect(props.close).toHaveBeenCalledOnce();
+  });
+
+  it("shows the picked auto router in place of the key, with no model tab", () => {
+    const tier = (id: string) => ({
+      id,
+      provider: "vllm" as const,
+      displayName: id,
+    });
+    vi.mocked(useOrganizationDefaultModelSummary).mockReturnValue({
+      data: {
+        model: null,
+        defaultAutoRouterId: null,
+        autoRouters: [
+          {
+            id: "router-b",
+            name: "auto:support",
+            tiers: { fast: tier("f"), normal: tier("n"), smart: tier("s") },
+          },
+        ],
+      },
+    } as never);
+    renderMenu({
+      modelPoolId: autoModelChoice("router-b"),
+      onModelPoolChange: vi.fn(),
+    });
+
+    expect(
+      screen.getByRole("tab", { name: "Model: Auto · support" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.queryByRole("tab", { name: /^Model: (?!Auto)/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows Auto in place of the key for a router that is not offered", () => {
+    renderMenu({
+      modelPoolId: autoModelChoice("router-gone"),
+      onModelPoolChange: vi.fn(),
+    });
+
+    expect(screen.getByRole("tab", { name: "Model: Auto" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("shows a picked pool in place of the key, with no model tab", () => {
@@ -340,6 +503,59 @@ describe("ChatSetupMenu", () => {
     ).toBeInTheDocument();
   });
 
+  it("omits a sign-in for a personal subscription that is turned off, and names one the organization renamed", async () => {
+    hiddenPersonalSubscriptions.add("openai");
+    subscriptionNames.set("xai", "Company Grok");
+    const user = userEvent.setup();
+    renderMenu();
+    await user.click(screen.getByRole("tab", { name: /^Key:/ }));
+
+    expect(screen.queryByText("ChatGPT Subscription")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: /Company Grok/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("lists each GitHub Copilot account by its own plan's switch, and names a plan after its organization", async () => {
+    keys.push(
+      {
+        id: "copilot-plan",
+        name: "GitHub Copilot (acme)",
+        provider: "github-copilot",
+        scope: "org",
+        userId: null,
+        isGithubAppKey: true,
+        githubOrganization: "acme",
+        githubOrganizationName: "Acme Inc",
+      } as LlmProviderApiKey,
+      {
+        id: "copilot-mine",
+        name: "My Copilot",
+        provider: "github-copilot",
+        scope: "personal",
+        userId: "user-1",
+      } as LlmProviderApiKey,
+    );
+    const user = userEvent.setup();
+    renderMenu();
+    await user.click(screen.getByRole("tab", { name: /^Key:/ }));
+    expect(
+      screen.getByRole("option", { name: /GitHub Copilot Acme Inc/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: /My Copilot/ }),
+    ).toBeInTheDocument();
+    cleanup();
+
+    hiddenCopilotPlans.add("enterprise");
+    renderMenu();
+    await user.click(screen.getByRole("tab", { name: /^Key:/ }));
+    expect(screen.queryByText("Enterprise plans")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: /My Copilot/ }),
+    ).toBeInTheDocument();
+  });
+
   it("lets the footer keep its own Enter key without selecting the highlighted credential", async () => {
     const user = userEvent.setup();
     const props = renderMenu();
@@ -395,6 +611,60 @@ describe("ChatSetupMenu", () => {
     }
   });
 
+  it("offers the existing reasoning control for verified Bedrock models but not unverified GPT", async () => {
+    models.push(
+      {
+        dbId: "bedrock-nova",
+        id: "eu.amazon.nova-2-lite-v1:0",
+        provider: "bedrock",
+        displayName: "Nova 2 Lite",
+        isBest: false,
+        isFree: false,
+        requiresUserConnection: false,
+        isConnected: true,
+        capabilities: {
+          contextLength: 1_000_000,
+          supportsReasoningEffort: true,
+        },
+      },
+      {
+        dbId: "bedrock-gpt",
+        id: "global.openai.gpt-6-luna",
+        provider: "bedrock",
+        displayName: "Bedrock GPT",
+        isBest: false,
+        isFree: false,
+        requiresUserConnection: false,
+        isConnected: true,
+        capabilities: {
+          contextLength: 1_000_000,
+          supportsReasoningEffort: true,
+        },
+      },
+    );
+    try {
+      const user = userEvent.setup();
+      const props = menuProps({
+        selectedModel: "bedrock-nova",
+        currentProvider: "bedrock",
+      });
+      const { rerender } = render(<ChatSetupMenu {...props} />);
+      const reasoning = screen.getByRole("radiogroup", {
+        name: "Reasoning effort",
+      });
+      await user.click(
+        within(reasoning).getByRole("radio", { name: "Reasoning: Auto" }),
+      );
+      expect(props.onThinkingEffortChange).toHaveBeenCalledWith("low");
+      rerender(<ChatSetupMenu {...props} selectedModel="bedrock-gpt" />);
+      expect(
+        screen.queryByRole("radiogroup", { name: "Reasoning effort" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      models.splice(-2);
+    }
+  });
+
   it("offers reasoning depth only for models that support it", async () => {
     const user = userEvent.setup();
     const props = renderMenu();
@@ -414,7 +684,7 @@ describe("ChatSetupMenu", () => {
     ).toHaveLength(1);
   });
 
-  it("names the trio auto routing runs the organization default on, for an agent on the default", () => {
+  it("names the trio an auto organization default runs on, for an agent on the default", () => {
     const tier = (id: string, displayName: string) => ({
       id,
       provider: "vllm" as const,
@@ -426,7 +696,11 @@ describe("ChatSetupMenu", () => {
       smart: tier("model-smart", "Smart tier"),
     };
     vi.mocked(useOrganizationDefaultModelSummary).mockReturnValue({
-      data: { model: tiers.normal, autoRouting: { active: true, tiers } },
+      data: {
+        model: tiers.normal,
+        defaultAutoRouterId: "router-a",
+        autoRouters: [{ id: "router-a", name: "auto", tiers }],
+      },
     } as never);
     const defaultRow = () =>
       screen.getByRole("option", { name: /Llama 3 8B/ }).nextElementSibling;
@@ -442,6 +716,121 @@ describe("ChatSetupMenu", () => {
     } finally {
       agents[0].modelId = undefined;
     }
+  });
+});
+
+describe("ChatSetupMenu behind one form field", () => {
+  const formProps: Partial<ChatSetupMenuProps> = {
+    conversationId: undefined,
+    agentId: null,
+    onAgentChange: undefined,
+    onProviderChange: undefined,
+    suppressAutoSelect: true,
+  };
+
+  it("lists only keys, only the caller's, offers no sign-in, and closes on a choice", async () => {
+    const user = userEvent.setup();
+    const onApiKeyChange = vi.fn();
+    const props = renderMenu({
+      ...formProps,
+      onApiKeyChange,
+      only: "key",
+      keyFilter: (key) => key.scope === "team",
+      keyNote: "1 other is hidden.",
+    });
+
+    // One setting, so no tabs and no way to the models from here.
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Qwen3 32B/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Team vLLM/ })).toBeVisible();
+    expect(
+      screen.queryByRole("option", { name: /Org vLLM/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Personal subscriptions"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("1 other is hidden.")).toBeVisible();
+    expect(screen.getByPlaceholderText("Search keys…")).toBeVisible();
+
+    await user.click(screen.getByRole("option", { name: /Team vLLM/ }));
+    expect(onApiKeyChange).toHaveBeenCalledWith("key-team");
+    expect(props.close).toHaveBeenCalledOnce();
+  });
+
+  it("lists no model pools and no auto routers where the caller cannot set one, though both exist", async () => {
+    pools.push({ id: "pool-1", name: "qwen3-32b", providers: ["vllm"] });
+    const tier = (id: string) => ({
+      id,
+      provider: "vllm" as const,
+      displayName: id,
+    });
+    vi.mocked(useOrganizationDefaultModelSummary).mockReturnValue({
+      data: {
+        model: null,
+        defaultAutoRouterId: null,
+        autoRouters: [
+          {
+            id: "router-a",
+            name: "auto",
+            tiers: { fast: tier("f"), normal: tier("n"), smart: tier("s") },
+          },
+        ],
+      },
+    } as never);
+    renderMenu({
+      ...formProps,
+      only: "key",
+      keyFilter: (key) => key.scope === "team",
+    });
+
+    expect(screen.getByPlaceholderText("Search keys…")).toBeVisible();
+    expect(
+      screen.queryByRole("group", { name: "Model pools" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /^Auto/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Team vLLM/ })).toBeVisible();
+  });
+
+  it("adds a key from the key list, even while it is empty", async () => {
+    const user = userEvent.setup();
+    const onAddKey = vi.fn();
+    const props = renderMenu({
+      ...formProps,
+      apiKeyId: null,
+      only: "key",
+      keyFilter: () => false,
+      onAddKey,
+    });
+
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add a key" }));
+    expect(onAddKey).toHaveBeenCalledOnce();
+    expect(props.close).toHaveBeenCalledOnce();
+  });
+
+  it("lists only models, and only those that pass the caller's filter", async () => {
+    const user = userEvent.setup();
+    const props = renderMenu({
+      ...formProps,
+      apiKeyId: "key-team",
+      only: "model",
+      modelFilter: (model) => model.dbId === "model-plain",
+    });
+
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Team vLLM/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Qwen3 32B/ }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /Llama 3 8B/ }));
+    expect(props.onModelChange).toHaveBeenCalledWith("model-plain");
+    expect(props.close).toHaveBeenCalledOnce();
   });
 });
 

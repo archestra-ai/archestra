@@ -1,13 +1,25 @@
 "use client";
 
-import { MoreHorizontal, Plus } from "lucide-react";
+import {
+  ChevronDown,
+  ClipboardPaste,
+  KeyRound,
+  MoreHorizontal,
+  Plus,
+  SlidersHorizontal,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { EmptyListState } from "@/components/empty-list-state";
+import {
+  CredentialVariableDialog,
+  type NewCredentialInput,
+} from "@/components/credential-variable-dialog";
+import { EmptyState } from "@/components/empty-state";
 import { EnvPasteDialog } from "@/components/env-paste-dialog";
 import {
   type CredentialBindingOption,
   EnvironmentVariableDialog,
   type EnvVarDraft,
+  type EnvVarType,
 } from "@/components/environment-variable-dialog";
 import { RuntimeCredentialIcon } from "@/components/runtime-credential-icon";
 import { Badge } from "@/components/ui/badge";
@@ -37,11 +49,14 @@ interface DeploymentEnvironmentVariablesEditorProps {
   allowRequiredStaticSecret?: boolean;
   normalizeKey?: (key: string) => string;
   credentialBindingOptions?: readonly CredentialBindingOption[];
-  /** See EnvironmentVariableDialog: creates a credential from the picker. */
-  onCreateCredential?: (prefill: {
-    key: string;
-    description: string;
-  }) => Promise<CredentialBindingOption | null>;
+  /** Saves a new reusable credential from the credential dialog. */
+  createCredential?: (
+    input: NewCredentialInput,
+  ) => Promise<CredentialBindingOption>;
+  /** Saves the organization's value of a credential that has none yet. */
+  connectCredential?: (id: string, value: string) => Promise<void>;
+  /** Signs the caller in with GitHub for a credential. */
+  connectGitHub?: (id: string) => Promise<boolean>;
 }
 
 /**
@@ -67,14 +82,44 @@ export function DeploymentEnvironmentVariablesEditor({
   allowRequiredStaticSecret = false,
   normalizeKey,
   credentialBindingOptions,
-  onCreateCredential,
+  createCredential,
+  connectCredential,
+  connectGitHub,
 }: DeploymentEnvironmentVariablesEditorProps) {
   const [dialog, setDialog] = useState<
-    { mode: "add" } | { mode: "edit"; index: number } | null
+    { mode: "add"; type: EnvVarType } | { mode: "edit"; index: number } | null
   >(null);
+  // Credentials come first: they are why most people open this section.
+  const offersCredentials = credentialBindingOptions !== undefined;
+  const addCredential = () => setDialog({ mode: "add", type: "secret" });
+  // Credentials open their own dialog; plain settings the generic one.
+  const editsCredential =
+    offersCredentials &&
+    dialog !== null &&
+    (dialog.mode === "add"
+      ? dialog.type === "secret"
+      : value[dialog.index]?.type === "secret");
+  const otherKeys = value
+    .filter((_, index) =>
+      dialog?.mode === "edit" ? index !== dialog.index : true,
+    )
+    .map((entry) => entry.key);
+  const confirm = (draft: EnvVarDraft) => {
+    if (dialog?.mode === "edit") {
+      onChange(
+        value.map((entry, index) => (index === dialog.index ? draft : entry)),
+      );
+    } else {
+      onChange([...value, draft]);
+    }
+    setDialog(null);
+  };
+  const addSetting = () => setDialog({ mode: "add", type: "plain_text" });
   // `paste` adds lines; `settings` rewrites the plain settings as one .env.
   const [envText, setEnvText] = useState<"paste" | "settings" | null>(null);
   const options = credentialBindingOptions ?? [];
+  const optionFor = (entry: EnvVarDraft) =>
+    options.find((option) => option.id === entry.credentialId);
   const entries = value.map((entry, index) => ({ entry, index }));
   const credentials = entries.filter(({ entry }) => entry.type === "secret");
   const settings = entries.filter(({ entry }) => entry.type !== "secret");
@@ -114,41 +159,24 @@ export function DeploymentEnvironmentVariablesEditor({
           )}
         </div>
         {value.length > 0 && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setDialog({ mode: "add" })}
-          >
-            <Plus className="size-4" />
-            <span>Add</span>
-          </Button>
+          <AddEnvironmentEntryMenu
+            onCredential={offersCredentials ? addCredential : undefined}
+            onSetting={addSetting}
+            onPaste={() => setEnvText("paste")}
+          />
         )}
       </div>
 
       {value.length === 0 ? (
-        <EmptyListState
-          message="No credentials or settings yet."
+        <EmptyState
+          variant="inline"
+          title="No credentials or settings yet."
           action={
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setDialog({ mode: "add" })}
-              >
-                <Plus className="size-4" />
-                <span>Add variable</span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => setEnvText("paste")}
-              >
-                Paste .env
-              </Button>
-            </div>
+            <AddEnvironmentEntryButtons
+              onCredential={offersCredentials ? addCredential : undefined}
+              onSetting={addSetting}
+              onPaste={() => setEnvText("paste")}
+            />
           }
         />
       ) : (
@@ -174,8 +202,9 @@ export function DeploymentEnvironmentVariablesEditor({
                         </span>
                         {!entry.required && (
                           <Badge
+                            size="xs"
                             variant="secondary"
-                            className="px-1.5 py-0 text-[11px] font-normal"
+                            className="font-normal"
                           >
                             Optional
                           </Badge>
@@ -189,11 +218,16 @@ export function DeploymentEnvironmentVariablesEditor({
                     </span>
                     <CredentialSource
                       entry={entry}
-                      option={options.find(
-                        (option) => option.id === entry.credentialId,
-                      )}
+                      option={optionFor(entry)}
                       installationLabel={installationLabel}
                       onPick={() => setDialog({ mode: "edit", index })}
+                      // Connecting reopens this credential's dialog, which
+                      // asks for the missing value in place.
+                      onConnect={
+                        connectCredential && optionFor(entry)?.canConnect
+                          ? () => setDialog({ mode: "edit", index })
+                          : undefined
+                      }
                     />
                     <RowActions
                       label={entry.key}
@@ -248,15 +282,27 @@ export function DeploymentEnvironmentVariablesEditor({
         </>
       )}
 
+      {offersCredentials && (
+        <CredentialVariableDialog
+          open={editsCredential}
+          mode={dialog?.mode === "edit" ? "edit" : "add"}
+          initial={dialog?.mode === "edit" ? value[dialog.index] : null}
+          existingKeys={otherKeys}
+          options={options}
+          normalizeKey={normalizeKey}
+          requiredDescription={requiredDescription}
+          createCredential={createCredential}
+          connectCredential={connectCredential}
+          connectGitHub={connectGitHub}
+          onClose={() => setDialog(null)}
+          onConfirm={confirm}
+        />
+      )}
       <EnvironmentVariableDialog
-        open={dialog !== null}
+        open={dialog !== null && !editsCredential}
         mode={dialog?.mode === "edit" ? "edit" : "add"}
         initial={dialog?.mode === "edit" ? value[dialog.index] : null}
-        existingKeys={value
-          .filter((_, index) =>
-            dialog?.mode === "edit" ? index !== dialog.index : true,
-          )
-          .map((entry) => entry.key)}
+        existingKeys={otherKeys}
         targetLabel={targetLabel}
         installationLabel={installationLabel}
         staticLabel={staticLabel}
@@ -268,20 +314,8 @@ export function DeploymentEnvironmentVariablesEditor({
         allowRequiredStaticSecret={allowRequiredStaticSecret}
         normalizeKey={normalizeKey}
         credentialBindingOptions={credentialBindingOptions}
-        onCreateCredential={onCreateCredential}
         onClose={() => setDialog(null)}
-        onConfirm={(draft) => {
-          if (dialog?.mode === "edit") {
-            onChange(
-              value.map((entry, index) =>
-                index === dialog.index ? draft : entry,
-              ),
-            );
-          } else {
-            onChange([...value, draft]);
-          }
-          setDialog(null);
-        }}
+        onConfirm={confirm}
       />
       <EnvPasteDialog
         open={envText !== null}
@@ -326,13 +360,18 @@ function CredentialSource({
   option,
   installationLabel,
   onPick,
+  onConnect,
 }: {
   entry: EnvVarDraft;
   option: CredentialBindingOption | undefined;
   installationLabel: string;
   onPick: () => void;
+  onConnect?: () => void;
 }) {
   const perPerson = entry.scope === "installation";
+  // An organization credential with no value fails every run: say so here,
+  // and connect it here, rather than send the reader to Settings.
+  const missingValue = !perPerson && option?.connected === false;
   const github = option?.icon === "logo:github";
   return (
     <span className="col-start-1 flex min-w-0 items-center gap-2.5 sm:col-start-auto">
@@ -361,7 +400,22 @@ function CredentialSource({
               ? `${installationLabel} value`
               : "Value for this agent"}
         </span>
-        {option || perPerson ? (
+        {missingValue ? (
+          <span className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+            <span className="truncate">Not connected yet</span>
+            {onConnect && (
+              <Button
+                type="button"
+                size="xs"
+                variant="link"
+                className="h-auto px-0 text-xs"
+                onClick={onConnect}
+              >
+                Connect
+              </Button>
+            )}
+          </span>
+        ) : option || perPerson ? (
           <span
             className={cn(
               "block truncate text-xs",
@@ -372,7 +426,7 @@ function CredentialSource({
           >
             {perPerson
               ? "Each person connects on first run"
-              : "Organization credential · set"}
+              : "Organization credential · connected"}
           </span>
         ) : (
           <Button
@@ -455,4 +509,98 @@ function settingValueLabel(entry: EnvVarDraft, promptedValueLabel: string) {
 
 function countLabel(count: number, noun: string) {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
+}
+
+/**
+ * How a credential or a setting is added to an environment, the same for an
+ * Agent's runtime and an MCP server: a menu once there are entries.
+ */
+export function AddEnvironmentEntryMenu({
+  onCredential,
+  onSetting,
+  onPaste,
+}: AddEnvironmentEntryProps) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" size="sm" variant="outline">
+          <Plus className="size-4" />
+          <span>Add</span>
+          <ChevronDown className="size-3.5 opacity-60" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        {onCredential && (
+          <DropdownMenuItem onSelect={onCredential}>
+            <KeyRound className="size-4" />
+            <span className="flex flex-col">
+              <span>Credential</span>
+              <span className="text-xs text-muted-foreground">
+                A token or key, e.g. GITHUB_TOKEN
+              </span>
+            </span>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onSelect={onSetting}>
+          <SlidersHorizontal className="size-4" />
+          <span className="flex flex-col">
+            <span>Setting</span>
+            <span className="text-xs text-muted-foreground">
+              A plain value, e.g. LOG_LEVEL
+            </span>
+          </span>
+        </DropdownMenuItem>
+        {onPaste && (
+          <DropdownMenuItem onSelect={onPaste}>
+            <ClipboardPaste className="size-4" />
+            <span>Paste .env</span>
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** {@link AddEnvironmentEntryMenu}'s buttons, for an empty environment. */
+export function AddEnvironmentEntryButtons({
+  onCredential,
+  onSetting,
+  onPaste,
+}: AddEnvironmentEntryProps) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {onCredential && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={onCredential}
+        >
+          <KeyRound className="size-4" />
+          <span>Add credential</span>
+        </Button>
+      )}
+      <Button
+        type="button"
+        size="sm"
+        variant={onCredential ? "ghost" : "outline"}
+        onClick={onSetting}
+      >
+        <Plus className="size-4" />
+        <span>{onCredential ? "Add setting" : "Add variable"}</span>
+      </Button>
+      {onPaste && (
+        <Button type="button" size="sm" variant="ghost" onClick={onPaste}>
+          Paste .env
+        </Button>
+      )}
+    </div>
+  );
+}
+
+interface AddEnvironmentEntryProps {
+  /** Absent where credentials cannot be bound. */
+  onCredential?: () => void;
+  onSetting: () => void;
+  onPaste?: () => void;
 }

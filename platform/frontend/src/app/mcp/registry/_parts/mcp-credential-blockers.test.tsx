@@ -16,11 +16,14 @@ describe("McpCredentialBlockers", () => {
   it.each([
     [true, "/settings/credentials"],
     [false, "/account/credentials"],
-  ])("sends a reader to their one Credentials page to add a missing value (Settings visible: %s)", (canSeeSettings, href) => {
-    vi.mocked(useSettingsAreaAccess).mockReturnValue(canSeeSettings);
-    render(<McpCredentialBlockers blockers={[missingValue]} />);
-    expect(
-      screen.getByRole("link", { name: "Open Credentials" }),
-    ).toHaveAttribute("href", href);
-  });
+  ])(
+    "sends a reader to their one Credentials page to add a missing value (Settings visible: %s)",
+    (canSeeSettings, href) => {
+      vi.mocked(useSettingsAreaAccess).mockReturnValue(canSeeSettings);
+      render(<McpCredentialBlockers blockers={[missingValue]} />);
+      expect(
+        screen.getByRole("link", { name: "Open Credentials" }),
+      ).toHaveAttribute("href", href);
+    },
+  );
 });

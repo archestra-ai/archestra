@@ -374,8 +374,8 @@ export class MFilesConnector extends BaseConnector {
       checkpoint.configFingerprint === configFingerprint;
     const baselineActive = Boolean(
       compatible &&
-        checkpoint.baselineGeneration &&
-        checkpoint.baselineHeadCursor,
+      checkpoint.baselineGeneration &&
+      checkpoint.baselineHeadCursor,
     );
     // Image formats to ingest: only those the configured embedding model and
     // its client accept — the same gate the other connectors apply.

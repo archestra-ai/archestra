@@ -1,3 +1,4 @@
+import { OAUTH_ISSUER_ROOT_ALIASES } from "@archestra/shared/oauth";
 import Fastify, { type FastifyRequest, LogController } from "fastify";
 import {
   serializerCompiler,
@@ -23,6 +24,7 @@ import {
 import { rewriteConnectionProxySetupUrl } from "@/services/connection-proxy-setup-context";
 import type { ApiError } from "@/types";
 import { incomingRequestAbortTracker } from "@/utils/incoming-request-abort";
+import { outboundRequestTargets } from "@/utils/network-errors";
 import { registerLlmProxyDenialLog } from "./observability/llm-proxy-denial";
 import { handleServerError } from "./server/error-handler";
 import { registerLlmProxyDrain } from "./server/llm-proxy-drain";
@@ -37,13 +39,19 @@ type BrowserApiRequest = FastifyRequest & {
 
 /** Sets up logging, Zod validation, response serialization, and shared hooks. */
 export const createFastifyInstance = () => {
+  // Lets the error handler name the host of a failed outbound request.
+  outboundRequestTargets.install();
   const fastify = Fastify({
     loggerInstance: logger,
     logController: new LogController({ disableRequestLogging: true }),
     trustProxy: config.api.trustProxy,
     bodyLimit: config.api.bodyLimit,
-    rewriteUrl: (request) =>
-      rewriteAzureProxyUrl(request, rewriteConnectionProxySetupUrl(request)),
+    rewriteUrl: (request) => {
+      if (request.url) request.url = toOriginForm(request.url);
+      return rewriteOAuthIssuerRootAlias(
+        rewriteAzureProxyUrl(request, rewriteConnectionProxySetupUrl(request)),
+      );
+    },
     // Held above the keep-alive timeout of any proxy or load balancer in front
     // of us, so the proxy never reuses a socket we are closing at that instant
     // (which reaches the client as an intermittent dropped request). See
@@ -138,6 +146,41 @@ export const createFastifyInstance = () => {
   registerLlmProxyDrain(fastify, config.shutdown.drainSeconds * 1000);
   return fastify;
 };
+
+/**
+ * MCP clients that skip OAuth metadata discovery call the conventional
+ * issuer-relative paths (`/authorize`, `/token`, `/register`) on the public
+ * origin. The endpoints live under `/api/auth/oauth2/*`, so each alias is
+ * routed as its canonical path. A rewrite, not a redirect: the method, body
+ * and query stay as sent, so a POST to `/token` works in clients that do not
+ * follow redirects.
+ */
+function rewriteOAuthIssuerRootAlias(url: string): string {
+  const queryStart = url.indexOf("?");
+  const pathname = queryStart === -1 ? url : url.slice(0, queryStart);
+  const alias = OAUTH_ISSUER_ROOT_ALIASES.find(({ root }) => root === pathname);
+  return alias
+    ? `${alias.canonical}${queryStart === -1 ? "" : url.slice(queryStart)}`
+    : url;
+}
+
+/**
+ * An HTTP/1.1 server must accept a request target in absolute form
+ * (`GET http://host/path HTTP/1.1`), and it names the same resource as its
+ * path. The router matches it by path, but the provider passthrough proxies
+ * forward `request.url` as is, and their upstream refuses a full URL as
+ * "not a relative path", which answered 500. Every other rewrite here also
+ * compares path prefixes. Only the scheme and authority are dropped: the path
+ * keeps its exact bytes, so the proxies' traversal checks still see them.
+ */
+function toOriginForm(url: string): string {
+  const authority = ABSOLUTE_FORM_AUTHORITY.exec(url);
+  if (!authority) return url;
+  const rest = url.slice(authority[0].length);
+  return rest.startsWith("/") ? rest : `/${rest}`;
+}
+
+const ABSOLUTE_FORM_AUTHORITY = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*/i;
 
 /** Type for the Fastify instance with Zod type provider. */
 export type FastifyInstanceWithZod = ReturnType<typeof createFastifyInstance>;

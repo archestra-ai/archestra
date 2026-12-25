@@ -10,7 +10,7 @@ import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { CreatedByCell } from "@/components/created-by-cell";
 import { EnvironmentSelector } from "@/components/environment-selector";
 import { IdentityFields } from "@/components/identity-fields";
-import { ResourcePermissions } from "@/components/resource-permissions";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { TabbedDialogShell } from "@/components/tabbed-dialog-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -86,7 +86,11 @@ export function AppSettingsForm({
   /** Render inside AppSettingsDialog's existing modal content. */
   contentOnly?: boolean;
 }) {
-  const { canEdit, isPending: isAccessPending } = useAppAccess(app);
+  const {
+    canEdit,
+    lockedReason,
+    isPending: isAccessPending,
+  } = useAppAccess(app);
 
   const updateApp = useUpdateApp();
   const setEnabled = useSetAppEnabled();
@@ -109,11 +113,6 @@ export function AppSettingsForm({
     },
     [],
   );
-  const permissionsGuard = useUnsavedChangesGuard({
-    isDirty: permissionsDirty,
-    onOpenChange,
-  });
-
   const form = useForm<FormValues>({
     defaultValues: {
       name: app.name,
@@ -157,6 +156,19 @@ export function AppSettingsForm({
       setSeededToolIds(new Set(assignedTools.map((t) => t.id)));
     }
   }, [assignedTools, toolsSeeded]);
+
+  // Every staged edit counts, not just access: closing (Cancel, Esc, the X,
+  // outside-click) asks first while any of them would be lost.
+  const isDirty =
+    permissionsDirty ||
+    form.formState.isDirty ||
+    environmentId !== (app.environmentId ?? null) ||
+    enabledStatus !== (app.enabled ? "enabled" : "disabled") ||
+    lockedStatus !== (app.locked ? "locked" : "unlocked") ||
+    openMode !== (app.openInFullscreen ? "fullscreen" : "inline") ||
+    !sameLabels(labels, app.labels) ||
+    (seededToolIds !== null && !sameIds(selectedToolIds, seededToolIds));
+  const guard = useUnsavedChangesGuard({ isDirty, onOpenChange });
 
   const enabledOptions = [
     {
@@ -234,7 +246,7 @@ export function AppSettingsForm({
   // resend already-applied mutations.
   const submitInFlight = useRef(false);
 
-  const onBack = () => permissionsGuard.requestClose();
+  const onBack = () => guard.requestClose();
 
   // Leaving General unmounts the labels editor, which holds any not-yet-added
   // label draft in its own state; flush a valid draft into committed labels
@@ -350,13 +362,16 @@ export function AppSettingsForm({
       // selection survives and Save can retry the remaining diff.
       if (results.some((r) => !r.ok)) return;
     }
-    onBack();
+    // Everything is saved, so close directly rather than through the
+    // unsaved-changes guard: this handler still holds the guard from the render
+    // before Save, whose dirty flag is the pre-save value.
+    onOpenChange(false);
   }
 
   return (
     <TabbedDialogShell
       open={open}
-      onOpenChange={permissionsGuard.handleOpenChange}
+      onOpenChange={guard.handleOpenChange}
       contentOnly={contentOnly}
       title="App settings"
       description="Manage this app's details, tools, and who can use it."
@@ -537,9 +552,9 @@ export function AppSettingsForm({
           <ResourcePermissions
             resource="app"
             scope={app.id}
-            embedded
             onDirtyChange={setPermissionsDirty}
             registerSave={canEdit ? registerPermissionsSave : undefined}
+            lockedReason={lockedReason && `${lockedReason}.`}
           />
         </div>
         {activeSection === "general" && canEdit && (
@@ -650,10 +665,24 @@ export function AppSettingsForm({
         ) : null}
       </div>
       <UnsavedChangesDialog
-        open={permissionsGuard.confirmOpen}
-        onKeepEditing={permissionsGuard.keepEditing}
-        onDiscard={permissionsGuard.discardChanges}
+        open={guard.confirmOpen}
+        onKeepEditing={guard.keepEditing}
+        onDiscard={guard.discardChanges}
       />
     </TabbedDialogShell>
   );
+}
+
+function sameLabels(
+  a: Array<{ key: string; value: string }>,
+  b: Array<{ key: string; value: string }>,
+) {
+  return (
+    a.length === b.length &&
+    a.every((label, i) => label.key === b[i].key && label.value === b[i].value)
+  );
+}
+
+function sameIds(a: Set<string>, b: Set<string>) {
+  return a.size === b.size && [...a].every((id) => b.has(id));
 }

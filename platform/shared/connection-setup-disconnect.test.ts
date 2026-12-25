@@ -62,45 +62,45 @@ for (const platform of ["bash", "windows"] as const) {
         return { home, guard, command, run };
       }
 
-      test.each([
-        false,
-        true,
-      ])("repeated cleanup succeeds without errors (script initially absent: %s)", async (absent) => {
-        const body =
-          platform === "windows"
-            ? `if ($env:ARCHESTRA_GUARD_ACTION -ne 'disconnect') { exit 97 }
+      test.each([false, true])(
+        "repeated cleanup succeeds without errors (script initially absent: %s)",
+        async (absent) => {
+          const body =
+            platform === "windows"
+              ? `if ($env:ARCHESTRA_GUARD_ACTION -ne 'disconnect') { exit 97 }
 Write-Output 'cleaned'
 Remove-Item -LiteralPath $PSCommandPath
 exit 0`
-            : `test "$ARCHESTRA_GUARD_ACTION" = disconnect || exit 97
+              : `test "$ARCHESTRA_GUARD_ACTION" = disconnect || exit 97
 printf '%s\\n' cleaned
 rm -- "$0"
 exit 0`;
-        const f = await fixture(absent ? undefined : body);
-        try {
-          const result = await f.run(
-            `${f.command}\n${f.command}\n${f.command}${
-              platform === "windows"
-                ? "\nif (Test-Path Env:ARCHESTRA_GUARD_ACTION) { throw 'Temporary action leaked' }\nWrite-Output ('status=' + $LASTEXITCODE)"
-                : ""
-            }`,
-          );
-          expect(result.stderr).toBe("");
-          expect(result.stdout.match(/^cleaned$/gm) ?? []).toHaveLength(
-            absent ? 0 : 1,
-          );
-          expect(
-            result.stdout.match(/No local cleanup script remains\./g),
-          ).toHaveLength(absent ? 3 : 2);
-          if (platform === "windows")
-            expect(result.stdout).toContain("status=0");
-          await expect(readFile(f.guard)).rejects.toMatchObject({
-            code: "ENOENT",
-          });
-        } finally {
-          await rm(f.home, { recursive: true, force: true });
-        }
-      });
+          const f = await fixture(absent ? undefined : body);
+          try {
+            const result = await f.run(
+              `${f.command}\n${f.command}\n${f.command}${
+                platform === "windows"
+                  ? "\nif (Test-Path Env:ARCHESTRA_GUARD_ACTION) { throw 'Temporary action leaked' }\nWrite-Output ('status=' + $LASTEXITCODE)"
+                  : ""
+              }`,
+            );
+            expect(result.stderr).toBe("");
+            expect(result.stdout.match(/^cleaned$/gm) ?? []).toHaveLength(
+              absent ? 0 : 1,
+            );
+            expect(
+              result.stdout.match(/No local cleanup script remains\./g),
+            ).toHaveLength(absent ? 3 : 2);
+            if (platform === "windows")
+              expect(result.stdout).toContain("status=0");
+            await expect(readFile(f.guard)).rejects.toMatchObject({
+              code: "ENOENT",
+            });
+          } finally {
+            await rm(f.home, { recursive: true, force: true });
+          }
+        },
+      );
 
       test("a real cleanup failure remains a failure and keeps its script", async () => {
         const f = await fixture("exit 23\n");

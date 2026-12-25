@@ -66,37 +66,35 @@ describe("buildGeminiProviderOptions", () => {
       ).toEqual({ thinkingConfig });
     });
 
-    test.each([
-      "low",
-      "medium",
-      "high",
-    ] as const)("never pairs a budget with a level (%s)", (thinkingEffort) => {
-      // Sending thinkingBudget and thinkingLevel together is a 400.
-      const options = buildGeminiProviderOptions({
-        ...base,
-        selectedModel: "gemini-3.5-flash",
-        thinkingEffort,
-      });
-      expect(options?.thinkingConfig).toBeDefined();
-      expect(options?.thinkingConfig).not.toHaveProperty("thinkingBudget");
-    });
+    test.each(["low", "medium", "high"] as const)(
+      "never pairs a budget with a level (%s)",
+      (thinkingEffort) => {
+        // Sending thinkingBudget and thinkingLevel together is a 400.
+        const options = buildGeminiProviderOptions({
+          ...base,
+          selectedModel: "gemini-3.5-flash",
+          thinkingEffort,
+        });
+        expect(options?.thinkingConfig).toBeDefined();
+        expect(options?.thinkingConfig).not.toHaveProperty("thinkingBudget");
+      },
+    );
   });
 
   describe("models without a selectable effort", () => {
-    test.each([
-      "low",
-      "medium",
-      "high",
-    ] as const)("a thinks-by-default model still gets summaries and no level (%s)", (thinkingEffort) => {
-      // The stored effort must not leak onto a model that cannot honor it.
-      expect(
-        buildGeminiProviderOptions({
-          ...base,
-          selectedModel: "gemini-2.5-pro",
-          thinkingEffort,
-        }),
-      ).toEqual({ thinkingConfig: { includeThoughts: true } });
-    });
+    test.each(["low", "medium", "high"] as const)(
+      "a thinks-by-default model still gets summaries and no level (%s)",
+      (thinkingEffort) => {
+        // The stored effort must not leak onto a model that cannot honor it.
+        expect(
+          buildGeminiProviderOptions({
+            ...base,
+            selectedModel: "gemini-2.5-pro",
+            thinkingEffort,
+          }),
+        ).toEqual({ thinkingConfig: { includeThoughts: true } });
+      },
+    );
 
     test("a model with thinking off by default gets no options at all", () => {
       expect(
@@ -157,21 +155,20 @@ describe("buildGeminiProviderOptions", () => {
   });
 
   describe("image models", () => {
-    test.each([
-      "low",
-      "medium",
-      "high",
-    ] as const)("keep their response modalities and take no thinking config (%s)", (thinkingEffort) => {
-      // A separate thinking block assigned to the same `google` key would
-      // drop responseModalities and break image output.
-      expect(
-        buildGeminiProviderOptions({
-          ...base,
-          selectedModel: "gemini-3.1-flash-image-preview",
-          isGeminiImageModel: true,
-          thinkingEffort,
-        }),
-      ).toEqual({ responseModalities: ["TEXT", "IMAGE"] });
-    });
+    test.each(["low", "medium", "high"] as const)(
+      "keep their response modalities and take no thinking config (%s)",
+      (thinkingEffort) => {
+        // A separate thinking block assigned to the same `google` key would
+        // drop responseModalities and break image output.
+        expect(
+          buildGeminiProviderOptions({
+            ...base,
+            selectedModel: "gemini-3.1-flash-image-preview",
+            isGeminiImageModel: true,
+            thinkingEffort,
+          }),
+        ).toEqual({ responseModalities: ["TEXT", "IMAGE"] });
+      },
+    );
   });
 });

@@ -33,6 +33,7 @@ import {
 import { fetchWithAbortSignal } from "@/utils/client-disconnect-signal";
 import { isApprovedAsSent } from "../utils/approved-as-sent";
 import { wordToolCallId } from "../utils/tool-call-ids";
+import { mapJsonSchemaChildren } from "./json-schema-children";
 import {
   type SamplingParam,
   withSamplingParamFallback,
@@ -67,6 +68,13 @@ type BedrockCommandContext = {
      * dropping it silently re-enables reasoning the caller disabled.
      */
     additionalModelRequestFields: Record<string, unknown> | undefined;
+    outputConfig: BedrockRequest["outputConfig"];
+    guardrailConfig: BedrockRequest["guardrailConfig"];
+    additionalModelResponseFieldPaths: BedrockRequest["additionalModelResponseFieldPaths"];
+    promptVariables: BedrockRequest["promptVariables"];
+    performanceConfig: BedrockRequest["performanceConfig"];
+    requestMetadata: BedrockRequest["requestMetadata"];
+    serviceTier: BedrockRequest["serviceTier"];
     toolConfig:
       | {
           tools:
@@ -104,6 +112,8 @@ const eventStreamCodec = new EventStreamCodec(toUtf8, fromUtf8);
 const PADDING_ALPHABET =
   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const BEDROCK_MAX_TOOL_NAME_LENGTH = 64;
+const BEDROCK_MAX_SCHEMA_STRING_LENGTH = 1_000_000;
+const BEDROCK_GPT_MODEL = /(?:^|[./])openai\.gpt-/;
 // Bedrock constrains toolSpec names to ^[a-zA-Z0-9_-]{1,64}$. Anything outside
 // that set collapses to a single underscore.
 const BEDROCK_INVALID_TOOL_NAME_CHARS = /[^a-zA-Z0-9_-]+/g;
@@ -620,9 +630,10 @@ function generateMessageId(): string {
 // REQUEST ADAPTER
 // =============================================================================
 
-class BedrockRequestAdapter
-  implements LLMRequestAdapter<BedrockRequest, BedrockMessages>
-{
+class BedrockRequestAdapter implements LLMRequestAdapter<
+  BedrockRequest,
+  BedrockMessages
+> {
   readonly provider = "bedrock" as const;
   private request: BedrockRequest;
   private modifiedModel: string | null = null;
@@ -1104,9 +1115,10 @@ class BedrockResponseAdapter implements LLMResponseAdapter<BedrockResponse> {
 // STREAM ADAPTER
 // =============================================================================
 
-class BedrockStreamAdapter
-  implements LLMStreamAdapter<BedrockStreamEvent, BedrockResponse>
-{
+class BedrockStreamAdapter implements LLMStreamAdapter<
+  BedrockStreamEvent,
+  BedrockResponse
+> {
   readonly provider = "bedrock" as const;
   readonly state: StreamAccumulatorState;
   private currentToolCallIndex = -1;
@@ -1760,6 +1772,7 @@ function buildBedrockCommandContext(
 
   const shouldEncodeHyphens = isNovaModel(request.modelId);
   const toolNameMapping = buildToolNameMapping(request);
+  const capToolSchemas = BEDROCK_GPT_MODEL.test(request.modelId);
 
   const context = {
     commandInput: {
@@ -1775,6 +1788,16 @@ function buildBedrockCommandContext(
       }),
       inferenceConfig: request.inferenceConfig,
       additionalModelRequestFields: request.additionalModelRequestFields,
+      outputConfig: request.outputConfig,
+      // These options are native to Converse and must still reach AWS when a
+      // pool keeps a request on Bedrock because cross-wire routing is unsafe.
+      guardrailConfig: request.guardrailConfig,
+      additionalModelResponseFieldPaths:
+        request.additionalModelResponseFieldPaths,
+      promptVariables: request.promptVariables,
+      performanceConfig: request.performanceConfig,
+      requestMetadata: request.requestMetadata,
+      serviceTier: request.serviceTier,
       toolConfig: request.toolConfig
         ? {
             tools: request.toolConfig.tools?.map((t) =>
@@ -1795,7 +1818,11 @@ function buildBedrockCommandContext(
                           description: t.toolSpec.description,
                           inputSchema: t.toolSpec.inputSchema
                             ? {
-                                json: t.toolSpec.inputSchema.json,
+                                json: capToolSchemas
+                                  ? capSchemaMaxLength(
+                                      t.toolSpec.inputSchema.json,
+                                    )
+                                  : t.toolSpec.inputSchema.json,
                               }
                             : undefined,
                         }
@@ -1824,6 +1851,21 @@ function buildBedrockCommandContext(
  */
 export function getCommandInput(request: BedrockRequest): BedrockCommandInput {
   return buildBedrockCommandContext(request).commandInput;
+}
+
+function capSchemaMaxLength<T>(schema: T): T {
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema)) {
+    return schema;
+  }
+  const capped = { ...(schema as Record<string, unknown>) };
+  if (
+    typeof capped.maxLength === "number" &&
+    capped.maxLength > BEDROCK_MAX_SCHEMA_STRING_LENGTH
+  ) {
+    capped.maxLength = BEDROCK_MAX_SCHEMA_STRING_LENGTH;
+  }
+  mapJsonSchemaChildren(capped, capSchemaMaxLength);
+  return capped as T;
 }
 
 // =============================================================================
@@ -1860,6 +1902,66 @@ function stripBedrockSamplingParams(
     inferenceConfig: Object.keys(next).length > 0 ? next : undefined,
   };
 }
+
+// =============================================================================
+// HELPER: Structured-output fallback
+// =============================================================================
+
+/**
+ * Run a Converse call and, when the model rejects `outputConfig` because it has
+ * no structured output support, run it once more without the field. The answer
+ * is then unconstrained, which is what the caller got before the proxy forwarded
+ * the constraint. A schema error from a model that supports the field is not
+ * retried.
+ *
+ * When the retry is accepted, the field is also removed from `request`: the
+ * caller stores that object as the request sent to the model, and a later
+ * attempt with it must not send the refused field again.
+ */
+async function withOutputConfigFallback<TResult>(params: {
+  request: BedrockRequest;
+  input: BedrockCommandInput;
+  run: (input: BedrockCommandInput) => Promise<TResult>;
+}): Promise<TResult> {
+  const { request, input, run } = params;
+  try {
+    return await run(input);
+  } catch (error) {
+    if (!input.outputConfig || !isUnsupportedOutputConfigError(error)) {
+      throw error;
+    }
+    logger.warn(
+      { provider: "bedrock", modelId: input.modelId },
+      "[llm-proxy] model has no structured output support; retrying without outputConfig",
+    );
+    const result = await run({ ...input, outputConfig: undefined });
+    delete request.outputConfig;
+    bedrockCommandContextCache.delete(request);
+    return result;
+  }
+}
+
+/**
+ * True only for Bedrock's refusal of the field itself: "This model doesn't
+ * support the outputConfig field." An error about the schema inside the field,
+ * such as an unsupported keyword, comes from a model that enforces schemas and
+ * must reach the caller.
+ */
+function isUnsupportedOutputConfigError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { statusCode, message, responseBody } = error as {
+    statusCode?: number;
+    message?: string;
+    responseBody?: string;
+  };
+  if (statusCode !== 400) return false;
+  return UNSUPPORTED_OUTPUT_CONFIG_PATTERN.test(
+    `${message ?? ""} ${responseBody ?? ""}`,
+  );
+}
+
+const UNSUPPORTED_OUTPUT_CONFIG_PATTERN =
+  /model (?:doesn['’]t|does not) support the outputConfig field/i;
 
 // =============================================================================
 // ADAPTER FACTORY
@@ -1950,7 +2052,12 @@ export const bedrockAdapterFactory: LLMProvider<
       input: commandInput,
       strip: stripBedrockSamplingParams,
       logContext: { provider: "bedrock", modelId: commandInput.modelId },
-      run: (input) => bedrockClient.converse(request.modelId, input),
+      run: (input) =>
+        withOutputConfigFallback({
+          request,
+          input,
+          run: (attempt) => bedrockClient.converse(request.modelId, attempt),
+        }),
     });
 
     // Convert response to our internal format with decoded tool names.
@@ -2033,7 +2140,13 @@ export const bedrockAdapterFactory: LLMProvider<
       input: commandInput,
       strip: stripBedrockSamplingParams,
       logContext: { provider: "bedrock", modelId: commandInput.modelId },
-      run: (input) => bedrockClient.converseStream(request.modelId, input),
+      run: (input) =>
+        withOutputConfigFallback({
+          request,
+          input,
+          run: (attempt) =>
+            bedrockClient.converseStream(request.modelId, attempt),
+        }),
     });
   },
 

@@ -18,53 +18,51 @@ test.each([
   { os: "win32", auth: "virtual-key", quotaFailure: false },
   { os: "darwin", auth: "provider-key", quotaFailure: true },
   { os: "linux", auth: "none", quotaFailure: false },
-] as const)("Desktop $os $auth installation (quota failure=$quotaFailure)", async ({
-  os,
-  auth,
-  quotaFailure,
-}) => {
-  const directory = await mkdtemp(path.join(tmpdir(), "desktop-installer-"));
-  const context: SetupScriptContext = {
-    clientId: "claude-desktop",
-    platform: os === "win32" ? "windows" : os === "linux" ? "linux" : "macos",
-    appName: "Test Platform",
-    proxy:
-      auth === "none"
-        ? null
-        : {
-            authMode: auth,
-            provider: "anthropic",
-            providerLabel: "Anthropic",
-            baseUrl: "https://proxy.example/v1",
-            url: "https://proxy.example/v1/anthropic",
-            proxyName: "default",
-            virtualKey: auth === "virtual-key" ? "archestra-test-key" : null,
-            virtualKeyName: null,
-            passthroughVirtualKey:
-              auth === "provider-key" ? "archestra-test-user" : null,
-            model: null,
-          },
-    mcp: {
-      serverName: "test-gateway",
-      toolPrefix: "archestra__",
-      url: "https://proxy.example/v1/mcp/test",
-    },
-    skills: null,
-    runtimeHandoffInstructions:
-      "Offer remote work after consent.\nKeep user instructions.",
-  };
-  const rendered = renderSetupScript(context);
-  const script =
-    os === "win32"
-      ? rendered.split("$installer = @'\n")[1].split("\n'@")[0]
-      : rendered
-          .split("python3 <<'ARCHESTRA_DESKTOP_PY'\n")[1]
-          .split("\nARCHESTRA_DESKTOP_PY")[0];
-  try {
-    await writeFile(path.join(directory, "installer.py"), script);
-    await writeFile(
-      path.join(directory, "test.py"),
-      `
+] as const)(
+  "Desktop $os $auth installation (quota failure=$quotaFailure)",
+  async ({ os, auth, quotaFailure }) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "desktop-installer-"));
+    const context: SetupScriptContext = {
+      clientId: "claude-desktop",
+      platform: os === "win32" ? "windows" : os === "linux" ? "linux" : "macos",
+      appName: "Test Platform",
+      proxy:
+        auth === "none"
+          ? null
+          : {
+              authMode: auth,
+              provider: "anthropic",
+              providerLabel: "Anthropic",
+              baseUrl: "https://proxy.example/v1",
+              url: "https://proxy.example/v1/anthropic",
+              proxyName: "default",
+              virtualKey: auth === "virtual-key" ? "archestra-test-key" : null,
+              virtualKeyName: null,
+              passthroughVirtualKey:
+                auth === "provider-key" ? "archestra-test-user" : null,
+              model: null,
+            },
+      mcp: {
+        serverName: "test-gateway",
+        toolPrefix: "archestra__",
+        url: "https://proxy.example/v1/mcp/test",
+      },
+      skills: null,
+      runtimeHandoffInstructions:
+        "Offer remote work after consent.\nKeep user instructions.",
+    };
+    const rendered = renderSetupScript(context);
+    const script =
+      os === "win32"
+        ? rendered.split("$installer = @'\n")[1].split("\n'@")[0]
+        : rendered
+            .split("python3 <<'ARCHESTRA_DESKTOP_PY'\n")[1]
+            .split("\nARCHESTRA_DESKTOP_PY")[0];
+    try {
+      await writeFile(path.join(directory, "installer.py"), script);
+      await writeFile(
+        path.join(directory, "test.py"),
+        `
 import io, json, os, pathlib, runpy, subprocess, sys, urllib.error, urllib.request, uuid
 from unittest.mock import patch
 root = pathlib.Path(__file__).parent
@@ -216,71 +214,69 @@ with patch('sys.platform', target_os), patch.dict(os.environ, {'LOCALAPPDATA': s
             assert error.code == 1
         assert json.loads(profile_path.read_text()) == profile
 `,
-    );
-    const result = await exec("python3", [path.join(directory, "test.py")]);
-    expect(result.stdout).not.toContain("sk-ant-oat01-test-subscription");
-    if (quotaFailure) expect(result.stderr).toContain("HTTP 429");
-    else {
-      expect(result.stdout).toContain("Desktop is configured");
-      expect(result.stdout.includes("Desktop Settings > Import")).toBe(
-        auth !== "none",
       );
-      if (os === "darwin") {
-        expect(result.stdout).toContain(
-          "Quit Claude Desktop from its app menu",
+      const result = await exec("python3", [path.join(directory, "test.py")]);
+      expect(result.stdout).not.toContain("sk-ant-oat01-test-subscription");
+      if (quotaFailure) expect(result.stderr).toContain("HTTP 429");
+      else {
+        expect(result.stdout).toContain("Desktop is configured");
+        expect(result.stdout.includes("Desktop Settings > Import")).toBe(
+          auth !== "none",
         );
+        if (os === "darwin") {
+          expect(result.stdout).toContain(
+            "Quit Claude Desktop from its app menu",
+          );
+        }
+        expect(
+          result.stdout.includes(
+            "Right-click the Claude icon in the system tray and choose Exit",
+          ),
+        ).toBe(os === "win32");
+        expect(result.stderr).toContain("Desktop could not start");
       }
-      expect(
-        result.stdout.includes(
-          "Right-click the Claude icon in the system tray and choose Exit",
-        ),
-      ).toBe(os === "win32");
-      expect(result.stderr).toContain("Desktop could not start");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+  },
+);
 
-test.each([
-  { reachable: true },
-  { reachable: false },
-])("Desktop pins the shared marketplace for auto-install (reachable=$reachable)", async ({
-  reachable,
-}) => {
-  const directory = await mkdtemp(path.join(tmpdir(), "desktop-installer-"));
-  const context: SetupScriptContext = {
-    clientId: "claude-desktop",
-    platform: "macos",
-    appName: "Test Platform",
-    proxy: {
-      authMode: "virtual-key",
-      provider: "anthropic",
-      providerLabel: "Anthropic",
-      baseUrl: "https://proxy.example/v1",
-      url: "https://proxy.example/v1/anthropic",
-      proxyName: "default",
-      virtualKey: "archestra-test-key",
-      virtualKeyName: null,
-      passthroughVirtualKey: null,
-      model: null,
-    },
-    mcp: null,
-    skills: {
-      cloneUrl: "https://proxy.example/skills/m/token/repo.git",
-      marketplaceName: "acme-plugins",
-      hasSkills: false,
-      pluginNames: ["productivity"],
-    },
-  };
-  const script = renderSetupScript(context)
-    .split("python3 <<'ARCHESTRA_DESKTOP_PY'\n")[1]
-    .split("\nARCHESTRA_DESKTOP_PY")[0];
-  try {
-    await writeFile(path.join(directory, "installer.py"), script);
-    await writeFile(
-      path.join(directory, "test.py"),
-      `
+test.each([{ reachable: true }, { reachable: false }])(
+  "Desktop pins the shared marketplace for auto-install (reachable=$reachable)",
+  async ({ reachable }) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "desktop-installer-"));
+    const context: SetupScriptContext = {
+      clientId: "claude-desktop",
+      platform: "macos",
+      appName: "Test Platform",
+      proxy: {
+        authMode: "virtual-key",
+        provider: "anthropic",
+        providerLabel: "Anthropic",
+        baseUrl: "https://proxy.example/v1",
+        url: "https://proxy.example/v1/anthropic",
+        proxyName: "default",
+        virtualKey: "archestra-test-key",
+        virtualKeyName: null,
+        passthroughVirtualKey: null,
+        model: null,
+      },
+      mcp: null,
+      skills: {
+        cloneUrl: "https://proxy.example/skills/m/token/repo.git",
+        marketplaceName: "acme-plugins",
+        hasSkills: false,
+        pluginNames: ["productivity"],
+      },
+    };
+    const script = renderSetupScript(context)
+      .split("python3 <<'ARCHESTRA_DESKTOP_PY'\n")[1]
+      .split("\nARCHESTRA_DESKTOP_PY")[0];
+    try {
+      await writeFile(path.join(directory, "installer.py"), script);
+      await writeFile(
+        path.join(directory, "test.py"),
+        `
 import io, json, os, pathlib, runpy, subprocess, urllib.error, urllib.request
 from unittest.mock import patch
 root = pathlib.Path(__file__).parent
@@ -322,20 +318,23 @@ with patch('sys.platform', 'darwin'), patch('subprocess.Popen') as desktop_proce
         assert json.loads((library / '_meta.json').read_text()) == original
         assert sorted(os.listdir(library)) == ['_meta.json']
 `,
-    );
-    const result = await exec("python3", [path.join(directory, "test.py")]);
-    if (reachable) {
-      expect(result.stdout).toContain(
-        "Your shared skills and plugins install automatically",
       );
-    } else {
-      expect(result.stderr).toContain("Could not reach the shared marketplace");
-      expect(result.stderr).not.toContain("Traceback");
+      const result = await exec("python3", [path.join(directory, "test.py")]);
+      if (reachable) {
+        expect(result.stdout).toContain(
+          "Your shared skills and plugins install automatically",
+        );
+      } else {
+        expect(result.stderr).toContain(
+          "Could not reach the shared marketplace",
+        );
+        expect(result.stderr).not.toContain("Traceback");
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test("Windows setup leaves Desktop configuration unchanged while Desktop stays in the system tray", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "desktop-installer-"));

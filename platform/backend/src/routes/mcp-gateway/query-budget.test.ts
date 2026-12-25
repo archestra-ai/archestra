@@ -2,9 +2,11 @@ import {
   AGENT_TOOL_PREFIX,
   SKILL_TOOL_PREFIX,
   slugify,
+  TOOL_GET_SCHEDULE_TRIGGER_RUN_TRANSCRIPT_SHORT_NAME,
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_SEARCH_TOOLS_FULL_NAME,
 } from "@archestra/shared";
+import type { ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
   serializerCompiler,
@@ -12,10 +14,16 @@ import {
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
 import {
+  archestraMcpBranding,
+  getArchestraMcpTools,
+} from "@/archestra-mcp-server";
+import {
   AgentConnectorAssignmentModel,
   AgentKnowledgeBaseModel,
   AgentModel,
+  AgentToolModel,
   TeamModel,
+  ToolModel,
   UserTokenModel,
 } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -39,7 +47,7 @@ describe("MCP gateway tools/list query budget", () => {
     await app.close();
   });
 
-  test("compact gateways skip hidden delegation expansion while search and full mode retain it", async ({
+  test("a gateway lists Manual subagents, and keeps All agents and progressively loaded ones behind search without reading them", async ({
     makeOrganization,
     makeUser,
     makeMember,
@@ -117,22 +125,70 @@ describe("MCP gateway tools/list query budget", () => {
     });
     expect(skillSearch.statusCode).toBe(200);
     expect(JSON.stringify(skillSearch.json().result)).toContain(skillName);
+    const toolNames = (response: Awaited<ReturnType<typeof list>>) =>
+      response.json().result.tools.map((tool: { name: string }) => tool.name);
+    const searchToolsDescription = (
+      response: Awaited<ReturnType<typeof list>>,
+    ) =>
+      response
+        .json()
+        .result.tools.find(
+          (tool: { name: string }) => tool.name === TOOL_SEARCH_TOOLS_FULL_NAME,
+        ).description;
+
+    // "All agents" stays behind search_tools/run_tool whatever the tools do,
+    // so a gateway that lists every tool still lists that pair to reach them.
     await AgentModel.update(gateway.id, { toolExposureMode: "full" });
     const full = await recordQueries(list);
     expect(full.result.statusCode).toBe(200);
-    expect(
-      full.result
-        .json()
-        .result.tools.map((tool: { name: string }) => tool.name),
-    ).toContain(name);
-    expect(
-      full.result
-        .json()
-        .result.tools.map((tool: { name: string }) => tool.name),
-    ).toContain(skillName);
-    // This guard proves the SQL matcher still recognizes the full-mode scans;
-    // the compact zero-query assertion must never pass due to matcher drift.
+    expect(toolNames(full.result)).not.toContain(name);
+    expect(toolNames(full.result)).toEqual(
+      expect.arrayContaining([
+        TOOL_SEARCH_TOOLS_FULL_NAME,
+        TOOL_RUN_TOOL_FULL_NAME,
+      ]),
+    );
+    expect(searchToolsDescription(full.result)).toContain(
+      `tools named ${AGENT_TOOL_PREFIX}<name>`,
+    );
+    expect(toolNames(full.result)).toContain(skillName);
+    // This guard proves the SQL matcher still recognizes the scans (here the
+    // listed skill resolving its agent); the compact zero-query assertion
+    // must never pass due to matcher drift.
     expect(expanded(full.statements).length).toBeGreaterThan(0);
+
+    // Manual subagents are listed as tools of their own, also while the
+    // gateway's tools are loaded progressively.
+    await AgentModel.update(gateway.id, {
+      accessAllSubagents: false,
+      toolExposureMode: "search_and_run_only",
+    });
+    const delegationTool = await ToolModel.findOrCreateDelegationTool(
+      target.id,
+    );
+    await AgentToolModel.create(gateway.id, delegationTool.id);
+    const manual = await list();
+    expect(toolNames(manual)).toEqual(
+      expect.arrayContaining([name, TOOL_SEARCH_TOOLS_FULL_NAME]),
+    );
+
+    // Progressive subagent loading takes them out of the list; search_tools
+    // names them instead.
+    await AgentModel.update(gateway.id, { progressiveSubagentLoading: true });
+    const progressive = await list();
+    expect(toolNames(progressive)).not.toContain(name);
+    expect(searchToolsDescription(progressive)).toContain(
+      `Agents to delegate work to are found here too: ${name}.`,
+    );
+
+    // With no subagent assigned there is nothing to name, and nothing is read
+    // to find that out.
+    await AgentToolModel.removeDelegation(gateway.id, target.id);
+    const unassigned = await recordQueries(list);
+    expect(searchToolsDescription(unassigned.result)).not.toContain(
+      "Agents to delegate work to",
+    );
+    expect(expanded(unassigned.statements)).toHaveLength(0);
   });
 
   test("search shares authorization reads within a request and observes revoked team access on the next request", async ({
@@ -324,7 +380,7 @@ describe("MCP gateway tools/list query budget", () => {
     // them differently (per-installation descriptions). Seven fewer since a
     // listing shares caller lookups between authentication and the listing.
     // Live credential validation adds one token lookup and one conditional
-    // last-used update. Keep the original budget for the rest of the listing.
+    // last-used update. Six more for the gateway's skills, now always listed.
     const credentialQueries = statements.filter(
       (query) =>
         query.includes('from "user_token"') ||
@@ -332,7 +388,7 @@ describe("MCP gateway tools/list query budget", () => {
     );
     expect(credentialQueries).toHaveLength(2);
     expect(statements.length - credentialQueries.length).toBeLessThanOrEqual(
-      54,
+      60,
     );
     // Listing several installations must batch catalog metadata and labels,
     // reuse caller teams, and avoid enriching each server with its users.
@@ -354,9 +410,11 @@ describe("MCP gateway tools/list query budget", () => {
           query.includes("subject_teams"),
       ),
     ).toHaveLength(1);
+    // Servers are not enriched with their users; the two lookups are the
+    // caller's personal servers, read for the gateway's skills.
     expect(
       statements.filter((query) => query.includes('from "mcp_server_user"')),
-    ).toHaveLength(0);
+    ).toHaveLength(2);
     expect(
       statements.filter(
         (query) =>
@@ -399,5 +457,92 @@ describe("MCP gateway tools/list query budget", () => {
           query.includes('from "user" where "user"."id" = ANY'),
       ),
     ).toHaveLength(0);
+  });
+
+  test("tools/list takes built-in titles and annotations from the registry and keeps upstream annotations", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeTool,
+    makeAgentTool,
+    seedAndAssignArchestraTools,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
+    const agent = await makeAgent({
+      organizationId: org.id,
+      agentType: "mcp_gateway",
+      toolExposureMode: "full",
+    });
+    await seedAndAssignArchestraTools(agent.id);
+    const catalog = await makeInternalMcpCatalog({
+      name: "annotated",
+      organizationId: org.id,
+      serverType: "remote",
+      serverUrl: "https://annotated.example/mcp",
+    });
+    const server = await makeMcpServer({
+      catalogId: catalog.id,
+      serverType: "remote",
+      scope: "personal",
+      ownerId: user.id,
+    });
+    const upstreamAnnotations = { readOnlyHint: false, destructiveHint: true };
+    const upstream = await makeTool({
+      name: "annotated__delete",
+      catalogId: catalog.id,
+      meta: { annotations: upstreamAnnotations },
+    });
+    await makeAgentTool(agent.id, upstream.id, { mcpServerId: server.id });
+    const token = await UserTokenModel.create(user.id, org.id);
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/v1/mcp/${agent.id}`,
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${token.value}`,
+      },
+      payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+    });
+    expect(response.statusCode).toBe(200);
+    const listed = response.json().result.tools as ListToolsResult["tools"];
+    const registry = new Map(
+      getArchestraMcpTools().map((tool) => [tool.name, tool]),
+    );
+    const builtIns = listed.filter((tool) => registry.has(tool.name));
+    expect(builtIns.length).toBeGreaterThan(0);
+    expect(
+      builtIns.map(({ name, title, annotations }) => ({
+        name,
+        title,
+        annotations,
+      })),
+    ).toEqual(
+      builtIns.map(({ name }) => ({
+        name,
+        title: registry.get(name)?.title || name,
+        annotations: registry.get(name)?.annotations ?? {},
+      })),
+    );
+    // A registry default that is not empty, so the comparison above is not
+    // satisfied by every entry falling back to `{}`.
+    expect(
+      listed.find(
+        (tool) =>
+          tool.name ===
+          archestraMcpBranding.getToolName(
+            TOOL_GET_SCHEDULE_TRIGGER_RUN_TRANSCRIPT_SHORT_NAME,
+          ),
+      )?.annotations,
+    ).toEqual({ readOnlyHint: true });
+    expect(
+      listed.find((tool) => tool.name === "annotated__delete")?.annotations,
+    ).toEqual(upstreamAnnotations);
   });
 });

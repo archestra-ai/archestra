@@ -2,7 +2,6 @@
 
 import { DocsPage, getDocsUrl } from "@archestra/shared";
 import { ChevronRight, X } from "lucide-react";
-import Link from "next/link";
 import { useId, useState } from "react";
 import { PoolProviderIcons } from "@/app/llm/model-pools/_parts/pool-providers";
 import {
@@ -10,6 +9,7 @@ import {
   poolServes,
 } from "@/components/credential-billing/model-pool-access";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { ProviderIcon } from "@/components/provider-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,21 +22,19 @@ import { Label } from "@/components/ui/label";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useFeature } from "@/lib/config/config.query";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { type ModelPool, useModelPools } from "@/lib/model-pools.query";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
- * Whether a virtual key form shows {@link ModelPoolsField}: the feature is on
- * and the caller may change which keys reach a pool.
+ * Whether a virtual key form shows {@link ModelPoolsField}: the caller may
+ * change which keys reach a pool.
  */
 export function useCanSetModelPools(): boolean {
-  const enabled = useFeature("llmModelPoolsEnabled") === true;
   const { data: canUpdateModels } = useHasPermissions({
     llmModel: ["update"],
   });
-  return enabled && canUpdateModels === true;
+  return canUpdateModels === true;
 }
 
 /**
@@ -48,10 +46,13 @@ export function useCanSetModelPools(): boolean {
 export function ModelPoolsField({
   value,
   onChange,
+  manageHref = "/llm/model-pools",
 }: {
   /** Pools added by name. */
   value: string[];
   onChange: (value: string[]) => void;
+  /** Where "Manage pools" goes; `/next` pages pass their own pools page. */
+  manageHref?: string;
 }) {
   const id = useId();
   const { data: pools = [] } = useModelPools();
@@ -66,7 +67,7 @@ export function ModelPoolsField({
       <div className="flex min-h-8 items-center justify-between gap-2">
         <Label htmlFor={id}>Model pools</Label>
         <Button variant="link" size="xs" className="h-auto px-0" asChild>
-          <Link href="/llm/model-pools">Manage pools</Link>
+          <Link href={manageHref}>Manage pools</Link>
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">

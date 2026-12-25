@@ -1,7 +1,7 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import { archestraApiSdk } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -39,11 +39,11 @@ describe("TeamSyncSection", () => {
     serveLinks([]);
     vi.mocked(archestraApiSdk.addTeamExternalGroup).mockResolvedValue({
       data: {},
-      // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
     } as any);
     vi.mocked(archestraApiSdk.removeTeamExternalGroup).mockResolvedValue({
       data: { success: true },
-      // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
     } as any);
   });
 
@@ -89,7 +89,7 @@ describe("TeamSyncSection", () => {
     ).toBeInTheDocument();
   });
 
-  it("links a group from the only provider with the chosen team role", async () => {
+  it("links a group from the only provider", async () => {
     const user = await setupUserEvent();
     renderSection();
 
@@ -100,14 +100,6 @@ describe("TeamSyncSection", () => {
     expect(
       screen.queryByRole("combobox", { name: "Identity provider" }),
     ).not.toBeInTheDocument();
-    await user.click(
-      screen.getByRole("combobox", { name: "Team role for the linked group" }),
-    );
-    const listbox = await screen.findByRole("listbox");
-    expect(
-      within(listbox).getByText(/its members and LLM limits/),
-    ).toBeInTheDocument();
-    await user.click(within(listbox).getByRole("option", { name: /^Admin/ }));
     await user.type(
       screen.getByRole("textbox", { name: "Group identifier" }),
       "Platform-Leads{Enter}",
@@ -119,7 +111,6 @@ describe("TeamSyncSection", () => {
         body: {
           identityProviderId: "idp-okta",
           groupIdentifier: "Platform-Leads",
-          role: "admin",
         },
       }),
     );
@@ -150,21 +141,19 @@ describe("TeamSyncSection", () => {
         expect.objectContaining({
           body: expect.objectContaining({
             identityProviderId: "idp-entra",
-            role: "member",
           }),
         }),
       ),
     );
   });
 
-  it("lists links with their provider and role, and unlinks one", async () => {
+  it("lists links with their provider, and unlinks one", async () => {
     serveLinks([
       link({ id: "g-1", groupIdentifier: "engineering" }),
       link({
         id: "g-2",
         groupIdentifier: "platform-leads",
         identityProviderId: "idp-okta",
-        role: "admin",
       }),
     ]);
     const user = await setupUserEvent();
@@ -173,7 +162,6 @@ describe("TeamSyncSection", () => {
     expect(await screen.findByText("platform-leads")).toBeInTheDocument();
     expect(screen.getByText("Any provider")).toBeInTheDocument();
     expect(screen.getByText("Okta")).toBeInTheDocument();
-    expect(screen.getByText("Admin")).toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", { name: "Unlink group platform-leads" }),
@@ -210,7 +198,9 @@ describe("TeamSyncSection", () => {
 
     expect(await screen.findByText("engineering")).toBeInTheDocument();
     expect(
-      screen.getByText(/Team admins manage these links/),
+      screen.getByText(
+        /People with edit access to the team manage these links/,
+      ),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Link a group/ }),
@@ -224,7 +214,7 @@ describe("TeamSyncSection", () => {
 function serveLinks(links: GroupLink[]) {
   vi.mocked(archestraApiSdk.getTeamExternalGroups).mockResolvedValue({
     data: links,
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   } as any);
 }
 
@@ -234,7 +224,6 @@ function link(overrides: Partial<GroupLink>): GroupLink {
     teamId: "team-a",
     groupIdentifier: "group",
     identityProviderId: null,
-    role: "member",
     createdAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
   } as GroupLink;

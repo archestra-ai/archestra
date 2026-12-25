@@ -1,6 +1,7 @@
 import {
   SupportedProvidersSchema,
   TOOL_CREATE_AGENT_SHORT_NAME,
+  TOOL_DELETE_AGENT_SHORT_NAME,
   TOOL_EDIT_AGENT_SHORT_NAME,
   TOOL_GET_AGENT_SHORT_NAME,
   TOOL_GET_AGENT_SKILL_POLICY_SHORT_NAME,
@@ -17,6 +18,7 @@ import {
   isAgentTypeAdmin,
   requireAgentModifyPermission,
 } from "@/auth/agent-type-permissions";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { getSkillPermissionChecker } from "@/auth/skill-permissions";
 import { knowledgeSourceAccessControlService } from "@/knowledge-base/source-access-control";
 import logger from "@/logging";
@@ -29,6 +31,7 @@ import {
   TeamModel,
 } from "@/models";
 import { agentActivationSkillPolicyService } from "@/services/agent-activation-skill-policy";
+import { deleteAgent } from "@/services/agent-deletion";
 import {
   AgentActivationSkillPolicyResponseSchema,
   AgentScopeSchema,
@@ -73,6 +76,7 @@ import {
   resourceSharedWithToolArg,
   toolAccessSelection,
 } from "./resource-access-tool-arg";
+import { callService, NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Constants ===
@@ -232,6 +236,10 @@ const EditAgentToolArgsSchema = z
           .describe(
             "Allow dynamic subagent delegation: the agent may delegate to any internal agent the calling user can access, beyond explicitly-configured delegation targets (minus subagent exclusions).",
           ),
+        progressiveSubagentLoading:
+          CreateBaseToolArgsSchema.shape.progressiveSubagentLoading,
+        subagentLoadBalancing:
+          CreateBaseToolArgsSchema.shape.subagentLoadBalancing,
         suggestedPrompts: z
           .array(SuggestedPromptToolInputSchema)
           .optional()
@@ -397,6 +405,11 @@ const registry = defineArchestraTools([
       );
 
       try {
+        // The checks below read the caller's permissions; a credential with no
+        // user would skip them, so it is refused, as the routes refuse it.
+        if (!context.userId || !context.organizationId) {
+          return errorResult(NO_CALLER_MESSAGE);
+        }
         const limit = Math.min(args.limit ?? 20, 100);
 
         const isAdmin =
@@ -582,6 +595,21 @@ const registry = defineArchestraTools([
     },
   }),
   defineArchestraTool({
+    shortName: TOOL_DELETE_AGENT_SHORT_NAME,
+    title: "Delete Agent",
+    description:
+      "Delete an agent or MCP gateway. It moves to the trash, where it can be restored; members and projects that chose it as their default are unpinned. Built-in agents and personal MCP gateways cannot be deleted. Requires delete access to it.",
+    schema: z.object({ id: z.string().uuid() }).strict(),
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("deleting the agent", async () => {
+        await deleteAgent({ id: args.id, ...caller });
+        return structuredSuccessResult({ success: true, id: args.id });
+      });
+    },
+  }),
+  defineArchestraTool({
     shortName: TOOL_EDIT_AGENT_SHORT_NAME,
     title: "Edit Agent",
     description: `Edit an existing agent. All fields are optional except id. Only provided fields are updated. Tool assignments and sub-agent delegations are additive. Respects the calling user's access level. toolAssignments and subAgentIds take resource UUIDs — resolve names first with ${TOOL_GET_MCP_SERVER_TOOLS_SHORT_NAME} / ${TOOL_LIST_AGENTS_SHORT_NAME} / ${TOOL_GET_AGENT_SHORT_NAME}.`,
@@ -751,6 +779,11 @@ async function requireSkillPolicyAccess(
       action,
       checker,
       agentType: "agent",
+    });
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "agent",
+      ids: [id],
     });
   }
   const skills = await getSkillPermissionChecker({

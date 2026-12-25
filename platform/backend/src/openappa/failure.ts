@@ -2,6 +2,10 @@ import { trace } from "@opentelemetry/api";
 import { z } from "zod";
 import logger from "@/logging";
 import { ApiError } from "@/types/api";
+import {
+  archestraAnnotatorFailureNotice,
+  isArchestraAnnotator,
+} from "./annotator-status";
 import { isPolicyMoved } from "./policy-moved";
 
 /**
@@ -37,10 +41,20 @@ export function openappaFailure(error: unknown): ApiError {
     ? `${failure.detail} (${trailer.join(", ")})`
     : failure.detail;
   const apiError = new OpenappaFailure(failure.statusCode, message);
+  apiError.failureClass =
+    failure.code ?? runtimeFailureCode(error) ?? "storage";
   apiError.shouldRetry = failure.statusCode === 503;
-  if (failure.statusCode === 503) apiError.retryAfterSeconds = RETRY_AFTER;
+  if (failure.statusCode === 503) {
+    apiError.retryAfterSeconds =
+      failure.code === "root_busy" ? rootBusyRetryAfterSeconds : RETRY_AFTER;
+  }
   apiError.cause = error;
   return apiError;
+}
+
+/** Whether `error` is already classified, so its message is safe to show. */
+export function isOpenappaFailure(error: unknown): error is ApiError {
+  return error instanceof OpenappaFailure;
 }
 
 /** The class the native binding stamped on `error`, if it carries one. */
@@ -56,16 +70,25 @@ export function runtimeFailureCode(error: unknown): RuntimeFailureCode | null {
  * refuses it before recording a call, so retain this notice on the host just
  * like an unanswered annotation. Never turn unrelated failures into denials.
  */
-export function undeclaredToolNotice(error: unknown): string | null {
+export function undeclaredToolNotice(
+  error: unknown,
+  stage: CallStage = "proposed",
+): string | null {
   const cause = error instanceof ApiError ? error.cause : error;
-  return runtimeFailureCode(cause) === "undeclared_tool"
-    ? "[appa] Blocked: the policy does not declare this tool. The tool did not run. No remedy plan is available. Stop and explain the refusal to the user."
-    : null;
+  if (runtimeFailureCode(cause) !== "undeclared_tool") return null;
+  return `[appa] Blocked: the policy does not declare this tool. ${stage === "proposed" ? "The tool did not run." : "The tool already ran, so its result is withheld. Do not make the call again."} No remedy plan is available. Stop and explain the refusal to the user.`;
 }
 
 /**
- * The notice that replaces one tool call whose annotator gave no answer, or
- * null for any other failure.
+ * Whether a refused call is still only proposed, or already ran, as a tool
+ * the provider runs itself does. A call that ran is never to be made again:
+ * it would run again.
+ */
+export type CallStage = "proposed" | "executed";
+
+/**
+ * The notice that replaces one tool call whose annotator gave no answer, with
+ * whether asking again can help, or null for any other failure.
  *
  * The runtime cannot rule on that call, so it does not run and nothing is
  * recorded for it. The failure belongs to that call alone: the other calls of
@@ -74,7 +97,11 @@ export function undeclaredToolNotice(error: unknown): string | null {
  * approval was spent. The notice names the annotator and a plain reason, never
  * the runtime's detail, which can quote the helper's own error.
  */
-export function unansweredAnnotationNotice(error: unknown): string | null {
+export function unansweredAnnotationNotice(
+  error: unknown,
+  stage: CallStage = "proposed",
+  archestraAnnotators?: ReadonlySet<string>,
+): { notice: string; retry: "later" | "after_repair" } | null {
   const message =
     error instanceof ApiError && error.cause instanceof Error
       ? error.cause.message
@@ -86,10 +113,44 @@ export function unansweredAnnotationNotice(error: unknown): string | null {
   const refusal = unansweredAnnotation(message);
   if (!refusal) return null;
   const name = JSON.stringify(summarize(refusal.annotator, MAX_NAME));
-  const head = `[appa] Not checked: OpenAPPA could not rule on this call because its annotator ${name} ${NO_ANSWER_REASON[refusal.reason] ?? "gave no answer"}. The call did not run.`;
+  const ran =
+    stage === "proposed"
+      ? "The call did not run."
+      : "The call already ran, so its result is withheld.";
+  const noRerun = "Do not make the call again: it would run again.";
+  if (
+    refusal.reason === "non_success" &&
+    refusal.status !== undefined &&
+    isArchestraAnnotator(refusal.annotator, archestraAnnotators)
+  ) {
+    const status = Number(refusal.status);
+    if (Number.isInteger(status)) {
+      const dedicated = archestraAnnotatorFailureNotice({ status, stage });
+      if (dedicated) return dedicated;
+    }
+  }
+  const head = `[appa] Not checked: OpenAPPA could not rule on this call because its annotator ${name} ${NO_ANSWER_REASON[refusal.reason] ?? "gave no answer"}. ${ran}`;
+  // The person can repair this one, so the notice sends them there and not to
+  // an administrator.
+  if (refusal.reason === "principal_credential_missing")
+    return {
+      notice: `${head} Tell the user to connect their own account to this MCP server in the MCP registry. ${stage === "executed" ? noRerun : "Then make the same call again. Until they connect it, retrying will not help."} Do not switch to another tool to get around the check.`,
+      retry: "after_repair",
+    };
+  if (stage === "executed")
+    return {
+      notice: `${head} ${refusal.transient ? "The failure is temporary, on the Guardrails side." : `An administrator can check the annotator on the ${POLICY_PAGE} page.`} ${noRerun} Do not switch to another tool or call yell to get around the check. Tell the user that Guardrails could not check this result; with no user to tell, end the task and report that.`,
+      retry: refusal.transient ? "later" : "after_repair",
+    };
   return refusal.transient
-    ? `${head} Make the same call again to retry. If it fails the same way again, stop and tell the user that Guardrails could not check this call.`
-    : `${head} Retrying it will not help. Tell the user that Guardrails could not check this call. An administrator can check the annotator on the ${POLICY_PAGE} page.`;
+    ? {
+        notice: `${head} The failure is temporary, on the Guardrails side. Make the same call again to retry. Do not switch to another tool or call yell to get around the check. If it fails the same way again, stop and tell the user that Guardrails could not check this call; with no user to tell, end the task and report that.`,
+        retry: "later",
+      }
+    : {
+        notice: `${head} Retrying it will not help. Tell the user that Guardrails could not check this call. An administrator can check the annotator on the ${POLICY_PAGE} page.`,
+        retry: "after_repair",
+      };
 }
 
 /**
@@ -100,6 +161,18 @@ export class OpenappaRootOnlyError extends Error {
   constructor(readonly refusal: string) {
     super("no composition of the organization's policy has opened");
     this.name = "OpenappaRootOnlyError";
+  }
+}
+
+/**
+ * The runtime ruled against an operation (a block or a denial) in text it
+ * wrote for the model. The message keeps the ruling whole for the logs; the
+ * client sees it bounded.
+ */
+export class OpenappaRefusal extends Error {
+  constructor(ruling: string) {
+    super(ruling);
+    this.name = "OpenappaRefusal";
   }
 }
 
@@ -118,9 +191,24 @@ export class OpenappaCredentialError extends Error {
 // ===
 
 /** What {@link openappaFailure} returns: an OpenAPPA failure already classified. */
-class OpenappaFailure extends ApiError {}
+class OpenappaFailure extends ApiError {
+  // Error tracking matches this name and groups 503s by `failureClass`: the
+  // message names the request's trace, so grouping by it opens an issue for
+  // every affected conversation.
+  override name = "OpenappaFailure";
+  /** The failure's code, or the runtime's class when it names none. */
+  failureClass = "storage";
+}
 
 const RETRY_AFTER = 5;
+// Spread contenders across each window, including at the cap. The SDKs
+// honor Retry-After delays under 60 seconds before using their own backoff.
+function rootBusyRetryAfterSeconds(retryCount: number): number {
+  const minimum = RETRY_AFTER * 2 ** Math.min(retryCount, 3);
+  const upperExclusive = Math.min(minimum * 2, 60);
+  return minimum + Math.floor(Math.random() * (upperExclusive - minimum));
+}
+
 const MAX_DETAIL = 240;
 const MAX_NAME = 80;
 const MAX_CAUSE = 2000;
@@ -158,6 +246,7 @@ const RuntimeFailureCode = z.enum([
   "unstarted_parent",
   "policy_moved",
   "legacy_family",
+  "unattended_family",
   "policy_refused",
   "runtime_misconfigured",
   "pool_exhausted",
@@ -172,7 +261,7 @@ type Failure = {
   statusCode: 400 | 409 | 500 | 503;
   detail: string;
   /** Named in the message, so a reported failure says which one it was. */
-  code?: RuntimeFailureCode | "unknown";
+  code?: RuntimeFailureCode | "root_busy" | "unknown";
   /** The database's error class, for the operator log. */
   sqlstate?: string;
 };
@@ -186,7 +275,7 @@ type Failure = {
  */
 function logCause(error: unknown, failure: Failure): void {
   const fields = {
-    code: runtimeFailureCode(error),
+    code: failure.code ?? runtimeFailureCode(error),
     status: failure.statusCode,
     ...(failure.sqlstate ? { sqlstate: failure.sqlstate } : {}),
     cause: summarize(
@@ -209,6 +298,8 @@ function classify(error: unknown): Failure {
       statusCode: 500,
       detail: `Guardrails refused the organization's policy, and no earlier version of it can run (${summarize(error.refusal)}). An administrator can fix it on the ${POLICY_PAGE} page.`,
     };
+  if (error instanceof OpenappaRefusal)
+    return modelRefusal("Guardrails refused this operation", error.message);
   if (error instanceof OpenappaCredentialError)
     return {
       statusCode: 500,
@@ -312,6 +403,12 @@ function classifyCode(code: RuntimeFailureCode, message: string): Failure {
         detail:
           "This conversation was opened under an earlier Guardrails policy model. Start a new conversation.",
       };
+    case "unattended_family":
+      return {
+        statusCode: 409,
+        detail:
+          "An Agent Runtime run opened this conversation. Only a request carrying that run's binding continues it.",
+      };
     case "trajectory_ended":
       return CONVERSATION_ENDED;
     // The subagent's fork is bound elsewhere, ambiguous, or never existed.
@@ -385,6 +482,18 @@ function classifyCode(code: RuntimeFailureCode, message: string): Failure {
  */
 function classifyStorage(message: string): Failure {
   const sqlstate = SQLSTATE.exec(message)?.[1];
+  if (
+    sqlstate === "55P03" ||
+    (sqlstate === undefined &&
+      /another step of this process held the root\b/.test(message))
+  )
+    return {
+      statusCode: 503,
+      code: "root_busy",
+      detail:
+        "Guardrails timed out waiting for another request in this session to finish. Wait before retrying the request.",
+      sqlstate,
+    };
   if (sqlstate !== undefined) {
     if (NUL_SQLSTATES.has(sqlstate))
       return { statusCode: 400, detail: NUL_TEXT, sqlstate };
@@ -463,6 +572,11 @@ function classifyAnnotation(message: string): Failure {
       statusCode: 503,
       detail: `Guardrails could not check this request because ${what} ${why}. Retry the request in a few seconds.`,
     };
+  if (refusal?.reason === "principal_credential_missing")
+    return {
+      statusCode: 400,
+      detail: `Guardrails could not check this request because ${what} ${why}. Connect your own account to this MCP server in the MCP registry, then retry.`,
+    };
   return {
     statusCode: 500,
     detail: `Guardrails could not check this request because ${what} ${why}. An administrator can check the annotator on the ${POLICY_PAGE} page.`,
@@ -512,6 +626,7 @@ function defect(code: RuntimeFailureCode): Failure {
 function unansweredAnnotation(message: string): {
   annotator: string;
   reason: string;
+  status: string | undefined;
   transient: boolean;
 } | null {
   const match = UNANSWERED_ANNOTATION.exec(message.replace(MASK_PREFIX, ""));
@@ -524,7 +639,7 @@ function unansweredAnnotation(message: string): {
     TRANSIENT_NO_ANSWER.has(reason) ||
     (reason === "non_success" &&
       (status === undefined || status === "429" || status.startsWith("5")));
-  return { annotator, reason, transient };
+  return { annotator, reason, status, transient };
 }
 
 /**
@@ -730,14 +845,23 @@ const UNANSWERED_ANNOTATION =
 const PROCESSING_INTERRUPTED = "OpenAPPA processing interrupted: ";
 
 /** No-answer reasons a second attempt can get past. */
-const TRANSIENT_NO_ANSWER = new Set(["timeout", "unreachable", "transport"]);
+const TRANSIENT_NO_ANSWER = new Set([
+  "timeout",
+  "saturated",
+  "unreachable",
+  "transport",
+]);
 
 const NO_ANSWER_REASON: Record<string, string> = {
   timeout: "did not answer in time",
+  saturated: "was too busy to answer in time",
   unreachable: "could not be reached",
   transport: "could not be reached",
   non_success: "returned an error",
   unregistered: "is not set up in this deployment",
+  no_principal: "acts for a signed-in person, and this session has none",
+  principal_credential_missing:
+    "asks with each person's own account, and this person has not connected theirs",
   malformed: "returned an answer OpenAPPA could not read",
   oversized: "returned an answer that was too large",
 };

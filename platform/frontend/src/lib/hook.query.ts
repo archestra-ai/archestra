@@ -3,7 +3,7 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { handleApiError, throwOnApiError } from "./utils";
+import { handleApiError, throwOnApiError } from "./utils/api";
 
 const { getHooks, createHook, updateHook, deleteHook } = archestraApiSdk;
 

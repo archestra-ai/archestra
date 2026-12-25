@@ -3,10 +3,15 @@ import { archestraApiSdk } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useAllPermissions, useHasPermissions } from "@/lib/auth/auth.query";
+import {
+  useAllPermissions,
+  useHasPermissions,
+  useScopedCapabilities,
+} from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useMemberSearch } from "@/lib/member.query";
 import { useRoles } from "@/lib/role.query";
+import { teamEditGrants } from "@/lib/teams/team-access.test-data";
 import { TeamManagementDialog } from "./team-management-dialog";
 
 type Team = archestraApiTypes.GetTeamsResponses["200"]["data"][number];
@@ -31,7 +36,6 @@ vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   getTeamMembers: vi.fn(),
   getTeamMembersPage: vi.fn(),
   removeTeamMember: vi.fn(),
-  updateTeamMember: vi.fn(),
   updateTeam: vi.fn(),
 }));
 
@@ -42,19 +46,7 @@ const team = {
   labels: [],
 } as unknown as Team;
 
-// The role trigger's accessible name does not include its rendered value
-// (Radix SelectValue), so locate it by its visible content instead.
-async function findRoleTrigger(label: RegExp) {
-  return await waitFor(() => {
-    const trigger = screen
-      .getAllByRole("combobox")
-      .find((el) => label.test(el.textContent ?? ""));
-    if (!trigger) throw new Error(`No combobox showing ${label}`);
-    return trigger;
-  });
-}
-
-// The summary line ("45 members · 1 admin · …") spans several elements.
+// The summary line ("45 members · Synced groups") spans several elements.
 async function findSummary(text: RegExp) {
   return await screen.findByText(
     (_, element) =>
@@ -99,43 +91,38 @@ beforeEach(() => {
   vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
     typeof useHasPermissions
   >);
+  vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants());
   vi.mocked(useMemberSearch).mockReturnValue({
     users: [],
     isSearching: false,
     onSearchQueryChange: vi.fn(),
     emptyMessage: "",
-    // biome-ignore lint/suspicious/noExplicitAny: partial hook result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial hook result stub
   } as any);
   useTeamsMock.mockReturnValue({ data: [] });
   serveMembers([
     {
       userId: "u-1",
-      role: "member",
       name: "Rosa Lindqvist",
       email: "rosa@example.com",
     },
   ]);
   vi.mocked(archestraApiSdk.updateTeam).mockResolvedValue({
     data: team,
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
-  } as any);
-  vi.mocked(archestraApiSdk.updateTeamMember).mockResolvedValue({
-    data: {},
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   } as any);
   vi.mocked(archestraApiSdk.addTeamMember).mockResolvedValue({
     data: {},
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   } as any);
   vi.mocked(archestraApiSdk.removeTeamMember).mockResolvedValue({
     data: {},
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   } as any);
 });
 
 type RosterMember = {
   userId: string;
-  role: string;
   name: string;
   email: string;
 };
@@ -155,7 +142,6 @@ function serveMembers(
       offset?: number;
       search?: string;
       userIds?: string[];
-      role?: string;
     };
   }) => {
     if (query?.search && holdSearch) await holdSearch;
@@ -165,8 +151,7 @@ function serveMembers(
       (member) =>
         (!query?.search ||
           member.name.toLowerCase().includes(query.search.toLowerCase())) &&
-        (!query?.userIds || query.userIds.includes(member.userId)) &&
-        (!query?.role || member.role === query.role),
+        (!query?.userIds || query.userIds.includes(member.userId)),
     );
     return {
       data: {
@@ -181,7 +166,7 @@ function serveMembers(
         },
       },
     };
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   }) as any);
 }
 
@@ -190,14 +175,13 @@ function largeRoster(size: number): RosterMember[] {
     const n = String(index + 1).padStart(2, "0");
     return {
       userId: `u-${n}`,
-      role: "member",
       name: `Member ${n}`,
       email: `member${n}@example.com`,
     };
   });
 }
 
-describe("TeamManagementDialog member roles", () => {
+describe("TeamManagementDialog", () => {
   it("keeps inherited roles visible and reveals parent and labels in Advanced", async () => {
     const user = await setupUserEvent();
     renderDialog();
@@ -230,52 +214,28 @@ describe("TeamManagementDialog member roles", () => {
 
     const listbox = screen.getAllByRole("dialog").at(-1)!;
     expect(
-      within(listbox).getByRole("option", { name: "Product" }),
+      within(listbox).getByRole("option", { name: /^Product/ }),
     ).toBeInTheDocument();
     expect(
-      within(listbox).getByRole("option", { name: "Operations" }),
+      within(listbox).getByRole("option", { name: /^Operations/ }),
     ).toBeInTheDocument();
     expect(
       within(listbox).queryByRole("option", { name: /Runtime/ }),
     ).not.toBeInTheDocument();
   });
 
-  it("shows team Admin and Member roles with their responsibilities", async () => {
+  it("lists members without a team role", async () => {
     const user = await setupUserEvent();
     renderDialog();
     await user.click(screen.getByRole("button", { name: "Members" }));
 
-    const trigger = await findRoleTrigger(/^Member$/i);
-    await user.click(trigger);
-
-    const listbox = await screen.findByRole("listbox");
+    expect(await screen.findByText("Rosa Lindqvist")).toBeInTheDocument();
+    // The only select left is the dialog's own section picker.
     expect(
-      within(listbox).getByRole("option", { name: "Admin" }),
-    ).toBeInTheDocument();
-    expect(
-      within(listbox).getByRole("option", { name: "Member" }),
-    ).toBeInTheDocument();
-
-    expect(
-      within(listbox).getByText(/its members and LLM limits/),
-    ).toBeInTheDocument();
-  });
-
-  it("still sends the stored role value when the new label is chosen", async () => {
-    const user = await setupUserEvent();
-    renderDialog();
-    await user.click(screen.getByRole("button", { name: "Members" }));
-
-    await user.click(await findRoleTrigger(/^Member$/i));
-    await user.click(await screen.findByRole("option", { name: "Admin" }));
-    await user.click(screen.getByRole("button", { name: /save changes/i }));
-
-    await waitFor(() => {
-      expect(archestraApiSdk.updateTeamMember).toHaveBeenCalledWith({
-        path: { id: "team-1", userId: "u-1" },
-        body: { role: "admin" },
-      });
-    });
+      screen
+        .getAllByRole("combobox")
+        .map((element) => element.getAttribute("aria-label")),
+    ).toEqual(["Dialog section"]);
   });
 
   it("keeps unlicensed group sync disabled with its reason in the sidebar", async () => {
@@ -292,7 +252,7 @@ describe("TeamManagementDialog member roles", () => {
       screen.queryByText(/Activate an Enterprise license/),
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Members" }));
-    expect(await findSummary(/^1 member · 0 admins$/)).toBeInTheDocument();
+    expect(await findSummary(/^1 member$/)).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Synced groups/ }),
     ).not.toBeInTheDocument();
@@ -306,7 +266,7 @@ describe("TeamManagementDialog members of a large team", () => {
     renderDialog();
     await user.click(screen.getByRole("button", { name: "Members" }));
 
-    expect(await findSummary(/^45 members · 0 admins$/)).toBeInTheDocument();
+    expect(await findSummary(/^45 members$/)).toBeInTheDocument();
     expect(await screen.findByText("Member 20")).toBeInTheDocument();
     expect(screen.queryByText("Member 21")).not.toBeInTheDocument();
 
@@ -364,9 +324,10 @@ describe("TeamManagementDialog members of a large team", () => {
     await user.click(screen.getByRole("button", { name: "Members" }));
     await screen.findByText("Member 01");
 
-    // Page 1: promote the first member.
-    await user.click(await findRoleTrigger(/^Member$/i));
-    await user.click(await screen.findByRole("option", { name: "Admin" }));
+    // Page 1: remove its first member.
+    await user.click(
+      screen.getByRole("button", { name: "Remove from team Member 01" }),
+    );
     // Page 2: remove its first member.
     await user.click(
       screen.getAllByRole("button", { name: "Go to next page" })[0],
@@ -376,22 +337,21 @@ describe("TeamManagementDialog members of a large team", () => {
       screen.getByRole("button", { name: "Remove from team Member 21" }),
     );
     expect(screen.queryByText("Member 21")).not.toBeInTheDocument();
-    expect(await findSummary(/^44 members · 1 admin/)).toBeInTheDocument();
+    expect(await findSummary(/^43 members/)).toBeInTheDocument();
     // The pager repeats it in its (CSS-hidden) mobile layout.
     expect(screen.getAllByText("2 unsaved changes")[0]).toBeInTheDocument();
 
-    // Back on page 1 the promotion is still staged.
+    // Back on page 1 the first removal is still staged.
     await user.click(
       screen.getAllByRole("button", { name: "Go to previous page" })[0],
     );
-    expect(await findRoleTrigger(/^Admin/i)).toBeInTheDocument();
-    expect(screen.getByText("Changed")).toBeInTheDocument();
+    await screen.findByText("Member 02");
+    expect(screen.queryByText("Member 01")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => {
-      expect(archestraApiSdk.updateTeamMember).toHaveBeenCalledWith({
+      expect(archestraApiSdk.removeTeamMember).toHaveBeenCalledWith({
         path: { id: "team-1", userId: "u-01" },
-        body: { role: "admin" },
       });
       expect(archestraApiSdk.removeTeamMember).toHaveBeenCalledWith({
         path: { id: "team-1", userId: "u-21" },
@@ -409,7 +369,7 @@ describe("TeamManagementDialog members of a large team", () => {
       isSearching: false,
       onSearchQueryChange: vi.fn(),
       emptyMessage: "",
-      // biome-ignore lint/suspicious/noExplicitAny: partial hook result stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial hook result stub
     } as any);
     const user = await setupUserEvent();
     renderDialog();
@@ -431,7 +391,7 @@ describe("TeamManagementDialog members of a large team", () => {
     ).not.toHaveAttribute("aria-disabled", "true");
   });
 
-  it("adds several people at once with the chosen team role", async () => {
+  it("adds several people at once", async () => {
     vi.mocked(useMemberSearch).mockReturnValue({
       users: [
         { userId: "u-98", name: "Ola Berg", email: "ola@example.com" },
@@ -440,7 +400,7 @@ describe("TeamManagementDialog members of a large team", () => {
       isSearching: false,
       onSearchQueryChange: vi.fn(),
       emptyMessage: "",
-      // biome-ignore lint/suspicious/noExplicitAny: partial hook result stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial hook result stub
     } as any);
     const user = await setupUserEvent();
     renderDialog();
@@ -452,14 +412,10 @@ describe("TeamManagementDialog members of a large team", () => {
     await user.click(await screen.findByRole("option", { name: /Ola Berg/ }));
     await user.click(screen.getByRole("option", { name: /Nadia Okafor/ }));
     await user.keyboard("{Escape}");
-    await user.click(
-      screen.getByRole("combobox", { name: "Team role for new members" }),
-    );
-    await user.click(await screen.findByRole("option", { name: /^Admin/ }));
     await user.click(screen.getByRole("button", { name: "Add 2" }));
 
     expect(screen.getAllByText("New")).toHaveLength(2);
-    expect(await findSummary(/^3 members · 2 admins/)).toBeInTheDocument();
+    expect(await findSummary(/^3 members/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => {
@@ -467,7 +423,7 @@ describe("TeamManagementDialog members of a large team", () => {
         expect(archestraApiSdk.addTeamMember).toHaveBeenCalledWith(
           expect.objectContaining({
             path: { id: "team-1" },
-            body: expect.objectContaining({ userId, role: "admin" }),
+            body: expect.objectContaining({ userId }),
           }),
         );
       }

@@ -13,6 +13,7 @@ import type {
   EncryptedChatEscrowBlob,
 } from "@/types/conversation";
 import agentsTable from "./agent";
+import autoRoutersTable from "./auto-router";
 import llmProviderApiKeysTable from "./llm-provider-api-key";
 import modelsTable from "./model";
 import modelPoolsTable from "./model-pool";
@@ -58,6 +59,15 @@ const conversationsTable = softDeletablePgTable(
       onDelete: "set null",
     }),
     /**
+     * The auto router the chat runs on. `modelId` on `chatApiKeyId` then hold
+     * its normal tier, for everything that needs a single model (context size,
+     * attachments, titles), and what the turns run on while auto routing is
+     * off. ON DELETE SET NULL.
+     */
+    autoRouterId: uuid("auto_router_id").references(() => autoRoutersTable.id, {
+      onDelete: "set null",
+    }),
+    /**
      * How hard the model should reason before answering. Each provider decides
      * what the three levels mean for a given model, and a model with no such
      * control ignores it — so the value survives a switch to one of those and
@@ -78,14 +88,13 @@ const conversationsTable = softDeletablePgTable(
      * `/debug` chat command. See hooks/hook-run-parts.ts `stripHookRunParts`.
      */
     hooksDebugEnabled: boolean("hooks_debug_enabled").notNull().default(false),
-    todoList:
-      jsonb("todo_list").$type<
-        Array<{
-          id: number;
-          content: string;
-          status: "pending" | "in_progress" | "completed";
-        }>
-      >(),
+    todoList: jsonb("todo_list").$type<
+      Array<{
+        id: number;
+        content: string;
+        status: "pending" | "in_progress" | "completed";
+      }>
+    >(),
     artifact: text("artifact"),
     /**
      * Project this chat belongs to. SET NULL on project delete: the chat

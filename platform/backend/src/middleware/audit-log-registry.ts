@@ -1,13 +1,18 @@
 import config from "@/config";
 import A2aRemoteAgentModel from "@/models/a2a-remote-agent";
 import AgentModel from "@/models/agent";
+import AgentIdentityBindingModel from "@/models/agent-identity-binding";
 import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
 import AgentToolModel from "@/models/agent-tool";
 import ApiKeyModel from "@/models/api-key";
 import AppModel from "@/models/app";
+import AutoRouterModel from "@/models/auto-router";
+import BlobProviderModel from "@/models/blob-provider";
 import BrowserStorageStateModel from "@/models/browser-storage-state";
 import ChatOpsChannelBindingModel from "@/models/chatops-channel-binding";
 import chatOpsConfigModel from "@/models/chatops-config";
+import CostExportModel from "@/models/cost-export";
+import DesktopDeviceModel from "@/models/desktop-device";
 import DevFeedbackConfigModel from "@/models/dev-feedback-config";
 import EnvironmentModel from "@/models/environment";
 import EnvironmentDefaultUserLimitModel from "@/models/environment-default-user-limit";
@@ -23,15 +28,17 @@ import KbFileModel from "@/models/kb-file";
 import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
-import LlmOauthClientModel from "@/models/llm-oauth-client";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; inert without the feature
+import LogArchiveModel from "@/models/log-archive.ee";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
-import McpOauthClientModel from "@/models/mcp-oauth-client";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
 import ModelModel from "@/models/model";
 import ModelCostBackfillModel from "@/models/model-cost-backfill";
 import ModelPoolModel from "@/models/model-pool";
+import NocturneSettingsModel from "@/models/nocturne-settings";
+import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
@@ -53,7 +60,9 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
-import { findConnectedClientForAudit } from "@/services/connected-client";
+import WebhookTriggerModel from "@/models/webhook-trigger";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
+import { findConnectedDeviceForAudit } from "@/services/connected-device";
 import { type AuditEventName, AuditEventNameSchema } from "@/types/audit-log";
 import type { AuditableRouteConfig } from "@/types/audit-route-config";
 
@@ -115,6 +124,20 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "openappaYell.updated",
     fetchById: (id, organizationId) =>
       OpenAppaYellModel.findByIdForAudit(id, organizationId),
+  },
+  // Who the Nocturne's GitHub App may read for: audited like an org setting.
+  "/api/nocturne/settings/repo-access": {
+    resourceType: "organization",
+    resourceIdSource: "organizationContext",
+    action: "organization.updated",
+    fetchById: (id) => NocturneSettingsModel.findRepoAccessForAudit(id),
+  },
+  // The steering and decision key of every run: audited like an org setting.
+  "/api/nocturne/settings/admin": {
+    resourceType: "organization",
+    resourceIdSource: "organizationContext",
+    action: "organization.updated",
+    fetchById: (id) => NocturneSettingsModel.findAdminSettingsForAudit(id),
   },
   "/api/guardrails-policy": {
     resourceType: "guardrailsPolicy",
@@ -188,18 +211,31 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceType: "clientConnection",
     action: "clientConnection.updated",
   },
-  // Disconnecting a client: the resource is the user whose client it was;
-  // the snapshot names the client.
-  "/api/connected-clients/:clientId": {
-    resourceType: "connectedClient",
-    action: "connectedClient.disconnected",
-    resourceIdSource: "currentUser",
-    fetchById: (userId, organizationId, routeParams) =>
-      findConnectedClientForAudit({
-        organizationId,
-        userId,
-        clientId: String(routeParams?.clientId),
-      }),
+  // These provider-account routes authenticate outside ordinary API auth;
+  // grok-native-privacy records their audit with the verified proxy identity.
+  "/v1/xai/native/privacy/coding-data-retention": {
+    resourceType: "clientPrivacy",
+    action: "clientPrivacy.updated",
+    onlyWhenChanged: true,
+  },
+  "/v1/xai/:agentId/native/privacy/coding-data-retention": {
+    resourceType: "clientPrivacy",
+    action: "clientPrivacy.updated",
+    onlyWhenChanged: true,
+  },
+  // A user revoking one of their computers: the app's sign-in on it and its
+  // device.
+  "/api/connected-devices/:id": {
+    resourceType: "desktopDevice",
+    action: "desktopDevice.deleted",
+    fetchById: (id, orgId) => findConnectedDeviceForAudit(id, orgId),
+  },
+  // Start and Stop of one MCP server on the device. The snapshot of the
+  // device holds which of its MCP servers are stopped.
+  "/api/desktop-devices/:id/servers/:catalogId": {
+    resourceType: "desktopDevice",
+    action: "desktopDevice.updated",
+    fetchById: (id, orgId) => DesktopDeviceModel.findByIdForAudit(id, orgId),
   },
   "/api/hooks": {
     resourceType: "hook",
@@ -217,6 +253,12 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "organization.updated",
     fetchById: (id) => AgentRuntimeTemplateModel.findByIdForAudit(id),
   },
+  // The handler records which agents took the runtime's settings.
+  "/api/agent-runtime-templates/:id/apply-to-agents": {
+    resourceType: "organization",
+    resourceIdSource: "organizationContext",
+    action: "organization.updated",
+  },
   // Agents
   "/api/agents": {
     resourceType: "agent",
@@ -232,10 +274,34 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     fetchById: (id, orgId) => AgentModel.findByIdForAudit(id, orgId),
     onlyWhenChanged: true,
   },
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // An agent's identities decide whose consents its tool calls run under.
+  "/api/agents/:id/identity-bindings": {
+    resourceType: "agent",
+    action: "agent.updated",
+    fetchById: async (id, orgId) => {
+      const agent = await AgentModel.findIdentityForAudit(id, orgId);
+      return agent
+        ? {
+            ...agent,
+            identityBindings: await AgentIdentityBindingModel.findForAgent(id),
+          }
+        : null;
+    },
+    onlyWhenChanged: true,
+  },
+  // SPDX-SnippetEnd
   "/api/agents/:id/runtime/credentials/:key": {
     resourceType: "agent",
     action: "agent.updated",
     fetchById: (id, orgId) => AgentModel.findByIdForAudit(id, orgId),
+    onlyWhenChanged: true,
+  },
+  "/api/agents/:id/runtime/account": {
+    resourceType: "agent",
+    action: "agent.updated",
     onlyWhenChanged: true,
   },
   "/api/agents/:id/runtime/claude-code/account": {
@@ -246,6 +312,16 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
   "/api/agents/:id/runtime/claude-code/account/complete": {
     resourceType: "agent",
     action: "agent.updated",
+    onlyWhenChanged: true,
+  },
+  "/api/agent-runtime/claude-code/account": {
+    resourceType: "credential",
+    action: "credential.updated",
+    onlyWhenChanged: true,
+  },
+  "/api/agent-runtime/claude-code/account/complete": {
+    resourceType: "credential",
+    action: "credential.updated",
     onlyWhenChanged: true,
   },
   "/api/credentials": {
@@ -442,6 +518,15 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "mcpServer.hardReset",
     fetchById: (id, orgId) => McpServerModel.findByIdForAudit(id, orgId),
   },
+  // The arguments a user adds to the command of their own desktop MCP
+  // server. The snapshot holds how many there are and their hash, not the
+  // arguments. A request with the stored arguments updates nothing.
+  "/api/mcp_server/:id/desktop-arguments": {
+    resourceType: "mcpServer",
+    action: "mcpServer.updated",
+    fetchById: (id, orgId) => McpServerModel.findByIdForAudit(id, orgId),
+    onlyWhenChanged: true,
+  },
   // Restore is a POST carrying :id — register directly so the POST walk-up
   // isn't dropped (which would mis-log it as unknown.created). findByIdForAudit
   // does NOT filter soft-deleted rows, so `before` captures the deleted install
@@ -524,6 +609,20 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdParam: "credentialId",
     fetchById: (id, orgId) =>
       ServiceAccountFederatedCredentialModel.findByIdForAudit(id, orgId),
+  },
+  // A person allowing (or no longer allowing) the account to act on their
+  // behalf. `:id` is the account.
+  "/api/service-accounts/:id/on-behalf-of/approve": {
+    resourceType: "serviceAccount",
+    resourceIdParam: "id",
+    action: "serviceAccount.delegation_approved",
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+  "/api/service-accounts/:id/on-behalf-of/revoke": {
+    resourceType: "serviceAccount",
+    resourceIdParam: "id",
+    action: "serviceAccount.delegation_revoked",
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
   },
   // SPDX-SnippetEnd
 
@@ -685,6 +784,35 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     fetchById: (id, orgId) =>
       RuntimeCredentialDefinitionModel.findByIdForAudit(id, orgId),
   },
+  // Blob providers (organization object storage destinations)
+  "/api/blob-providers": {
+    resourceType: "blobProvider",
+    fetchById: (id, orgId) => BlobProviderModel.findByIdForAudit(id, orgId),
+  },
+  "/api/blob-providers/:id": {
+    resourceType: "blobProvider",
+    fetchById: (id, orgId) => BlobProviderModel.findByIdForAudit(id, orgId),
+  },
+  "/api/blob-providers/:id/test": {
+    resourceType: "blobProvider",
+    action: "blobProvider.tested",
+    fetchById: (id, orgId) => BlobProviderModel.findByIdForAudit(id, orgId),
+  },
+  // Scheduled cost exports
+  "/api/cost-exports": {
+    resourceType: "costExport",
+    fetchById: (id, orgId) => CostExportModel.findByIdForAudit(id, orgId),
+  },
+  "/api/cost-exports/:id": {
+    resourceType: "costExport",
+    fetchById: (id, orgId) => CostExportModel.findByIdForAudit(id, orgId),
+  },
+  // A run moves the watermark and last-run fields, so before/after shows it.
+  "/api/cost-exports/:id/run": {
+    resourceType: "costExport",
+    action: "costExport.run",
+    fetchById: (id, orgId) => CostExportModel.findByIdForAudit(id, orgId),
+  },
   // Stored GitHub personal access tokens
   "/api/github-pats": {
     resourceType: "credential",
@@ -784,6 +912,13 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "skill.bulk_deleted",
     resourceIdSource: "organizationContext",
   },
+  // Bulk restore is the same shape as bulk delete above: the handler sets
+  // both snapshots itself.
+  "/api/skills/bulk-restore": {
+    resourceType: "skill",
+    action: "skill.bulk_restored",
+    resourceIdSource: "organizationContext",
+  },
   // Restore is a POST carrying :id; register it directly so the hook captures
   // the target id and the before/after (deletedAt) snapshots. findByIdForAudit
   // returns soft-deleted rows, so the "before" is the still-deleted skill.
@@ -791,6 +926,14 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceType: "skill",
     action: "skill.restored",
     fetchById: (id, orgId) => SkillModel.findByIdForAudit(id, orgId),
+  },
+  // The bulk purge is the same shape as the bulk delete above: the handler
+  // sets both snapshots itself. They are ids, names, scopes and a deleted
+  // flag, so they are identity-only like the single purge below.
+  "/api/skills/bulk-permanent-delete": {
+    resourceType: "skill",
+    action: "skill.bulk_purged",
+    resourceIdSource: "organizationContext",
   },
   // Identity-only, like the other purges — see the agent entry above.
   "/api/skills/:id/permanent": {
@@ -958,6 +1101,19 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceType: "plugin",
     fetchById: (id, orgId) => PluginModel.findByIdForAudit(id, orgId),
   },
+  // Restore and purge are verbs on :id, so each is registered with its own
+  // action. `findByIdForAudit` returns deleted rows and file digests, never
+  // file contents, so the purge's record holds no copy of what was destroyed.
+  "/api/plugins/:id/restore": {
+    resourceType: "plugin",
+    action: "plugin.restored",
+    fetchById: (id, orgId) => PluginModel.findByIdForAudit(id, orgId),
+  },
+  "/api/plugins/:id/permanent": {
+    resourceType: "plugin",
+    action: "plugin.purged",
+    fetchById: (id, orgId) => PluginModel.findByIdForAudit(id, orgId),
+  },
   "/api/plugins/github/import": {
     resourceType: "plugin",
     action: "plugin.created",
@@ -997,6 +1153,16 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     fetchById: (id, orgId) => ScheduleTriggerModel.findByIdForAudit(id, orgId),
   },
 
+  // Webhook triggers (sub-routes resolve via `resolveAuditableRouteConfig`)
+  "/api/webhook-triggers": {
+    resourceType: "webhookTrigger",
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  "/api/webhook-triggers/:id": {
+    resourceType: "webhookTrigger",
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+
   // The latest notification is one organization settings slot, including inactive drafts.
   "/api/site-notification": {
     resourceType: "organization",
@@ -1017,6 +1183,25 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdParam: "userId",
     fetchById: (userId, orgId) =>
       MemberModel.findByUserIdForAudit(userId, orgId),
+  },
+  // SCIM provisioning from an identity provider. The SCIM user id is the
+  // Archestra user id. Deactivation and deletion soft-delete the user, and a
+  // PATCH that changes nothing (identity providers send many) is not recorded.
+  "/api/scim/v2/Users": {
+    resourceType: "member",
+    fetchById: (userId, orgId) =>
+      MemberModel.findByUserIdForAudit(userId, orgId),
+  },
+  "/api/scim/v2/Users/:id": {
+    resourceType: "member",
+    fetchById: (userId, orgId) =>
+      MemberModel.findByUserIdForAudit(userId, orgId),
+    actionByMethod: {
+      PUT: "member.provisioning_updated",
+      PATCH: "member.provisioning_updated",
+      DELETE: "member.soft_deleted",
+    },
+    onlyWhenChanged: true,
   },
 
   // Deployment environments
@@ -1060,6 +1245,14 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceType: "modelPool",
     fetchById: (id, orgId) => ModelPoolModel.findByIdForAudit(id, orgId),
   },
+  "/api/auto-routing/routers": {
+    resourceType: "autoRouter",
+    fetchById: (id, orgId) => AutoRouterModel.findByIdForAudit(id, orgId),
+  },
+  "/api/auto-routing/routers/:id": {
+    resourceType: "autoRouter",
+    fetchById: (id, orgId) => AutoRouterModel.findByIdForAudit(id, orgId),
+  },
   "/api/llm-virtual-keys": {
     resourceType: "virtualApiKey",
     fetchById: (id, orgId) => VirtualApiKeyModel.findByIdForAudit(id, orgId),
@@ -1087,28 +1280,48 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     fetchById: (id, orgId) =>
       ManagedOauthClientModel.findByIdForAudit(id, orgId),
   },
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // `:id` is the client; the POST takes the new credential's id from the
+  // response body, as a service account's credentials do.
+  "/api/oauth-clients/:id/federated-credentials": {
+    resourceType: "oauthClientFederatedCredential",
+    resourceIdParam: "credentialId",
+    fetchById: (id, orgId) =>
+      OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
+  },
+  "/api/oauth-clients/:id/federated-credentials/:credentialId": {
+    resourceType: "oauthClientFederatedCredential",
+    resourceIdParam: "credentialId",
+    fetchById: (id, orgId) =>
+      OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
+  },
+  // The credential is the audited resource; the agent is in the path.
+  "/api/oauth-clients/:id/federated-credentials/:credentialId/agents/:agentId":
+    {
+      resourceType: "oauthClientFederatedCredential",
+      resourceIdParam: "credentialId",
+      action: "oauthClientFederatedCredential.agent_removed",
+      fetchById: (id, orgId) =>
+        OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
+    },
+  "/api/workload-identity-providers": {
+    resourceType: "workloadIdentityProvider",
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  "/api/workload-identity-providers/:id": {
+    resourceType: "workloadIdentityProvider",
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  // SPDX-SnippetEnd
   "/api/oauth-clients/:id/rotate-secret": {
     resourceType: "oauthClient",
     action: "oauthClient.rotated",
     fetchById: (id, orgId) =>
       ManagedOauthClientModel.findByIdForAudit(id, orgId),
-  },
-  "/api/llm-oauth-clients": {
-    resourceType: "oauthClient",
-    fetchById: (id, orgId) => LlmOauthClientModel.findByIdForAudit(id, orgId),
-  },
-  "/api/llm-oauth-clients/:id": {
-    resourceType: "oauthClient",
-    fetchById: (id, orgId) => LlmOauthClientModel.findByIdForAudit(id, orgId),
-  },
-
-  "/api/mcp-oauth-clients": {
-    resourceType: "oauthClient",
-    fetchById: (id, orgId) => McpOauthClientModel.findByIdForAudit(id, orgId),
-  },
-  "/api/mcp-oauth-clients/:id": {
-    resourceType: "oauthClient",
-    fetchById: (id, orgId) => McpOauthClientModel.findByIdForAudit(id, orgId),
   },
 
   // LLM model catalog (admin) — sync has distinct semantics from a generic update.
@@ -1446,6 +1659,12 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdSource: "organizationContext",
     fetchById: (id, _orgId) => OrganizationModel.findByIdForAudit(id, _orgId),
   },
+  "/api/organization/log-archive": {
+    resourceType: "organization",
+    action: "organization.updated",
+    resourceIdSource: "organizationContext",
+    fetchById: (_id, orgId) => LogArchiveModel.findByIdForAudit(orgId, orgId),
+  },
   "/api/organization/complete-onboarding": {
     resourceType: "organization",
     action: "organization.updated",
@@ -1464,6 +1683,16 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "scheduleTrigger.updated",
     fetchById: (id, orgId) => ScheduleTriggerModel.findByIdForAudit(id, orgId),
   },
+  "/api/webhook-triggers/:id/enable": {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.updated",
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  "/api/webhook-triggers/:id/disable": {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.updated",
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
   "/api/schedule-triggers/:id/run-now": {
     resourceType: "scheduleTrigger",
     action: "scheduleTrigger.triggered",
@@ -1471,16 +1700,6 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
   },
 
   // OAuth client secret rotation — security-critical.
-  "/api/llm-oauth-clients/:id/rotate-secret": {
-    resourceType: "oauthClient",
-    action: "oauthClient.rotated",
-    fetchById: (id, orgId) => LlmOauthClientModel.findByIdForAudit(id, orgId),
-  },
-  "/api/mcp-oauth-clients/:id/rotate-secret": {
-    resourceType: "oauthClient",
-    action: "oauthClient.rotated",
-    fetchById: (id, orgId) => McpOauthClientModel.findByIdForAudit(id, orgId),
-  },
 
   // ===== Bulk routes =====
   //
@@ -1574,11 +1793,6 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdSource: "organizationContext",
     actionByMethod: { DELETE: "oauthClient.bulk_deleted" },
   },
-  "/api/llm-oauth-clients/bulk": {
-    resourceType: "oauthClient",
-    resourceIdSource: "organizationContext",
-    actionByMethod: { DELETE: "oauthClient.bulk_deleted" },
-  },
   "/api/llm-models/bulk": {
     resourceType: "llmModel",
     resourceIdSource: "organizationContext",
@@ -1656,7 +1870,7 @@ export function resolveAuditableRouteConfig(
  */
 export async function initAuditRegistry(): Promise<void> {
   if (!config.enterpriseFeatures.core) return;
-  // biome-ignore lint/style/noRestrictedImports: conditional EE import, never runs in OSS builds
+  // oxlint-disable-next-line no-restricted-imports -- conditional EE import, never runs in OSS builds
   const idpModule = await import("../models/identity-provider.ee");
   const IdentityProviderModel = idpModule.default;
   AUDITABLE_ROUTES["/api/identity-providers"] = {

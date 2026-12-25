@@ -13,7 +13,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import base64
 from urllib.parse import urlencode
+import urllib.request
 import zipfile
 
 
@@ -22,20 +25,44 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 WORKFLOW = ".github/workflows/docker-image-scanning.yml"
 MAX_AGE = dt.timedelta(hours=24)
 MAX_ARCHIVE = 20 * 1024**3
+INDEX_MEDIA_TYPE = "application/vnd.oci.image.index.v1+json"
+GH_ATTEMPTS = 4
+# GitHub's API and artifact storage return brief 5xx/429s; anything else (404,
+# 403, a bad id) is a real answer and must fail on the first attempt.
+GH_TRANSIENT = re.compile(r"HTTP (5\d\d|429)\b|connection reset|timed? ?out|unexpected EOF", re.IGNORECASE)
 
 
 def command(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def gh(args, output=None):
+    for attempt in range(1, GH_ATTEMPTS + 1):
+        if output is not None:
+            output.seek(0)
+            output.truncate()
+        result = subprocess.run(["gh", *args], stdout=output if output is not None else subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            return result.stdout
+        sys.stderr.write(result.stderr)
+        if attempt == GH_ATTEMPTS or not GH_TRANSIENT.search(result.stderr):
+            raise subprocess.CalledProcessError(result.returncode, result.args, stderr=result.stderr)
+        delay = 5 * 3 ** (attempt - 1)
+        print(f"Retrying gh {args[0]} in {delay}s after a transient GitHub error", file=sys.stderr)
+        time.sleep(delay)
+
+
 def api(path):
-    return json.loads(command("gh", "api", path))
+    return json.loads(gh(["api", path]))
 
 
 def pages(path, key, request=api):
     result = []
     for page in range(1, 101):
         rows = request(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")[key]
+        if not isinstance(rows, list):
+            raise ValueError(f"Invalid GitHub listing for {key}")
         result.extend(rows)
         if len(rows) < 100:
             return result
@@ -88,8 +115,7 @@ def download(repository, artifact, destination):
     # Only the existing release-please job uses its existing App token here.
     # The token is never put in outputs, artifacts, reusable jobs, or URLs.
     with destination.open("wb") as output:
-        subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{int(artifact['id'])}/zip"],
-                       stdout=output, check=True)
+        gh(["api", f"repos/{repository}/actions/artifacts/{int(artifact['id'])}/zip"], output)
     if digest(destination) != artifact["digest"]:
         raise ValueError("GitHub artifact archive checksum mismatch")
 
@@ -188,14 +214,27 @@ def selected_record(selection, image, arch):
     return rows[0]
 
 
-def relay(selection, image, arch, directory, fetch=download):
+def stored_archive(record, destination):
+    """Fetch a scan's archive from the candidate store (release-candidate-store.py)."""
+    load_module("release-candidate-store").get(record, destination, os.environ["CANDIDATE_STORE_TOKEN"], MAX_ARCHIVE)
+
+
+def relay(selection, image, arch, directory, fetch=download, fetch_stored=stored_archive):
     record = selected_record(selection, image, arch)
     load_module("release-candidate").verify_record(record, {key: selection["index"][key] for key in (
         "repository", "source_sha", "source_tree", "run_id", "run_attempt")})
     archive = directory.with_suffix(".zip")
     try:
         fetch(selection["repository"], record["artifact"], archive)
-        unpack(archive, directory, ["build.json", "image.oci.tar"])
+        with zipfile.ZipFile(archive) as files:
+            stored = "image.oci.tar" not in files.namelist()
+        # Scans store the archive by its sha256 and keep only build.json in
+        # the artifact; scans from before that keep both in the artifact.
+        if stored:
+            unpack(archive, directory, ["build.json"], 1024**2)
+            fetch_stored(record, directory / "image.oci.tar")
+        else:
+            unpack(archive, directory, ["build.json", "image.oci.tar"])
         build = json.loads((directory / "build.json").read_text())
         expected = {key: value for key, value in record.items() if key not in ("scan_result", "artifact")}
         if build != expected or digest(directory / "image.oci.tar") != record["archive_digest"]:
@@ -248,7 +287,9 @@ def push(record, image, arch):
     incoming = f"{image}@{expected_digest}"
     digest_file = directory / "promoted-digest"
     config = Path(os.environ.get("DOCKER_CONFIG", str(Path.home() / ".docker"))) / "config.json"
-    subprocess.run(["skopeo", "copy", "--all", "--preserve-digests", "--authfile", str(config),
+    # Retry transient registry errors (a failed blob upload); the copy is
+    # content-addressed, so a retry writes the same digest or fails.
+    subprocess.run(["skopeo", "copy", "--all", "--preserve-digests", "--retry-times", "3", "--authfile", str(config),
                     "--digestfile", str(digest_file), "oci-archive:" + str(directory / "image.oci.tar"),
                     "docker://" + incoming], check=True)
     result = digest_file.read_text().strip()
@@ -276,9 +317,48 @@ def push(record, image, arch):
     return result
 
 
+def push_index(selection, image, destination, tag, token, actor, opener=None):
+    """Push the multi-arch index the queue built and signed for `image` (both
+    architectures' scanned roots, release-oci.multi_arch_index) as
+    destination:tag, byte for byte, so the published digest carries the queue
+    run's build provenance. Returns that digest."""
+    if not re.fullmatch(r"ghcr\.io/archestra-ai/ci/[a-z0-9-]+", destination) or not re.fullmatch(r"[A-Za-z0-9._-]+", tag):
+        raise ValueError("Unexpected release index destination")
+    data = load_module("release-oci").multi_arch_index(
+        {arch: selected_record(selection, image, arch)["oci"] for arch in ("amd64", "arm64")})
+    result = "sha256:" + hashlib.sha256(data).hexdigest()
+    signed = (selection["index"].get("release_indexes") or {}).get(image, {}).get("digest")
+    if signed != result:
+        raise ValueError(f"The queue run signed no release index {result} for {image}; it predates signed "
+                         "release indexes or wrote another one")
+    opener = opener or urllib.request.urlopen
+    repository = destination.removeprefix("ghcr.io/")
+    basic = base64.b64encode(f"{actor}:{token}".encode()).decode()
+    grant = urllib.request.Request(
+        f"https://ghcr.io/token?{urlencode({'service': 'ghcr.io', 'scope': f'repository:{repository}:pull,push'})}",
+        headers={"Authorization": f"Basic {basic}"})
+    with opener(grant, timeout=30) as response:
+        bearer = json.load(response)["token"]
+    upload = urllib.request.Request(
+        f"https://ghcr.io/v2/{repository}/manifests/{tag}", data=data, method="PUT",
+        headers={"Authorization": f"Bearer {bearer}", "Content-Type": INDEX_MEDIA_TYPE})
+    with opener(upload, timeout=60) as response:
+        pushed = response.headers.get("Docker-Content-Digest")
+    if pushed != result:
+        raise ValueError(f"The registry stored {pushed}, not the queue's release index {result}")
+    return result
+
+
 def main():
     mode = sys.argv[1]
     selected = Path(os.environ["SELECTION_FILE"])
+    if mode == "push-index":
+        result = push_index(json.loads(selected.read_text()), os.environ["IMAGE_NAME"],
+                            os.environ["IMAGE_DESTINATION"], os.environ["VERSION"], os.environ["GH_TOKEN"],
+                            os.environ["GITHUB_ACTOR"])
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            output.write(f"digest={result}\n")
+        return
     if mode == "select":
         sha = os.environ["RELEASE_SHA"]
         manifest = json.loads(command("git", "show", f"{sha}:.github/release-please/.release-please-manifest.json"))
@@ -306,5 +386,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
+    except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile,
+            json.JSONDecodeError) as error:
         sys.exit(f"Release image handoff failed: {error}")

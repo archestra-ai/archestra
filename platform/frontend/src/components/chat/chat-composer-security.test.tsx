@@ -21,7 +21,12 @@ import {
 import { ChatComposerSecurity } from "./chat-composer-security";
 
 const mocks = vi.hoisted(() => ({
-  deployment: { active: true, enabled: true, featureEnabled: true },
+  deployment: { active: true, enabled: true, featureEnabled: true } as {
+    active: boolean;
+    enabled: boolean;
+    featureEnabled: boolean;
+    mode?: "off" | "observe" | "enforce";
+  },
   permissions: { guardrailsPolicy: true },
 }));
 
@@ -39,7 +44,6 @@ vi.mock("@/lib/auth/auth.query", () => ({
 }));
 vi.mock("sonner");
 
-import { YELL_RESULT_GUARDRAILS_OFF } from "@archestra/shared";
 import { openappaStatusQueryKey } from "@/lib/chat/chat.query";
 import { conversationQueryKey } from "@/lib/chat/conversations-query-key";
 import { useFeature } from "@/lib/config/config.query";
@@ -137,6 +141,24 @@ it("opens the labels as today, with the title linking to the Guardrails page", a
   client.clear();
 });
 
+it("under Observe names the chat observed, not enforced", async () => {
+  mocks.deployment = { ...mocks.deployment, mode: "observe" };
+  respondWith({ trust: "trusted", audience: "public", policyRevision: 7 });
+  const { client, view } = renderPeek("observed");
+  await userEvent.click(
+    await screen.findByRole("button", { name: /^Guardrails:/ }),
+  );
+  await screen.findByRole("dialog");
+  expect(
+    screen.getByRole("link", { name: "Guardrails observe this chat" }),
+  ).toHaveAttribute("href", "/openappa");
+  expect(
+    screen.queryByRole("link", { name: "Guardrails are enabled" }),
+  ).toBeNull();
+  view.unmount();
+  client.clear();
+});
+
 it("shows the title as plain text to people who cannot read the policy", async () => {
   mocks.permissions.guardrailsPolicy = false;
   const { client, view } = renderPeek("no-policy-access");
@@ -213,54 +235,22 @@ it("shows calm APPA without labels before a new chat has a session", async () =>
   client.clear();
 });
 
-it.each([
-  [
-    "asleep for a chat that started while enforcement was off",
-    {
-      messages: [
-        { id: "u1", role: "user", parts: [] },
-        { id: "m1", role: "assistant", parts: [] },
-      ],
-    },
-    "Guardrails don't check this chat",
-    "It started while enforcement was off.",
-  ],
-  [
-    "in shades once a yell broke the glass in the chat",
-    {
-      messages: [
-        { id: "u1", role: "user", parts: [] },
-        {
-          id: "m1",
-          role: "assistant",
-          parts: [
-            {
-              type: "tool-archestra__yell",
-              toolCallId: "call-1",
-              state: "output-available",
-              output: {
-                content: [
-                  {
-                    type: "text",
-                    text: `Reported.\n${YELL_RESULT_GUARDRAILS_OFF}`,
-                  },
-                ],
-              },
-            },
-          ],
-        },
-      ],
-    },
-    "Guardrails are off in this chat",
-    "The glass was broken",
-  ],
-])("shows APPA %s", async (_name, conversation, title, body) => {
+it("shows APPA asleep for a chat that started while enforcement was off", async () => {
   respondWith(null);
-  respondWithConversation(conversation);
+  respondWithConversation({
+    messages: [
+      { id: "u1", role: "user", parts: [] },
+      { id: "m1", role: "assistant", parts: [] },
+    ],
+  });
   const { client, view } = renderPeek("uncovered");
-  await userEvent.click(await screen.findByRole("button", { name: title }));
+  await userEvent.click(
+    await screen.findByRole("button", {
+      name: "Guardrails don't check this chat",
+    }),
+  );
   const dialog = await screen.findByRole("dialog");
-  expect(dialog).toHaveTextContent(body);
+  expect(dialog).toHaveTextContent("It started while enforcement was off.");
   expect(screen.queryByRole("status")).toBeNull();
   view.unmount();
   client.clear();

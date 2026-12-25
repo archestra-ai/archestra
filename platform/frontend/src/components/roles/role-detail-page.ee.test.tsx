@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import {
   afterAll,
@@ -18,9 +17,12 @@ import {
 } from "vitest";
 import type { SettingsPageHeader } from "@/app/settings/layout";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { RoleDetailPage } from "./role-detail-page.ee";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/organization.query");
+
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 
 const layout = vi.hoisted(() => ({
@@ -41,6 +43,7 @@ const customRole = {
   role: "reviewer",
   description: "Reads everything, changes nothing.",
   predefined: false,
+  labels: [],
   permission: { agent: ["read"], chat: ["read"] },
   organizationId: "org-1",
   createdAt: "2026-01-01T00:00:00.000Z",
@@ -53,6 +56,7 @@ const adminRole = {
   role: "admin",
   description: null,
   predefined: true,
+  labels: [],
   permission: predefinedPermissionsMap.admin,
 };
 

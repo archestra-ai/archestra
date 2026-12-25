@@ -1,0 +1,188 @@
+{
+  "format": 1,
+  "clientId": "claude-code",
+  "setupId": "setup-sample",
+  "revision": 1,
+  "baseUrl": "https://archestra.example",
+  "deploymentId": "deployment-sample",
+  "needsGit": true,
+  "steps": [
+    {
+      "id": "claude-code.mcp.local.0",
+      "part": "tools",
+      "type": "jsonRemove",
+      "file": { "base": "claudeConfigHome", "rel": ".claude.json" },
+      "at": ["projects", { "anyKey": true }, "mcpServers", "archestra"],
+      "owned": true
+    },
+    {
+      "id": "claude-code.mcp.legacy.0",
+      "part": "tools",
+      "type": "jsonRemove",
+      "file": { "base": "claudeConfigHome", "rel": ".claude.json" },
+      "at": ["mcpServers", "archestra-gateway"],
+      "owned": true
+    },
+    {
+      "id": "claude-code.mcp",
+      "part": "tools",
+      "say": "Adding Archestra tools as \"archestra\"",
+      "type": "jsonSet",
+      "file": { "base": "claudeConfigHome", "rel": ".claude.json" },
+      "at": ["mcpServers", "archestra"],
+      "value": { "type": "http", "url": "https://archestra.example/v1/mcp/claude-code" }
+    },
+    {
+      "id": "claude-code.permissions",
+      "part": "tools",
+      "say": "Allowing gateway tools and the guardrail (APPA) helpers in Claude Code",
+      "type": "jsonListAdd",
+      "file": { "base": "claudeConfigDir", "rel": "settings.json" },
+      "at": ["permissions", "allow"],
+      "values": ["mcp__archestra__search_tools", "mcp__archestra__run_tool"]
+    },
+    {
+      "id": "claude-code.permissions.notice",
+      "part": "tools",
+      "type": "note",
+      "level": "ok",
+      "text": "Claude Code may call the gateway tools without asking each time."
+    },
+    {
+      "id": "claude-code.proxy.stale-api-key",
+      "part": "proxy",
+      "say": "Routing Claude Code through the Anthropic proxy",
+      "type": "jsonRemove",
+      "file": { "base": "claudeConfigDir", "rel": "settings.json" },
+      "at": ["env", "ANTHROPIC_API_KEY"],
+      "when": { "stringStartsWith": ["arch_", "archestra_"] },
+      "owned": true
+    },
+    {
+      "id": "claude-code.proxy.base-url",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": { "base": "claudeConfigDir", "rel": "settings.json" },
+      "at": ["env", "ANTHROPIC_BASE_URL"],
+      "value": "https://archestra.example/v1/anthropic/claude-code"
+    },
+    {
+      "id": "claude-code.proxy.hint",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": { "base": "claudeConfigDir", "rel": "settings.json" },
+      "at": ["env", "CLAUDE_CODE_GATEWAY_HINT_HEADERS"],
+      "value": "1"
+    },
+    {
+      "id": "claude-code.proxy.auth-token",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": { "base": "claudeConfigDir", "rel": "settings.json" },
+      "at": ["env", "ANTHROPIC_AUTH_TOKEN"],
+      "value": "archestra_vk_sample"
+    },
+    {
+      "id": "claude-code.proxy.headers",
+      "part": "proxy",
+      "type": "jsonStringLines",
+      "file": { "base": "claudeConfigDir", "rel": "settings.json" },
+      "at": ["env", "ANTHROPIC_CUSTOM_HEADERS"],
+      "dropNames": ["x-archestra-agent-id", "x-archestra-virtual-key"],
+      "lines": ["X-Archestra-Agent-Id: claude-code"]
+    },
+    {
+      "id": "claude-code.marketplace",
+      "part": "skills",
+      "say": "Installing the \"archestra-skills\" marketplace",
+      "type": "claudeCodeMarketplace",
+      "name": "archestra-skills",
+      "cloneUrl": "https://archestra:sample-clone-secret@archestra.example/v1/skills/git/archestra-skills.git",
+      "autoUpdate": true
+    },
+    {
+      "id": "claude-code.skills",
+      "part": "skills",
+      "say": "Installing your organization's skills",
+      "type": "command",
+      "argv": ["claude", "plugin", "install", "archestra-skills@archestra-skills"],
+      "onFailure": { "warn": "Could not install the skills. Run `claude plugin install archestra-skills@archestra-skills` later." },
+      "present": {
+        "file": { "base": "claudeConfigDir", "rel": "settings.json" },
+        "at": ["enabledPlugins", "archestra-skills@archestra-skills"]
+      },
+      "undo": {
+        "argv": ["claude", "plugin", "uninstall", "archestra-skills@archestra-skills"],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": { "base": "claudeConfigDir", "rel": "settings.json" },
+            "at": ["enabledPlugins", "archestra-skills@archestra-skills"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-code.plugin.review",
+      "part": "plugins",
+      "say": "Installing the review plugin",
+      "type": "command",
+      "argv": ["claude", "plugin", "install", "review@archestra-skills"],
+      "onFailure": { "warn": "Could not install the review plugin. Run `claude plugin install review@archestra-skills` later." },
+      "present": {
+        "file": { "base": "claudeConfigDir", "rel": "settings.json" },
+        "at": ["enabledPlugins", "review@archestra-skills"]
+      },
+      "undo": {
+        "argv": ["claude", "plugin", "uninstall", "review@archestra-skills"],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": { "base": "claudeConfigDir", "rel": "settings.json" },
+            "at": ["enabledPlugins", "review@archestra-skills"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-code.startup.descriptor",
+      "part": "launch",
+      "type": "fileWrite",
+      "path": { "base": "archestraDir", "rel": "connect/startup/claude-code.json" },
+      "mode": "private",
+      "content": "{\n  \"clientId\": \"claude-code\",\n  \"baseUrl\": \"https://archestra.example\"\n}\n"
+    },
+    {
+      "id": "claude-code.startup.wrapper",
+      "part": "launch",
+      "type": "profileBlock",
+      "block": "claude-code-startup-check",
+      "shells": {
+        "bash": "# Starts Claude Code with the archestra startup check. Only bash runs it.\nif [ -n \"${BASH_VERSION:-}\" ]; then\nclaude() { command claude \"$@\"; }\nfi\n",
+        "zsh": "# Starts Claude Code with the archestra startup check. Only zsh runs it.\nif [ -n \"${ZSH_VERSION:-}\" ]; then\nclaude() { command claude \"$@\"; }\nfi\n",
+        "powershell": "# Starts Claude Code with the archestra startup check.\nfunction claude { & (Get-Command claude -CommandType Application | Select-Object -First 1).Source @args }\n"
+      }
+    },
+    {
+      "id": "claude-code.startup.notice",
+      "part": "launch",
+      "type": "note",
+      "level": "ok",
+      "text": "Launch check added. It runs each time you start claude."
+    }
+  ],
+  "ending": {
+    "parts": [
+      { "name": "Tools", "detail": "archestra" },
+      { "name": "LLM proxy", "detail": "Anthropic" },
+      { "name": "Skills", "detail": "archestra-skills, 1 plugin" }
+    ],
+    "signIn": {
+      "argv": ["claude", "mcp", "login", "archestra"],
+      "howTo": "Run `claude`, type /mcp, pick archestra and sign in."
+    },
+    "launch": ["claude", "List the tools you can use from Archestra."],
+    "notes": ["1 plugin installed."]
+  },
+  "revokeToken": "sample-revoke-token"
+}

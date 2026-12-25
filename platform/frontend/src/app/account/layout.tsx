@@ -1,16 +1,16 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { Suspense, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { AccountPageActionSlotContext } from "@/app/account/_parts/account-page-action";
 import { accountSections } from "@/app/account/_parts/account-sections";
 import { useAccountCredentialsAccess } from "@/app/account/_parts/use-account-credentials-access";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
+import { usePathname } from "@/lib/navigation";
 
 // The title stays put across tabs — the tab bar says which one is open — and
 // the description says what the open tab is for.
@@ -71,8 +71,7 @@ function AccountShell({ children }: { children: React.ReactNode }) {
     null,
   );
   // No Credentials tab for a reader who uses Settings → Credentials, or who
-  // has nothing to show here (no credential:read, no Claude Code agent); its
-  // page forwards them.
+  // lacks `credential:read`; its page forwards them.
   const { hasTab: hasCredentialsTab } = useAccountCredentialsAccess();
   const tabs = accountSections.filter(
     (section) =>

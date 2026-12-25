@@ -26,11 +26,8 @@ import type {
   ResolveMappedEmail,
 } from "@/types";
 import { AsanaConfigSchema } from "@/types";
-import {
-  BaseConnector,
-  buildCheckpoint,
-  extractErrorMessage,
-} from "../base-connector";
+import { BaseConnector, extractErrorMessage } from "../base-connector";
+import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 
 const BATCH_SIZE = 50;
 const SUB_RESOURCE_PAGE_LIMIT = 100;
@@ -40,7 +37,6 @@ const SUB_RESOURCE_PAGE_LIMIT = 100;
  * timing edge cases and minor clock drift between Asana servers and ours).
  * Re-indexed documents are deduplicated downstream by their stable `id`.
  */
-const INCREMENTAL_SAFETY_BUFFER_MS = 5 * 60 * 1000;
 
 // Retry tuning (mirrors `base-connector.ts` so Asana feels the same to users).
 const MAX_RETRY_ATTEMPTS = 3;
@@ -177,12 +173,6 @@ export class AsanaConnector extends BaseConnector {
       "Starting Asana sync",
     );
 
-    // Monotonic high-water mark tracked across all projects/pages. A late
-    // project returning an older `modified_at` must not regress the checkpoint.
-    const progress: SyncProgress = {
-      maxLastModified: checkpoint.lastSyncedAt,
-    };
-
     // Tasks can be multi-homed in several projects (Asana's `projects` on a
     // task is an array). Without tracking, each project pass would re-emit
     // and re-fetch stories for the same task. De-dupe by task gid across the
@@ -190,20 +180,24 @@ export class AsanaConnector extends BaseConnector {
     // the selected projects it belongs to.
     const seenTaskGids = new Set<string>();
 
-    for (let projIdx = 0; projIdx < projects.length; projIdx++) {
-      const project = projects[projIdx];
-      const isLastProject = projIdx === projects.length - 1;
-
-      yield* this.syncProjectTasks({
-        client,
-        config: parsed,
-        project,
-        checkpoint,
-        progress,
-        seenTaskGids,
-        isLastProject,
-      });
-    }
+    // Each project is one group of a pass that commits the time it began
+    // once every project is read; see runGroupedPass. Committing the newest
+    // `modified_at` seen instead would lose a task edited mid-pass after its
+    // page was read, once a later task's edit moved the cursor past it.
+    yield* runGroupedPass({
+      type: "asana",
+      checkpoint,
+      groups: projects.map((project) => ({ key: project.gid, project })),
+      syncGroup: ({ project }, { updatedAfter }) =>
+        this.syncProjectTasks({
+          client,
+          config: parsed,
+          project,
+          updatedAfter,
+          seenTaskGids,
+        }),
+      flush: () => ({ failures: this.flushFailures() }),
+    });
   }
 
   // ===== Permission sync =====
@@ -434,20 +428,11 @@ export class AsanaConnector extends BaseConnector {
     client: ApiClient;
     config: AsanaConfig;
     project: AsanaProject;
-    checkpoint: AsanaCheckpoint;
-    progress: SyncProgress;
+    /** Already includes the safety overlap; see runGroupedPass. */
+    updatedAfter: string | undefined;
     seenTaskGids: Set<string>;
-    isLastProject: boolean;
-  }): AsyncGenerator<ConnectorSyncBatch> {
-    const {
-      client,
-      config,
-      project,
-      checkpoint,
-      progress,
-      seenTaskGids,
-      isLastProject,
-    } = params;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { client, config, project, updatedAfter, seenTaskGids } = params;
     const tasksApi = new TasksApi(client);
     const storiesApi = new StoriesApi(client);
 
@@ -459,14 +444,8 @@ export class AsanaConnector extends BaseConnector {
     let offset: string | undefined;
     let pageHasMore = true;
 
-    // Client-side `modified_at` filter with a small safety buffer for clock
-    // skew / timing edge cases. Applied only when a previous checkpoint exists.
-    const bufferedSince = checkpoint.lastSyncedAt
-      ? new Date(
-          new Date(checkpoint.lastSyncedAt).getTime() -
-            INCREMENTAL_SAFETY_BUFFER_MS,
-        )
-      : null;
+    // Client-side `modified_at` filter: this endpoint has no server-side one.
+    const bufferedSince = updatedAfter ? new Date(updatedAfter) : null;
 
     while (pageHasMore) {
       await this.rateLimit();
@@ -487,15 +466,6 @@ export class AsanaConnector extends BaseConnector {
 
         const tasks = extractCollectionData<AsanaTask>(result);
         const nextOffset = extractNextOffset(result);
-
-        // Advance the monotonic high-water mark based on ALL fetched tasks,
-        // not only the ones that pass filtering. Otherwise tasks filtered out
-        // by `tagsToSkip` would indefinitely hold the checkpoint behind them
-        // and force re-fetching the same window every run. Matches Jira's
-        // `buildBatch` pattern which advances on the last fetched issue.
-        for (const task of tasks) {
-          advanceProgress(progress, task.modified_at);
-        }
 
         const filtered = tasks.filter((task) => {
           // Skip tasks already emitted in this sync (multi-homed across
@@ -532,32 +502,20 @@ export class AsanaConnector extends BaseConnector {
         pageHasMore = nextOffset !== null;
         offset = nextOffset ?? undefined;
 
-        const isFinalBatch = !pageHasMore && isLastProject;
-
         this.log.debug(
           {
             project: project.name,
             taskCount: tasks.length,
             filteredCount: filtered.length,
             documentCount: documents.length,
-            hasMore: !isFinalBatch,
+            hasMore: pageHasMore,
           },
           "Tasks batch fetched",
         );
 
-        // Finalize the checkpoint only on the last page of the last project:
-        // this endpoint is not ordered by modified_at, so advancing per batch
-        // can skip unseen later pages after an interrupted run.
-        yield {
-          documents,
-          failures: this.flushFailures(),
-          checkpoint: buildCheckpoint({
-            type: "asana",
-            itemUpdatedAt: isFinalBatch ? progress.maxLastModified : undefined,
-            previousLastSyncedAt: checkpoint.lastSyncedAt,
-          }),
-          hasMore: !isFinalBatch,
-        };
+        // This endpoint is not ordered by modified_at, so a resumed pass
+        // restarts the project rather than resuming inside it.
+        yield { documents, failures: this.flushFailures() };
       } catch (error) {
         this.log.error(
           {
@@ -1177,22 +1135,6 @@ export class AsanaConnector extends BaseConnector {
 }
 
 // ===== Module-level helpers =====
-
-interface SyncProgress {
-  /** Highest `modified_at` seen across all projects/pages during this sync. */
-  maxLastModified: string | undefined;
-}
-
-/** Advance the monotonic high-water mark forward only. */
-function advanceProgress(
-  progress: SyncProgress,
-  candidate: string | null | undefined,
-): void {
-  if (!candidate) return;
-  if (!progress.maxLastModified || candidate > progress.maxLastModified) {
-    progress.maxLastModified = candidate;
-  }
-}
 
 interface AsanaProject {
   gid: string;

@@ -272,6 +272,8 @@ async fn triage_completion(
         tool_choice: None,
         max_tokens: Some(MAP_MAX_TOKENS),
         additional_params: None,
+        reasoning: None,
+        cache_breakpoints: Default::default(),
     };
     client.completion(completion).await
 }
@@ -418,7 +420,8 @@ mod tests {
 
     fn response(text: &str, finish_reason: FinishReason) -> CompletionResponse {
         CompletionResponse {
-            choice: rig_core::OneOrMany::one(rig_core::completion::AssistantContent::text(text)),
+            choice: vec![rig_core::completion::AssistantContent::text(text)],
+            origin: None,
             finish_reason,
             usage: nitpicker_agent::llm::TokenUsage::default(),
             selected_model: None,

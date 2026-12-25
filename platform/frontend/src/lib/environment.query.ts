@@ -1,9 +1,15 @@
 import {
+  archestraApiClient,
   archestraApiSdk,
   type archestraApiTypes,
   type EnvironmentDefaultableResource,
 } from "@archestra/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { toBulkOutcome } from "@/lib/bulk-action";
@@ -14,6 +20,8 @@ export const environmentKeys = {
   all: ["environments"] as const,
   list: () => [...environmentKeys.all, "list"] as const,
   k8sCapabilities: () => [...environmentKeys.all, "k8s-capabilities"] as const,
+  playwrightBrowsers: () =>
+    [...environmentKeys.all, "playwright-browsers"] as const,
 };
 
 export type EnvironmentList =
@@ -55,6 +63,28 @@ export function useEnvironments(enabled = true) {
   });
 }
 
+/** The built-in browser of one environment; `environmentId` null is Default. */
+type EnvironmentPlaywrightBrowser = {
+  environmentId: string | null;
+  serverId: string | null;
+};
+
+export function useEnvironmentPlaywrightBrowsers(enabled = true) {
+  return useQuery({
+    queryKey: environmentKeys.playwrightBrowsers(),
+    queryFn: async () => {
+      // The endpoint is not in the API reference, so the generated client has
+      // no function for it.
+      const { data, error } = await archestraApiClient.get<{
+        200: EnvironmentPlaywrightBrowser[];
+      }>({ url: "/api/environments/playwright-browsers" });
+      throwOnApiError(error);
+      return data ?? [];
+    },
+    enabled,
+  });
+}
+
 export function useK8sCapabilities(enabled = true) {
   return useQuery({
     queryKey: environmentKeys.k8sCapabilities(),
@@ -65,6 +95,39 @@ export function useK8sCapabilities(enabled = true) {
     },
     enabled,
     staleTime: 60 * 1000,
+  });
+}
+
+export type EnvironmentDetails =
+  archestraApiTypes.GetEnvironmentResponses["200"];
+export type EnvironmentDependent = EnvironmentDetails["dependents"][number];
+export type EnvironmentDependentKind = EnvironmentDependent["kind"];
+
+/**
+ * What uses an environment. With a destination, each dependent also says why
+ * that destination would refuse it, so the dialog can block the delete before
+ * anything moves.
+ */
+export function useEnvironmentDependents(
+  id: string | undefined,
+  targetEnvironmentId?: string,
+) {
+  return useQuery({
+    queryKey: [...environmentKeys.all, "dependents", id, targetEnvironmentId],
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.getEnvironment({
+        path: { id: id ?? "" },
+        query: targetEnvironmentId ? { targetEnvironmentId } : undefined,
+      });
+      throwOnApiError(error);
+      return {
+        dependents: data?.dependents ?? [],
+        usageLimitCount: data?.usageLimitCount ?? 0,
+      };
+    },
+    enabled: !!id,
+    staleTime: 0,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -173,26 +236,32 @@ export function useDefaultEnvironmentIdForResource(
 export function useDeleteEnvironment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
+    mutationFn: async (
+      params: string | { id: string; targetEnvironmentId?: string },
+    ) => {
+      const { id, targetEnvironmentId } =
+        typeof params === "string"
+          ? { id: params, targetEnvironmentId: undefined }
+          : params;
       const { data, error } = await archestraApiSdk.deleteEnvironment({
         path: { id },
+        query: { targetEnvironmentId },
       });
       if (error) {
         handleApiError(error);
-        return null;
+        throwOnApiError(error);
       }
       return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: environmentKeys.list() });
-      // Catalog items assigned to the deleted environment fall back to the
-      // virtual Default target (FK set null), so refresh catalog views too.
-      queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
-      queryClient.invalidateQueries({ queryKey: ["internal-mcp-catalog"] });
-      // Agents that were in the deleted environment fall back to the Default
-      // environment by the same FK.
-      queryClient.invalidateQueries({ queryKey: ["agents"] });
+      // Everything that used the environment now lives somewhere else.
+      invalidateMovedObjects(queryClient);
       toast.success("Environment deleted");
+    },
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: environmentKeys.all });
+      invalidateMovedObjects(queryClient);
     },
   });
 }
@@ -224,4 +293,26 @@ export function useBulkDeleteEnvironments() {
       queryClient.invalidateQueries({ queryKey: ["agents"] });
     },
   });
+}
+
+// ===================================================================
+// Internal helpers
+// ===================================================================
+
+/** The lists an environment delete can move objects out of. */
+function invalidateMovedObjects(
+  queryClient: ReturnType<typeof useQueryClient>,
+) {
+  for (const key of [
+    "mcp-catalog",
+    "internal-mcp-catalog",
+    "mcp-registry",
+    "mcp-servers",
+    "apps",
+    "agents",
+    "skills",
+    "connectors",
+  ]) {
+    queryClient.invalidateQueries({ queryKey: [key] });
+  }
 }

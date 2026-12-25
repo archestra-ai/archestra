@@ -7,33 +7,31 @@ const base = {
 };
 
 describe("buildOpenAiThinkingProviderOptions", () => {
-  test.each([
-    "anthropic",
-    "gemini",
-    "perplexity",
-  ])("leaves %s turns alone", (provider) => {
-    expect(
-      buildOpenAiThinkingProviderOptions({
-        ...base,
-        provider,
-        selectedModel: "gpt-5.2",
-      }),
-    ).toBeUndefined();
-  });
+  test.each(["anthropic", "gemini", "perplexity"])(
+    "leaves %s turns alone",
+    (provider) => {
+      expect(
+        buildOpenAiThinkingProviderOptions({
+          ...base,
+          provider,
+          selectedModel: "gpt-5.2",
+        }),
+      ).toBeUndefined();
+    },
+  );
 
-  test.each([
-    "low",
-    "medium",
-    "high",
-  ] as const)("%s reaches a reasoning model unchanged", (thinkingEffort) => {
-    expect(
-      buildOpenAiThinkingProviderOptions({
-        ...base,
-        selectedModel: "gpt-5.2",
-        thinkingEffort,
-      }),
-    ).toEqual({ reasoningEffort: thinkingEffort });
-  });
+  test.each(["low", "medium", "high"] as const)(
+    "%s reaches a reasoning model unchanged",
+    (thinkingEffort) => {
+      expect(
+        buildOpenAiThinkingProviderOptions({
+          ...base,
+          selectedModel: "gpt-5.2",
+          thinkingEffort,
+        }),
+      ).toEqual({ reasoningEffort: thinkingEffort });
+    },
+  );
 
   test("no chosen depth sends no effort, leaving the model's own in place", () => {
     // gpt-5.1 through 5.4 default to `none`, so a level here would switch
@@ -82,19 +80,19 @@ describe("buildOpenAiThinkingProviderOptions", () => {
 });
 
 describe("buildOpenAiThinkingProviderOptions on a self-hosted server", () => {
-  test.each([
-    "vllm",
-    "ollama",
-  ])("%s takes the depth verbatim, whatever the model is called", (provider) => {
-    // No vendor catalog can place these ids: the operator chose the name.
-    expect(
-      buildOpenAiThinkingProviderOptions({
-        provider,
-        selectedModel: "Qwen/Qwen3.8-27B",
-        thinkingEffort: "low",
-      }),
-    ).toEqual({ reasoningEffort: "low" });
-  });
+  test.each(["vllm", "ollama"])(
+    "%s takes the depth verbatim, whatever the model is called",
+    (provider) => {
+      // No vendor catalog can place these ids: the operator chose the name.
+      expect(
+        buildOpenAiThinkingProviderOptions({
+          provider,
+          selectedModel: "Qwen/Qwen3.8-27B",
+          thinkingEffort: "low",
+        }),
+      ).toEqual({ reasoningEffort: "low" });
+    },
+  );
 
   test("an unchosen depth still sends nothing", () => {
     expect(

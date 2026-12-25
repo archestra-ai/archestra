@@ -2,14 +2,14 @@
 
 import { E2eTestId, EnvironmentVariableSchema } from "@archestra/shared";
 import { Lock, Plus } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   FieldScopeSelect,
   type FieldScopeValue,
 } from "@/components/field-scope-select";
+import { useCredentialsPageHref } from "@/components/kit/settings-link";
+import Link from "@/components/link";
 import { RuntimeCredentialIcon } from "@/components/runtime-credential-icon";
-import { useCredentialsPageHref } from "@/components/settings-link";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -52,6 +52,17 @@ export interface CredentialBindingOption {
   allowedScopes: readonly FieldScopeValue[];
   /** False when the caller may not use it, so it cannot be newly attached. */
   canAttach?: boolean;
+  /**
+   * False when an organization credential has no value connected yet, so a
+   * run using it would fail. Undefined when each person connects their own.
+   */
+  connected?: boolean;
+  /** True when the caller may connect that missing value. */
+  canConnect?: boolean;
+  /** Each person signs in with GitHub for their own value. */
+  githubSignIn?: boolean;
+  /** The caller has connected their own value. */
+  personallyConnected?: boolean;
 }
 
 export type EnvironmentVariableDialogMode = "add" | "edit";

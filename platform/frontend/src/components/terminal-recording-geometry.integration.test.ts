@@ -58,7 +58,7 @@ test("replays legacy redraws through real xterm at each recovered grid", async (
       [66, 57],
       [208, 57],
     ];
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: split at recorded terminal size events
+    // oxlint-disable-next-line no-control-regex -- split at recorded terminal size events
     const frames = recording.content.split(/(?=\x1b\]777;)/);
     for (const [index, frame] of frames.entries()) {
       await new Promise<void>((resolve) => terminal.write(frame, resolve));

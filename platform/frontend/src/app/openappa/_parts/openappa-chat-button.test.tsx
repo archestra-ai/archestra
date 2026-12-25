@@ -166,38 +166,43 @@ test.each([
     children: "Ask",
     target: { kind: "mcp_gateway" as const, id: "gateway", name: "Research" },
   },
-])("$children lists only missing permissions and cannot navigate", async (props) => {
-  server.use(
-    http.get(`${api}/api/agents/chat-roster`, () => HttpResponse.json([agent])),
-    http.get(`${api}/api/user/permissions`, () =>
-      HttpResponse.json({
-        chat: ["read"],
-        agent: ["read"],
-        skill: ["read"],
-        mcpGateway: ["read"],
-        guardrailsPolicy: [],
-        log: ["read"],
-      }),
-    ),
-  );
-  show(props);
-  const button = await screen.findByRole("button", { name: props.children });
-  await waitFor(() =>
-    expect(button).toHaveAccessibleDescription(
-      props.promptKey === "writeValidations"
-        ? "Missing permissions: Guardrails Policy (read, update), Chats (create)"
-        : "Missing permissions: Chats (create), Guardrails Policy (read)",
-    ),
-  );
-  await userEvent.click(button);
-  expect(
-    screen.queryByRole("link", { name: props.children }),
-  ).not.toBeInTheDocument();
-  await userEvent.unhover(button);
-  await userEvent.hover(button);
-  const tooltip = await screen.findByRole("tooltip");
-  expect(tooltip).toHaveTextContent("Missing permissions");
-  expect(tooltip).toHaveTextContent("Chats: create");
-  expect(tooltip).toHaveTextContent("Guardrails Policy: read");
-  expect(tooltip).not.toHaveTextContent("Diagnostics");
-});
+])(
+  "$children lists only missing permissions and cannot navigate",
+  async (props) => {
+    server.use(
+      http.get(`${api}/api/agents/chat-roster`, () =>
+        HttpResponse.json([agent]),
+      ),
+      http.get(`${api}/api/user/permissions`, () =>
+        HttpResponse.json({
+          chat: ["read"],
+          agent: ["read"],
+          skill: ["read"],
+          mcpGateway: ["read"],
+          guardrailsPolicy: [],
+          log: ["read"],
+        }),
+      ),
+    );
+    show(props);
+    const button = await screen.findByRole("button", { name: props.children });
+    await waitFor(() =>
+      expect(button).toHaveAccessibleDescription(
+        props.promptKey === "writeValidations"
+          ? "Missing permissions: Guardrails Policy (read, update), Chats (create)"
+          : "Missing permissions: Chats (create), Guardrails Policy (read)",
+      ),
+    );
+    await userEvent.click(button);
+    expect(
+      screen.queryByRole("link", { name: props.children }),
+    ).not.toBeInTheDocument();
+    await userEvent.unhover(button);
+    await userEvent.hover(button);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Missing permissions");
+    expect(tooltip).toHaveTextContent("Chats: create");
+    expect(tooltip).toHaveTextContent("Guardrails Policy: read");
+    expect(tooltip).not.toHaveTextContent("Diagnostics");
+  },
+);

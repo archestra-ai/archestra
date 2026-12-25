@@ -1,3 +1,4 @@
+import type { archestraApiTypes } from "@archestra/shared";
 import { makeAgent } from "../src/mocks/data/agents";
 import { makeLlmProviderApiKey } from "../src/mocks/data/llm-keys";
 import { expect, test } from "./fixtures";
@@ -56,7 +57,17 @@ for (const viewport of [
       await mswControl.use({
         method: "get",
         url: "/api/openappa/github-sync",
-        body: { enabled: true, hasPolicy: false, source: null },
+        body: {
+          selfService: {
+            enabled: false,
+            setting: false,
+            directory: "mcp",
+            autoMerge: { enabled: false, setting: false },
+          },
+          enabled: true,
+          hasPolicy: false,
+          source: null,
+        },
       });
       await mswControl.use({
         method: "get",
@@ -89,6 +100,7 @@ for (const viewport of [
         body: {
           batteries: [],
           unusedAliases: [],
+          repositoryFiles: [],
           rootRevision: 1,
           lastError: null,
           composition: {
@@ -119,7 +131,22 @@ for (const viewport of [
       await mswControl.use({
         method: "get",
         url: "/api/guardrails-deployment",
-        body: { enabled: false, featureEnabled: true, active: false },
+        body: {
+          mode: "off",
+          personApproval: "ask",
+          enforcedMarks: [],
+          enabled: false,
+          featureEnabled: true,
+          active: false,
+          unsupportedClientAction: "bypass",
+          humanApprovalMode: "block",
+          unapprovableBlockMode: "refuse",
+          environmentOverrides: [],
+          annotatorModelId: null,
+          annotatorLlmApiKeyId: null,
+          reviewSummaryModelId: null,
+          reviewSummaryLlmApiKeyId: null,
+        } satisfies archestraApiTypes.GetGuardrailsDeploymentResponses[200],
       });
       await mswControl.use({
         method: "get",
@@ -188,10 +215,11 @@ for (const viewport of [
           body: { modelId: null, chatApiKeyId: null },
         },
       ]);
-      await page.goto("/openappa/policy");
-      const policySource = page.getByText("Read-only source", {
-        exact: true,
-      });
+      await page.goto("/openappa/policy/workspace");
+      // The bar names the open file's kind only in the Source view.
+      const policySource = page
+        .getByTestId("policy-file-kind")
+        .filter({ hasText: "Organization policy" });
       await expect(policySource).toBeInViewport();
       await expect(
         page.getByRole("button", { name: "Save & apply" }),
@@ -213,7 +241,7 @@ for (const viewport of [
       // Git sync and enforcement live in Settings → Guardrails.
       await page.goto("/settings/guardrails");
       await expect(
-        page.getByRole("switch", { name: "Enforce the policy" }),
+        page.getByRole("combobox", { name: "Guardrails mode" }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Set up Git sync" }).click();
       // The title follows the step, so hold the dialog by its role.
@@ -248,7 +276,7 @@ for (const viewport of [
       await page.screenshot({ path: testInfo.outputPath("github-dialog.png") });
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(dialog).toBeHidden();
-      await page.goto("/openappa/policy");
+      await page.goto("/openappa/policy/workspace");
       await expect(
         page.getByRole("heading", { name: "Policy Beta" }),
       ).toBeVisible();

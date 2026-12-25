@@ -8,6 +8,10 @@ import { AdvancedSection } from "@/components/advanced-section";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { formatExpiration } from "@/components/create-virtual-key-dialog";
 import {
+  AutoRoutersField,
+  useCanSetAutoRouters,
+} from "@/components/credential-billing/auto-routers-field";
+import {
   BudgetFields,
   type SpendCapValue,
 } from "@/components/credential-billing/budget-fields";
@@ -33,9 +37,10 @@ import {
   useHasPermissions,
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
+import { useAvailableAutoRouters } from "@/lib/auto-routing.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useModelPools } from "@/lib/model-pools.query";
-import { useMyTeams } from "@/lib/teams/team.query";
+import { useManagedTeams } from "@/lib/teams/team.query";
 import { useUpdateVirtualApiKey } from "@/lib/virtual-api-keys.query";
 
 export type EditableVirtualKey =
@@ -71,7 +76,11 @@ export function EditVirtualKeyDialog({
   // through once they load.
   const [modelPoolIds, setModelPoolIds] = useState<string[]>();
   const canSetModelPools = useCanSetModelPools();
-  const { data: pools } = useModelPools({ enabled: canSetModelPools });
+  const { data: canReadPools } = useHasPermissions({ llmModel: ["read"] });
+  const { data: pools, isLoading: poolsLoading } = useModelPools({
+    enabled: canSetModelPools || canReadPools === true,
+    toastOnError: false,
+  });
   const grantedPoolIds = useMemo(
     () =>
       (pools ?? [])
@@ -87,16 +96,42 @@ export function EditVirtualKeyDialog({
       { ids: [...grantedPoolIds].sort() },
       { ids: [...modelPoolIds].sort() },
     );
-  const { data: myTeams = [] } = useMyTeams({ includeDescendants: true });
+  // Undefined until edited, like the pools.
+  const [autoRouterIds, setAutoRouterIds] = useState<string[]>();
+  const canSetAutoRouters = useCanSetAutoRouters();
+  const { data: canReadRouters } = useHasPermissions({
+    llmProviderApiKey: ["read"],
+  });
+  const { data: autoRouters, isLoading: routersLoading } =
+    useAvailableAutoRouters({
+      enabled: canSetAutoRouters || canReadRouters === true,
+    });
+  const grantedRouterIds = useMemo(
+    () =>
+      (autoRouters ?? [])
+        .filter((router) =>
+          virtualKey ? router.virtualApiKeyIds.includes(virtualKey.id) : false,
+        )
+        .map((router) => router.id),
+    [autoRouters, virtualKey],
+  );
+  const autoRoutersChanged =
+    autoRouterIds !== undefined &&
+    hasUnsavedChanges(
+      { ids: [...grantedRouterIds].sort() },
+      { ids: [...autoRouterIds].sort() },
+    );
+  const { data: managedTeams = [] } = useManagedTeams({
+    includeDescendants: true,
+  });
   const canManageTeamCap =
     !!virtualKey?.billingTeamId &&
-    myTeams.some(
+    managedTeams.some(
       (team) =>
-        team.myRole === "admin" &&
-        (team.id === virtualKey.billingTeamId ||
-          team.descendantTeams?.some(
-            (child) => child.id === virtualKey.billingTeamId,
-          )),
+        team.id === virtualKey.billingTeamId ||
+        team.descendantTeams?.some(
+          (child) => child.id === virtualKey.billingTeamId,
+        ),
     );
   const { data: canManageLimits } = useHasPermissions({
     llmLimit: ["update", "delete"],
@@ -135,6 +170,7 @@ export function EditVirtualKeyDialog({
     setBillingTeamId(virtualKey.billingTeamId);
     setSpendCap(initialSpendCap);
     setModelPoolIds(undefined);
+    setAutoRouterIds(undefined);
     initialSnapshotRef.current = {
       name: virtualKey.name,
       includeFutureProviders: virtualKey.includeFutureProviders,
@@ -180,6 +216,7 @@ export function EditVirtualKeyDialog({
             labels: finalLabels,
             ...billing,
             ...(modelPoolsChanged && { modelPoolIds }),
+            ...(autoRoutersChanged && { autoRouterIds }),
           },
     });
     if (result) onOpenChange(false);
@@ -197,10 +234,32 @@ export function EditVirtualKeyDialog({
     spendCap,
     modelPoolIds,
     modelPoolsChanged,
+    autoRouterIds,
+    autoRoutersChanged,
   ]);
 
   if (!virtualKey) return null;
-  const standardReady = includeFutureProviders || providerApiKeyIds.length > 0;
+  const hasModelPools =
+    (modelPoolIds ?? grantedPoolIds).length > 0 ||
+    // A key owner need not be a pool manager. Keep metadata edits possible
+    // without fetching its pools; the server validates the retained grants.
+    (!canSetModelPools &&
+      modelPoolIds === undefined &&
+      !virtualKey.includeFutureProviders &&
+      virtualKey.providerApiKeys.length === 0);
+  const hasAutoRouters =
+    (autoRouterIds ?? grantedRouterIds).length > 0 ||
+    // Same as the pools: an owner who cannot list routers keeps the key's own.
+    (!canSetAutoRouters &&
+      autoRouterIds === undefined &&
+      modelPoolIds === undefined &&
+      !virtualKey.includeFutureProviders &&
+      virtualKey.providerApiKeys.length === 0);
+  const standardReady =
+    includeFutureProviders ||
+    providerApiKeyIds.length > 0 ||
+    hasModelPools ||
+    hasAutoRouters;
   const canSubmit =
     name.trim().length > 0 &&
     (isPassthrough || standardReady) &&
@@ -208,6 +267,7 @@ export function EditVirtualKeyDialog({
   const isDirty =
     permissionsDirty ||
     modelPoolsChanged ||
+    autoRoutersChanged ||
     (initialSnapshotRef.current !== null &&
       hasUnsavedChanges(initialSnapshotRef.current, {
         name,
@@ -257,7 +317,9 @@ export function EditVirtualKeyDialog({
         { id: "connect", label: "Connect", status: "Code samples" },
       ]}
       onActiveSectionChange={setActiveSection}
-      onSubmit={() => void handleUpdate()}
+      onSubmit={() => {
+        if (canSubmit) void handleUpdate();
+      }}
       headerExtra={
         <CreatedByHeader
           createdBy={virtualKey.createdBy}
@@ -299,6 +361,7 @@ export function EditVirtualKeyDialog({
           <ResourceAccessSection
             resource="llmVirtualKey"
             id={virtualKey.id}
+            labels={virtualKey.labels}
             registerSave={registerPermissionsSave}
             onDirtyChange={setPermissionsDirty}
           />
@@ -360,6 +423,12 @@ export function EditVirtualKeyDialog({
               onChange={setModelPoolIds}
             />
           )}
+          {canSetAutoRouters && !isPassthrough && (
+            <AutoRoutersField
+              value={autoRouterIds ?? grantedRouterIds}
+              onChange={setAutoRouterIds}
+            />
+          )}
         </div>
       )}
       {activeSection === "connect" && (
@@ -367,10 +436,28 @@ export function EditVirtualKeyDialog({
           keyType={virtualKey.keyType}
           mappedProviderKeys={virtualKey.providerApiKeys}
           includeFutureProviders={virtualKey.includeFutureProviders}
+          hasGrantedRoutes={
+            grantedPoolIds.length > 0 ||
+            grantedRouterIds.length > 0 ||
+            // Preserve the guide for legacy pool/router-only keys when this
+            // viewer cannot confirm the routes. If both lists have loaded,
+            // don't infer a grant: the last pool, router or provider may have
+            // been deleted after the key was saved.
+            ((pools === undefined || autoRouters === undefined) &&
+              virtualKey.keyType === "standard" &&
+              !virtualKey.includeFutureProviders &&
+              virtualKey.providerApiKeys.length === 0)
+          }
+          routesPending={poolsLoading || routersLoading}
+          routesUnavailable={
+            virtualKey.keyType === "standard" &&
+            (pools === undefined || autoRouters === undefined)
+          }
           connectionBaseUrl={connectionBaseUrl}
           name={virtualKey.name}
           expiration={formatExpiration(virtualKey.expiresAt)}
           visibleTo={null}
+          virtualApiKeyId={virtualKey.id}
         />
       )}
     </TabbedDialogShell>

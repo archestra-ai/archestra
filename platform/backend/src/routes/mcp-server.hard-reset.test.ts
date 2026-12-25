@@ -1620,12 +1620,10 @@ describe("POST /api/mcp_server/:id/hard-reset", () => {
     makeUser,
     makeMember,
   }) => {
-    const { requiredEndpointPermissionsMap } = await import(
-      "@archestra/shared/access-control"
-    );
-    const { isMcpInstallationAdmin } = await import(
-      "@/auth/mcp-catalog-permissions"
-    );
+    const { requiredEndpointPermissionsMap } =
+      await import("@archestra/shared/access-control");
+    const { isMcpInstallationAdmin } =
+      await import("@/auth/mcp-catalog-permissions");
 
     expect(requiredEndpointPermissionsMap[RouteId.HardResetMcpServer]).toEqual({
       mcpServerInstallation: ["update"],

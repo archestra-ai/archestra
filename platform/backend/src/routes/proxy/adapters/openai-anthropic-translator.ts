@@ -22,7 +22,7 @@ type OpenAiRequest = OpenAi.Types.ChatCompletionsRequest;
 type OpenAiResponse = OpenAi.Types.ChatCompletionsResponse;
 type OpenAiChunk = OpenAi.Types.ChatCompletionChunk;
 
-// biome-ignore lint/suspicious/noExplicitAny: both wires carry fields the Zod schemas don't describe
+// oxlint-disable-next-line typescript/no-explicit-any -- both wires carry fields the Zod schemas don't describe
 type Loose = any;
 
 /** An Anthropic stream event, as the Anthropic adapter's stream adapter reads it. */

@@ -114,6 +114,8 @@ class KnowledgeSettingsService {
         model,
         apiKey: resolved.apiKey,
         baseUrl: resolved.baseUrl,
+        azureIdentity: resolved.azureIdentity,
+        vertexAiSettings: resolved.vertexAiSettings,
         dimensions: modelRow.embeddingDimensions,
         provider: resolved.provider,
       });
@@ -166,6 +168,7 @@ class KnowledgeSettingsService {
           provider: resolved.provider,
           apiKey: resolved.apiKey,
           baseUrl: resolved.baseUrl,
+          azureIdentity: resolved.azureIdentity,
           model,
           query: "hello",
           documents: ["hello world"],
@@ -185,6 +188,7 @@ class KnowledgeSettingsService {
         modelName: model,
         baseUrl: resolved.baseUrl,
         chatApiKeyId: keyId,
+        vertexAiSettings: resolved.vertexAiSettings,
       });
       const result = await generateObject({
         model: llmModel,
@@ -287,6 +291,7 @@ class KnowledgeSettingsService {
         modelName: model,
         baseUrl: resolved.baseUrl,
         chatApiKeyId: keyId,
+        vertexAiSettings: resolved.vertexAiSettings,
       });
       // Success is the call being accepted end to end (transport serialized
       // the file part, the endpoint took it, the model answered) — the reply's

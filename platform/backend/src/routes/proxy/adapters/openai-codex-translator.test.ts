@@ -339,58 +339,59 @@ describe("codexResponsesStreamToChatChunks + fold", () => {
     });
   });
 
-  it.each([
-    "added",
-    "arguments.done",
-    "item.done",
-    "completed",
-  ])("preserves single-call arguments supplied only by %s", async (source) => {
-    const item = {
-      id: "fc_lookup",
-      call_id: "call_lookup",
-      type: "function_call",
-      name: "public_lookup",
-      arguments: '{"topic":"batch-case"}',
-    };
-    const events = [
-      {
-        type: "response.output_item.added",
-        item: { ...item, arguments: source === "added" ? item.arguments : "" },
-      },
-      ...(source === "arguments.done"
-        ? [
-            {
-              type: "response.function_call_arguments.done",
-              item_id: item.id,
-              arguments: item.arguments,
-            },
-          ]
-        : []),
-      ...(source === "item.done"
-        ? [{ type: "response.output_item.done", item }]
-        : []),
-      {
-        type: "response.completed",
-        response: {
-          output: source === "completed" ? [item] : [],
-          usage: null,
+  it.each(["added", "arguments.done", "item.done", "completed"])(
+    "preserves single-call arguments supplied only by %s",
+    async (source) => {
+      const item = {
+        id: "fc_lookup",
+        call_id: "call_lookup",
+        type: "function_call",
+        name: "public_lookup",
+        arguments: '{"topic":"batch-case"}',
+      };
+      const events = [
+        {
+          type: "response.output_item.added",
+          item: {
+            ...item,
+            arguments: source === "added" ? item.arguments : "",
+          },
         },
-      },
-    ];
-    const adapter = new OpenAIStreamAdapter();
-    for await (const chunk of codexResponsesStreamToChatChunks({
-      stream: streamOf(events),
-      ...base,
-    })) {
-      adapter.processChunk(chunk);
-    }
-    expect(adapter.state.toolCalls).toEqual([
-      { id: item.call_id, name: item.name, arguments: item.arguments },
-    ]);
-    expect(adapter.toProviderResponse().choices[0].finish_reason).toBe(
-      "tool_calls",
-    );
-  });
+        ...(source === "arguments.done"
+          ? [
+              {
+                type: "response.function_call_arguments.done",
+                item_id: item.id,
+                arguments: item.arguments,
+              },
+            ]
+          : []),
+        ...(source === "item.done"
+          ? [{ type: "response.output_item.done", item }]
+          : []),
+        {
+          type: "response.completed",
+          response: {
+            output: source === "completed" ? [item] : [],
+            usage: null,
+          },
+        },
+      ];
+      const adapter = new OpenAIStreamAdapter();
+      for await (const chunk of codexResponsesStreamToChatChunks({
+        stream: streamOf(events),
+        ...base,
+      })) {
+        adapter.processChunk(chunk);
+      }
+      expect(adapter.state.toolCalls).toEqual([
+        { id: item.call_id, name: item.name, arguments: item.arguments },
+      ]);
+      expect(adapter.toProviderResponse().choices[0].finish_reason).toBe(
+        "tool_calls",
+      );
+    },
+  );
 
   it("preserves one assistant batch with interleaved calls and completed snapshots", async () => {
     const items = [
@@ -546,76 +547,76 @@ describe("codexResponsesStreamToChatChunks + fold", () => {
     ]);
   });
 
-  it.each([
-    "",
-    '{"case_id":',
-    "null",
-    "[]",
-    '"text"',
-  ])("leaves malformed or non-object provider arguments %j unchanged for refusal", async (argumentsText) => {
-    const adapter = new OpenAIStreamAdapter();
-    for await (const chunk of codexResponsesStreamToChatChunks({
-      stream: streamOf([
-        {
-          type: "response.output_item.added",
-          item: {
-            id: "fc_invalid",
-            call_id: "call_invalid",
-            type: "function_call",
-            name: "approval_action",
-            arguments: "",
+  it.each(["", '{"case_id":', "null", "[]", '"text"'])(
+    "leaves malformed or non-object provider arguments %j unchanged for refusal",
+    async (argumentsText) => {
+      const adapter = new OpenAIStreamAdapter();
+      for await (const chunk of codexResponsesStreamToChatChunks({
+        stream: streamOf([
+          {
+            type: "response.output_item.added",
+            item: {
+              id: "fc_invalid",
+              call_id: "call_invalid",
+              type: "function_call",
+              name: "approval_action",
+              arguments: "",
+            },
           },
-        },
-        {
-          type: "response.function_call_arguments.done",
-          item_id: "fc_invalid",
-          arguments: argumentsText,
-        },
-        { type: "response.completed", response: { usage: null } },
-      ]),
-      ...base,
-    })) {
-      adapter.processChunk(chunk);
-    }
-    expect(adapter.state.toolCalls[0].arguments).toBe(argumentsText);
-    expect(
-      adapter.toProviderResponse().choices[0].message.tool_calls?.[0],
-    ).toMatchObject({ function: { arguments: argumentsText } });
-  });
+          {
+            type: "response.function_call_arguments.done",
+            item_id: "fc_invalid",
+            arguments: argumentsText,
+          },
+          { type: "response.completed", response: { usage: null } },
+        ]),
+        ...base,
+      })) {
+        adapter.processChunk(chunk);
+      }
+      expect(adapter.state.toolCalls[0].arguments).toBe(argumentsText);
+      expect(
+        adapter.toProviderResponse().choices[0].message.tool_calls?.[0],
+      ).toMatchObject({ function: { arguments: argumentsText } });
+    },
+  );
 
   it.each([
     { arguments: '{"topic":"different"}' },
     { name: "other_action", arguments: '{"topic":"batch-case"}' },
     { call_id: "call_other", arguments: '{"topic":"batch-case"}' },
-  ])("refuses inconsistent final call snapshots %j before emitting any tool calls", async (override) => {
-    const chunks: OpenAi.Types.ChatCompletionChunk[] = [];
-    const item = {
-      id: "fc_consistent",
-      call_id: "call_consistent",
-      type: "function_call",
-      name: "public_lookup",
-      arguments: '{"topic":"batch-case"}',
-    };
-    await expect(
-      (async () => {
-        for await (const chunk of codexResponsesStreamToChatChunks({
-          stream: streamOf([
-            { type: "response.output_item.added", item },
-            {
-              type: "response.completed",
-              response: { output: [{ ...item, ...override }], usage: null },
-            },
-          ]),
-          ...base,
-        })) {
-          chunks.push(chunk);
-        }
-      })(),
-    ).rejects.toMatchObject({ statusCode: 502 });
-    expect(chunks.every((chunk) => !chunk.choices[0].delta.tool_calls)).toBe(
-      true,
-    );
-  });
+  ])(
+    "refuses inconsistent final call snapshots %j before emitting any tool calls",
+    async (override) => {
+      const chunks: OpenAi.Types.ChatCompletionChunk[] = [];
+      const item = {
+        id: "fc_consistent",
+        call_id: "call_consistent",
+        type: "function_call",
+        name: "public_lookup",
+        arguments: '{"topic":"batch-case"}',
+      };
+      await expect(
+        (async () => {
+          for await (const chunk of codexResponsesStreamToChatChunks({
+            stream: streamOf([
+              { type: "response.output_item.added", item },
+              {
+                type: "response.completed",
+                response: { output: [{ ...item, ...override }], usage: null },
+              },
+            ]),
+            ...base,
+          })) {
+            chunks.push(chunk);
+          }
+        })(),
+      ).rejects.toMatchObject({ statusCode: 502 });
+      expect(chunks.every((chunk) => !chunk.choices[0].delta.tool_calls)).toBe(
+        true,
+      );
+    },
+  );
 
   it("refuses an unknown argument item instead of attaching it to the first call", async () => {
     await expect(
@@ -644,54 +645,55 @@ describe("codexResponsesStreamToChatChunks + fold", () => {
     ).rejects.toMatchObject({ statusCode: 502 });
   });
 
-  it.each([
-    "incomplete",
-    "failed",
-    "eof",
-  ])("does not emit held executable calls after %s", async (terminal) => {
-    const chunks: OpenAi.Types.ChatCompletionChunk[] = [];
-    const run = async () => {
-      for await (const chunk of codexResponsesStreamToChatChunks({
-        stream: streamOf([
-          {
-            type: "response.output_item.added",
-            item: {
-              id: "fc_partial",
-              call_id: "call_partial",
-              type: "function_call",
-              name: "approval_action",
-              arguments: '{"case_id":"batch-case"}',
+  it.each(["incomplete", "failed", "eof"])(
+    "does not emit held executable calls after %s",
+    async (terminal) => {
+      const chunks: OpenAi.Types.ChatCompletionChunk[] = [];
+      const run = async () => {
+        for await (const chunk of codexResponsesStreamToChatChunks({
+          stream: streamOf([
+            {
+              type: "response.output_item.added",
+              item: {
+                id: "fc_partial",
+                call_id: "call_partial",
+                type: "function_call",
+                name: "approval_action",
+                arguments: '{"case_id":"batch-case"}',
+              },
             },
-          },
-          ...(terminal === "eof"
-            ? []
-            : [
-                {
-                  type: `response.${terminal}`,
-                  response: {
-                    status: terminal,
-                    incomplete_details: { reason: "max_output_tokens" },
-                    error: { message: "generation failed" },
-                    usage: null,
+            ...(terminal === "eof"
+              ? []
+              : [
+                  {
+                    type: `response.${terminal}`,
+                    response: {
+                      status: terminal,
+                      incomplete_details: { reason: "max_output_tokens" },
+                      error: { message: "generation failed" },
+                      usage: null,
+                    },
                   },
-                },
-              ]),
-        ]),
-        ...base,
-      })) {
-        chunks.push(chunk);
-      }
-    };
-    await expect(run()).rejects.toMatchObject({
-      statusCode: 502,
-      isIncompleteTerminal: terminal === "incomplete",
-      completion: { status: terminal === "eof" ? "incomplete" : terminal },
-    });
-    expect(chunks.every((chunk) => !chunk.choices[0].finish_reason)).toBe(true);
-    expect(chunks.every((chunk) => !chunk.choices[0].delta.tool_calls)).toBe(
-      true,
-    );
-  });
+                ]),
+          ]),
+          ...base,
+        })) {
+          chunks.push(chunk);
+        }
+      };
+      await expect(run()).rejects.toMatchObject({
+        statusCode: 502,
+        isIncompleteTerminal: terminal === "incomplete",
+        completion: { status: terminal === "eof" ? "incomplete" : terminal },
+      });
+      expect(chunks.every((chunk) => !chunk.choices[0].finish_reason)).toBe(
+        true,
+      );
+      expect(chunks.every((chunk) => !chunk.choices[0].delta.tool_calls)).toBe(
+        true,
+      );
+    },
+  );
 
   it("throws on response.failed instead of masking it as a successful turn", async () => {
     const events = [
@@ -707,98 +709,97 @@ describe("codexResponsesStreamToChatChunks + fold", () => {
     ).rejects.toMatchObject({ statusCode: 502 });
   });
 
-  it.each([
-    "max_output_tokens",
-    "content_filter",
-    "max_messages",
-  ])("carries partial text and usage in a typed incomplete failure (%s)", async (reason) => {
-    const events = [
-      { type: "response.output_text.delta", delta: "partial" },
-      {
-        type: "response.incomplete",
-        response: {
-          id: "resp_incomplete",
-          status: "incomplete",
-          usage: { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
-          incomplete_details: { reason },
+  it.each(["max_output_tokens", "content_filter", "max_messages"])(
+    "carries partial text and usage in a typed incomplete failure (%s)",
+    async (reason) => {
+      const events = [
+        { type: "response.output_text.delta", delta: "partial" },
+        {
+          type: "response.incomplete",
+          response: {
+            id: "resp_incomplete",
+            status: "incomplete",
+            usage: { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
+            incomplete_details: { reason },
+          },
         },
-      },
-    ];
-    await expect(
-      foldChatChunksToResponse({
-        chunks: codexResponsesStreamToChatChunks({
-          stream: streamOf(events),
+      ];
+      await expect(
+        foldChatChunksToResponse({
+          chunks: codexResponsesStreamToChatChunks({
+            stream: streamOf(events),
+            ...base,
+          }),
           ...base,
         }),
-        ...base,
-      }),
-    ).rejects.toMatchObject({
-      statusCode: 502,
-      isIncompleteTerminal: true,
-      completion: {
-        object: "chat.completion",
-        status: "incomplete",
-        provider_response_id: "resp_incomplete",
-        incomplete_details: { reason },
-        choices: [
-          {
-            message: { content: "partial" },
-            finish_reason:
-              reason === "content_filter" ? "content_filter" : "length",
-          },
-        ],
-        usage: { prompt_tokens: 5, completion_tokens: 2 },
-      },
-    });
-  });
+      ).rejects.toMatchObject({
+        statusCode: 502,
+        isIncompleteTerminal: true,
+        completion: {
+          object: "chat.completion",
+          status: "incomplete",
+          provider_response_id: "resp_incomplete",
+          incomplete_details: { reason },
+          choices: [
+            {
+              message: { content: "partial" },
+              finish_reason:
+                reason === "content_filter" ? "content_filter" : "length",
+            },
+          ],
+          usage: { prompt_tokens: 5, completion_tokens: 2 },
+        },
+      });
+    },
+  );
 
-  it.each([
-    false,
-    true,
-  ])("rejects tool-free clean EOF rather than minting stop (partial=%s)", async (partial) => {
-    await expect(
-      collect(
-        codexResponsesStreamToChatChunks({
-          stream: streamOf(
-            partial
-              ? [
-                  {
-                    type: "response.created",
-                    response: {
-                      id: "resp_eof",
-                      usage: {
-                        input_tokens: 3,
-                        output_tokens: 2,
-                        total_tokens: 5,
+  it.each([false, true])(
+    "rejects tool-free clean EOF rather than minting stop (partial=%s)",
+    async (partial) => {
+      await expect(
+        collect(
+          codexResponsesStreamToChatChunks({
+            stream: streamOf(
+              partial
+                ? [
+                    {
+                      type: "response.created",
+                      response: {
+                        id: "resp_eof",
+                        usage: {
+                          input_tokens: 3,
+                          output_tokens: 2,
+                          total_tokens: 5,
+                        },
                       },
                     },
-                  },
-                  { type: "response.output_text.delta", delta: "partial" },
-                ]
-              : [],
-          ),
-          ...base,
-        }),
-      ),
-    ).rejects.toMatchObject({
-      isIncompleteTerminal: false,
-      completion: {
-        status: "incomplete",
-        incomplete_details: null,
-        error: { code: "proxy_stream_incomplete" },
-        choices: [
-          {
-            message: { content: partial ? "partial" : null },
-            finish_reason: "error",
-          },
-        ],
-        ...(partial
-          ? {
-              provider_response_id: "resp_eof",
-              usage: { prompt_tokens: 3, completion_tokens: 2 },
-            }
-          : {}),
-      },
-    });
-  });
+                    { type: "response.output_text.delta", delta: "partial" },
+                  ]
+                : [],
+            ),
+            ...base,
+          }),
+        ),
+      ).rejects.toMatchObject({
+        isIncompleteTerminal: false,
+        completion: {
+          status: "incomplete",
+          incomplete_details: null,
+          error: { code: "proxy_stream_incomplete" },
+          choices: [
+            {
+              message: { content: partial ? "partial" : null },
+              finish_reason: "error",
+            },
+          ],
+          ...(partial
+            ? {
+                provider_response_id: "resp_eof",
+                usage: { prompt_tokens: 3, completion_tokens: 2 },
+              }
+            : {}),
+        },
+      });
+    },
+  );
 });

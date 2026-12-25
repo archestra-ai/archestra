@@ -13,9 +13,9 @@ type DeleteConfirmDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  description: string | React.ReactNode;
+  description?: string | React.ReactNode;
   isPending: boolean;
-  onConfirm: () => void;
+  onConfirm: () => unknown;
   confirmLabel?: string;
   pendingLabel?: string;
   confirmDisabled?: boolean;
@@ -28,13 +28,17 @@ type DeleteConfirmDialogProps = {
   /**
    * Text the user must type before confirming, for removals that are hard to
    * undo outside the app — so a stray click cannot delete the wrong thing.
+   * The dialog then has one full-width button, as GitHub's repository deletion.
    */
   confirmationPhrase?: string;
+  /** Options of the removal, above the phrase to type. */
+  children?: React.ReactNode;
   /**
    * Keeps the confirm button disabled for this long after the dialog opens,
    * so a notice about what else goes with the removal gets read first.
    */
   confirmDelayMs?: number;
+  headerClassName?: string;
 };
 
 export function DeleteConfirmDialog({
@@ -49,7 +53,9 @@ export function DeleteConfirmDialog({
   confirmDisabled = false,
   confirmVariant = "destructive",
   confirmationPhrase,
+  children,
   confirmDelayMs,
+  headerClassName,
 }: DeleteConfirmDialogProps) {
   const inputId = useId();
   const [typed, setTyped] = useState("");
@@ -72,12 +78,17 @@ export function DeleteConfirmDialog({
     coolingDown ||
     (confirmationPhrase !== undefined && typed.trim() !== confirmationPhrase);
 
+  const confirm = () => {
+    if (open && !blocked) onConfirm();
+  };
+
   return (
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
       title={title}
       description={description}
+      headerClassName={headerClassName}
       size="small"
     >
       <DialogForm
@@ -86,26 +97,26 @@ export function DeleteConfirmDialog({
           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) {
             return;
           }
-          e.preventDefault();
-          if (blocked) {
+          // A held Enter repeats; only the press itself confirms.
+          if (e.repeat) {
+            e.preventDefault();
             return;
           }
-          onConfirm();
+          e.preventDefault();
+          confirm();
         }}
         onSubmit={(e) => {
           e.preventDefault();
-          if (blocked) {
-            return;
-          }
-          onConfirm();
+          confirm();
         }}
       >
+        {children ? <DialogBody>{children}</DialogBody> : null}
         {confirmationPhrase !== undefined && (
           <DialogBody className="flex flex-col gap-2">
             <Label htmlFor={inputId}>
               <span>
-                Type <span className="font-mono">{confirmationPhrase}</span> to
-                confirm
+                To confirm, type &quot;{confirmationPhrase}&quot; in the box
+                below
               </span>
             </Label>
             <Input
@@ -119,14 +130,30 @@ export function DeleteConfirmDialog({
           </DialogBody>
         )}
         <DialogStickyFooter className="mt-0 border-t-0 shadow-none">
+          {confirmationPhrase === undefined ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+          ) : null}
           <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
+            type="submit"
+            variant={confirmVariant}
+            className={confirmationPhrase === undefined ? undefined : "w-full"}
+            disabled={blocked}
+            // `isPending` reaches this button one render after the click
+            // that started the request, and the second click of a double
+            // click lands inside that gap: the removal was sent twice, and
+            // the repeat came back "not found" for one that had just worked.
+            // The browser counts the clicks of a double click, so the second
+            // is refused by its count, with no timer to guess the gap.
+            onClick={(event) => {
+              if (event.detail > 1) event.preventDefault();
+            }}
           >
-            Cancel
-          </Button>
-          <Button type="submit" variant={confirmVariant} disabled={blocked}>
             {isPending ? pendingLabel : confirmLabel}
           </Button>
         </DialogStickyFooter>

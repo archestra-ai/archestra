@@ -4,6 +4,10 @@ import { sql } from "drizzle-orm";
 import db from "@/database";
 import { describe, expect, test } from "@/test";
 
+// @test-database own: the upgrade test drops and re-creates a table with a
+// foreign key, which crashed a database a CI worker had carried across many
+// files (see OWN_DATABASE_MARKER in src/test/setup.ts).
+
 const statements = fs
   .readFileSync(path.join(__dirname, "0584_public_lady_vermin.sql"), "utf8")
   .split("--> statement-breakpoint")

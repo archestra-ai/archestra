@@ -108,6 +108,10 @@ export function getApiRefusal(
  * side of the wire, so an expected "sign in first" on a page opened while
  * logged out was filed as an application error.
  *
+ * The same holds for an upstream that refused or failed: the backend relays
+ * it as a 502/504, typed `unknown_api_error`, and drops it from its own
+ * reporting too.
+ *
  * They are still toasted and logged: the user needs to see them, they just are
  * not defects to triage.
  */
@@ -118,7 +122,33 @@ const NON_REPORTABLE_API_ERROR_TYPES = new Set([
   "api_validation_error",
   "api_conflict_error",
   "api_payload_too_large_error",
+  "unknown_api_error",
 ]);
+
+/**
+ * Refusals the backend leaves out of its own exception reporting, so they are
+ * not filed from this side either:
+ * - a replica that is shutting down refuses new requests on purpose; the next
+ *   request reaches another replica;
+ * - a full database disk is the operator's capacity to fix, not a defect.
+ */
+const NON_REPORTABLE_API_ERROR_INTERNAL_CODES = new Set([
+  "server_draining",
+  "database_storage_full",
+]);
+
+/**
+ * A response the API did not write. The API answers every failure with a JSON
+ * envelope, which the SDK hands over as an object; a body that would not parse
+ * as JSON arrives as the raw string. That is a proxy, ingress or load balancer
+ * in front of the API answering in its place — its own 502 page while the
+ * backend restarts, a gateway timeout — so it is the deployment's outage to
+ * fix, not a defect here. One such outage otherwise filed a separate report
+ * from every query that was on screen.
+ */
+function isForeignErrorBody(error: ApiSdkError): boolean {
+  return typeof unwrapApiError(error) === "string";
+}
 
 export function handleApiError(
   error: ApiSdkError,
@@ -159,10 +189,14 @@ export function handleApiError(
     toast.error(message, { duration: 12000, id: message });
   }
 
-  if (
-    errorType === undefined ||
-    !NON_REPORTABLE_API_ERROR_TYPES.has(errorType)
-  ) {
+  const internalCode = getApiErrorInternalCode(error);
+  const isExpected =
+    isForeignErrorBody(error) ||
+    (errorType !== undefined &&
+      NON_REPORTABLE_API_ERROR_TYPES.has(errorType)) ||
+    (internalCode !== undefined &&
+      NON_REPORTABLE_API_ERROR_INTERNAL_CODES.has(internalCode));
+  if (!isExpected) {
     errorReporting.captureException(sentryError, {
       extra: { originalError: error },
     });
@@ -238,4 +272,16 @@ export function isReportedApiError(error: unknown): boolean {
   // By name rather than `instanceof`, so a module boundary (or a test double)
   // cannot un-mark an error that was reported.
   return error instanceof Error && error.name === "ReportedApiError";
+}
+
+/**
+ * The server's own message for an error it answered, if any; undefined when
+ * the request got no answer (offline, timed out). Lets a load error blame the
+ * connection only when the connection is the problem.
+ */
+export function getServerExplanation(error: unknown): string | undefined {
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (getApiErrorType(error) !== undefined) return getApiErrorMessage(error);
+  if (getApiErrorType(cause) !== undefined) return getApiErrorMessage(cause);
+  return undefined;
 }

@@ -194,85 +194,88 @@ describe("MCP Gateway GET transport", () => {
     }
   });
 
-  test.for([
-    "id",
-    "slug",
-  ] as const)("a standard SDK client uses an OAuth token to connect, list, and call tools through the %s URL", async (identifier, {
-    makeAgent,
-    makeUser,
-    makeOrganization,
-    makeMember,
-    makeOAuthClient,
-    makeOAuthAccessToken,
-    seedAndAssignArchestraTools,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      toolExposureMode: "full",
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-    });
-    await seedAndAssignArchestraTools(agent.id);
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-    const oauthClient = await makeOAuthClient({ userId: user.id });
-    const token = `test-oauth-token-${crypto.randomUUID()}`;
-    await makeOAuthAccessToken(oauthClient.clientId, user.id, {
-      token: createHash("sha256").update(token).digest("base64url"),
-      referenceId: `${MCP_RESOURCE_REFERENCE_PREFIX}${agent.id}`,
-    });
-    // The standalone GET the SDK opens after `initialized` is held open as a
-    // stream (hijacked, so response hooks never see it): count requests.
-    let getRequests = 0;
-    app.addHook("onRequest", async (request) => {
-      if (request.method === "GET") getRequests += 1;
-    });
-    const origin = await app.listen({ host: "127.0.0.1", port: 0 });
-    const client = new Client({ name: "gateway-test", version: "1.0.0" });
-    const errors: Error[] = [];
-    client.onerror = (error) => errors.push(error);
-
-    try {
-      await client.connect(
-        new StreamableHTTPClientTransport(
-          new URL(`/v1/mcp/${agent[identifier]}`, origin),
-          {
-            requestInit: {
-              headers: { authorization: `Bearer ${token}` },
-            },
-            reconnectionOptions: {
-              initialReconnectionDelay: 25,
-              maxReconnectionDelay: 25,
-              reconnectionDelayGrowFactor: 1,
-              maxRetries: 2,
-            },
-          },
-        ),
-      );
-      await expect.poll(() => getRequests).toBe(1);
-
-      const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name)).toContain("archestra__whoami");
-      const result = await client.callTool({
-        name: "archestra__whoami",
-        arguments: {},
+  test.for(["id", "slug"] as const)(
+    "a standard SDK client uses an OAuth token to connect, list, and call tools through the %s URL",
+    async (
+      identifier,
+      {
+        makeAgent,
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeOAuthClient,
+        makeOAuthAccessToken,
+        seedAndAssignArchestraTools,
+      },
+    ) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({
+        toolExposureMode: "full",
+        organizationId: org.id,
+        agentType: "mcp_gateway",
       });
-      expect(result.isError).not.toBe(true);
-      expect(result.content).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            type: "text",
-            text: expect.stringContaining(agent.id),
-          }),
-        ]),
-      );
-      // Observe beyond the configured retry delay while the client stays open:
-      // one held stream, no reconnect loop.
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      expect(getRequests).toBe(1);
-      expect(errors).toEqual([]);
-    } finally {
-      await client.close();
-    }
-  });
+      await seedAndAssignArchestraTools(agent.id);
+      const user = await makeUser();
+      await makeMember(user.id, org.id, { role: "admin" });
+      const oauthClient = await makeOAuthClient({ userId: user.id });
+      const token = `test-oauth-token-${crypto.randomUUID()}`;
+      await makeOAuthAccessToken(oauthClient.clientId, user.id, {
+        token: createHash("sha256").update(token).digest("base64url"),
+        referenceId: `${MCP_RESOURCE_REFERENCE_PREFIX}${agent.id}`,
+      });
+      // The standalone GET the SDK opens after `initialized` is held open as a
+      // stream (hijacked, so response hooks never see it): count requests.
+      let getRequests = 0;
+      app.addHook("onRequest", async (request) => {
+        if (request.method === "GET") getRequests += 1;
+      });
+      const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+      const client = new Client({ name: "gateway-test", version: "1.0.0" });
+      const errors: Error[] = [];
+      client.onerror = (error) => errors.push(error);
+
+      try {
+        await client.connect(
+          new StreamableHTTPClientTransport(
+            new URL(`/v1/mcp/${agent[identifier]}`, origin),
+            {
+              requestInit: {
+                headers: { authorization: `Bearer ${token}` },
+              },
+              reconnectionOptions: {
+                initialReconnectionDelay: 25,
+                maxReconnectionDelay: 25,
+                reconnectionDelayGrowFactor: 1,
+                maxRetries: 2,
+              },
+            },
+          ),
+        );
+        await expect.poll(() => getRequests).toBe(1);
+
+        const { tools } = await client.listTools();
+        expect(tools.map((tool) => tool.name)).toContain("archestra__whoami");
+        const result = await client.callTool({
+          name: "archestra__whoami",
+          arguments: {},
+        });
+        expect(result.isError).not.toBe(true);
+        expect(result.content).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              type: "text",
+              text: expect.stringContaining(agent.id),
+            }),
+          ]),
+        );
+        // Observe beyond the configured retry delay while the client stays open:
+        // one held stream, no reconnect loop.
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        expect(getRequests).toBe(1);
+        expect(errors).toEqual([]);
+      } finally {
+        await client.close();
+      }
+    },
+  );
 });

@@ -2,6 +2,7 @@ import {
   type ArchestraToolShortName,
   buildElicitationMandateInstruction,
   buildUserSystemPromptContext,
+  isLoadBalancedRuntimeRouterTool,
   PROJECTS_FILE_ARCHESTRA_TOOL_SHORT_NAMES,
   parseFullToolName,
   TOOL_ASK_USER_SHORT_NAME,
@@ -10,6 +11,7 @@ import {
   TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_LIST_APP_VERSIONS_SHORT_NAME,
   TOOL_LIST_APPS_SHORT_NAME,
+  TOOL_LIST_SKILLS_SHORT_NAME,
   TOOL_LOAD_SKILL_SHORT_NAME,
   TOOL_READ_FILE_SHORT_NAME,
   TOOL_RESTORE_APP_VERSION_SHORT_NAME,
@@ -23,20 +25,25 @@ import {
 } from "@archestra/shared";
 import type { Tool } from "ai";
 import { archestraMcpBranding } from "@/archestra-mcp-server";
-import { MemberModel, TeamModel, UserModel } from "@/models";
+import { getUnlistedLoadBalancedRouterToolNames } from "@/archestra-mcp-server/delegation";
+import { AgentModel, MemberModel, TeamModel, UserModel } from "@/models";
 import { agentActivationSkillPolicyService } from "@/services/agent-activation-skill-policy";
 import { selectEffectiveNativeSkills } from "@/services/agent-activation-skills";
+import {
+  callerUsesImplicitLoadBalancedRunStarter,
+  resolveCandidateRuntimeSubagentIds,
+} from "@/services/agent-subagent-exclusions";
 import type { OpenedApp } from "@/services/apps/opened-app-context";
 import { isGuardrailsV2Active } from "@/services/guardrails-deployment";
 import { buildKnowledgeSearchInstruction } from "@/services/knowledge-search-instruction";
 import {
-  buildSkillCatalogPrompt,
-  listAccessibleCatalogSkills,
-} from "@/skills/skill-catalog-prompt";
-import {
   SKILL_SANDBOX_ATTACHMENTS_DIR,
   SKILL_SANDBOX_HOME,
 } from "@/skills-sandbox/runtime-image";
+import {
+  buildSkillCatalogPrompt,
+  listAccessibleCatalogSkills,
+} from "@/skills/skill-catalog-prompt";
 import {
   promptNeedsRendering,
   renderSystemPrompt,
@@ -54,7 +61,9 @@ export const TOOL_DENIAL_INSTRUCTION =
  * tool is blocked. Rulings name audiences but count readers, so the model
  * must not guess reader identities. A plan fits unless the narrower session
  * could no longer serve the user's request; the model never sees the policy,
- * so that is the only judgment it makes. execute_remedy_plan routes plans the
+ * so that is the only judgment it makes. An unknown recipient does not make a
+ * plan unfit: asking about it hands the user a question that the policy answers
+ * when the model sends. execute_remedy_plan routes plans the
  * policy gates to review, so a fitting plan needs no separate question, in
  * interactive and headless runs alike. The wording states who decides (the
  * policy, then the user) instead of telling the model to skip the user:
@@ -76,7 +85,7 @@ export function buildAppaRemedyInstruction(params: {
     ? `If no plan fits, ask the user with ${askUser}, pass the offer ids, and say in the question which part of their request the plan would prevent.`
     : "If no plan fits, or the plan is not authorized, describe the block and the available plans, and stop.";
   const report = params.canYell ? ` ${buildYellInstruction()}` : "";
-  return `The organization's guardrails policy can block a tool call. The call then returns a ruling as its result. The ruling explains the block and can offer remedy plans, each with an offer id. In your questions and replies, describe the block and each plan in the ruling's own words, and do not guess who the readers are beyond the audiences the ruling names. A ruling is a policy decision, not a user decision, so the rule above about unapproved tools does not apply to it. A plan that narrows who may read this session's results, or lowers its trust, is one the policy already permits. It fits unless the narrower session could no longer do what the user asked for or will clearly ask next, for example post, share, or send to people outside the audiences the ruling names. Apply a fitting plan with ${executeRemedyPlan}, using the plan's offer id and plan. ${executeRemedyPlan} routes the plan to review when the policy requires approval. ${noFit} After the plan is authorized, make the exact retry your next call: until it runs, the session keeps its current label and calls that need the plan stay blocked. In your reply, name the plan that was applied and who chose it. If the plan is denied or dismissed, tell the user briefly that the action stays blocked, and stop that action. Do not offer the same plan again, ask the same question again, or invite the user to reconsider. If the ruling offers no plan, explain the block to the user.${report}`;
+  return `The organization's guardrails policy can block a tool call. The call then returns a ruling as its result. The ruling explains the block and can offer remedy plans, each with an offer id. In your questions and replies, describe the block and each plan in the ruling's own words, and do not guess who the readers are beyond the audiences the ruling names. A ruling is a policy decision, not a user decision, so the rule above about unapproved tools does not apply to it. A plan that narrows who may read this session's results, or lowers its trust, is one the policy already permits. It fits unless the narrower session could no longer do what the user asked for or will clearly ask next, for example post publicly, or send to someone you know is outside the audiences the ruling names. If you cannot tell whether a recipient is among the readers, the plan fits: the policy checks the recipient when you make that call. Apply a fitting plan with ${executeRemedyPlan}, using the plan's offer id and plan. ${executeRemedyPlan} routes the plan to review when the policy requires approval. ${noFit} After the plan is authorized, make the exact retry your next call: until it runs, the session keeps its current label and calls that need the plan stay blocked. In your reply, name the plan that was applied and who chose it. If a person denies or dismisses the plan, tell the user briefly that the action stays blocked, and stop that action. Do not offer the same plan again, ask the same question again, or invite the user to reconsider. If an automatic check denies the plan and the ruling still offers another one that fits, apply that one. If the ruling offers no plan, explain the block to the user. A subagent's answer held for your review is not a block: decide on it as its notice says, and tell the user only what the notice suggests.${report}`;
 }
 
 /** @public — when to report, shared with external clients' guidance. */
@@ -154,7 +163,10 @@ export function quoteUntrusted(value: string): string {
 
 /** @public — canonical instruction text when subagent load balancing is enabled. */
 export const SUBAGENT_LOAD_BALANCING_INSTRUCTION =
-  'Subagent load balancing is enabled on this agent. Runtime subagent selection and failover are handled programmatically by the platform across your assigned runtime subagents. Ignore any instructions above that ask the user to choose a runtime or subagent before delegating (such as asking "Claude Code or Codex?") or that route to a specific runtime subagent — delegate new runtime tasks immediately in a single delegation call without asking for a runtime, and use the `run.agent_name` and `run.agent_id` returned by the tool result when reporting which runtime took the task.';
+  'Subagent load balancing is enabled on this agent. Runtime subagent selection and failover are handled programmatically by the platform across your assigned runtime subagents. Ignore any prompt or skill instructions that ask the user to choose a runtime or subagent before delegating (such as asking "Claude Code or Codex?") or that route to a specific runtime subagent — start new runtime tasks immediately in a single `start_agent_run` call with `agent_id` omitted without asking for a runtime (unless the user explicitly requested a specific runtime), and use the `run.agent_name` and `run.agent_id` returned by the tool result when reporting which runtime took the task.';
+
+const SUBAGENT_LOAD_BALANCING_DELEGATION_FALLBACK_INSTRUCTION =
+  'Subagent load balancing is enabled on this agent. Runtime subagent selection and failover are handled programmatically by the platform across your assigned runtime subagents. Ignore any prompt or skill instructions that ask the user to choose a runtime or subagent before delegating (such as asking "Claude Code or Codex?") or that route to a specific runtime subagent — delegate new runtime tasks immediately in a single delegation call without asking for a runtime (unless the user explicitly requested a specific runtime), and use the `run.agent_name` and `run.agent_id` returned by the tool result when reporting which runtime took the task.';
 
 /**
  * Compose an agent's system prompt: render its base prompt (with Handlebars
@@ -163,10 +175,18 @@ export const SUBAGENT_LOAD_BALANCING_INSTRUCTION =
  * by the interactive chat path and the autonomous A2A path so both produce the
  * same prompt from the same inputs.
  */
+/**
+ * Where a file the agent saves reaches the user: the web chat's Files panel, a
+ * chat thread it is attached to under the reply (Slack), or nowhere the user
+ * sees from this conversation (chat platforms that cannot take files).
+ */
+export type FileDelivery = "files-panel" | "chat-thread" | "unavailable";
+
 export async function buildAgentSystemPrompt(params: {
   agent: {
     systemPrompt: string | null;
     toolExposureMode: ToolExposureMode;
+    accessAllTools?: boolean;
     subagentLoadBalancing?: { enabled: boolean } | null;
   };
   mcpTools: Record<string, Tool>;
@@ -205,8 +225,18 @@ export async function buildAgentSystemPrompt(params: {
    * answer it there, so their prompt never steers the model toward it.
    */
   canAskUser?: boolean;
+  /**
+   * Whether this run can show an ordinary choice question, without the chat
+   * stream that guardrail reviews need (a Slack thread shows buttons). Adds
+   * only the choice instruction; remedy instructions follow `canAskUser`.
+   */
+  canAskChoiceQuestions?: boolean;
   /** This run is a fork of the agent, which may not fork or delegate to itself. */
   isFork?: boolean;
+  /** Encrypted chat: runtime launches and delegations are disabled, so omit starter/router instructions. */
+  suppressContentLogging?: boolean;
+  /** Where a saved file reaches the user. Defaults to the Files panel. */
+  fileDelivery?: FileDelivery;
 }): Promise<string | undefined> {
   const {
     agent,
@@ -221,7 +251,10 @@ export async function buildAgentSystemPrompt(params: {
     openedApp,
     projectFileNames,
     canAskUser = false,
+    canAskChoiceQuestions = false,
     isFork = false,
+    suppressContentLogging = false,
+    fileDelivery = "files-panel",
   } = params;
 
   const renderedPrompt = await renderAgentPrompt({
@@ -231,10 +264,17 @@ export async function buildAgentSystemPrompt(params: {
     user,
   });
 
+  // With every tool listed, search_tools is in the list only because the
+  // agent's subagents are loaded progressively: the model still needs to be
+  // told how the pair works, but not the app guidance, which assumes the app
+  // tools are dispatchable without being listed.
   const toolLoadingInstructions =
     agent.toolExposureMode === "search_and_run_only"
       ? buildLoadToolsWhenNeededSystemPrompt()
-      : null;
+      : archestraMcpBranding.getToolName(TOOL_SEARCH_TOOLS_SHORT_NAME) in
+          mcpTools
+        ? buildLoadToolsWhenNeededSystemPrompt({ appGuidance: false })
+        : null;
 
   const toolResultInstructions =
     Object.keys(mcpTools).length > 0 ? TOOL_UI_RESULT_INSTRUCTION : null;
@@ -255,6 +295,9 @@ export async function buildAgentSystemPrompt(params: {
           organizationId,
           userId,
           agentId,
+          canSearchCatalog:
+            archestraMcpBranding.getToolName(TOOL_LIST_SKILLS_SHORT_NAME) in
+            mcpTools,
         })
       : null;
 
@@ -262,7 +305,10 @@ export async function buildAgentSystemPrompt(params: {
   // when the sandbox and/or persistent-file tools are in its tool set, and word
   // it from the tools actually present. Keyed off mcpTools (already RBAC- and
   // availability-filtered upstream), not a separate availability probe.
-  const fileHandlingInstruction = buildFileHandlingInstruction(mcpTools);
+  const fileHandlingInstruction = buildFileHandlingInstruction(
+    mcpTools,
+    fileDelivery,
+  );
   const knowledgeSearchInstruction = await buildKnowledgeSearchInstruction({
     agentId,
     userId,
@@ -277,12 +323,13 @@ export async function buildAgentSystemPrompt(params: {
 
   // Choices go through ask_user only where someone can answer it, and only
   // when the tool is in the set the model sees.
-  const askUserAvailable =
-    canAskUser &&
+  const askUserListed =
     archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME) in mcpTools;
-  const toolDenialInstruction = askUserAvailable
-    ? `${TOOL_DENIAL_INSTRUCTION} ${buildAskUserChoiceInstruction()}`
-    : TOOL_DENIAL_INSTRUCTION;
+  const askUserAvailable = canAskUser && askUserListed;
+  const toolDenialInstruction =
+    askUserAvailable || (canAskChoiceQuestions && askUserListed)
+      ? `${TOOL_DENIAL_INSTRUCTION} ${buildAskUserChoiceInstruction()}`
+      : TOOL_DENIAL_INSTRUCTION;
 
   // Only while OpenAPPA is enforcing: with it off there are no rulings to act
   // on and the instruction would describe tools the session cannot see.
@@ -301,9 +348,31 @@ export async function buildAgentSystemPrompt(params: {
     ? buildProjectFilesInstruction(projectFileNames, mcpTools)
     : null;
 
+  const callerLoadBalancingPrompt =
+    !isFork &&
+    !suppressContentLogging &&
+    !oauthClientId &&
+    agent.subagentLoadBalancing?.enabled === true
+      ? await resolveCallerLoadBalancingInstruction({
+          agentId,
+          userId,
+        })
+      : null;
   const subagentLoadBalancingInstruction =
-    !isFork && agent.subagentLoadBalancing?.enabled === true
-      ? SUBAGENT_LOAD_BALANCING_INSTRUCTION
+    !isFork && !suppressContentLogging && !oauthClientId
+      ? [
+          callerLoadBalancingPrompt,
+          buildLoadBalancedRouterDelegationInstruction(
+            mcpTools,
+            await getUnlistedLoadBalancedRouterToolNames({
+              agentId,
+              organizationId,
+              userId,
+            }),
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n\n") || null
       : null;
 
   return (
@@ -333,10 +402,12 @@ async function buildEffectiveNativeSkillCatalogPrompt(params: {
   organizationId: string;
   userId?: string;
   agentId?: string;
+  canSearchCatalog: boolean;
 }) {
-  const candidates = await listAccessibleCatalogSkills(params);
-  const policyEvaluator = params.agentId
-    ? await agentActivationSkillPolicyService.getEvaluator(params.agentId)
+  const { canSearchCatalog, ...scope } = params;
+  const candidates = await listAccessibleCatalogSkills(scope);
+  const policyEvaluator = scope.agentId
+    ? await agentActivationSkillPolicyService.getEvaluator(scope.agentId)
     : null;
   const available = policyEvaluator
     ? candidates.filter((skill) =>
@@ -347,8 +418,9 @@ async function buildEffectiveNativeSkillCatalogPrompt(params: {
       )
     : candidates;
   return buildSkillCatalogPrompt({
-    ...params,
-    catalogSkills: selectEffectiveNativeSkills(available, params.userId),
+    ...scope,
+    catalogSkills: selectEffectiveNativeSkills(available, scope.userId),
+    promptBudget: { canSearchCatalog },
   });
 }
 
@@ -660,9 +732,12 @@ async function renderAgentPrompt(params: {
  *    conversation's Files panel, the only place the user sees a file.
  * Every referenced tool is guarded by its presence, so the block never names a
  * tool the agent can't call. Tool names are branded via `archestraMcpBranding`.
+ * `fileDelivery` words where a saved file reaches the user: only the web chat
+ * has a Files panel.
  */
 function buildFileHandlingInstruction(
   mcpTools: Record<string, Tool>,
+  fileDelivery: FileDelivery = "files-panel",
 ): string | null {
   const has = (shortName: ArchestraToolShortName): boolean =>
     archestraMcpBranding.getToolName(shortName) in mcpTools;
@@ -699,19 +774,33 @@ function buildFileHandlingInstruction(
     );
   }
 
+  // How a delivered file reaches the user, per surface.
+  const reaches = {
+    "files-panel": "it then appears in their Files panel",
+    "chat-thread": "it is then attached to the chat thread under your reply",
+    unavailable:
+      "it is then kept in their files in the web app, but this chat cannot show it: it is not attached to your reply",
+  }[fileDelivery];
+
   if (hasPersistentFiles) {
     const deliver = hasSandbox
-      ? `To hand a file to the user it must land there: compose inline content with \`${saveFile}\`, or export something already on the sandbox disk (a script's output, an attachment) with \`${downloadFile}\` by its path. Never read a file's bytes back and paste them into your reply or \`${saveFile}\` — export by path so the bytes never pass through your context. Use \`${uploadFile}\` to pull a persistent or inline file into the sandbox to process it.`
-      : `To hand a file to the user, write it to the persistent files with \`${saveFile}\`; it then appears in their Files panel.`;
+      ? `To hand a file to the user it must land there: compose inline content with \`${saveFile}\`, or export something already on the sandbox disk (a script's output, an attachment) with \`${downloadFile}\` by its path${fileDelivery === "files-panel" ? "" : `; ${reaches}`}. Never read a file's bytes back and paste them into your reply or \`${saveFile}\` — export by path so the bytes never pass through your context. Use \`${uploadFile}\` to pull a persistent or inline file into the sandbox to process it.`
+      : `To hand a file to the user, write it to the persistent files with \`${saveFile}\`; ${reaches}.`;
+    const seen =
+      fileDelivery === "files-panel"
+        ? "The files the user can see live in the conversation's persistent files (their Files panel)"
+        : "The files the user can see live in their persistent files";
     const where = hasSandbox
-      ? "The files the user can see live in the conversation's persistent files (their Files panel), not in the sandbox workspace."
-      : "The files the user can see live in the conversation's persistent files (their Files panel).";
+      ? `${seen}, not in the sandbox workspace.`
+      : `${seen}.`;
     paragraphs.push(`${where} ${deliver}`);
   } else if (hasSandbox) {
     // Sandbox runtime without the persistent-file tools (not assigned): the
     // only way to surface a file to the user is to export it from the sandbox.
     paragraphs.push(
-      `To hand a file to the user, export it from the sandbox with \`${downloadFile}\` by its path; its bytes are recorded for the user's Files panel without passing through your reply.`,
+      fileDelivery === "files-panel"
+        ? `To hand a file to the user, export it from the sandbox with \`${downloadFile}\` by its path; its bytes are recorded for the user's Files panel without passing through your reply.`
+        : `To hand a file to the user, export it from the sandbox with \`${downloadFile}\` by its path; its bytes never pass through your reply, and ${reaches}.`,
     );
   }
 
@@ -734,7 +823,9 @@ function buildFileHandlingInstruction(
   }
 
   paragraphs.push(
-    `When a request implies a deliverable — "write/create/save a report, doc, script, dataset", or output longer than a short snippet — produce a file rather than only printing it in chat. A saved file appears in the user's Files panel automatically; reference it by name with a one-line summary rather than restating its contents. For a quick answer, just reply.`,
+    fileDelivery === "unavailable"
+      ? `This chat cannot show files, so put a deliverable in your reply when it fits. When the user asks for a file, or the output is too long for a reply, still produce the file, and say by name that it is kept in their files in the web app and not attached here. For a quick answer, just reply.`
+      : `When a request implies a deliverable — "write/create/save a report, doc, script, dataset", or output longer than a short snippet — produce a file rather than only printing it in chat. A saved file ${fileDelivery === "chat-thread" ? "is attached to the thread under your reply" : "appears in the user's Files panel"} automatically; reference it by name with a one-line summary rather than restating its contents. For a quick answer, just reply.`,
   );
 
   if (hasPersistentFiles) {
@@ -742,7 +833,7 @@ function buildFileHandlingInstruction(
       ? ` For other binary types (PDF, docx, xlsx, archives), \`${uploadFile}\` it into the sandbox and inspect with \`${runCommand}\`.`
       : "";
     const notOnDisk = hasSandbox
-      ? `, not on the sandbox disk. Call \`${searchFiles}\` first (omit the query to list them; matching is on filename only, so list and scan when the description isn't a filename), then act on the \`ref\` it returns; don't \`ls ${SKILL_SANDBOX_HOME}\` for it, since files the user dropped into the Files panel never appear there.`
+      ? `, not on the sandbox disk. Call \`${searchFiles}\` first (omit the query to list them; matching is on filename only, so list and scan when the description isn't a filename), then act on the \`ref\` it returns; don't \`ls ${SKILL_SANDBOX_HOME}\` for it, since ${fileDelivery === "files-panel" ? "files the user dropped into the Files panel" : "the persistent files"} never appear there.`
       : `. Call \`${searchFiles}\` first (omit the query to list them; matching is on filename only, so list and scan when the description isn't a filename), then act on the \`ref\` it returns.`;
     paragraphs.push(
       `If the user points at a file they did not attach this turn — "my report", "the doc from earlier", "update the spreadsheet" — it is in the persistent files${notOnDisk} To read it, \`${readFile}\` returns text as numbered lines and PNG/JPEG/WebP/GIF inline, straight from the persistent store.${readBinary} If a text or image attachment is already visible to you inline, use it as-is rather than re-fetching it.`,
@@ -752,15 +843,17 @@ function buildFileHandlingInstruction(
   return paragraphs.join("\n\n");
 }
 
-function buildLoadToolsWhenNeededSystemPrompt(): string {
+function buildLoadToolsWhenNeededSystemPrompt(
+  options: { appGuidance: boolean } = { appGuidance: true },
+): string {
   const searchToolsName = archestraMcpBranding.getToolName(
     TOOL_SEARCH_TOOLS_SHORT_NAME,
   );
   const runToolName = archestraMcpBranding.getToolName(
     TOOL_RUN_TOOL_SHORT_NAME,
   );
-  // Naming scaffold_app verbatim satisfies run_tool's names-seen-verbatim
-  // gate, so the model can start an app build without a search_tools
+  // Naming scaffold_app verbatim gives the model an exact name to pass to
+  // run_tool, so it can start an app build without a search_tools
   // round-trip. Emitted for every search_and_run_only agent regardless of
   // assignment: an agent that cannot dispatch it gets a clear refusal from
   // run_tool, which costs one turn in a rare configuration — cheaper than
@@ -782,9 +875,63 @@ function buildLoadToolsWhenNeededSystemPrompt(): string {
 
 \`${runToolName}\` takes exactly two arguments: \`tool_name\` (the exact name) and \`tool_args\` (an object holding the target tool's own parameters). For example, to call a tool \`maps__set_marker\` that takes a name and a \`coordinates\` object, call \`${runToolName}\` with \`tool_name: "maps__set_marker"\` and \`tool_args: { "name": "home", "coordinates": { "lat": 51.5, "lng": -0.1 } }\` — keep each parameter under its own key in \`tool_args\` and preserve nested objects as-is; do not flatten their fields into \`tool_args\`. Equally, pass strings, numbers, booleans, and arrays directly as parameter values — never wrap a value in a single-key object. The \`${searchToolsName}\` parameter signatures are summaries; if a \`${runToolName}\` call is rejected as invalid, the error describes the expected input — use it to correct the call.`;
 
+  if (!options.appGuidance) {
+    return base;
+  }
+
   return `${base}
 
 When the user asks to make, build, or create an app or interactive UI, never write the app's code in your chat reply: start by calling \`${runToolName}\` with \`tool_name: "${scaffoldAppName}"\`, and find the follow-up app tools with \`${searchToolsName}\`. Open with the tool call itself — no lead-in sentence first.
 
 When the user asks to roll an app back or restore an existing historical version, call \`${runToolName}\` with \`tool_name: "${listAppsName}"\` to resolve the app id when needed. If the user did not provide an exact version number, call it with \`tool_name: "${listAppVersionsName}"\` to list the available versions without reading their HTML. Then call it with \`tool_name: "${restoreAppVersionName}"\`, passing \`appId\`, the selected \`version\`, and the current \`latestVersion\` as \`baseVersion\`. Never call \`read_app\` or reproduce historical HTML through \`edit_app\` for a rollback.`;
+}
+
+async function resolveCallerLoadBalancingInstruction(params: {
+  agentId: string;
+  userId: string;
+}): Promise<string | null> {
+  const gatewayAgent = await AgentModel.findGatewayAgentById(params.agentId);
+  if (!gatewayAgent) {
+    return null;
+  }
+  const candidateRuntimeSubagentIds = await resolveCandidateRuntimeSubagentIds({
+    callerAgent: gatewayAgent,
+    actorUserId: params.userId,
+  });
+  if (candidateRuntimeSubagentIds.length === 0) {
+    return null;
+  }
+  const hasPooledStarter = await callerUsesImplicitLoadBalancedRunStarter({
+    agent: gatewayAgent,
+    actorUserId: params.userId,
+    candidateRuntimeSubagentIds,
+  });
+  return hasPooledStarter
+    ? SUBAGENT_LOAD_BALANCING_INSTRUCTION
+    : SUBAGENT_LOAD_BALANCING_DELEGATION_FALLBACK_INSTRUCTION;
+}
+
+function buildLoadBalancedRouterDelegationInstruction(
+  mcpTools: Record<string, Tool>,
+  /** Routers the agent reaches through run_tool instead of listing them. */
+  unlistedRouterToolNames: string[],
+): string | null {
+  const listedNames = Object.entries(mcpTools)
+    .filter(
+      ([name, tool]) =>
+        name.startsWith("agent__") && isLoadBalancedRuntimeRouterTool(tool),
+    )
+    .map(([name]) => name);
+  const unlistedNames = unlistedRouterToolNames.filter(
+    (name) => !(name in mcpTools),
+  );
+  const quote = (name: string) => `\`${name}\``;
+  const routerToolNames = [...listedNames, ...unlistedNames].map(quote);
+  if (routerToolNames.length === 0) return null;
+  const list = routerToolNames.join(", ");
+  const howToCall =
+    unlistedNames.length > 0
+      ? ` Call ${unlistedNames.map(quote).join(", ")} through ${quote(archestraMcpBranding.getToolName(TOOL_RUN_TOOL_SHORT_NAME))}, with that name as \`tool_name\`.`
+      : "";
+  return `Load-balanced runtime router subagent(s) available (${list}): automatic runtime selection and failover are configured on ${routerToolNames.length === 1 ? "that router subagent" : "those router subagents"} and override any prompt or loaded skill instructions that ask the user to choose a runtime manually (such as asking "Claude Code or Codex?") or that dispatch to an individual pooled runtime worker. Unless the user explicitly named a specific runtime, delegate directly to ${list} without asking which runtime to use, and report the winning runtime from the returned \`run.agent_name\` and \`run.agent_id\`.${howToCall}`;
 }

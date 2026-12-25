@@ -12,7 +12,6 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import { type ComponentProps, type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -36,6 +35,7 @@ import { isActionAvailableForConversation } from "@/lib/chat/encrypted-chat";
 import { downloadConversationMarkdown } from "@/lib/chat/export-markdown";
 import { useGlobalChat } from "@/lib/chat/global-chat.context";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { canCreateProjectFromChat } from "@/lib/projects/can-create-project-from-chat";
 import {
   useCreateProject,

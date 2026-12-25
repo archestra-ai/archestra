@@ -10,8 +10,9 @@ import {
 } from "@/services/agent-runtime/runtime-credentials";
 import { CredentialAccess } from "@/services/credential-access";
 import { CredentialResolutionBatch } from "@/services/credentials";
+import { GitHubReconnectRequiredError } from "@/services/github-user-connection";
 import type {
-  AgentRuntime,
+  AgentRunUnavailableCredential,
   AgentRuntimeCredentialDeclaration,
   MissingAgentRuntimeCredential,
   ResolvedAgentRuntime,
@@ -33,6 +34,11 @@ type AgentRuntimeCredentialResolution = {
   renewableCredentials: Record<string, RenewableCredential>;
   missing: MissingAgentRuntimeCredential[];
   misconfigured: MissingAgentRuntimeCredential[];
+  /**
+   * Optional personal credentials the invoking person has not set up, or must
+   * connect again. The run starts without them; its reply links to setup.
+   */
+  unavailable: AgentRunUnavailableCredential[];
 };
 
 /**
@@ -45,13 +51,15 @@ export async function resolveAgentRuntimeCredentials(params: {
     Partial<
       Pick<
         ResolvedAgentRuntime,
-        "command" | "allowAgentSuppliedCredentialValues"
+        "command" | "claudeCode" | "allowAgentSuppliedCredentialValues"
       >
     >;
   organizationId: string;
   userId: string | null;
   authorizationUserId?: string | null;
   ephemeralCredentials?: Record<string, string>;
+  /** Whether the run uses a person's Claude subscription. */
+  usesClaudeSubscription?: boolean;
 }): Promise<AgentRuntimeCredentialResolution> {
   const { shared, perUser } = splitDeclarations(applicableCredentials(params));
   const effectiveEphemeral =
@@ -76,6 +84,7 @@ export async function resolveAgentRuntimeCredentials(params: {
   const renewableCredentials: Record<string, RenewableCredential> = {};
   const missing: MissingAgentRuntimeCredential[] = [];
   const misconfigured: MissingAgentRuntimeCredential[] = [];
+  const unavailable: AgentRunUnavailableCredential[] = [];
 
   if (shared.length > 0) {
     const bag = await readSharedBag(params.runtime.secretId);
@@ -133,6 +142,7 @@ export async function resolveAgentRuntimeCredentials(params: {
         renewableCredentials,
         missing,
         misconfigured,
+        unavailable,
       };
     }
     const legacyDeclarations = perUser.filter(
@@ -152,7 +162,7 @@ export async function resolveAgentRuntimeCredentials(params: {
         continue;
       }
       const credential = declaration.credentialId
-        ? await batch.resolve({
+        ? await resolvePersonalCredential(batch, {
             organizationId: params.organizationId,
             scope: "personal",
             userId: params.userId,
@@ -160,6 +170,17 @@ export async function resolveAgentRuntimeCredentials(params: {
             minimumValidityMs: 50 * 60_000,
           })
         : null;
+      if (credential === RECONNECT) {
+        if (declaration.required) {
+          missing.push({ ...toMissing(declaration), reconnect: true });
+        } else {
+          unavailable.push({
+            ...unavailableEntry(declaration),
+            reconnect: true,
+          });
+        }
+        continue;
+      }
       const value = declaration.credentialId
         ? credential?.value
         : resolved.values[declaration.key];
@@ -175,6 +196,8 @@ export async function resolveAgentRuntimeCredentials(params: {
         env[declaration.key] = value;
       } else if (declaration.required) {
         missing.push(toMissing(declaration));
+      } else {
+        unavailable.push(unavailableEntry(declaration));
       }
     }
   }
@@ -192,7 +215,17 @@ export async function resolveAgentRuntimeCredentials(params: {
     }
   }
 
-  return { env, renewableCredentials, missing, misconfigured };
+  return {
+    env,
+    renewableCredentials,
+    missing,
+    misconfigured,
+    unavailable: await settableByUser({
+      unavailable,
+      organizationId: params.organizationId,
+      userId: params.userId,
+    }),
+  };
 }
 
 /**
@@ -204,13 +237,15 @@ export async function preflightAgentRuntimeCredentials(params: {
     Partial<
       Pick<
         ResolvedAgentRuntime,
-        "command" | "allowAgentSuppliedCredentialValues"
+        "command" | "claudeCode" | "allowAgentSuppliedCredentialValues"
       >
     >;
   organizationId: string;
   userId: string | null;
   authorizationUserId?: string | null;
   ephemeralCredentials?: Record<string, string>;
+  /** Whether the run uses a person's Claude subscription. */
+  usesClaudeSubscription?: boolean;
   /**
    * Report organization credentials the caller may not run with as `missing`
    * entries marked `adminOnly`, instead of refusing the whole check. For the
@@ -218,6 +253,12 @@ export async function preflightAgentRuntimeCredentials(params: {
    * refuses.
    */
   reportAdminOnlyCredentials?: boolean;
+  /**
+   * Report stale personal connections (`reconnect: true`) even when the
+   * declaration is optional, so read-only setup checks can offer to reconnect
+   * without blocking launch preflight.
+   */
+  reportOptionalReconnect?: boolean;
 }): Promise<{
   configured: string[];
   missing: MissingAgentRuntimeCredential[];
@@ -317,19 +358,25 @@ export async function preflightAgentRuntimeCredentials(params: {
       const hasEphemeral =
         typeof effectiveEphemeral?.[declaration.key] === "string" &&
         effectiveEphemeral[declaration.key].length > 0;
+      const credential =
+        !hasEphemeral && declaration.credentialId
+          ? await resolvePersonalCredential(batch, {
+              organizationId: params.organizationId,
+              scope: "personal",
+              userId: params.userId,
+              credentialId: declaration.credentialId,
+            })
+          : null;
+      if (credential === RECONNECT) {
+        if (declaration.required || params.reportOptionalReconnect) {
+          missing.push({ ...toMissing(declaration), reconnect: true });
+        }
+        continue;
+      }
       const connected =
         hasEphemeral ||
         (declaration.credentialId
-          ? Boolean(
-              (
-                await batch.resolve({
-                  organizationId: params.organizationId,
-                  scope: "personal",
-                  userId: params.userId,
-                  credentialId: declaration.credentialId,
-                })
-              )?.value,
-            )
+          ? Boolean(credential?.value)
           : present.has(declaration.key));
       if (connected) {
         configured.push(declaration.key);
@@ -337,7 +384,7 @@ export async function preflightAgentRuntimeCredentials(params: {
         missing.push(toMissing(declaration));
       }
     }
-    const usable = await CredentialAccess.usableKeys({
+    const usable = await CredentialAccess.personallyConnectableKeys({
       organizationId: params.organizationId,
       userId: params.userId,
       keys: missing.flatMap((entry) =>
@@ -378,19 +425,44 @@ async function requireSharedCredentialAccess(params: {
     return;
   }
   // SPDX-SnippetEnd
-  const permitted = await userHasPermission(
-    params.userId,
-    params.organizationId,
-    "organizationSettings",
-    "update",
-  );
+  const permitted = await mayRunWithOrganizationCredentials({
+    organizationId: params.organizationId,
+    userId: params.userId,
+  });
   if (!permitted) {
     throw new SharedCredentialAccessDeniedError();
   }
 }
 
+/** Whether a person may run an Agent that holds an organization credential. */
+export function mayRunWithOrganizationCredentials(params: {
+  organizationId: string;
+  userId: string;
+}): Promise<boolean> {
+  return userHasPermission(
+    params.userId,
+    params.organizationId,
+    "organizationSettings",
+    "update",
+  );
+}
+
+/** The saved credentials whose organization value every run of a runtime holds. */
+export function organizationCredentialKeys(
+  runtime:
+    | { credentials?: AgentRuntimeCredentialDeclaration[] | null }
+    | null
+    | undefined,
+): string[] {
+  return (runtime?.credentials ?? []).flatMap((declaration) =>
+    declaration.scope !== "per_user" && declaration.credentialId
+      ? [declaration.credentialId]
+      : [],
+  );
+}
+
 /** A person without organization settings access tried to run with an organization credential. */
-class SharedCredentialAccessDeniedError extends ApiError {
+export class SharedCredentialAccessDeniedError extends ApiError {
   constructor() {
     super(
       403,
@@ -471,11 +543,10 @@ export async function validateEphemeralRuntimeCredential(params: {
       required: false,
     });
   } else if (existing.credentialId) {
-    await CredentialAccess.requireOnKey({
+    await CredentialAccess.requirePersonalConnect({
       organizationId: params.organizationId,
       userId: params.userId,
       key: existing.credentialId,
-      action: "use",
       message: `You don't have access to the "${existing.label}" credential. Ask an admin to share it with you.`,
     });
   }
@@ -522,12 +593,15 @@ export async function declarePersonalRuntimeCredential(params: {
   const credentials = [...(params.runtime.credentials ?? []), declaration];
   // Persist the declaration before the value: `setAgentRuntimeCredential`
   // refuses an undeclared key, and a stored value under a key the Agent does
-  // not declare would never be injected anyway.
+  // not declare would never be injected anyway. It is added to what the agent
+  // stores: a run reads some stored settings as they run, which must not be
+  // written back.
+  const stored = await AgentModel.findById(params.runtime.agentId);
+  if (!stored?.runtime) {
+    throw new ApiError(404, "Agent not found");
+  }
   await AgentModel.update(params.runtime.agentId, {
-    runtime: {
-      ...stripResolvedFields(params.runtime),
-      credentials,
-    },
+    runtime: { ...stored.runtime, credentials },
   });
 
   return {
@@ -551,16 +625,24 @@ export async function setAgentRuntimeCredential(params: {
   }
   const declaration = requireDeclaration(params.runtime, params.key);
 
-  // A value stored here is a value of the saved credential, so it takes the
-  // same grant the Credentials page asks for: `use` to add your own,
-  // `update` to set the organization's.
-  if (declaration.credentialId)
+  // A value stored here is a value of the saved credential. Your own takes
+  // what the Credentials page asks for, or an agent you may use that asks
+  // each person for it; the organization's takes `update`.
+  const refusal = `You don't have access to the "${declaration.label}" credential. Ask an admin to share it with you.`;
+  if (declaration.credentialId && declaration.scope === "per_user")
+    await CredentialAccess.requirePersonalConnect({
+      organizationId: params.organizationId,
+      userId: params.userId,
+      key: declaration.credentialId,
+      message: refusal,
+    });
+  else if (declaration.credentialId)
     await CredentialAccess.requireOnKey({
       organizationId: params.organizationId,
       userId: params.userId,
       key: declaration.credentialId,
-      action: declaration.scope === "per_user" ? "use" : "update",
-      message: `You don't have access to the "${declaration.label}" credential. Ask an admin to share it with you.`,
+      action: "update",
+      message: refusal,
     });
 
   if (declaration.scope === "per_user") {
@@ -750,6 +832,62 @@ async function readSharedBag(
   return secret.secret ?? {};
 }
 
+/**
+ * A personal value, or `RECONNECT` when the person's stored connection exists
+ * but no longer works. Other failures still propagate.
+ */
+async function resolvePersonalCredential(
+  batch: CredentialResolutionBatch,
+  params: Parameters<CredentialResolutionBatch["resolve"]>[0],
+): Promise<
+  Awaited<ReturnType<CredentialResolutionBatch["resolve"]>> | typeof RECONNECT
+> {
+  try {
+    return await batch.resolve(params);
+  } catch (error) {
+    if (error instanceof GitHubReconnectRequiredError) return RECONNECT;
+    throw error;
+  }
+}
+
+const RECONNECT = Symbol("reconnect");
+
+function unavailableEntry(
+  declaration: AgentRuntimeCredentialDeclaration,
+): AgentRunUnavailableCredential & { credentialId?: string } {
+  return {
+    key: declaration.key,
+    label: declaration.label,
+    ...(declaration.credentialId && { credentialId: declaration.credentialId }),
+  };
+}
+
+/**
+ * The unavailable credentials the person can set up themselves. A saved
+ * credential they may not connect a value of their own for is one only an
+ * administrator can share with them, so a link to set it up would lead nowhere.
+ */
+async function settableByUser(params: {
+  unavailable: Array<AgentRunUnavailableCredential & { credentialId?: string }>;
+  organizationId: string;
+  userId: string | null;
+}): Promise<AgentRunUnavailableCredential[]> {
+  const saved = params.unavailable.flatMap((entry) =>
+    entry.credentialId ? [entry.credentialId] : [],
+  );
+  const usable =
+    params.userId && saved.length > 0
+      ? await CredentialAccess.personallyConnectableKeys({
+          organizationId: params.organizationId,
+          userId: params.userId,
+          keys: saved,
+        })
+      : new Set<string>();
+  return params.unavailable.flatMap(({ credentialId, ...entry }) =>
+    credentialId && !usable.has(credentialId) ? [] : [entry],
+  );
+}
+
 function toMissing(
   declaration: AgentRuntimeCredentialDeclaration,
 ): MissingAgentRuntimeCredential {
@@ -772,22 +910,19 @@ async function deleteSecretQuietly(secretId: string): Promise<void> {
   }
 }
 
-/** `ResolvedAgentRuntime` carries server-only associations the column does not. */
-function stripResolvedFields(runtime: ResolvedAgentRuntime): AgentRuntime {
-  const { agentId, organizationId, environmentId, secretId, ...stored } =
-    runtime;
-  return stored;
-}
-
 // Claude Code owns subscription authentication. Legacy pasted tokens must not
-// block native sign-in or override the selected provider's billing.
+// block native sign-in or override the selected provider's billing on the
+// maintained Claude Code runtime, nor block a run on a person's Claude
+// subscription, where the run sets the token itself.
 function applicableCredentials(params: {
   runtime: Pick<ResolvedAgentRuntime, "agentId" | "credentials"> &
     Partial<Pick<ResolvedAgentRuntime, "command">>;
   organizationId: string;
   userId: string | null;
+  usesClaudeSubscription?: boolean;
 }) {
-  return isClaudeCodeRuntimeCommand(params.runtime.command?.[0])
+  return isClaudeCodeRuntimeCommand(params.runtime.command?.[0]) ||
+    params.usesClaudeSubscription === true
     ? params.runtime.credentials?.filter(
         ({ key }) => key !== "CLAUDE_CODE_OAUTH_TOKEN",
       )

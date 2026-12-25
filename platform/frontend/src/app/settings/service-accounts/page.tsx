@@ -8,13 +8,14 @@ import {
   Plus,
   Power,
   PowerOff,
+  StickyNote,
   Trash2,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { AgentNameCell } from "@/components/agent-name-cell";
 import { openRowOnPlainClick } from "@/components/agent-pages/row-click-shield";
+import { AssignedRoles } from "@/components/assigned-roles";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EntityLabelFilter } from "@/components/entity-label-filter";
 import {
@@ -24,13 +25,12 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { QueryLoadError } from "@/components/query-load-error";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { SearchInput } from "@/components/search-input";
 import { AccountHealthBadge } from "@/components/service-account-status-badge";
 import { TableRowActions } from "@/components/table-row-actions";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
@@ -56,19 +56,23 @@ import {
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
+import { useRouter } from "@/lib/navigation";
+import {
+  ACCOUNT_HEALTH_LABELS,
+  type AccountHealth,
+  getAccountHealth,
+} from "@/lib/service-account-status";
+import {
   type ServiceAccount,
   useBulkDeleteServiceAccounts,
   useBulkSetServiceAccountsDisabled,
   useDeleteServiceAccount,
   useServiceAccounts,
 } from "@/lib/service-account.query";
-import {
-  ACCOUNT_HEALTH_LABELS,
-  type AccountHealth,
-  getAccountHealth,
-} from "@/lib/service-account-status";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
-import { formatRoleName } from "@/lib/utils/role";
 import { useSetSettingsAction } from "../layout";
 import { CreateServiceAccountDialog } from "./_parts/create-service-account-dialog";
 
@@ -89,7 +93,7 @@ const STATUS_FILTERS: AccountHealth[] = [
 
 export default function ServiceAccountsSettingsPage() {
   const router = useRouter();
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const { searchParams, setFilters } = useDataTableQueryParams();
   const setActionButton = useSetSettingsAction();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const { data: canReadServiceAccounts, isPending: isCheckingPermissions } =
@@ -152,14 +156,13 @@ export default function ServiceAccountsSettingsPage() {
 
   const clearFilters = useCallback(
     () =>
-      updateQueryParams({
+      setFilters({
         search: null,
         role: null,
         status: null,
         labels: null,
-        page: "1",
       }),
-    [updateQueryParams],
+    [setFilters],
   );
 
   const filteredServiceAccounts = useMemo(() => {
@@ -167,7 +170,12 @@ export default function ServiceAccountsSettingsPage() {
     const now = new Date();
 
     return serviceAccounts.filter((account) => {
-      if (query && !account.name.toLowerCase().includes(query)) return false;
+      if (
+        query &&
+        !account.name.toLowerCase().includes(query) &&
+        !account.description?.toLowerCase().includes(query)
+      )
+        return false;
       if (roleFilter !== ALL && !account.role.split(",").includes(roleFilter))
         return false;
       if (
@@ -205,53 +213,66 @@ export default function ServiceAccountsSettingsPage() {
       canOnAccount(account, "update") || canOnAccount(account, "delete"),
   );
 
+  const iacManagedLabel = useIacManagedLabel();
   const setDisabled = bulkSetDisabled.mutate;
   const renderRowActions = useCallback(
-    (account: ServiceAccount) => (
-      <TableRowActions
-        itemName={account.name}
-        actions={[
-          ...(canOnAccount(account, "update")
-            ? [
-                {
-                  icon: <Pencil className="h-4 w-4" />,
-                  label: "Edit service account",
-                  onClick: () =>
-                    router.push(
-                      `/settings/service-accounts/${account.id}/edit`,
+    (account: ServiceAccount) => {
+      const lockedReason = iacManagedLockReason(
+        account.labels,
+        iacManagedLabel,
+      );
+      const lockedState = lockedReason
+        ? { disabled: true, disabledTooltip: lockedReason }
+        : {};
+      return (
+        <TableRowActions
+          itemName={account.name}
+          actions={[
+            ...(canOnAccount(account, "update")
+              ? [
+                  {
+                    icon: <Pencil className="h-4 w-4" />,
+                    label: "Edit service account",
+                    ...lockedState,
+                    onClick: () =>
+                      router.push(
+                        `/settings/service-accounts/${account.id}/edit`,
+                      ),
+                  },
+                  {
+                    icon: account.disabled ? (
+                      <Power className="h-4 w-4" />
+                    ) : (
+                      <PowerOff className="h-4 w-4" />
                     ),
-                },
-                {
-                  icon: account.disabled ? (
-                    <Power className="h-4 w-4" />
-                  ) : (
-                    <PowerOff className="h-4 w-4" />
-                  ),
-                  label: account.disabled
-                    ? "Enable service account"
-                    : "Disable service account",
-                  onClick: () =>
-                    setDisabled({
-                      accounts: [account],
-                      disabled: !account.disabled,
-                    }),
-                },
-              ]
-            : []),
-          ...(canOnAccount(account, "delete")
-            ? [
-                {
-                  icon: <Trash2 className="h-4 w-4" />,
-                  label: "Delete service account",
-                  onClick: () => setAccountToDelete(account),
-                  variant: "destructive" as const,
-                },
-              ]
-            : []),
-        ]}
-      />
-    ),
-    [canOnAccount, setDisabled, router],
+                    label: account.disabled
+                      ? "Enable service account"
+                      : "Disable service account",
+                    ...lockedState,
+                    onClick: () =>
+                      setDisabled({
+                        accounts: [account],
+                        disabled: !account.disabled,
+                      }),
+                  },
+                ]
+              : []),
+            ...(canOnAccount(account, "delete")
+              ? [
+                  {
+                    icon: <Trash2 className="h-4 w-4" />,
+                    label: "Delete service account",
+                    ...lockedState,
+                    onClick: () => setAccountToDelete(account),
+                    variant: "destructive" as const,
+                  },
+                ]
+              : []),
+          ]}
+        />
+      );
+    },
+    [canOnAccount, setDisabled, router, iacManagedLabel],
   );
 
   // `DataTable` sets the table's `minWidth` to the sum of these sizes, so the
@@ -275,14 +296,21 @@ export default function ServiceAccountsSettingsPage() {
             icon={<AgentIcon icon={row.original.icon} size={20} />}
             labels={row.original.labels}
             href={`/settings/service-accounts/${row.original.id}`}
+            underlineOnHover={false}
+            nameIndicator={
+              row.original.description ? (
+                <DescriptionNote description={row.original.description} />
+              ) : undefined
+            }
           />
         ),
       },
       {
         accessorKey: "role",
         header: "Roles",
-        size: 128,
-        cell: ({ row }) => <RolesCell role={row.original.role} />,
+        // Room for two role names side by side.
+        size: 280,
+        cell: ({ row }) => <AssignedRoles role={row.original.role} />,
       },
       {
         accessorKey: "disabled",
@@ -372,7 +400,7 @@ export default function ServiceAccountsSettingsPage() {
                 search={
                   <SearchInput
                     objectNamePlural="service accounts"
-                    searchFields={["name"]}
+                    searchFields={["name", "description"]}
                     className={filterSearchClass}
                   />
                 }
@@ -381,9 +409,8 @@ export default function ServiceAccountsSettingsPage() {
                   mode="filter"
                   value={roleFilter}
                   onValueChange={(value) =>
-                    updateQueryParams({
+                    setFilters({
                       role: value === ALL ? null : value,
-                      page: "1",
                     })
                   }
                   allOptionValue={ALL}
@@ -391,9 +418,8 @@ export default function ServiceAccountsSettingsPage() {
                 <FilterSelect
                   value={statusFilter}
                   onValueChange={(value) =>
-                    updateQueryParams({
+                    setFilters({
                       status: value === ALL ? null : value,
-                      page: "1",
                     })
                   }
                   placeholder="Filter by status"
@@ -492,6 +518,7 @@ export default function ServiceAccountsSettingsPage() {
                   </PermissionButton>
                 </BulkActions>
                 <DataTable
+                  urlPagination
                   columns={columns}
                   data={filteredServiceAccounts}
                   isLoading={
@@ -580,35 +607,22 @@ export default function ServiceAccountsSettingsPage() {
 
 // === Internal helpers
 
-function RolesCell({ role }: { role: string }) {
-  const roles = role.split(",").map((value) => formatRoleName(value.trim()));
+/** A quiet marker that the account has a description; hover to read it. */
+function DescriptionNote({ description }: { description: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <UnstyledButton
           type="button"
-          aria-label={`View assigned roles: ${roles.join(", ")}`}
-          className="flex min-w-0 max-w-full items-center gap-1"
+          aria-label={`Description: ${description}`}
+          className="flex rounded-sm text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           onClick={(event) => event.stopPropagation()}
         >
-          <Badge variant="secondary" className="min-w-0 shrink">
-            <span className="truncate">{roles[0]}</span>
-          </Badge>
-          {roles.length > 1 && (
-            <span className="shrink-0 text-xs text-muted-foreground">
-              +{roles.length - 1}
-            </span>
-          )}
+          <StickyNote className="size-3.5" />
         </UnstyledButton>
       </TooltipTrigger>
-      <TooltipContent>
-        <div className="flex max-w-xs flex-wrap gap-1">
-          {roles.map((name) => (
-            <Badge key={name} variant="secondary">
-              {name}
-            </Badge>
-          ))}
-        </div>
+      <TooltipContent className="max-w-xs whitespace-pre-line text-left">
+        {description}
       </TooltipContent>
     </Tooltip>
   );

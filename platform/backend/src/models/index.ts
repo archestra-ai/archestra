@@ -5,6 +5,7 @@ export { default as A2AMessageModel } from "./a2a/message";
 export { default as A2APushNotificationConfigModel } from "./a2a/push-notification-config";
 export { default as A2ATaskModel } from "./a2a/task";
 export { default as A2ATaskApprovalRequestModel } from "./a2a/task-approval-request";
+export { default as A2ATaskFileModel } from "./a2a/task-file";
 export { default as A2aOutboundRunModel } from "./a2a-outbound-run";
 export {
   A2aConnectionModel,
@@ -18,12 +19,15 @@ export { default as AgentExcludedConnectorModel } from "./agent-excluded-connect
 export { default as AgentExcludedSkillModel } from "./agent-excluded-skill";
 export { default as AgentExcludedSubagentModel } from "./agent-excluded-subagent";
 export { default as AgentExcludedToolModel } from "./agent-excluded-tool";
+export { default as AgentIdentityBindingModel } from "./agent-identity-binding";
 export { default as AgentKnowledgeBaseModel } from "./agent-knowledge-base";
 export { default as AgentLabelModel } from "./agent-label";
+export { default as AgentMcpSkillModel } from "./agent-mcp-skill";
 export { default as AgentPinModel } from "./agent-pin";
 export { default as AgentRunModel } from "./agent-run";
 export { default as AgentRunInputModel } from "./agent-run-input";
 export { default as AgentRunTranscriptModel } from "./agent-run-transcript";
+export { default as AgentRuntimeUserAccountModel } from "./agent-runtime-user-account";
 export { default as AgentSkillModel } from "./agent-skill";
 export { default as AgentTeamModel } from "./agent-team";
 export { default as AgentToolModel } from "./agent-tool";
@@ -38,6 +42,7 @@ export { default as AppRenderDiagnosticsModel } from "./app-render-diagnostics";
 export { default as AppRenderScreenshotModel } from "./app-render-screenshot";
 export { default as AppToolModel } from "./app-tool";
 export { default as AppVersionModel } from "./app-version";
+export { default as ArchestraCliGrantModel } from "./archestra-cli-grant";
 export { default as AuditLogModel } from "./audit-log";
 export { default as BrowserStorageStateModel } from "./browser-storage-state";
 export { default as BrowserTabStateModel } from "./browser-tab-state";
@@ -57,18 +62,21 @@ export { default as ConversationCompactionModel } from "./conversation-compactio
 export { default as ConversationEnabledToolModel } from "./conversation-enabled-tool";
 export { default as CreatedByModel, lookupCreator } from "./created-by";
 export {
+  CredentialDefinitionLabelModel,
   EnvironmentLabelModel,
   KbFileLabelModel,
   KnowledgeBaseConnectorLabelModel,
   KnowledgeBaseLabelModel,
   LimitLabelModel,
   LlmProviderApiKeyLabelModel,
-  ModelLabelModel,
+  modelLabelsFor,
   OauthClientLabelModel,
   PluginLabelModel,
   ProjectLabelModel,
+  ScheduleTriggerLabelModel,
   ServiceAccountLabelModel,
   SkillLabelModel,
+  SlackAgentBotLabelModel,
   VirtualApiKeyLabelModel,
 } from "./entity-labels";
 export { default as EnvironmentModel } from "./environment";
@@ -76,12 +84,14 @@ export { default as EnvironmentDefaultUserLimitModel } from "./environment-defau
 export { default as EnvironmentResourceDefaultModel } from "./environment-resource-default";
 export { default as ExternalMcpSkillUsageEventModel } from "./external-mcp-skill-usage-event";
 export { default as FileModel, FileNameExistsError } from "./file";
+export { default as GithubAppAccountModel } from "./github-app-account";
 export { default as GithubAppConfigModel } from "./github-app-config";
 export { default as HookFileModel } from "./hook-file";
 export { default as InstanceUsageModel } from "./instance-usage";
 export { default as InteractionModel } from "./interaction";
 export { default as InteractionCostBackfillModel } from "./interaction-cost-backfill";
 export { default as InternalMcpCatalogModel } from "./internal-mcp-catalog";
+export { default as InternalMcpCatalogSharedEnvironmentModel } from "./internal-mcp-catalog-shared-environment";
 export { default as InvitationModel } from "./invitation";
 export { default as KbChunkModel } from "./kb-chunk";
 export { default as KbConnectorDocumentCountModel } from "./kb-connector-document-count";
@@ -99,6 +109,7 @@ export { default as LlmOauthClientModel } from "./llm-oauth-client";
 export { default as LlmProviderApiKeyModel } from "./llm-provider-api-key";
 export { default as LlmProviderApiKeyModelLinkModel } from "./llm-provider-api-key-model";
 export { default as LlmUsageRollupModel } from "./llm-usage-rollup";
+export { default as LogFeedModel } from "./log-feed";
 export { default as ManagedOauthClientModel } from "./managed-oauth-client";
 export { default as McpCatalogLabelModel } from "./mcp-catalog-label";
 export { default as McpCatalogSkillModel } from "./mcp-catalog-skill";
@@ -111,6 +122,7 @@ export { default as McpGatewayTaskModel } from "./mcp-gateway-task";
 export { default as McpHttpSessionModel } from "./mcp-http-session";
 export { default as McpOauthClientModel } from "./mcp-oauth-client";
 export { default as McpServerModel } from "./mcp-server";
+export { default as McpSharedEnvironmentReplicaModel } from "./mcp-shared-environment-replica";
 export { default as McpServerAlertMuteModel } from "./mcp-server-alert-mute";
 export { default as McpServerToolDescriptionModel } from "./mcp-server-tool-description";
 export { default as McpToolCallModel } from "./mcp-tool-call";
@@ -134,6 +146,7 @@ export { default as PlaywrightRuntimeModel } from "./playwright-runtime";
 export { default as PluginModel } from "./plugin";
 export { default as PluginSkillUsageEventModel } from "./plugin-skill-usage-event";
 export { default as PluginTeamModel } from "./plugin-team";
+export { default as PluginVersionModel } from "./plugin-version";
 export {
   ConversationNotOwnedError,
   default as ProjectModel,
@@ -169,7 +182,9 @@ export { default as SkillTeamModel } from "./skill-team";
 export { default as SkillUsageEventModel } from "./skill-usage-event";
 export { default as SkillUserModel } from "./skill-user";
 export { default as SkillVersionModel } from "./skill-version";
+export { default as SpiffeSigningKeyModel } from "./spiffe-signing-key";
 export { default as SreRuntimeModel } from "./sre-runtime";
+export { default as AgentUsageStatisticsModel } from "./agent-usage-statistics";
 export { default as StatisticsModel } from "./statistics";
 export { default as TaskModel } from "./task";
 export { default as TeamModel } from "./team";
@@ -186,3 +201,5 @@ export { default as UserOnboardingSeenItemModel } from "./user-onboarding-seen-i
 export { default as UserTokenModel } from "./user-token";
 export { default as VerificationModel } from "./verification";
 export { default as VirtualApiKeyModel } from "./virtual-api-key";
+export { default as WebhookTriggerModel } from "./webhook-trigger";
+export { default as WebhookTriggerDeliveryModel } from "./webhook-trigger-delivery";

@@ -16,8 +16,12 @@ import {
   RestTransportFactory,
 } from "@a2a-js/sdk/client";
 import type { ArchestraContext } from "@/archestra-mcp-server/types";
+import { personUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import { A2aConnectionModel, A2aOutboundRunModel } from "@/models";
+import { productAnalytics } from "@/observability/product-analytics";
+import { traceContextHeaders } from "@/observability/tracing/caller-trace";
+import { instrumentationWritesTraceparent } from "@/observability/tracing/infrastructure-spans";
 import { secretManager } from "@/secrets-manager";
 import type {
   A2aConnection,
@@ -82,6 +86,14 @@ export async function executeOutboundA2aDelegation(params: {
     state: "pending",
     targetNameSnapshot: target.remoteAgent.name,
     interfaceSnapshot: target.connection.selectedInterface,
+  });
+  productAnalytics.capture("a2a_outbound_run_started", {
+    userId: personUserId(context.userId),
+    properties: {
+      discovery_mode: target.remoteAgent.discoveryMode,
+      auth_type: target.connection.authType,
+      protocol_binding: target.connection.selectedInterface.protocolBinding,
+    },
   });
   let client: Client | null = null;
   let activeTaskId: string | null = null;
@@ -264,11 +276,13 @@ async function buildAuthenticatedFetch(
   target: OutboundA2aTarget,
 ): Promise<typeof fetch> {
   const { connection } = target;
-  const a2aFetch = createA2aFetch(
-    trustedA2aOrigin({
-      discoveryUrl: target.remoteAgent.discoveryUrl,
-      interfaceUrl: connection.selectedInterface.url,
-    }),
+  const a2aFetch = withTraceContext(
+    createA2aFetch(
+      trustedA2aOrigin({
+        discoveryUrl: target.remoteAgent.discoveryUrl,
+        interfaceUrl: connection.selectedInterface.url,
+      }),
+    ),
   );
   if (connection.authType === "none") return a2aFetch;
   if (!connection.secretId) {
@@ -293,6 +307,25 @@ async function buildAuthenticatedFetch(
     const headers = new Headers(init?.headers);
     headers.set(headerName, headerValue);
     return a2aFetch(input, { ...init, headers });
+  };
+}
+
+/**
+ * Sends the active span to the remote agent as W3C trace context, as the A2A
+ * spec asks of clients, so its spans can join or link to this trace. Only
+ * `traceparent` and `tracestate` cross: no baggage.
+ */
+function withTraceContext(baseFetch: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const traceHeaders = traceContextHeaders();
+    if (!traceHeaders.traceparent || instrumentationWritesTraceparent()) {
+      return baseFetch(input, init);
+    }
+    const headers = new Headers(init?.headers);
+    for (const [name, value] of Object.entries(traceHeaders)) {
+      headers.set(name, value);
+    }
+    return baseFetch(input, { ...init, headers });
   };
 }
 

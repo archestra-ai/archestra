@@ -1,0 +1,424 @@
+[
+  {
+    "id": "claude-code",
+    "label": "Claude Code",
+    "command": "claude",
+    "detect": [
+      {
+        "kind": "command",
+        "name": "claude"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".local/bin/claude"
+        }
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".claude/local/claude"
+        }
+      }
+    ]
+  },
+  {
+    "id": "cursor",
+    "label": "Cursor",
+    "command": null,
+    "detect": [
+      {
+        "kind": "command",
+        "name": "cursor"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".cursor"
+        }
+      }
+    ]
+  },
+  {
+    "id": "codex",
+    "label": "Codex",
+    "command": "codex",
+    "detect": [
+      {
+        "kind": "command",
+        "name": "codex"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".local/bin/codex"
+        },
+        "os": [
+          "macos",
+          "linux"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Programs/OpenAI/Codex/bin/codex.exe"
+        },
+        "os": [
+          "windows"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "chatgpt",
+    "label": "ChatGPT",
+    "command": "codex",
+    "detect": [
+      {
+        "kind": "path",
+        "path": {
+          "base": "applications",
+          "rel": "ChatGPT.app"
+        },
+        "os": [
+          "macos"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "Library/Application Support/com.openai.chat"
+        },
+        "os": [
+          "macos"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Microsoft/WindowsApps/chatgpt-desktop.exe"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Packages/OpenAI.Codex_2p2nqsd0c76g0"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0"
+        },
+        "os": [
+          "windows"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "claude-desktop",
+    "label": "Claude Desktop",
+    "command": null,
+    "detect": [
+      {
+        "kind": "path",
+        "path": {
+          "base": "applications",
+          "rel": "Claude.app"
+        },
+        "os": [
+          "macos"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "Library/Application Support/Claude"
+        },
+        "os": [
+          "macos"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Roaming/Claude"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/AnthropicClaude"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Microsoft/WindowsApps/claude-desktop.exe"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Packages/Claude_pzs8sxrjxfjjc"
+        },
+        "os": [
+          "windows"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "antigravity",
+    "label": "Antigravity",
+    "command": "agy",
+    "detect": [
+      {
+        "kind": "command",
+        "name": "agy"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".local/bin/agy"
+        },
+        "os": [
+          "macos",
+          "linux"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/agy/bin/agy.exe"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".gemini/bin/agy"
+        },
+        "os": [
+          "macos",
+          "linux"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".gemini/bin/agy.exe"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "applications",
+          "rel": "Antigravity.app"
+        },
+        "os": [
+          "macos"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "applications",
+          "rel": "Antigravity IDE.app"
+        },
+        "os": [
+          "macos"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Programs/Antigravity"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Programs/Antigravity IDE"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "Applications/Antigravity.AppImage"
+        },
+        "os": [
+          "linux"
+        ]
+      },
+      {
+        "kind": "command",
+        "name": "antigravity-app"
+      },
+      {
+        "kind": "command",
+        "name": "antigravity"
+      },
+      {
+        "kind": "command",
+        "name": "antigravity-ide"
+      }
+    ]
+  },
+  {
+    "id": "copilot-cli",
+    "label": "Copilot CLI",
+    "command": "copilot",
+    "detect": [
+      {
+        "kind": "command",
+        "name": "copilot"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".copilot"
+        }
+      }
+    ]
+  },
+  {
+    "id": "opencode",
+    "label": "OpenCode",
+    "command": "opencode",
+    "detect": [
+      {
+        "kind": "command",
+        "name": "opencode"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".config/opencode"
+        }
+      }
+    ]
+  },
+  {
+    "id": "kilo",
+    "label": "Kilo Code",
+    "command": "kilo",
+    "detect": [
+      {
+        "kind": "command",
+        "name": "kilo"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".config/kilo"
+        }
+      }
+    ]
+  },
+  {
+    "id": "pi",
+    "label": "Pi",
+    "command": "pi",
+    "detect": [
+      {
+        "kind": "command",
+        "name": "pi"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".pi"
+        }
+      }
+    ]
+  },
+  {
+    "id": "kimi-code",
+    "label": "Kimi Code",
+    "command": "kimi",
+    "detect": [
+      {
+        "kind": "command",
+        "name": "kimi"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".kimi"
+        }
+      }
+    ]
+  },
+  {
+    "id": "grok-build",
+    "label": "Grok Build",
+    "command": "grok",
+    "detect": [
+      {
+        "kind": "command",
+        "name": "grok"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".grok"
+        }
+      }
+    ]
+  }
+]

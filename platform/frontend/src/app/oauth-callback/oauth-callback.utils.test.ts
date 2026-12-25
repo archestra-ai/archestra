@@ -40,20 +40,20 @@ describe("toInternalReturnPath", () => {
 });
 
 describe("getOAuthCallbackErrorState", () => {
-  test.each([
-    null,
-    "another-tab-state",
-  ])("rejects a callback whose state does not match this tab (%s)", (expectedState) => {
-    expect(
-      getOAuthCallbackErrorState({
-        code: "auth-code",
-        state: "oauth-state",
-        expectedState,
-        error: null,
-        errorDescription: null,
-      }),
-    ).toMatchObject({ title: "OAuth Connection Expired" });
-  });
+  test.each([null, "another-tab-state"])(
+    "rejects a callback whose state does not match this tab (%s)",
+    (expectedState) => {
+      expect(
+        getOAuthCallbackErrorState({
+          code: "auth-code",
+          state: "oauth-state",
+          expectedState,
+          error: null,
+          errorDescription: null,
+        }),
+      ).toMatchObject({ title: "OAuth Connection Expired" });
+    },
+  );
 
   test("returns null when code and state are present", () => {
     expect(

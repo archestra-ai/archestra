@@ -1,5 +1,5 @@
-import { ADMIN_ROLE_NAME, MEMBER_ROLE_NAME } from "@archestra/shared";
 import { describe, expect, test } from "@/test";
+import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import TeamModel from "./team";
 
 describe("TeamModel", () => {
@@ -21,12 +21,14 @@ describe("TeamModel", () => {
       expect(team.organizationId).toBe(org.id);
     });
 
-    test("adds the creator as a team admin", async ({
+    test("adds the creator as a member with Full access to the team", async ({
       makeUser,
       makeOrganization,
+      makeMember,
     }) => {
       const user = await makeUser();
       const org = await makeOrganization();
+      await makeMember(user.id, org.id);
 
       const team = await TeamModel.create({
         name: "Engineering",
@@ -37,14 +39,31 @@ describe("TeamModel", () => {
       expect(team.members).toHaveLength(1);
       expect(team.members?.[0]).toMatchObject({
         userId: user.id,
-        role: ADMIN_ROLE_NAME,
         // Manual membership: SSO team sync only removes rows it synced itself.
         syncedFromSso: false,
       });
 
       // Persisted, not just returned.
       expect(await TeamModel.isUserInTeam(team.id, user.id)).toBe(true);
-      expect(await TeamModel.getUserAdminTeamIds(user.id)).toContain(team.id);
+      const policy = await ResourcePermissionPolicyModel.find({
+        organizationId: org.id,
+        resource: "team",
+        scope: team.id,
+      });
+      expect(policy?.grants).toEqual([
+        {
+          subject: { type: "user", id: user.id },
+          actions: expect.arrayContaining([
+            "read",
+            "update",
+            "delete",
+            "manage-permissions",
+          ]),
+        },
+      ]);
+      expect(await TeamModel.getManagedTeamIds(user.id, org.id)).toEqual([
+        team.id,
+      ]);
     });
 
     test("the creator's team is one of their own teams", async ({
@@ -79,7 +98,6 @@ describe("TeamModel", () => {
 
       expect(member.teamId).toBe(team.id);
       expect(member.userId).toBe(newUser.id);
-      expect(member.role).toBe(MEMBER_ROLE_NAME);
       expect(member.syncedFromSso).toBe(false);
     });
 
@@ -93,12 +111,9 @@ describe("TeamModel", () => {
       const team = await makeTeam(org.id, user.id);
 
       const newUser = await makeUser({ email: "sso@test.com" });
-      const member = await TeamModel.addMember(
-        team.id,
-        newUser.id,
-        MEMBER_ROLE_NAME,
-        true,
-      );
+      const member = await TeamModel.addMember(team.id, newUser.id, {
+        syncedFromSso: true,
+      });
 
       expect(member.syncedFromSso).toBe(true);
     });
@@ -346,8 +361,12 @@ describe("TeamModel", () => {
 
       // Add user with SSO sync to both teams
       const ssoUser = await makeUser({ email: "sso@test.com" });
-      await TeamModel.addMember(team1.id, ssoUser.id, MEMBER_ROLE_NAME, true);
-      await TeamModel.addMember(team2.id, ssoUser.id, MEMBER_ROLE_NAME, true);
+      await TeamModel.addMember(team1.id, ssoUser.id, {
+        syncedFromSso: true,
+      });
+      await TeamModel.addMember(team2.id, ssoUser.id, {
+        syncedFromSso: true,
+      });
 
       const memberships = await TeamModel.getSsoSyncedMemberships(
         ssoUser.id,
@@ -369,12 +388,7 @@ describe("TeamModel", () => {
 
       // Add user manually (not SSO synced)
       const manualUser = await makeUser({ email: "manual@test.com" });
-      await TeamModel.addMember(
-        team.id,
-        manualUser.id,
-        MEMBER_ROLE_NAME,
-        false,
-      );
+      await TeamModel.addMember(team.id, manualUser.id);
 
       const memberships = await TeamModel.getSsoSyncedMemberships(
         manualUser.id,
@@ -396,8 +410,12 @@ describe("TeamModel", () => {
       const team2 = await makeTeam(org2.id, user.id, { name: "Team in Org 2" });
 
       const ssoUser = await makeUser({ email: "sso@test.com" });
-      await TeamModel.addMember(team1.id, ssoUser.id, MEMBER_ROLE_NAME, true);
-      await TeamModel.addMember(team2.id, ssoUser.id, MEMBER_ROLE_NAME, true);
+      await TeamModel.addMember(team1.id, ssoUser.id, {
+        syncedFromSso: true,
+      });
+      await TeamModel.addMember(team2.id, ssoUser.id, {
+        syncedFromSso: true,
+      });
 
       const membershipsOrg1 = await TeamModel.getSsoSyncedMemberships(
         ssoUser.id,
@@ -738,7 +756,7 @@ describe("TeamModel", () => {
       });
 
       expect(groupToTeams.size).toBe(1);
-      expect(groupToTeams.get("ops-admins")?.[0]?.team.id).toBe(team.id);
+      expect(groupToTeams.get("ops-admins")?.[0]?.id).toBe(team.id);
     });
   });
 
@@ -1125,7 +1143,7 @@ describe("TeamModel", () => {
   });
 
   describe("syncUserTeams", () => {
-    test("grants each linked group's team role, Admin when any matching group grants it", async ({
+    test("adds a synced member once, however many of their groups link the team", async ({
       makeUser,
       makeOrganization,
       makeTeam,
@@ -1133,7 +1151,6 @@ describe("TeamModel", () => {
       const owner = await makeUser();
       const org = await makeOrganization();
       const platform = await makeTeam(org.id, owner.id, { name: "Platform" });
-      const product = await makeTeam(org.id, owner.id, { name: "Product" });
       await TeamModel.addExternalGroup({
         teamId: platform.id,
         groupIdentifier: "engineering",
@@ -1141,108 +1158,19 @@ describe("TeamModel", () => {
       await TeamModel.addExternalGroup({
         teamId: platform.id,
         groupIdentifier: "platform-leads",
-        role: "admin",
-      });
-      await TeamModel.addExternalGroup({
-        teamId: product.id,
-        groupIdentifier: "engineering",
       });
       const user = await makeUser({ email: "lead@test.com" });
 
-      await TeamModel.syncUserTeams({
+      const result = await TeamModel.syncUserTeams({
         userId: user.id,
         organizationId: org.id,
         ssoGroups: ["engineering", "platform-leads"],
       });
 
-      expect(await TeamModel.getMemberRole(platform.id, user.id)).toBe("admin");
-      expect(await TeamModel.getMemberRole(product.id, user.id)).toBe("member");
-    });
-
-    test("keeps synced members' roles in step with their groups and leaves manual members alone", async ({
-      makeUser,
-      makeOrganization,
-      makeTeam,
-    }) => {
-      const owner = await makeUser();
-      const org = await makeOrganization();
-      const team = await makeTeam(org.id, owner.id, { name: "Platform" });
-      await TeamModel.addExternalGroup({
-        teamId: team.id,
-        groupIdentifier: "platform-leads",
-        role: "admin",
-      });
-      const synced = await makeUser({ email: "synced@test.com" });
-      const manual = await makeUser({ email: "manual@test.com" });
-      await TeamModel.addMember(team.id, synced.id, "member", true);
-      await TeamModel.addMember(team.id, manual.id, "member", false);
-
-      const result = await TeamModel.syncUserTeams({
-        userId: synced.id,
-        organizationId: org.id,
-        ssoGroups: ["platform-leads"],
-      });
-      await TeamModel.syncUserTeams({
-        userId: manual.id,
-        organizationId: org.id,
-        ssoGroups: ["platform-leads"],
-      });
-
-      expect(result.roleChanged).toEqual([team.id]);
-      expect(await TeamModel.getMemberRole(team.id, synced.id)).toBe("admin");
-      expect(await TeamModel.getMemberRole(team.id, manual.id)).toBe("member");
-    });
-
-    test("demotes an Admin only when sync made them one, never one promoted by hand", async ({
-      makeUser,
-      makeOrganization,
-      makeTeam,
-    }) => {
-      const owner = await makeUser();
-      const org = await makeOrganization();
-      const team = await makeTeam(org.id, owner.id, { name: "Platform" });
-      await TeamModel.addExternalGroup({
-        teamId: team.id,
-        groupIdentifier: "engineering",
-      });
-      await TeamModel.addExternalGroup({
-        teamId: team.id,
-        groupIdentifier: "platform-leads",
-        role: "admin",
-      });
-      // Joined through sync before links had roles, then promoted by hand.
-      const promotedByHand = await makeUser({ email: "lead@test.com" });
-      await TeamModel.addMember(team.id, promotedByHand.id, "member", true);
-      await TeamModel.updateMemberRole({
-        teamId: team.id,
-        userId: promotedByHand.id,
-        role: "admin",
-      });
-      const syncedLead = await makeUser({ email: "synced-lead@test.com" });
-      await TeamModel.syncUserTeams({
-        userId: syncedLead.id,
-        organizationId: org.id,
-        ssoGroups: ["engineering", "platform-leads"],
-      });
-      expect(await TeamModel.getMemberRole(team.id, syncedLead.id)).toBe(
-        "admin",
-      );
-
-      // Both are now only in the Member group.
-      for (const userId of [promotedByHand.id, syncedLead.id]) {
-        await TeamModel.syncUserTeams({
-          userId,
-          organizationId: org.id,
-          ssoGroups: ["engineering"],
-        });
-      }
-
-      expect(await TeamModel.getMemberRole(team.id, promotedByHand.id)).toBe(
-        "admin",
-      );
-      expect(await TeamModel.getMemberRole(team.id, syncedLead.id)).toBe(
-        "member",
-      );
+      expect(result.added).toEqual([platform.id]);
+      expect(result.matchedTeamCount).toBe(1);
+      // Joining a team through a group gives no say over the team itself.
+      expect(await TeamModel.getManagedTeamIds(user.id, org.id)).toEqual([]);
     });
 
     test("matches a provider's groups only for sign-ins through that provider", async ({
@@ -1366,8 +1294,12 @@ describe("TeamModel", () => {
 
       // Create user with both groups initially
       const ssoUser = await makeUser({ email: "sso@test.com" });
-      await TeamModel.addMember(team1.id, ssoUser.id, MEMBER_ROLE_NAME, true);
-      await TeamModel.addMember(team2.id, ssoUser.id, MEMBER_ROLE_NAME, true);
+      await TeamModel.addMember(team1.id, ssoUser.id, {
+        syncedFromSso: true,
+      });
+      await TeamModel.addMember(team2.id, ssoUser.id, {
+        syncedFromSso: true,
+      });
 
       // Sync with only one group (simulating group membership change)
       const { added, removed } = await TeamModel.syncUserTeams({
@@ -1400,12 +1332,7 @@ describe("TeamModel", () => {
 
       // Add user manually (syncedFromSso = false)
       const manualUser = await makeUser({ email: "manual@test.com" });
-      await TeamModel.addMember(
-        team.id,
-        manualUser.id,
-        MEMBER_ROLE_NAME,
-        false,
-      );
+      await TeamModel.addMember(team.id, manualUser.id);
 
       // Sync with empty groups - should NOT remove manually added member
       const { added, removed } = await TeamModel.syncUserTeams({
@@ -1606,6 +1533,52 @@ describe("TeamModel", () => {
     });
   });
 
+  describe("teams by permission grant", () => {
+    test("lists the teams a caller can edit and can read, member or not", async ({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeTeam,
+      makeTeamMember,
+    }) => {
+      const org = await makeOrganization();
+      const owner = await makeUser();
+      const user = await makeUser();
+      await makeMember(user.id, org.id);
+      const edits = await makeTeam(org.id, owner.id, { name: "Edits" });
+      const reads = await makeTeam(org.id, owner.id, { name: "Reads" });
+      const belongs = await makeTeam(org.id, owner.id, { name: "Belongs" });
+      await makeTeam(org.id, owner.id, { name: "Neither" });
+      await makeTeamMember(belongs.id, user.id);
+      const grant = (scope: string, actions: ("read" | "update")[]) =>
+        ResourcePermissionPolicyModel.addSubjectGrant({
+          organizationId: org.id,
+          resource: "team",
+          scope,
+          subject: { type: "user", id: user.id },
+          actions,
+        });
+      await grant(edits.id, ["read", "update"]);
+      await grant(reads.id, ["read"]);
+
+      const managed = await TeamModel.findByOrganizationPaginated({
+        organizationId: org.id,
+        limit: 10,
+        offset: 0,
+        managedBy: { subjects: [{ type: "user", id: user.id }] },
+      });
+      expect(managed.total).toBe(1);
+      expect(managed.data.map((team) => team.name)).toEqual(["Edits"]);
+      // Membership alone never makes a team one the caller manages.
+      expect(await TeamModel.getManagedTeamIds(user.id, org.id)).toEqual([
+        edits.id,
+      ]);
+      expect(
+        (await TeamModel.getReadableTeamIds(user.id, org.id)).sort(),
+      ).toEqual([edits.id, reads.id, belongs.id].sort());
+    });
+  });
+
   describe("getUserTeamsPaginated", () => {
     test("returns only teams the user belongs to", async ({
       makeOrganization,
@@ -1630,36 +1603,6 @@ describe("TeamModel", () => {
       expect(result.data).toHaveLength(1);
       expect(result.data[0].name).toBe("User1 Team");
       expect(result.total).toBe(1);
-    });
-
-    test("reports the caller's own role per team via myRole", async ({
-      makeOrganization,
-      makeUser,
-      makeTeam,
-      makeTeamMember,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      const adminTeam = await makeTeam(org.id, user.id, { name: "Admin Team" });
-      const memberTeam = await makeTeam(org.id, user.id, {
-        name: "Member Team",
-      });
-      await makeTeamMember(adminTeam.id, user.id, { role: ADMIN_ROLE_NAME });
-      await makeTeamMember(memberTeam.id, user.id, { role: MEMBER_ROLE_NAME });
-
-      const result = await TeamModel.getUserTeamsPaginated({
-        userId: user.id,
-        limit: 10,
-        offset: 0,
-      });
-
-      const byName = Object.fromEntries(
-        result.data.map((t) => [t.name, t.myRole]),
-      );
-      expect(byName).toEqual({
-        "Admin Team": ADMIN_ROLE_NAME,
-        "Member Team": MEMBER_ROLE_NAME,
-      });
     });
 
     test("supports pagination", async ({

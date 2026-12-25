@@ -607,7 +607,7 @@ describe("inspect_guardrails_server", () => {
     expect(response.structuredContent?.tools).not.toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          name: getArchestraToolFullName("create_agent"),
+          name: getArchestraToolFullName("create_knowledge_base"),
         }),
       ]),
     );

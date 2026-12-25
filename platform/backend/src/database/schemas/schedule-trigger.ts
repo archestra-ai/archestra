@@ -1,5 +1,7 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   pgTable,
   text,
@@ -8,6 +10,7 @@ import {
 } from "drizzle-orm/pg-core";
 import agentsTable from "./agent";
 import projectsTable from "./project";
+import serviceAccountsTable from "./service-account";
 import usersTable from "./user";
 
 const scheduleTriggersTable = pgTable(
@@ -33,9 +36,25 @@ const scheduleTriggersTable = pgTable(
     cronExpression: text("cron_expression").notNull(),
     timezone: text("timezone").notNull(),
     enabled: boolean("enabled").notNull().default(true),
-    actorUserId: text("actor_user_id")
+    /** The actor when the trigger runs as a person. */
+    actingUserId: text("actor_user_id").references(() => usersTable.id, {
+      onDelete: "cascade",
+    }),
+    /** The actor when the trigger runs as a service account. */
+    actingServiceAccountId: uuid("actor_service_account_id").references(
+      () => serviceAccountsTable.id,
+      { onDelete: "cascade" },
+    ),
+    /**
+     * Who the trigger runs as, as a principal id: the user's id, or
+     * `service-account:<id>`. Computed from the two columns below; write
+     * those two, never this one.
+     */
+    actorUserId: text("actor_id")
       .notNull()
-      .references(() => usersTable.id, { onDelete: "cascade" }),
+      .generatedAlwaysAs(
+        sql`coalesce(actor_user_id, 'service-account:' || actor_service_account_id::text)`,
+      ),
     lastExecutedAt: timestamp("last_executed_at", {
       withTimezone: true,
       mode: "date",
@@ -51,6 +70,10 @@ const scheduleTriggersTable = pgTable(
     index("schedule_triggers_enabled_last_executed_at_idx").on(
       table.enabled,
       table.lastExecutedAt,
+    ),
+    check(
+      "schedule_triggers_one_actor_check",
+      sql`num_nonnulls(${table.actingUserId}, ${table.actingServiceAccountId}) = 1`,
     ),
   ],
 );

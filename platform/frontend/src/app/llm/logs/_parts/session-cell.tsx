@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { LabelTags } from "@/components/label-tags";
+import Link from "@/components/link";
 import { SourceIcon } from "@/components/source-badge";
 import {
   Tooltip,

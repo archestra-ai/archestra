@@ -1,5 +1,4 @@
 import { activeSourceVersion } from "@/auto-routing/signals";
-import config from "@/config";
 import logger from "@/logging";
 import AutoRoutingDispatchModel from "@/models/auto-routing-dispatch";
 import RoutingBackfillModel from "@/models/routing-backfill";
@@ -12,7 +11,7 @@ const INITIAL_PURGE_RETRY_MS = 5 * 60 * 1000;
 const MAX_PURGE_RETRY_MS = 60 * 60 * 1000;
 
 /**
- * Enqueues a fit for every organization whose plan is due — settings changed
+ * Enqueues a fit for every auto router whose plan is due — settings changed
  * since its last fit outcome, or no outcome for a day — resumes a backfill
  * whose worker died, and purges expired routing history once a day per
  * process. Failed purges back off independently of the minute dispatch tick.
@@ -29,8 +28,7 @@ export class AutoRoutingDispatcher {
 
   async dispatch(now: Date = new Date()): Promise<void> {
     await this.purgeDaily(now);
-    if (!config.autoRouting.enabled) return;
-    const due = await AutoRoutingDispatchModel.findDueOrganizations(
+    const due = await AutoRoutingDispatchModel.findDueRouters(
       new Date(now.getTime() - DAY_MS),
     );
     if (await RoutingBackfillModel.hasClaimable()) {
@@ -60,7 +58,13 @@ export class AutoRoutingDispatcher {
       };
       this.nextPurgeAt = completedAt() + DAY_MS;
       this.purgeRetryMs = INITIAL_PURGE_RETRY_MS;
-      logger.info(purged, "[AutoRouting] Purged expired routing history");
+      const purgedAny =
+        purged.decisions + purged.usage > 0 ||
+        Object.values(purged.past).some((count) => count > 0);
+      logger[purgedAny ? "info" : "debug"](
+        purged,
+        "[AutoRouting] Purged expired routing history",
+      );
     } catch (error) {
       this.nextPurgeAt = completedAt() + this.purgeRetryMs;
       this.purgeRetryMs = Math.min(this.purgeRetryMs * 2, MAX_PURGE_RETRY_MS);

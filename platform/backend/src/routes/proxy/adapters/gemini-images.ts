@@ -152,9 +152,7 @@ export const geminiImagesAdapterFactory = {
     new GeminiImagesResponseAdapter(response),
 };
 
-class GeminiImagesResponseAdapter
-  implements LLMResponseAdapter<Gemini.Types.GenerateContentResponse>
-{
+class GeminiImagesResponseAdapter implements LLMResponseAdapter<Gemini.Types.GenerateContentResponse> {
   readonly provider = "gemini" as const;
   private readonly inner: LLMResponseAdapter<Gemini.Types.GenerateContentResponse>;
   private readonly created = Math.floor(Date.now() / 1000);

@@ -10,7 +10,6 @@ import {
 } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import {
   afterAll,
@@ -23,14 +22,21 @@ import {
   vi,
 } from "vitest";
 import { useAllPermissions } from "@/lib/auth/auth.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { RoleCreatePage } from "./role-create-page.ee";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/organization.query");
+
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query");
+const layout = vi.hoisted(() => ({
+  setPageHeader: vi.fn(),
+  setActionButton: vi.fn(),
+}));
 vi.mock("@/app/settings/layout", () => ({
-  useSetSettingsPageHeader: () => vi.fn(),
-  useSetSettingsAction: () => vi.fn(),
+  useSetSettingsPageHeader: () => layout.setPageHeader,
+  useSetSettingsAction: () => layout.setActionButton,
 }));
 
 const API_ORIGIN = "http://localhost:9000";
@@ -43,6 +49,7 @@ const roles = [
     role: "member",
     description: null,
     predefined: true,
+    labels: [],
     permission: { chat: ["read", "create"] },
   },
   {
@@ -51,6 +58,7 @@ const roles = [
     role: "reviewer",
     description: "Reads everything, changes nothing.",
     predefined: false,
+    labels: [],
     permission: { agent: ["read"], skill: ["read"] },
   },
 ];
@@ -110,18 +118,28 @@ describe("RoleCreatePage", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "QA" },
     });
-    const startFrom = await screen.findByRole("radiogroup", {
-      name: "Start from",
+    const howToStart = await screen.findByRole("radiogroup", {
+      name: "How to start",
+    });
+    // Copying is offered once the organization's custom roles have loaded.
+    const copy = within(howToStart).getByRole("radio", {
+      name: /Copy a custom role/,
+    });
+    await waitFor(() => expect(copy).toBeEnabled());
+    fireEvent.click(copy);
+    const customRoles = screen.getByRole("radiogroup", {
+      name: "Custom roles",
     });
     fireEvent.click(
-      await within(startFrom).findByRole("radio", { name: /Reviewer/ }),
+      within(customRoles).getByRole("radio", { name: /Reviewer/ }),
     );
     expect(
-      within(startFrom).getByRole("radio", { name: /Reviewer.*2 permissions/ }),
+      within(customRoles).getByRole("radio", { name: /Reviewer/ }),
     ).toBeChecked();
+    expect(screen.getByText(/starts with 2 of \d+ permissions/)).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
-    const agents = await screen.findByRole("region", { name: "Agents" });
+    // The copied permissions are on the same page, ready to change.
+    const agents = screen.getByRole("region", { name: "Agents" });
     expect(
       within(agents).getByRole("checkbox", { name: "View agents" }),
     ).toBeChecked();
@@ -135,49 +153,103 @@ describe("RoleCreatePage", () => {
       expect(body).toEqual({
         name: "QA",
         permission: { agent: ["read", "create"], skill: ["read"] },
+        labels: [],
       }),
     );
     expect(push).toHaveBeenCalledWith("/settings/roles/role-2");
   });
 
-  it("will not create a role without a name or without any permission", async () => {
+  it("is one page with no steps: identity, start from and permissions together", async () => {
     renderPage();
-    await screen.findByRole("radiogroup", { name: "Start from" });
-    fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
-    // The name is checked before the step changes.
-    expect(await screen.findByText("Name is required")).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Agents" })).toBeNull();
-
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
-      target: { value: "QA" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
-    await screen.findByRole("region", { name: "Agents" });
-    expect(screen.getByRole("button", { name: "Create role" })).toBeDisabled();
+    await screen.findByRole("radiogroup", { name: "How to start" });
+    expect(screen.getByRole("textbox", { name: "Name" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Agents" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Permissions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+    // No stepper in the header either.
+    expect(layout.setActionButton).toHaveBeenLastCalledWith(null);
   });
 
-  it("preselects the role a deep link names", async () => {
+  it("will not create a role without a name or without any permission", async () => {
+    let posted = false;
+    server.use(
+      http.post(`${API_ORIGIN}/api/roles`, () => {
+        posted = true;
+        return HttpResponse.json(roles[1]);
+      }),
+    );
+    renderPage();
+    const create = screen.getByRole("button", { name: "Create role" });
+    // Nothing granted yet: there is no role to create.
+    expect(create).toBeDisabled();
+
+    const agents = await screen.findByRole("region", { name: "Agents" });
+    fireEvent.click(
+      within(agents).getByRole("checkbox", { name: "View agents" }),
+    );
+    expect(create).toBeEnabled();
+    // The missing name is said on its field, and nothing is sent.
+    fireEvent.click(create);
+    expect(await screen.findByText("Name is required")).toBeVisible();
+    expect(posted).toBe(false);
+  });
+
+  it("opens on the preset a deep link names", async () => {
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams("from=member") as never,
     );
     renderPage();
-    const startFrom = await screen.findByRole("radiogroup", {
-      name: "Start from",
+    const presets = await screen.findByRole("radiogroup", {
+      name: "Preset roles",
     });
-    await waitFor(() =>
-      expect(
-        within(startFrom).getByRole("radio", { name: /member/i }),
-      ).toBeChecked(),
-    );
+    expect(
+      within(presets).getByRole("radio", { name: /Member/ }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("radio", { name: /Start from a preset/ }),
+    ).toBeChecked();
   });
 
-  it("keeps the first roles in view and reveals the rest on request", async () => {
+  it("starts blank until a custom role is picked, and offers no copy without any", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/roles`, () =>
+        HttpResponse.json({
+          data: [roles[0]],
+          pagination: {
+            currentPage: 1,
+            limit: 100,
+            total: 1,
+            totalPages: 1,
+            hasNext: false,
+            hasPrev: false,
+          },
+        }),
+      ),
+    );
+    renderPage();
+    const howToStart = await screen.findByRole("radiogroup", {
+      name: "How to start",
+    });
+    expect(
+      within(howToStart).getByRole("radio", { name: /Start blank/ }),
+    ).toBeChecked();
+    await screen.findByRole("radio", { name: /Start from a preset/ });
+    expect(
+      within(howToStart).getByRole("radio", {
+        name: /Copy a custom role.*No custom roles yet/,
+      }),
+    ).toBeDisabled();
+    expect(screen.getByText("0 permissions selected")).toBeVisible();
+  });
+
+  it("keeps the chosen custom role in view while a search filters the rest", async () => {
     const many = Array.from({ length: 9 }, (_, index) => ({
       id: `custom-${index}`,
       name: `Custom ${index}`,
       role: `custom_${index}`,
       description: "",
       predefined: false,
+      labels: [],
       permission: { chat: ["read"] },
     }));
     server.use(
@@ -195,23 +267,30 @@ describe("RoleCreatePage", () => {
         }),
       ),
     );
-    renderPage();
-    const startFrom = await screen.findByRole("radiogroup", {
-      name: "Start from",
-    });
-    // Built-in first, then three custom ones: Blank plus four fill the first
-    // five boxes, and the sixth counts the rest.
-    await within(startFrom).findByRole("radio", { name: /member/i });
-    expect(within(startFrom).getAllByRole("radio")).toHaveLength(5);
-    expect(
-      within(startFrom).queryByRole("radio", { name: /Custom 7/ }),
-    ).toBeNull();
-    fireEvent.click(
-      within(startFrom).getByRole("button", { name: /6 more roles/ }),
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("from=custom-7") as never,
     );
-    expect(within(startFrom).getAllByRole("radio")).toHaveLength(11);
+    renderPage();
+    const customRoles = await screen.findByRole("radiogroup", {
+      name: "Custom roles",
+    });
     expect(
-      within(startFrom).getByRole("radio", { name: /Custom 7/ }),
+      within(customRoles).getByRole("radio", { name: /Custom 7/ }),
+    ).toBeChecked();
+
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Search custom roles" }),
+      { target: { value: "Custom 2" } },
+    );
+    expect(
+      within(customRoles).getByRole("radio", { name: /Custom 2/ }),
     ).toBeVisible();
+    expect(
+      within(customRoles).queryByRole("radio", { name: /Custom 3/ }),
+    ).toBeNull();
+    // Still listed, though it no longer matches: the selection never hides.
+    expect(
+      within(customRoles).getByRole("radio", { name: /Custom 7/ }),
+    ).toBeChecked();
   });
 });

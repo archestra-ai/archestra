@@ -1,10 +1,15 @@
 import metricsPlugin from "fastify-metrics";
+import { collectDefaultMetrics } from "prom-client";
 import config from "@/config";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { collectOpenappaEngineMetrics } from "@/observability/metrics/openappa";
 import { HEALTH_PATH, READY_PATH } from "@/routes/route-paths";
 
 const { observability } = config;
+
+export function initializeProcessMetrics(): void {
+  collectDefaultMetrics();
+}
 
 /**
  * Register the metrics plugin on a Fastify instance. Default and route metrics

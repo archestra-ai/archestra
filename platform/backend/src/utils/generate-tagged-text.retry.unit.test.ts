@@ -12,9 +12,13 @@ const mockGen = vi.mocked(generateText);
 type GenResult = Awaited<ReturnType<typeof generateText>>;
 type GenParams = Parameters<typeof generateTaggedText>[0];
 
-/** Minimal generateText result: only text + finishReason are read. */
-function res(text: string, finishReason: "stop" | "length"): GenResult {
-  return { text, finishReason } as unknown as GenResult;
+/** Minimal generateText result: only text + finishReason metadata are read. */
+function res(
+  text: string,
+  finishReason: "stop" | "length" | "content-filter",
+  extra: { rawFinishReason?: string; providerMetadata?: unknown } = {},
+): GenResult {
+  return { text, finishReason, ...extra } as unknown as GenResult;
 }
 
 const MODEL = {} as unknown as GenParams["model"];
@@ -76,23 +80,52 @@ describe("generateTaggedText retry policy", () => {
       "length",
       undefined,
     ],
-  ] as const)("re-asks the prompt instead of sending an empty assistant turn when the first reply %s", async (_case, text, finishReason, maxOutputTokens) => {
-    mockGen
-      .mockResolvedValueOnce(res(text, finishReason))
-      .mockResolvedValueOnce(res("<x>answer</x>", "stop"));
+  ] as const)(
+    "re-asks the prompt instead of sending an empty assistant turn when the first reply %s",
+    async (_case, text, finishReason, maxOutputTokens) => {
+      mockGen
+        .mockResolvedValueOnce(res(text, finishReason))
+        .mockResolvedValueOnce(res("<x>answer</x>", "stop"));
+
+      const result = await generateTaggedText({
+        model: MODEL,
+        tag: "x",
+        system: "sys",
+        prompt: "the ask",
+        maxOutputTokens,
+      });
+
+      expect(result).toBe("answer");
+      expect(mockGen.mock.calls[1][0].prompt).toBe("the ask");
+      expect(mockGen.mock.calls[1][0].messages).toBeUndefined();
+      expect(mockGen.mock.calls[1][0].maxOutputTokens).toBe(maxOutputTokens);
+    },
+  );
+
+  it.each([
+    ["clamps the headroom retry to the model's cap", 150, 150],
+    ["skips the retry when the first attempt already used the cap", 100, null],
+  ] as const)("%s", async (_case, maxOutputCeiling, retried) => {
+    // Queue only the replies the case consumes: clearAllMocks keeps unused
+    // once-values, and tests run shuffled.
+    mockGen.mockResolvedValueOnce(res("<x>the ans", "length"));
+    if (retried !== null) {
+      mockGen.mockResolvedValueOnce(res("<x>the answer</x>", "stop"));
+    }
 
     const result = await generateTaggedText({
       model: MODEL,
       tag: "x",
       system: "sys",
       prompt: "the ask",
-      maxOutputTokens,
+      maxOutputTokens: 100,
+      maxOutputCeiling,
     });
 
-    expect(result).toBe("answer");
-    expect(mockGen.mock.calls[1][0].prompt).toBe("the ask");
-    expect(mockGen.mock.calls[1][0].messages).toBeUndefined();
-    expect(mockGen.mock.calls[1][0].maxOutputTokens).toBe(maxOutputTokens);
+    expect(mockGen.mock.calls.map(([call]) => call.maxOutputTokens)).toEqual(
+      retried === null ? [100] : [100, retried],
+    );
+    expect(result).toBe(retried === null ? null : "the answer");
   });
 
   it("returns null when even the headroom retry truncates again", async () => {
@@ -101,5 +134,87 @@ describe("generateTaggedText retry policy", () => {
       .mockResolvedValueOnce(res("<x>still trunc", "length"));
 
     expect(await runDraft()).toBeNull();
+  });
+
+  it("does not retry when the first attempt is refused by a content filter", async () => {
+    const filtered: unknown[] = [];
+    mockGen.mockResolvedValueOnce(
+      res("", "content-filter", {
+        rawFinishReason: "refusal",
+        providerMetadata: {
+          anthropic: {
+            stopDetails: {
+              type: "refusal",
+              category: "cyber",
+              explanation: "Refused due to cyber risk concerns.",
+            },
+          },
+        },
+      }),
+    );
+
+    const result = await generateTaggedText({
+      model: MODEL,
+      tag: "x",
+      system: "sys",
+      prompt: "the ask",
+      maxOutputTokens: 100,
+      onContentFilter: (info) => filtered.push(info),
+    });
+
+    expect(result).toBeNull();
+    expect(mockGen).toHaveBeenCalledTimes(1);
+    expect(filtered).toEqual([
+      expect.objectContaining({
+        finishReason: "content-filter",
+        rawFinishReason: "refusal",
+      }),
+    ]);
+  });
+
+  it("reports a content-filter refusal that occurs on the retry attempt", async () => {
+    const filtered: unknown[] = [];
+    mockGen
+      .mockResolvedValueOnce(res("<x>trunc", "length"))
+      .mockResolvedValueOnce(
+        res("", "content-filter", { rawFinishReason: "content_filter" }),
+      );
+
+    const result = await generateTaggedText({
+      model: MODEL,
+      tag: "x",
+      system: "sys",
+      prompt: "the ask",
+      maxOutputTokens: 100,
+      onContentFilter: (info) => filtered.push(info),
+    });
+
+    expect(result).toBeNull();
+    expect(mockGen).toHaveBeenCalledTimes(2);
+    expect(filtered).toEqual([
+      expect.objectContaining({
+        finishReason: "content-filter",
+        rawFinishReason: "content_filter",
+      }),
+    ]);
+  });
+
+  it("keeps extracted tagged text when a retry finishes with content-filter after closing the tag", async () => {
+    const filtered: unknown[] = [];
+    mockGen
+      .mockResolvedValueOnce(res("<x>trunc", "length"))
+      .mockResolvedValueOnce(res("<x>usable</x>", "content-filter"));
+
+    const result = await generateTaggedText({
+      model: MODEL,
+      tag: "x",
+      system: "sys",
+      prompt: "the ask",
+      maxOutputTokens: 100,
+      onContentFilter: (info) => filtered.push(info),
+    });
+
+    expect(result).toBe("usable");
+    expect(filtered).toEqual([]);
   });
 });

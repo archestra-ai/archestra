@@ -8,7 +8,9 @@ import {
   ProfileLabels,
   type ProfileLabelsRef,
 } from "@/components/agent-labels";
+import { AgentSelector } from "@/components/agent-selector";
 import { IdentityFields } from "@/components/identity-fields";
+import { RemoteUserSelect } from "@/components/remote-user-select";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
 import {
   SettingsSection,
@@ -25,23 +27,32 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RoleSelect } from "@/components/ui/role-select";
+import { Textarea } from "@/components/ui/textarea";
+import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { formatRoleName } from "@/lib/utils/role";
 import { ServiceAccountTeamSelect } from "./service-account-team-select";
 
 export type ServiceAccountFormValues = {
   name: string;
+  description: string;
   icon: string | null;
   role: string;
   teamId: string | null;
   labels: ProfileLabel[];
+  /** The person it acts on behalf of, or "" for nobody. */
+  onBehalfOfUserId: string;
+  onBehalfOfAgentIds: string[];
 };
 
 export const DEFAULT_SERVICE_ACCOUNT_FORM_VALUES: ServiceAccountFormValues = {
   name: "",
+  description: "",
   icon: null,
   role: "member",
   teamId: null,
   labels: [],
+  onBehalfOfUserId: "",
+  onBehalfOfAgentIds: [],
 };
 
 /**
@@ -93,6 +104,27 @@ export function ServiceAccountFormSections({
             </FormItem>
           )}
         />
+        <FormField
+          control={form.control}
+          name="description"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>
+                Description{" "}
+                <span className="text-muted-foreground">(optional)</span>
+              </FormLabel>
+              <FormControl>
+                <Textarea
+                  placeholder="What this account is for, and who runs it"
+                  rows={2}
+                  maxLength={1000}
+                  {...field}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
         <div className="space-y-2">
           <Label htmlFor="service-account-role">Roles</Label>
           <RoleSelect
@@ -112,7 +144,7 @@ export function ServiceAccountFormSections({
         </div>
         <RoleAssignmentBlockedNotice
           error={error}
-          name={formatRoleName(role)}
+          name={{ role: formatRoleName(role) }}
         />
         <ServiceAccountTeamSelect
           id="service-account-team"
@@ -133,6 +165,98 @@ export function ServiceAccountFormSections({
           />
         </AdvancedSection>
       </SettingsSection>
+      {/* SPDX-SnippetBegin
+          SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
+      <OnBehalfOfSection form={form} />
+      {/* SPDX-SnippetEnd */}
     </SettingsSectionGroup>
   );
 }
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+function OnBehalfOfSection({
+  form,
+}: {
+  form: UseFormReturn<ServiceAccountFormValues>;
+}) {
+  const available = useEnterpriseFeature("core");
+  if (!available) return null;
+  return (
+    <SettingsSection
+      title="Act on behalf of"
+      description="Run agents with a person's own connections, once they approve."
+    >
+      <OnBehalfOfFields
+        userLabel="Person"
+        userId={form.watch("onBehalfOfUserId")}
+        agentIds={form.watch("onBehalfOfAgentIds")}
+        onUserIdChange={(value) =>
+          form.setValue("onBehalfOfUserId", value, { shouldDirty: true })
+        }
+        onAgentIdsChange={(value) =>
+          form.setValue("onBehalfOfAgentIds", value, { shouldDirty: true })
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+/**
+ * Who the account acts on behalf of, and for which agents. The person
+ * approves it under Account; changing either needs their approval again.
+ */
+export function OnBehalfOfFields({
+  userLabel = "Act on behalf of",
+  userId,
+  agentIds,
+  onUserIdChange,
+  onAgentIdsChange,
+}: {
+  userLabel?: string;
+  /** "" for nobody. */
+  userId: string;
+  agentIds: string[];
+  onUserIdChange: (userId: string) => void;
+  onAgentIdsChange: (agentIds: string[]) => void;
+}) {
+  return (
+    <>
+      <div className="space-y-2">
+        <Label>{userLabel}</Label>
+        <RemoteUserSelect
+          ariaLabel={userLabel}
+          value={userId}
+          onValueChange={onUserIdChange}
+          pinnedOption={{ value: "", label: "Nobody" }}
+          className="w-full"
+        />
+        <FieldDescription>
+          Uses their connections once they approve it.
+        </FieldDescription>
+      </div>
+      {userId ? (
+        <div className="space-y-2">
+          <Label>Agents</Label>
+          <AgentSelector
+            mode="multiple"
+            remote={{ filters: { excludeBuiltIn: true } }}
+            value={agentIds}
+            onValueChange={onAgentIdsChange}
+            placeholder="Select agents"
+            className="w-full"
+          />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** The request body's `onBehalfOf`, or undefined while it is incomplete. */
+export function toOnBehalfOf(userId: string, agentIds: string[]) {
+  if (!userId) return null;
+  return agentIds.length > 0 ? { userId, agentIds } : undefined;
+}
+// SPDX-SnippetEnd

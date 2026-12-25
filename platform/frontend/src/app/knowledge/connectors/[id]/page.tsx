@@ -1,12 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import ConnectorDetailPage from "./page.client";
 
-export const dynamic = "force-dynamic";
-
-export default async function Page({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
+export default function Page() {
+  const { id } = useParams<{ id: string }>();
   return <ConnectorDetailPage connectorId={id} />;
 }

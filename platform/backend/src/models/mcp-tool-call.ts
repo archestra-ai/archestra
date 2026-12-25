@@ -1,6 +1,6 @@
 import {
-  ARCHESTRA_MCP_SERVER_NAME,
   type CursorQuery,
+  isLogArchived,
   type PaginationQuery,
   redactCatalogToolArguments,
 } from "@archestra/shared";
@@ -21,17 +21,15 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import {
   decryptMcpToolCallContent,
   encryptMcpToolCallContent,
   readMcpToolCallRow,
 } from "@/content-encryption/audit-rows";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
-import {
-  isContentDecryptionAvailable,
-  isContentEncryptionEnabled,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed; no-ops when the feature is off
-} from "@/content-encryption/index.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; no-ops when the feature is off
+import { isContentEncryptionEnabled } from "@/content-encryption/index.ee";
 import db, { schema } from "@/database";
 import {
   type CursorPaginatedResult,
@@ -56,6 +54,7 @@ import {
 } from "./log-organization";
 import { MCP_TOOL_CALL_TOOL_NAME } from "./mcp-tool-call-name";
 import OrganizationModel from "./organization";
+import { port } from "./ports";
 
 /**
  * Builds a search condition for MCP tool calls across server name, method,
@@ -506,13 +505,16 @@ class McpToolCallModel {
    * A session's gateway calls to the named tools, oldest first, with their
    * arguments and results readable (a locked row keeps its sentinel). Only
    * calls the Archestra server ran count, so another server's tool of the
-   * same short name never matches. `userId` limits them to that user's calls.
+   * same short name never matches. `userId` limits them to that user's calls,
+   * and `since` to calls made from then on.
    */
   static async findArchestraCallsBySession(params: {
     organizationId: string;
     sessionId: string;
     toolNames: string[];
+    includeAgentDelegations?: boolean;
     userId?: string;
+    since?: Date;
     limit: number;
   }): Promise<
     {
@@ -524,8 +526,18 @@ class McpToolCallModel {
       createdAt: Date;
     }[]
   > {
-    if (params.toolNames.length === 0) return [];
+    if (params.toolNames.length === 0 && !params.includeAgentDelegations)
+      return [];
     const table = schema.mcpToolCallsTable;
+    const toolNameFilter =
+      params.includeAgentDelegations && params.toolNames.length > 0
+        ? or(
+            inArray(MCP_TOOL_CALL_TOOL_NAME, params.toolNames),
+            sql`${MCP_TOOL_CALL_TOOL_NAME} LIKE 'agent\\_\\_%'`,
+          )
+        : params.includeAgentDelegations
+          ? sql`${MCP_TOOL_CALL_TOOL_NAME} LIKE 'agent\\_\\_%'`
+          : inArray(MCP_TOOL_CALL_TOOL_NAME, params.toolNames);
     const rows = await db
       .select({
         id: table.id,
@@ -540,9 +552,10 @@ class McpToolCallModel {
       .where(
         and(
           eq(table.sessionId, params.sessionId),
-          eq(table.mcpServerName, ARCHESTRA_MCP_SERVER_NAME),
-          inArray(MCP_TOOL_CALL_TOOL_NAME, params.toolNames),
+          inArray(table.mcpServerName, archestraMcpBranding.allowedServerNames),
+          toolNameFilter,
           ...(params.userId ? [eq(table.userId, params.userId)] : []),
+          ...(params.since ? [gte(table.createdAt, params.since)] : []),
           mcpToolCallBelongsToOrganization(params.organizationId),
         ),
       )
@@ -617,8 +630,23 @@ class McpToolCallModel {
       }
     }
 
+    const readable = readMcpToolCallRow(mcpToolCall);
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // After the access check: only a reader of the row reads its archive.
+    if (
+      isLogArchived(readable.toolResult) ||
+      isLogArchived(
+        (readable.toolCall as { arguments?: unknown } | null)?.arguments,
+      )
+    ) {
+      const archive = await port("archivedLogContent");
+      await archive.loadArchivedMcpToolCallContent(readable);
+    }
+    // SPDX-SnippetEnd
     const [visible] = await McpToolCallModel.withRunSessions(
-      [toVisibleMcpToolCall(readMcpToolCallRow(mcpToolCall))],
+      [toVisibleMcpToolCall(readable)],
       { organizationId, ownUserId },
     );
     return visible;
@@ -774,6 +802,51 @@ class McpToolCallModel {
   // SPDX-SnippetEnd
 
   /**
+   * Outcomes of the `tools/call` rows linked to a session (see the class
+   * doc), optionally only those of one run, read from the plaintext
+   * `is_error` column so they survive Metadata only logging. `unknown` counts
+   * rows logged before outcomes were recorded.
+   */
+  static async countToolOutcomes(params: {
+    organizationId: string;
+    sessionId: string;
+    runId?: string;
+    ownUserId?: string;
+    ownServiceAccountId?: string;
+  }): Promise<{ succeeded: number; failed: number; unknown: number }> {
+    const t = schema.mcpToolCallsTable;
+    const [row] = await db
+      .select({
+        succeeded: sql<number>`COUNT(*) FILTER (WHERE ${t.isError} = false)`,
+        failed: sql<number>`COUNT(*) FILTER (WHERE ${t.isError} = true)`,
+        unknown: sql<number>`COUNT(*) FILTER (WHERE ${t.isError} IS NULL)`,
+      })
+      .from(t)
+      .where(
+        and(
+          mcpToolCallBelongsToOrganization(params.organizationId),
+          eq(t.method, "tools/call"),
+          await McpToolCallModel.linkedToSessionCondition({
+            sessionId: params.sessionId,
+            organizationId: params.organizationId,
+            ownUserId: params.ownUserId,
+            ownServiceAccountId: params.ownServiceAccountId,
+          }),
+          params.runId ? eq(t.runId, params.runId) : undefined,
+          params.ownUserId ? eq(t.userId, params.ownUserId) : undefined,
+          params.ownServiceAccountId
+            ? eq(t.serviceAccountId, params.ownServiceAccountId)
+            : undefined,
+        ),
+      );
+    return {
+      succeeded: Number(row?.succeeded ?? 0),
+      failed: Number(row?.failed ?? 0),
+      unknown: Number(row?.unknown ?? 0),
+    };
+  }
+
+  /**
    * Fills in `sessionId` for rows linked only by run id (see the class doc),
    * resolving every such row of the page in one grouped query.
    */
@@ -812,6 +885,7 @@ class McpToolCallModel {
     sessionId: string;
     organizationId?: string;
     ownUserId?: string;
+    ownServiceAccountId?: string;
   }): Promise<SQL> {
     const { sessionId, ...scope } = params;
     const sessionRuns = db
@@ -853,6 +927,7 @@ class McpToolCallModel {
     runCondition: SQL;
     organizationId?: string;
     ownUserId?: string;
+    ownServiceAccountId?: string;
   }): Promise<Map<string, string>> {
     const { runCondition, ...scope } = params;
     const rows = await db
@@ -916,6 +991,7 @@ function isRunLinkable(row: McpToolCall): boolean {
 function interactionScopeConditions(scope: {
   organizationId?: string;
   ownUserId?: string;
+  ownServiceAccountId?: string;
 }): SQL[] {
   return [
     ...(scope.organizationId
@@ -923,6 +999,14 @@ function interactionScopeConditions(scope: {
       : []),
     ...(scope.ownUserId
       ? [eq(schema.interactionsTable.userId, scope.ownUserId)]
+      : []),
+    ...(scope.ownServiceAccountId
+      ? [
+          eq(
+            schema.interactionsTable.serviceAccountId,
+            scope.ownServiceAccountId,
+          ),
+        ]
       : []),
   ];
 }

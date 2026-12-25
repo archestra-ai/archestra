@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { bedrockOpenAiReasoningDialect } from "@archestra/shared/bedrock-models";
 import { ApiError } from "@archestra/shared/types";
 import type { ConverseStreamOutput } from "@aws-sdk/client-bedrock-runtime";
 import type { Bedrock, OpenAi, StreamAccumulatorState } from "@/types";
 import { assertModelRouterCacheControls } from "../model-router-cache-controls";
-import { assertUnstructuredResponseFormat } from "../translated-response-format";
 import type { OpenAiStreamUsage } from "./openai-sse-chunk";
-import { parseJsonObject } from "./openai-translator-utils";
+import {
+  parseJsonObject,
+  REASONING_EFFORT_THINKING_BUDGET_TOKENS,
+} from "./openai-translator-utils";
 
 type OpenAiRequest = OpenAi.Types.ChatCompletionsRequest;
 type OpenAiResponse = OpenAi.Types.ChatCompletionsResponse;
@@ -32,7 +35,7 @@ export interface OpenaiToConverseResult {
   openaiContext: OpenaiContext;
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: translator touches fields Zod schemas don't yet describe
+// oxlint-disable-next-line typescript/no-explicit-any -- translator touches fields Zod schemas don't yet describe
 type Loose = any;
 
 /**
@@ -41,18 +44,22 @@ type Loose = any;
  * entire LLM-proxy pipeline sees Converse shapes.
  */
 export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
-  assertUnstructuredResponseFormat(req, "the Bedrock Converse translation");
   assertModelRouterCacheControls("bedrock", req);
   const loose = req as Loose;
   const system: NonNullable<BedrockRequest["system"]> = [];
   const messages: BedrockMessage[] = [];
+  let omittedOpeningUser = false;
+  let assistantHasToolUse = false;
 
   for (const m of req.messages ?? []) {
     const role = (m as Loose).role as string;
     if (role === "system" || role === "developer") {
       const blocks = textContentToBedrock((m as Loose).content);
       appendCacheMarker(blocks, (m as Loose).cache_control);
-      system.push(...blocks);
+      appendBlocks(
+        system,
+        system.length ? blocks : fromFirstContentBlock(blocks),
+      );
       continue;
     }
 
@@ -61,7 +68,28 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         userContentToBedrock((m as Loose).content),
       );
       appendCacheMarker(content, (m as Loose).cache_control);
-      messages.push({ role: "user", content });
+      const previous = messages.at(-1);
+      if (previous?.role === "user" && !("toolResult" in previous.content[0])) {
+        appendBlocks(previous.content, content);
+        continue;
+      }
+      const turn = fromFirstContentBlock(content);
+      if (previous?.role === "user") {
+        // Leading checkpoints still mark the prefix ending at the tool result.
+        appendBlocks(
+          previous.content,
+          content.slice(0, content.length - turn.length),
+        );
+        if (turn.length) {
+          // Some Converse models reject ordinary content in a tool-result turn.
+          messages.push({
+            role: "assistant",
+            content: [{ text: "Acknowledged." }],
+          });
+        }
+      }
+      if (turn.length) messages.push({ role: "user", content: turn });
+      else if (!previous) omittedOpeningUser = true;
       continue;
     }
 
@@ -79,7 +107,30 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         }
       }
       appendCacheMarker(content, (m as Loose).cache_control);
-      messages.push({ role: "assistant", content });
+      const previous = messages.at(-1);
+      if (previous?.role === "assistant") {
+        // Parallel Responses calls belong to one assistant turn. Ordinary text
+        // cannot follow toolUse until the matching results have been supplied.
+        if (assistantHasToolUse && content.some((block) => "text" in block)) {
+          throw new ApiError(
+            400,
+            "A Bedrock assistant tool call must be followed by its tool result",
+          );
+        }
+        appendBlocks(previous.content, content);
+      } else {
+        const turn = fromFirstContentBlock(content);
+        if (!turn.length) continue;
+        if (!previous && omittedOpeningUser) {
+          messages.push({
+            role: "user",
+            content: [{ text: "[Empty user message]" }],
+          });
+        }
+        messages.push({ role: "assistant", content: turn });
+        assistantHasToolUse = false;
+      }
+      assistantHasToolUse ||= content.some((block) => "toolUse" in block);
       continue;
     }
 
@@ -99,7 +150,13 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
       appendCacheMarker(blocks, (m as Loose).cache_control);
       const prev = messages[messages.length - 1];
       if (prev && prev.role === "user") {
-        prev.content.push(...blocks);
+        if (!("toolResult" in prev.content[0])) {
+          throw new ApiError(
+            400,
+            "A Bedrock tool result must follow an assistant tool call",
+          );
+        }
+        appendBlocks(prev.content, blocks);
       } else {
         messages.push({
           role: "user",
@@ -111,6 +168,8 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
 
   const inferenceConfig = buildInferenceConfig(loose);
   const toolConfig = buildToolConfig(loose);
+  const reasoning = buildReasoning(req);
+  const outputConfig = buildOutputConfig(req);
 
   const converseBody: BedrockRequest = {
     modelId: req.model,
@@ -119,7 +178,17 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
   };
   if (system.length > 0) converseBody.system = system;
   if (inferenceConfig) converseBody.inferenceConfig = inferenceConfig;
+  if (reasoning?.maxTokens !== undefined) {
+    converseBody.inferenceConfig = {
+      ...converseBody.inferenceConfig,
+      maxTokens: reasoning.maxTokens,
+    };
+  }
   if (toolConfig) converseBody.toolConfig = toolConfig;
+  if (reasoning) {
+    converseBody.additionalModelRequestFields = reasoning.fields;
+  }
+  if (outputConfig) converseBody.outputConfig = outputConfig;
 
   const openaiContext: OpenaiContext = {
     chatcmplId: newChatcmplId(),
@@ -141,6 +210,7 @@ export function converseResponseToOpenai(
 ): OpenAiResponse {
   const blocks = resp.output?.message?.content ?? [];
   let text = "";
+  let reasoning = "";
   const toolCalls: Array<{
     id: string;
     type: "function";
@@ -150,6 +220,8 @@ export function converseResponseToOpenai(
   for (const b of blocks as Loose[]) {
     if (b && typeof b === "object" && typeof b.text === "string") {
       text += b.text;
+    } else if (typeof b?.reasoningContent?.reasoningText?.text === "string") {
+      reasoning += b.reasoningContent.reasoningText.text;
     } else if (b?.toolUse) {
       toolCalls.push({
         id: String(b.toolUse.toolUseId ?? ""),
@@ -186,6 +258,7 @@ export function converseResponseToOpenai(
         message: {
           role: "assistant",
           content: text || null,
+          ...(reasoning ? { reasoning_content: reasoning } : {}),
           ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
         },
       },
@@ -271,6 +344,12 @@ export function mapStopReason(
  * Stateful: holds back the finish_reason chunk until formatEnd / formatCompleteText
  * so it's never emitted before late-stage refusal content. See plan, "finish-reason
  * hold-back".
+ *
+ * Usage is held back too. Converse reports it in the `metadata` event after
+ * `messageStop`, while the turn's tool calls and finish reason are still held
+ * for the proxy's policy check; OpenAI streams it as the last chunk before
+ * `[DONE]`, after the finish reason, and only when the client asked for it
+ * with `stream_options.include_usage`.
  */
 export interface ConverseToOpenaiSseEncoder {
   encodeBedrockEvent(event: BedrockStreamEvent): Uint8Array | null;
@@ -301,6 +380,7 @@ export function createConverseToOpenaiSseEncoder(
   const toolBlocksWithInput = new Set<number>();
   let nextToolIndex = 0;
   let pendingFinishReason: OpenAi.Types.FinishReason | null = null;
+  let pendingUsage: OpenAiStreamUsage | null = null;
   let rolePrepended = false;
 
   function envelope(delta: Loose, finishReason: Loose = null): Loose {
@@ -366,6 +446,11 @@ export function createConverseToOpenaiSseEncoder(
       if (typeof delta?.text === "string") {
         return sse(envelope({ content: delta.text }));
       }
+      if (typeof delta?.reasoningContent?.text === "string") {
+        return sse(
+          envelope({ reasoning_content: delta.reasoningContent.text }),
+        );
+      }
       if (delta?.toolUse && typeof delta.toolUse.input === "string") {
         const blockIdx = e.contentBlockDelta.contentBlockIndex;
         const toolIdx =
@@ -405,22 +490,16 @@ export function createConverseToOpenaiSseEncoder(
     }
 
     if (e.metadata?.usage && ctx.includeUsageInStream) {
+      // Held for formatEnd: see the hold-back note on the interface.
       const u = e.metadata.usage;
-      return sse({
-        id: ctx.chatcmplId,
-        object: "chat.completion.chunk",
-        created: ctx.createdUnix,
-        model: ctx.requestedModel,
-        choices: [],
-        usage: converseUsageToOpenai({
-          uncachedInputTokens: Number(u.inputTokens ?? 0),
-          outputTokens: Number(u.outputTokens ?? 0),
-          cacheReadTokens: Number(u.cacheReadInputTokens ?? 0),
-          cacheWriteTokens: Number(u.cacheWriteInputTokens ?? 0),
-          cacheWrite1hTokens: (u.cacheDetails ?? [])
-            .filter((d: Loose) => d.ttl === "1h")
-            .reduce((sum: number, d: Loose) => sum + (d.inputTokens ?? 0), 0),
-        }),
+      pendingUsage = converseUsageToOpenai({
+        uncachedInputTokens: Number(u.inputTokens ?? 0),
+        outputTokens: Number(u.outputTokens ?? 0),
+        cacheReadTokens: Number(u.cacheReadInputTokens ?? 0),
+        cacheWriteTokens: Number(u.cacheWriteInputTokens ?? 0),
+        cacheWrite1hTokens: (u.cacheDetails ?? [])
+          .filter((d: Loose) => d.ttl === "1h")
+          .reduce((sum: number, d: Loose) => sum + (d.inputTokens ?? 0), 0),
       });
     }
 
@@ -432,6 +511,19 @@ export function createConverseToOpenaiSseEncoder(
     if (pendingFinishReason !== null) {
       parts.push(sse(envelope({}, pendingFinishReason)));
       pendingFinishReason = null;
+    }
+    if (pendingUsage !== null) {
+      parts.push(
+        sse({
+          id: ctx.chatcmplId,
+          object: "chat.completion.chunk",
+          created: ctx.createdUnix,
+          model: ctx.requestedModel,
+          choices: [],
+          usage: pendingUsage,
+        }),
+      );
+      pendingUsage = null;
     }
     parts.push(ENCODER.encode("data: [DONE]\n\n"));
     return concat(parts);
@@ -539,22 +631,38 @@ export function newChatcmplId(): string {
 
 function textContentToBedrock(content: unknown): BedrockContentBlock[] {
   if (content == null) return [];
-  if (typeof content === "string") return content ? [{ text: content }] : [];
+  if (typeof content === "string")
+    return content.trim() ? [{ text: content }] : [];
   if (!Array.isArray(content)) return [];
-  return content.flatMap((part: Loose) => {
+  const blocks: BedrockContentBlock[] = [];
+  for (const part of content as Loose[]) {
     if (part?.type !== "text" && part?.type !== "refusal") {
       if (part?.cache_control !== undefined)
         throw new ApiError(
           400,
           "Unsupported Bedrock content part with cache_control",
         );
-      return [];
+      continue;
     }
     const text = String(part.text ?? part.refusal ?? "");
-    const blocks: BedrockContentBlock[] = text ? [{ text }] : [];
+    if (text.trim()) blocks.push({ text });
     appendCacheMarker(blocks, part?.cache_control);
-    return blocks;
-  });
+  }
+  return blocks;
+}
+
+function appendBlocks<T>(target: T[], blocks: T[]): void {
+  for (const block of blocks) target.push(block);
+}
+
+// A new Converse turn cannot start with a checkpoint. For a continuation of
+// an existing turn, the preceding blocks already provide the cacheable prefix.
+function fromFirstContentBlock(
+  blocks: BedrockContentBlock[],
+): BedrockContentBlock[] {
+  const first = blocks.findIndex((block) => !("cachePoint" in block));
+  if (first < 0) return [];
+  return first === 0 ? blocks : blocks.slice(first);
 }
 
 function appendCacheMarker(blocks: BedrockContentBlock[], marker: Loose): void {
@@ -608,13 +716,14 @@ const BEDROCK_DOCUMENT_FORMATS: Record<string, string> = {
 
 function userContentToBedrock(content: unknown): BedrockContentBlock[] {
   if (typeof content === "string") {
-    return [{ text: content }];
+    return content.trim() ? [{ text: content }] : [];
   }
   if (!Array.isArray(content)) return [];
   const out: BedrockContentBlock[] = [];
   for (const part of content as Loose[]) {
     if (part?.type === "text") {
-      out.push({ text: String(part.text ?? "") });
+      const text = String(part.text ?? "");
+      if (text.trim()) out.push({ text });
     } else if (part?.type === "image_url") {
       const url = String(part.image_url?.url ?? "");
       const block = imageUrlToBlock(url);
@@ -816,4 +925,220 @@ function buildToolConfig(
   }
 
   return cfg;
+}
+
+/**
+ * Converse enforces a JSON Schema but has no JSON mode. A `json_schema` format
+ * becomes the native constraint; `json_object` is sent without one, so the
+ * prompt alone asks for JSON.
+ */
+function buildOutputConfig(req: OpenAiRequest): BedrockRequest["outputConfig"] {
+  const format = req.response_format;
+  if (format?.type !== "json_schema" || !format.json_schema.schema) {
+    return undefined;
+  }
+  const { name, description, schema } = format.json_schema;
+  return {
+    textFormat: {
+      type: "json_schema",
+      structure: {
+        jsonSchema: {
+          schema: JSON.stringify(schema),
+          name,
+          ...(description ? { description } : {}),
+        },
+      },
+    },
+  };
+}
+
+/**
+ * The Converse reasoning fields for a caller's `reasoning_effort`, in the
+ * model family's own dialect (see {@link bedrockConverseReasoning}). An effort
+ * the model has no documented Converse field for, a level it does not take, or
+ * one the rest of the request rules out is refused rather than dropped.
+ */
+function buildReasoning(
+  req: OpenAiRequest,
+): { fields: Record<string, unknown>; maxTokens?: number } | undefined {
+  const effort = req.reasoning_effort;
+  if (effort == null) return undefined;
+  const reasoning = bedrockConverseReasoning({
+    modelId: req.model,
+    effort,
+    temperatureSet: req.temperature != null,
+    topPSet: (req as Loose).top_p != null,
+    outputCap: req.max_completion_tokens ?? req.max_tokens ?? undefined,
+    forcesToolUse: forcesToolUse((req as Loose).tool_choice),
+    continuesToolUseTurn: continuesToolUseTurn(req.messages),
+  });
+  if (reasoning && "refusal" in reasoning) {
+    throw new ApiError(400, reasoning.refusal);
+  }
+  return reasoning;
+}
+
+/**
+ * What a Bedrock reasoning effort depends on, read from whichever wire the
+ * request arrived on (OpenAI here, Converse for a model's default effort).
+ */
+export interface BedrockReasoningRequest {
+  modelId: string;
+  effort: NonNullable<OpenAiRequest["reasoning_effort"]>;
+  temperatureSet: boolean;
+  topPSet: boolean;
+  /** The output cap, which counts reasoning tokens. */
+  outputCap: number | undefined;
+  forcesToolUse: boolean;
+  /** True when the request returns tool results to the turn that called them. */
+  continuesToolUseTurn: boolean;
+}
+
+/**
+ * The Converse `additionalModelRequestFields` for a reasoning effort, in the
+ * model family's own dialect (see `bedrockOpenAiReasoningDialect`), and the
+ * output cap the dialect needs when it needs one. Undefined when the effort
+ * sends nothing (`none`, or a Claude budget-thinking continuation); a
+ * `refusal` when the model or the rest of the request cannot take it. The
+ * OpenAI translation answers a refusal with a 400; a model's default effort
+ * is skipped instead.
+ */
+export function bedrockConverseReasoning(
+  req: BedrockReasoningRequest,
+):
+  | { fields: Record<string, unknown>; maxTokens?: number }
+  | { refusal: string }
+  | undefined {
+  const { effort } = req;
+  if (effort === "none") return undefined;
+  const dialect = bedrockOpenAiReasoningDialect(req.modelId);
+  if (!dialect) {
+    return {
+      refusal: `reasoning_effort is not supported for Bedrock model "${req.modelId}": AWS documents no Converse reasoning setting for it. Remove reasoning_effort, or use the native Converse endpoint for model-specific reasoning parameters.`,
+    };
+  }
+  if (!dialect.efforts.includes(effort)) {
+    return {
+      refusal: `reasoning_effort for Bedrock model "${req.modelId}" must be ${formatAlternatives(dialect.efforts)}.`,
+    };
+  }
+  switch (dialect.kind) {
+    case "nova":
+      return novaReasoning(req);
+    case "claude-adaptive":
+      // `display: "summarized"` returns readable reasoning; Claude 5 and later
+      // otherwise default to an empty thinking text.
+      return {
+        fields: {
+          thinking: { type: "adaptive", display: "summarized" },
+          output_config: { effort },
+        },
+      };
+    case "claude-budget":
+      return claudeBudgetReasoning(req, effort as BudgetEffort);
+    case "reasoning-effort":
+      return { fields: { reasoning_effort: effort } };
+  }
+}
+
+function novaReasoning(req: BedrockReasoningRequest) {
+  if (req.effort === "high") {
+    const incompatible = [
+      req.outputCap !== undefined ? "max_completion_tokens/max_tokens" : null,
+      req.temperatureSet ? "temperature" : null,
+      req.topPSet ? "top_p" : null,
+    ].filter(Boolean);
+    if (incompatible.length > 0) {
+      return {
+        refusal: `Nova high reasoning requires ${incompatible.join(", ")} to be unset. Remove these parameters or choose low/medium reasoning_effort.`,
+      };
+    }
+  }
+  return {
+    fields: {
+      reasoningConfig: { type: "enabled", maxReasoningEffort: req.effort },
+    },
+  };
+}
+
+type BudgetEffort = "low" | "medium" | "high";
+
+/** Claude's minimum `budget_tokens`. */
+const CLAUDE_MIN_THINKING_BUDGET = 1024;
+
+/**
+ * Room for the answer on top of the thinking budget when the caller sets no
+ * output cap: Claude requires `budget_tokens` below `max_tokens`. The same
+ * default the Anthropic translation uses for a request without a cap.
+ */
+const CLAUDE_THINKING_ANSWER_TOKENS = 8192;
+
+/**
+ * Claude models before 4.6 think only against a token budget
+ * (`thinking: {type: "enabled", budget_tokens}`).
+ *
+ * A tool-use loop is one assistant turn, and thinking cannot be switched on
+ * partway through it: with a budget, the turn being continued must start with
+ * the signed thinking block the model produced, which the OpenAI wire has no
+ * field to carry back. Anthropic answers such a request with thinking turned
+ * off, so the translation sends none for it: the effort applies to the request
+ * that opens each turn.
+ * https://platform.claude.com/docs/en/build-with-claude/thinking#thinking-with-tool-use
+ */
+function claudeBudgetReasoning(
+  req: BedrockReasoningRequest,
+  effort: BudgetEffort,
+) {
+  if (req.continuesToolUseTurn) return undefined;
+  const incompatible = [
+    req.temperatureSet ? "temperature" : null,
+    req.topPSet ? "top_p" : null,
+    req.forcesToolUse ? "a forced tool_choice" : null,
+  ].filter(Boolean);
+  if (incompatible.length > 0) {
+    return {
+      refusal: `Claude extended thinking cannot be combined with ${incompatible.join(", ")}. Remove these parameters or omit reasoning_effort.`,
+    };
+  }
+  const budget = REASONING_EFFORT_THINKING_BUDGET_TOKENS[effort];
+  const cap = req.outputCap;
+  if (cap === undefined) {
+    return {
+      fields: { thinking: { type: "enabled", budget_tokens: budget } },
+      maxTokens: budget + CLAUDE_THINKING_ANSWER_TOKENS,
+    };
+  }
+  // The cap counts reasoning tokens too, so the budget fits under it.
+  const fitted = Math.min(budget, cap - 1);
+  if (fitted < CLAUDE_MIN_THINKING_BUDGET) {
+    return {
+      refusal: `Claude extended thinking needs max_completion_tokens above ${CLAUDE_MIN_THINKING_BUDGET}. Raise it or omit reasoning_effort.`,
+    };
+  }
+  return { fields: { thinking: { type: "enabled", budget_tokens: fitted } } };
+}
+
+/** True when the request returns tool results to the assistant turn that called them. */
+function continuesToolUseTurn(messages: OpenAiRequest["messages"]): boolean {
+  for (let i = (messages?.length ?? 0) - 1; i >= 0; i--) {
+    const role = (messages[i] as Loose).role;
+    if (role === "tool") return true;
+    if (role === "user") return false;
+  }
+  return false;
+}
+
+function forcesToolUse(toolChoice: Loose): boolean {
+  return (
+    toolChoice === "required" ||
+    (typeof toolChoice === "object" &&
+      toolChoice !== null &&
+      toolChoice.type === "function")
+  );
+}
+
+/** `low`, `low or high`, `low, medium, or high`. */
+function formatAlternatives(values: readonly string[]): string {
+  if (values.length <= 2) return values.join(" or ");
+  return `${values.slice(0, -1).join(", ")}, or ${values.at(-1)}`;
 }

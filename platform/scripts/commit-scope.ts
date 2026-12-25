@@ -1,7 +1,7 @@
 /**
  * Which workspace checks a commit needs, from the paths it stages.
  *
- * The pre-commit hook used to run `check:commit` (type-check, knip, Biome and
+ * The pre-commit hook used to run `check:commit` (type-check, knip, oxlint, oxfmt and
  * the backend's own checks) in every package. Turbo's cache skips unchanged
  * packages in a long-lived checkout, but every fresh worktree starts with an
  * empty cache, so its first commit type-checked and linted the whole platform
@@ -10,7 +10,7 @@
  * - A path inside a workspace package selects that package; Turbo adds its
  *   dependents (`...<name>`) and their prerequisite tasks.
  * - A path elsewhere under platform/ can change how every package is checked
- *   (biome.json, turbo.json, scripts/, tsconfig, the lockfile), so it selects
+ *   (.oxlintrc.json, turbo.json, scripts/, tsconfig, the lockfile), so it selects
  *   everything, unless it is in an area no check reads.
  * - A path outside platform/ (docs/, .github/, .agents/) needs no platform check.
  */

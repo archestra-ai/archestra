@@ -14,12 +14,48 @@ import {
 } from "@/clients/azure-url";
 import config from "@/config";
 import logger from "@/logging";
-import type { ModelInfo } from "./types";
+import type { AzureIdentity } from "@/types";
+import type { ModelFetchOptions, ModelInfo } from "./types";
 
 export async function fetchAzureModels(
   apiKey: string,
   baseUrlOverride?: string | null,
   extraHeaders?: Record<string, string> | null,
+  opts?: ModelFetchOptions,
+): Promise<ModelInfo[]> {
+  const models = await listAzureModels(
+    apiKey,
+    baseUrlOverride,
+    extraHeaders,
+    opts?.azureIdentity,
+  );
+  return models.map(markAzureDecisionModel);
+}
+
+/**
+ * Microsoft's decision models (`Microsoft-Decision-*`) answer Foundry's
+ * decisions endpoint only: a `decisions` output and no text keeps them out of
+ * chat pickers and offers them to the auto-routing decision-model picker.
+ */
+function markAzureDecisionModel(model: ModelInfo): ModelInfo {
+  if (!/^microsoft-decision-/i.test(model.underlyingModelName ?? model.id)) {
+    return model;
+  }
+  return {
+    ...model,
+    capabilities: {
+      ...model.capabilities,
+      outputModalities: ["decisions"],
+      authoritative: true,
+    },
+  };
+}
+
+async function listAzureModels(
+  apiKey: string,
+  baseUrlOverride?: string | null,
+  extraHeaders?: Record<string, string> | null,
+  identity?: AzureIdentity | null,
 ): Promise<ModelInfo[]> {
   const baseUrl = baseUrlOverride || config.llm.azure.baseUrl;
   if (!baseUrl) {
@@ -38,7 +74,7 @@ export async function fetchAzureModels(
     // see another account or a same-named Foundry project in a different scope.
     const deployments = apiKey
       ? []
-      : await tryAzureManagementDeployments(baseUrl);
+      : await tryAzureManagementDeployments(baseUrl, { identity });
     if (deployments.length > 0) {
       return deployments;
     }
@@ -53,6 +89,7 @@ export async function fetchAzureModels(
         extraHeaders,
         url: v1DeploymentsUrl,
         baseUrl,
+        identity,
       });
       if (dataPlaneDeployments.length > 0) {
         return dataPlaneDeployments;
@@ -64,6 +101,7 @@ export async function fetchAzureModels(
       extraHeaders,
       url: v1ModelsUrl,
       baseUrl,
+      identity,
     });
   }
 
@@ -75,7 +113,7 @@ export async function fetchAzureModels(
   try {
     // Azure lists deployments at GET /openai/deployments?api-version=...
     // and returns { data: [{ id, ... }] }, which we map into ModelInfo.
-    const authHeaders = await getAzureAuthHeaders(apiKey, baseUrl);
+    const authHeaders = await getAzureAuthHeaders(apiKey, baseUrl, identity);
     const response = await fetch(url, {
       headers: {
         ...(extraHeaders ?? {}),
@@ -91,6 +129,7 @@ export async function fetchAzureModels(
       );
       if (modelsUrl && !apiKey) {
         const deployments = await tryAzureManagementDeployments(baseUrl, {
+          identity,
           warnOnEmpty: true,
         });
         if (deployments.length > 0) {
@@ -127,6 +166,7 @@ export async function fetchAzureModels(
     logger.error({ error }, "Error fetching Azure deployments");
     if (modelsUrl && !apiKey) {
       const deployments = await tryAzureManagementDeployments(baseUrl, {
+        identity,
         warnOnEmpty: true,
       });
       if (deployments.length > 0) {
@@ -145,12 +185,14 @@ async function fetchAzureDeploymentList(params: {
   apiKey: string;
   baseUrl: string;
   extraHeaders?: Record<string, string> | null;
+  identity?: AzureIdentity | null;
   url: string;
 }): Promise<ModelInfo[]> {
   try {
     const authHeaders = await getAzureAuthHeaders(
       params.apiKey,
       params.baseUrl,
+      params.identity,
     );
     const response = await fetch(params.url, {
       headers: {
@@ -201,12 +243,14 @@ async function fetchAzureModelList(params: {
   apiKey: string;
   baseUrl: string;
   extraHeaders?: Record<string, string> | null;
+  identity?: AzureIdentity | null;
   url: string;
 }): Promise<ModelInfo[]> {
   try {
     const authHeaders = await getAzureAuthHeaders(
       params.apiKey,
       params.baseUrl,
+      params.identity,
     );
     const response = await fetch(params.url, {
       headers: {
@@ -257,9 +301,12 @@ async function fetchAzureModelList(params: {
 
 async function tryAzureManagementDeployments(
   baseUrl: string,
-  options?: { warnOnEmpty?: boolean },
+  options?: { identity?: AzureIdentity | null; warnOnEmpty?: boolean },
 ): Promise<ModelInfo[]> {
-  const deployments = await fetchAzureManagementDeployments(baseUrl);
+  const deployments = await fetchAzureManagementDeployments(
+    baseUrl,
+    options?.identity,
+  );
   if (deployments.length === 0 && options?.warnOnEmpty) {
     logger.warn(
       { baseUrl },
@@ -272,6 +319,7 @@ async function tryAzureManagementDeployments(
 
 async function fetchAzureManagementDeployments(
   baseUrl: string,
+  identity?: AzureIdentity | null,
 ): Promise<ModelInfo[]> {
   if (!isAzureOpenAiEntraIdEnabled()) {
     return [];
@@ -283,9 +331,13 @@ async function fetchAzureManagementDeployments(
   }
 
   try {
-    const tokenProvider = getAzureManagementBearerTokenProvider();
+    const tokenProvider = getAzureManagementBearerTokenProvider(identity);
     const headers = { Authorization: `Bearer ${await tokenProvider()}` };
-    const subscriptions = await fetchAzureSubscriptions(headers);
+    // A connection that names its subscription is searched there only: the
+    // identity may reach same-named resources in subscriptions it must not use.
+    const subscriptions = identity?.subscriptionId
+      ? [identity.subscriptionId]
+      : await fetchAzureSubscriptions(headers);
     let accountResourceIds = await fetchAzureCognitiveServicesAccountIds({
       accountName,
       subscriptions,
@@ -449,7 +501,7 @@ async function fetchAzureManagementDeploymentsForAccount(params: {
       name?: string;
       properties?: {
         provisioningState?: string;
-        model?: { name?: string };
+        model?: { name?: string; format?: string };
       };
     }[];
   };
@@ -468,6 +520,7 @@ async function fetchAzureManagementDeploymentsForAccount(params: {
       capabilities: azureMediaCapabilities(deployment.properties?.model?.name),
       azureCapabilities: azureModelEvidence({
         underlyingModelName: deployment.properties?.model?.name,
+        modelFormat: deployment.properties?.model?.format,
         source: "deployment",
       }),
       // Management deployments expose the backing model name; use it for pricing.
@@ -480,6 +533,7 @@ async function fetchAzureManagementDeploymentsForAccount(params: {
 async function getAzureAuthHeaders(
   apiKey: string | undefined,
   baseUrl?: string,
+  identity?: AzureIdentity | null,
 ): Promise<Record<string, string>> {
   if (apiKey) {
     return { "api-key": normalizeAzureApiKey(apiKey) ?? "" };
@@ -489,7 +543,7 @@ async function getAzureAuthHeaders(
     return { "api-key": "" };
   }
 
-  const tokenProvider = getAzureOpenAiBearerTokenProvider(baseUrl);
+  const tokenProvider = getAzureOpenAiBearerTokenProvider(baseUrl, identity);
   return { Authorization: `Bearer ${await tokenProvider()}` };
 }
 

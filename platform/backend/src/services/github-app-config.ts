@@ -1,3 +1,4 @@
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import GithubAppConfigModel from "@/models/github-app-config";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import PluginModel from "@/models/plugin";
@@ -5,7 +6,6 @@ import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-defini
 import SkillModel from "@/models/skill";
 import { secretManager } from "@/secrets-manager";
 import { deleteRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
-import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   ApiError,
   type CreateGithubAppConfigRequest,
@@ -50,15 +50,6 @@ export async function createGithubAppConfig(params: {
       appId: data.appId,
       installationId: data.installationId,
       secretId: secret.id,
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      initialPermissionGrants:
-        await ResourcePermissions.defaultCredentialGrants({
-          organizationId,
-          userId: params.userId,
-        }),
-      // SPDX-SnippetEnd
     },
     params.userId,
   );
@@ -73,6 +64,18 @@ export async function updateGithubAppConfig(params: {
 }): Promise<PublicGithubAppConfig> {
   const { id, organizationId, data } = params;
   const existing = await requireGithubAppConfig({ id, organizationId });
+  // A new secret alone is a value deposit, which the lock allows; renaming or
+  // repointing it changes the credential the code declares.
+  if (
+    [data.name, data.githubUrl, data.appId, data.installationId].some(
+      (field) => field !== undefined,
+    )
+  )
+    await assertNotManaged({
+      organizationId,
+      kind: "credential",
+      ids: [existing.id],
+    });
 
   let secretId = existing.secretId;
   if (data.privateKey) {

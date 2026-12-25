@@ -83,6 +83,18 @@ describe("managed MCP Kubernetes NetworkPolicy", () => {
               },
             },
           },
+          {
+            namespaceSelector: {
+              matchLabels: {
+                "kubernetes.io/metadata.name": "kube-system",
+              },
+            },
+            podSelector: {
+              matchLabels: {
+                "k8s-app": "node-local-dns",
+              },
+            },
+          },
         ],
         ports: [
           { protocol: "UDP", port: 53 },
@@ -166,6 +178,12 @@ describe("managed MCP Kubernetes NetworkPolicy", () => {
                 matchLabels: {
                   "k8s:io.kubernetes.pod.namespace": "kube-system",
                   "k8s:k8s-app": "kube-dns",
+                },
+              },
+              {
+                matchLabels: {
+                  "k8s:io.kubernetes.pod.namespace": "kube-system",
+                  "k8s:k8s-app": "node-local-dns",
                 },
               },
             ],
@@ -296,6 +314,56 @@ describe("managed MCP Kubernetes NetworkPolicy", () => {
         ],
       },
     });
+  });
+
+  test("deduplicates preset and custom domains without collapsing exact and wildcard rules", () => {
+    const options = {
+      name: "mcp-egress-test",
+      podSelectorLabels: { app: "mcp-server", "mcp-server-id": "server-id" },
+      effectivePolicy: makeEffectivePolicy({
+        egressMode: "restricted",
+        domainPreset: "package_managers",
+        allowedDomains: [
+          "registry.npmjs.org",
+          "api.example.com",
+          "api.example.com",
+          "example.com",
+          "*.example.com",
+        ],
+      }),
+    };
+    const aws = buildManagedAwsApplicationNetworkPolicy({
+      ...options,
+      clusterDnsIps: ["10.96.0.10"],
+    });
+    const domains = (
+      aws.spec as { egress: { to?: { domainNames?: string[] }[] }[] }
+    ).egress.flatMap(
+      (rule) => rule.to?.flatMap((peer) => peer.domainNames ?? []) ?? [],
+    );
+    expect(
+      domains.filter((domain) => domain === "registry.npmjs.org"),
+    ).toHaveLength(1);
+    expect(
+      domains.filter((domain) => domain === "api.example.com"),
+    ).toHaveLength(1);
+    expect(domains.slice(-3)).toEqual([
+      "api.example.com",
+      "example.com",
+      "*.example.com",
+    ]);
+    expect(new Set(domains).size).toBe(domains.length);
+
+    const cilium = buildManagedCiliumNetworkPolicy(options);
+    const ciliumRules = (
+      cilium.spec as { egress: { toFQDNs?: unknown[] }[] }
+    ).egress.flatMap((rule) => rule.toFQDNs ?? []);
+    expect(ciliumRules).toHaveLength(domains.length);
+    const gke = buildManagedGkeFqdnNetworkPolicy(options);
+    const gkeRules = (
+      gke.spec as { egress: { matches: unknown[] }[] }
+    ).egress.flatMap((rule) => rule.matches);
+    expect(gkeRules).toHaveLength(domains.length);
   });
 
   test("omits DNS bootstrap access when the cluster resolver is unknown", () => {
@@ -579,6 +647,12 @@ describe("MCP egress floor and default-deny baseline builders", () => {
         },
         podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
       },
+      {
+        namespaceSelector: {
+          matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+        },
+        podSelector: { matchLabels: { "k8s-app": "node-local-dns" } },
+      },
     ],
     ports: [
       { protocol: "UDP", port: 53 },
@@ -747,6 +821,45 @@ describe("MCP egress floor and default-deny baseline builders", () => {
     });
     expect(noResolver.spec?.egress).toHaveLength(3);
     expect(noResolver.spec?.egress?.[0]).toEqual(SELECTOR_DNS_RULE);
+  });
+
+  // From #12016: evaluates the policies rather than their shape.
+  test("allows DNS to NodeLocal DNSCache pods a redirect policy DNATs the kube-dns ClusterIP to", () => {
+    // Cilium LocalRedirectPolicy rewrites the kube-dns ClusterIP to the node's
+    // node-local-dns pod before egress policy runs, so the packet reaches a
+    // private pod IP that is neither a kube-dns pod nor the resolver IP.
+    const nodeLocalDnsPod = {
+      namespaceLabels: { "kubernetes.io/metadata.name": "kube-system" },
+      podLabels: { "k8s-app": "node-local-dns" },
+      ip: "10.224.0.35",
+    };
+    const floor = buildUnrestrictedFloorPolicy({
+      name: "mcp-egress-test",
+      podSelectorLabels,
+      labels: MANAGED_LABELS,
+      clusterDnsIps: ["10.0.0.10"],
+    });
+    const restricted = buildManagedNetworkPolicy({
+      name: "mcp-egress-test",
+      podSelectorLabels,
+      effectivePolicy: makeEffectivePolicy({
+        egressMode: "restricted",
+        allowedCidrs: ["203.0.113.0/24"],
+      }),
+    });
+
+    for (const manifest of [floor, restricted]) {
+      const egress = manifest.spec?.egress ?? [];
+      for (const protocol of ["UDP", "TCP"]) {
+        expect(
+          allowsEgress(egress, { ...nodeLocalDnsPod, protocol, port: 53 }),
+        ).toBe(true);
+      }
+      // Only DNS opens up: other ports on the cache pod stay blocked.
+      expect(
+        allowsEgress(egress, { ...nodeLocalDnsPod, protocol: "TCP", port: 80 }),
+      ).toBe(false);
+    }
   });
 
   test("additionalDeniedCidrs extend the public IPv4 except-list, IPv6 untouched", () => {
@@ -941,4 +1054,57 @@ function makeEffectivePolicy(
       ...overrides,
     },
   };
+}
+
+// Minimal NetworkPolicy egress evaluation for IPv4 peers: a packet is allowed
+// when some rule matches both its destination peer and its port.
+function allowsEgress(
+  egress: k8s.V1NetworkPolicyEgressRule[],
+  destination: {
+    namespaceLabels: Record<string, string>;
+    podLabels: Record<string, string>;
+    ip: string;
+    protocol: string;
+    port: number;
+  },
+): boolean {
+  const labelsMatch = (
+    selector: k8s.V1LabelSelector | undefined,
+    labels: Record<string, string>,
+  ) =>
+    Object.entries(selector?.matchLabels ?? {}).every(
+      ([key, value]) => labels[key] === value,
+    );
+  const toInt = (ip: string) =>
+    ip.split(".").reduce((acc, octet) => acc * 256 + Number(octet), 0);
+  const inCidr = (ip: string, cidr: string) => {
+    const [base, bits] = cidr.split("/");
+    if (base.includes(":") || ip.includes(":")) return false;
+    const size = 2 ** (32 - Number(bits));
+    return Math.floor(toInt(ip) / size) === Math.floor(toInt(base) / size);
+  };
+  const peerMatches = (peer: k8s.V1NetworkPolicyPeer) => {
+    if (peer.ipBlock) {
+      return (
+        inCidr(destination.ip, peer.ipBlock.cidr) &&
+        !(peer.ipBlock.except ?? []).some((cidr) =>
+          inCidr(destination.ip, cidr),
+        )
+      );
+    }
+    return (
+      labelsMatch(peer.namespaceSelector, destination.namespaceLabels) &&
+      labelsMatch(peer.podSelector, destination.podLabels)
+    );
+  };
+  return egress.some(
+    (rule) =>
+      (rule.to ?? []).some(peerMatches) &&
+      (rule.ports === undefined ||
+        rule.ports.some(
+          (port) =>
+            port.protocol === destination.protocol &&
+            Number(port.port) === destination.port,
+        )),
+  );
 }

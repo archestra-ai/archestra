@@ -26,12 +26,14 @@ import {
   indexReadinessByAgent,
   resolveAgentConnectionGate,
 } from "@/lib/chat/agent-connection-gate";
+import { autoModelChoice, autoRouterIdOfChoice } from "@/lib/chat/auto-model";
 import { useUpdateConversation } from "@/lib/chat/chat.query";
 import { resolveAutoSelectedModel } from "@/lib/chat/use-chat-preferences";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
+import { useOrganizationDefaultModel } from "@/lib/hooks/use-organization-default-model";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { isPersonalSubscription } from "@/lib/llm-key-subscription";
-import { useLlmModels } from "@/lib/llm-models.query";
+import { type LlmModel, useLlmModels } from "@/lib/llm-models.query";
 import {
   type LlmProviderApiKey,
   useAvailableLlmProviderApiKeys,
@@ -83,7 +85,7 @@ export function useChatSetupOptions(params: {
   /** The menu's query while the agent tab is open; searched server-side. */
   agentSearch: string;
   selectedModel: string;
-  onModelChange: (dbId: string) => void;
+  onModelChange: (dbId: string, automatic?: true, personal?: true) => void;
   fallbackModelName?: string;
   /** Keep a pinned per-user model selected instead of auto-switching away. */
   suppressAutoSelect: boolean;
@@ -95,6 +97,15 @@ export function useChatSetupOptions(params: {
   /** The model pool the chat is set to; it stands in for the key and model. */
   modelPoolId?: string | null;
   onModelPoolChange?: (modelPoolId: string | null) => void;
+  /** Narrows the keys on offer, for a caller that can only use some. */
+  keyFilter?: (key: LlmProviderApiKey) => boolean;
+  /** Narrows the models on offer; the selected one keeps its name either way. */
+  modelFilter?: (model: LlmModel) => boolean;
+  /**
+   * The models on offer, for a caller whose list is not the catalog's, such
+   * as the models of a person's own subscription. Nothing is fetched then.
+   */
+  models?: LlmModel[];
 }) {
   const catalog = useModelProviderCatalog();
   const { data: session } = useSession();
@@ -108,8 +119,14 @@ export function useChatSetupOptions(params: {
     search: agentSearch,
     enabled: agentsEnabled,
   });
-  const { data: roster = [] } = useChatAgents({ ids: [params.agentId] });
-  const { data: pinnedIds } = usePinnedAgentIds({ enabled: agentsEnabled });
+  // A caller with no agent and no way to switch to one has no roster to read.
+  const { data: roster = [] } = useChatAgents({
+    ids: [params.agentId],
+    enabled: agentsEnabled || !!params.agentId,
+  });
+  const { data: pinnedIds, icons: pinnedIcons } = usePinnedAgentIds({
+    enabled: agentsEnabled,
+  });
   const { data: pinnedAgents = [] } = useChatAgentReferences(
     pinnedIds ?? [],
     agentsEnabled,
@@ -119,15 +136,20 @@ export function useChatSetupOptions(params: {
     [agentPages.data],
   );
   const allAgents = useMemo(
-    () => [
-      ...new Map(
-        [...roster, ...pinnedAgents, ...pagedAgents].map((agent) => [
-          agent.id,
-          agent,
-        ]),
-      ).values(),
-    ],
-    [roster, pinnedAgents, pagedAgents],
+    () =>
+      [
+        ...new Map(
+          [...roster, ...pinnedAgents, ...pagedAgents].map((agent) => [
+            agent.id,
+            agent,
+          ]),
+        ).values(),
+      ].map((agent) =>
+        pinnedIcons?.has(agent.id)
+          ? { ...agent, icon: pinnedIcons.get(agent.id) ?? null }
+          : agent,
+      ),
+    [roster, pinnedAgents, pagedAgents, pinnedIcons],
   );
   const { data: readiness } = useAgentCredentialReadinessPages({
     enabled: agentsEnabled,
@@ -185,15 +207,20 @@ export function useChatSetupOptions(params: {
 
   // ---- models
   const {
-    data: models = [],
+    data: catalogModels = [],
     isLoading: modelsLoading,
     isPlaceholderData,
-  } = useLlmModels({ apiKeyId: params.apiKeyId ?? undefined });
+  } = useLlmModels({
+    apiKeyId: params.apiKeyId ?? undefined,
+    enabled: !params.models,
+  });
+  const models = params.models ?? catalogModels;
   const activeModel = models.find((m) => m.dbId === params.selectedModel);
+  const { keyFilter, modelFilter } = params;
   const modelSections = useMemo(
     () =>
       groupByProvider({
-        items: models,
+        items: modelFilter ? models.filter(modelFilter) : models,
         currentProvider: params.currentProvider,
         label: catalog.label,
       }).map(({ provider, label, items }) => ({
@@ -206,7 +233,7 @@ export function useChatSetupOptions(params: {
           ),
         ),
       })),
-    [models, catalog, params.currentProvider],
+    [models, modelFilter, catalog, params.currentProvider],
   );
 
   // Same guard as the model picker: when the key changes and the selected
@@ -226,7 +253,7 @@ export function useChatSetupOptions(params: {
       })),
       isLoading: modelsLoading,
     });
-    if (next) onModelChange(next);
+    if (next) onModelChange(next, true);
   }, [
     isPlaceholderData,
     suppressAutoSelect,
@@ -247,10 +274,13 @@ export function useChatSetupOptions(params: {
       allKeys.filter(
         (k) =>
           providerSupportsChat(k.provider) &&
-          !catalog.isHidden(k.provider) &&
-          (!isPersonalSubscription(k) || k.userId === userId),
+          // A key follows its own plan's switch: API keys, a personal
+          // subscription, or a GitHub Copilot plan.
+          !catalog.isKeyHidden(k) &&
+          (!isPersonalSubscription(k) || k.userId === userId) &&
+          (!keyFilter || keyFilter(k)),
       ),
-    [allKeys, catalog, userId],
+    [allKeys, catalog, userId, keyFilter],
   );
   const keySections = useMemo(
     () =>
@@ -266,17 +296,44 @@ export function useChatSetupOptions(params: {
     [keys, catalog, params.currentProvider],
   );
 
-  // ---- model pools: picked in place of a key, and the pool picks the model
-  const { data: pools = [] } = useAvailableModelPools({
-    enabled: !!params.onModelPoolChange,
+  // ---- model pools: picked in place of a key, and the pool picks the model.
+  // A caller with no way to set a pool shows none: a disabled query still
+  // returns whatever an earlier screen cached.
+  const poolsSupported = !!params.onModelPoolChange;
+  const { data: availablePools = [] } = useAvailableModelPools({
+    enabled: poolsSupported,
   });
-  const activePool = params.modelPoolId
-    ? pools.find((pool) => pool.id === params.modelPoolId)
+  const pools = poolsSupported ? availablePools : NO_POOLS;
+  // ---- auto routers: picked in place of a key like a pool
+  const organizationDefault = useOrganizationDefaultModel({
+    enabled: poolsSupported,
+    forChat: true,
+  });
+  const selectedAutoRouterId = poolsSupported
+    ? autoRouterIdOfChoice(params.modelPoolId)
+    : null;
+  const autoSelected = selectedAutoRouterId !== null;
+  const autoRouters =
+    poolsSupported && activeAgent?.runtime == null
+      ? organizationDefault.autoRouters
+      : NO_AUTO_ROUTERS;
+  const selectedAutoRouter = poolsSupported
+    ? organizationDefault.autoRouters.find(
+        (router) => router.id === selectedAutoRouterId,
+      )
     : undefined;
+  const autoModelName = selectedAutoRouter?.normalOnlyReason
+    ? selectedAutoRouter.tiers.normal.displayName
+    : (selectedAutoRouter?.label ?? "Auto");
+  const activePool =
+    poolsSupported && params.modelPoolId && !autoSelected
+      ? pools.find((pool) => pool.id === params.modelPoolId)
+      : undefined;
 
   // ---- reasoning
   const supportsReasoning =
     !activePool &&
+    !autoSelected &&
     !!activeModel &&
     !!params.onThinkingEffortChange &&
     modelSupportsThinkingEffort({
@@ -284,13 +341,15 @@ export function useChatSetupOptions(params: {
       modelId: activeModel.id,
       supportsReasoningEffort:
         activeModel.capabilities?.supportsReasoningEffort,
+      supportedReasoningEfforts:
+        activeModel.capabilities?.supportedReasoningEfforts,
     });
 
   // ---- actions
   const updateConversation = useUpdateConversation();
   const selectKey = (key: LlmProviderApiKey) => {
     if (key.id === params.apiKeyId) {
-      // The pool's own key: back to it, alone.
+      // The pool's (or auto's) own key: back to it, alone.
       if (params.modelPoolId) params.onModelPoolChange?.(null);
       return;
     }
@@ -326,19 +385,37 @@ export function useChatSetupOptions(params: {
     modelsLoading,
     activeModel,
     modelName:
+      (autoSelected ? autoModelName : undefined) ??
       activePool?.name ??
       activeModel?.displayName ??
       params.fallbackModelName ??
       "Choose a model",
     modelSections,
-    selectModel: (dbId: string) => {
-      if (dbId !== params.selectedModel) params.onModelChange(dbId);
+    selectModel: (model: LlmModel) => {
+      if (isPlaceholderData) return;
+      if (model.requiresUserConnection) {
+        params.onModelChange(model.dbId, undefined, true);
+      } else if (
+        model.dbId !== params.selectedModel ||
+        !params.conversationId
+      ) {
+        params.onModelChange(model.dbId);
+      }
     },
     // model pools
     pools,
     activePool,
     selectPool: (id: string) => {
       if (id !== params.modelPoolId) params.onModelPoolChange?.(id);
+    },
+    // auto routers
+    autoRouters,
+    autoSelected,
+    selectedAutoRouterId,
+    selectAutoRouter: (id: string) => {
+      if (id !== selectedAutoRouterId) {
+        params.onModelPoolChange?.(autoModelChoice(id));
+      }
     },
     // credentials
     keys,
@@ -352,6 +429,9 @@ export function useChatSetupOptions(params: {
 }
 
 // ============================================================================
+
+const NO_POOLS: never[] = [];
+const NO_AUTO_ROUTERS: never[] = [];
 
 function keyScopeLabel(key: LlmProviderApiKey) {
   if (isOrganizationSubscription(key))

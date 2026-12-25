@@ -8,12 +8,23 @@ import {
   MouseInteractions,
   record,
 } from "posthog-js/rrweb";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import config from "./config";
 
 let stopRecording: (() => void) | undefined;
 
+// The recorder takes its MutationObserver from a frame it adds and removes,
+// to get one no page script has patched. In the test DOM an observer from a
+// removed frame reports nothing; with no frame window the recorder uses the
+// page's own.
+beforeEach(() => {
+  vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue(
+    null,
+  );
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   stopRecording?.();
   stopRecording = undefined;
   document.body.replaceChildren();
@@ -178,7 +189,7 @@ describe("replay privacy", () => {
         return null;
       },
     });
-    analytics.clear_opt_in_out_capturing();
+    analytics.reset();
     try {
       const link = document.createElement("a");
       link.href = "https://example.com/private-source?token=private-token";
@@ -293,7 +304,8 @@ function captureReplay(events: unknown): string {
       return null;
     },
   });
-  analytics.clear_opt_in_out_capturing();
+  // Memory persistence is shared by token across SDK instances.
+  analytics.reset();
   try {
     analytics.capture("$snapshot", { $snapshot_data: events });
     return JSON.stringify(captured);

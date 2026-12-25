@@ -28,6 +28,7 @@ import type {
   StreamAccumulatorState,
   UsageView,
 } from "@/types";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import {
   OpenAIRequestAdapter,
@@ -55,9 +56,10 @@ type OpenrouterStreamChunk = Openrouter.Types.ChatCompletionChunk;
 // ADAPTER CLASSES (delegate to OpenAI adapters, override provider)
 // =============================================================================
 
-class OpenrouterRequestAdapter
-  implements LLMRequestAdapter<OpenrouterRequest, OpenrouterMessages>
-{
+class OpenrouterRequestAdapter implements LLMRequestAdapter<
+  OpenrouterRequest,
+  OpenrouterMessages
+> {
   readonly provider = "openrouter" as const;
   private delegate: OpenAIRequestAdapter<OpenrouterRequest>;
   private readonly request: OpenrouterRequest;
@@ -192,9 +194,7 @@ function withCacheControlOnTextPart(
   } as OpenrouterMessage;
 }
 
-class OpenrouterResponseAdapter
-  implements LLMResponseAdapter<OpenrouterResponse>
-{
+class OpenrouterResponseAdapter implements LLMResponseAdapter<OpenrouterResponse> {
   readonly provider = "openrouter" as const;
   private delegate: OpenAIResponseAdapter;
 
@@ -240,9 +240,10 @@ class OpenrouterResponseAdapter
   }
 }
 
-class OpenrouterStreamAdapter
-  implements LLMStreamAdapter<OpenrouterStreamChunk, OpenrouterResponse>
-{
+class OpenrouterStreamAdapter implements LLMStreamAdapter<
+  OpenrouterStreamChunk,
+  OpenrouterResponse
+> {
   readonly provider = "openrouter" as const;
   private delegate: OpenAIStreamAdapter;
 
@@ -342,9 +343,7 @@ export const openrouterAdapterFactory: LLMProvider<
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
-    if (!apiKey) {
-      throw new Error("API key required for OpenRouter");
-    }
+    assertProviderApiKey(apiKey, "openrouter");
 
     // The OpenAI SDK expects a raw key and will construct `Authorization: Bearer <key>`.
     // Some upstream plumbing may already provide a Bearer-prefixed value; strip it to

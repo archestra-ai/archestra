@@ -39,7 +39,12 @@ class OpenAppaTrustAudienceService {
         openappaBatteriesService.coverageSnapshot(params.organizationId),
         // Consults are recorded per session; an org-wide status needs the
         // permission that shows every session's consults.
-        userHasPermission(params.userId, params.organizationId, "log", "admin"),
+        userHasPermission(
+          params.userId,
+          params.organizationId,
+          "guardrailsLog",
+          "admin",
+        ),
       ]);
     const batteries = resolution.entries.flatMap((included) => {
       const deployed = viewed.get(included.entry);
@@ -193,10 +198,9 @@ function declaredSources(batteries: IncludedBattery[]): DeclaredSource[] {
     );
     return Object.entries(externals ?? {}).map(([name, value]) => {
       const table = ["externals", "audience", name];
+      const selectors = asRecord(value)?.selectors;
       const templates = (
-        Array.isArray(asRecord(value)?.selectors)
-          ? (asRecord(value)?.selectors as unknown[])
-          : []
+        Array.isArray(selectors) ? (selectors as unknown[]) : []
       ).flatMap((selector) => {
         const template = asRecord(selector)?.template;
         return typeof template === "string" ? [template] : [];

@@ -10,7 +10,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { handleApiError, throwOnApiError } from "./utils";
+import { handleApiError, throwOnApiError } from "./utils/api";
 
 const {
   getScheduleTriggers,
@@ -56,7 +56,9 @@ export type ScheduleTrigger = {
     id: string;
     name: string | null;
     agentType: string | null;
+    usesRuntime?: boolean;
   } | null;
+  labels?: archestraApiTypes.GetScheduleTriggerResponses["200"]["labels"];
 };
 
 export type ScheduleTriggerRun = {
@@ -82,7 +84,8 @@ type PaginatedResponse<T> = {
 };
 
 type ScheduleTriggerRequestBody = {
-  name: string;
+  // Optional on create: the backend names an unnamed schedule.
+  name?: string;
   // Optional: omitted when the caller can't pick an agent (no `agent:read`),
   // and the backend falls back to the org default agent.
   agentId?: string;
@@ -91,6 +94,8 @@ type ScheduleTriggerRequestBody = {
   timezone: string;
   messageTemplate: string;
   enabled?: boolean;
+  // Create only: run as this service account instead of the caller.
+  serviceAccountId?: string;
 };
 
 export const scheduleTriggerKeys = {
@@ -448,7 +453,7 @@ export function useEnableScheduleTrigger() {
     },
     onSuccess: (data) => {
       if (!data) return;
-      toast.success("Schedule trigger enabled");
+      toast.success("Schedule resumed.");
       queryClient.invalidateQueries({ queryKey: scheduleTriggerKeys.all });
     },
   });
@@ -468,7 +473,7 @@ export function useDisableScheduleTrigger() {
     },
     onSuccess: (data) => {
       if (!data) return;
-      toast.success("Schedule trigger disabled");
+      toast.success("Schedule paused. It now runs only when you start it.");
       queryClient.invalidateQueries({ queryKey: scheduleTriggerKeys.all });
     },
   });

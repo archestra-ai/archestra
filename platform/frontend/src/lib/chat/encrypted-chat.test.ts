@@ -53,21 +53,22 @@ describe("key storage", () => {
     });
   });
 
-  it.each([
-    0, 1,
-  ])("adopts a key written under pre-rename storage key #%i", (index) => {
-    const key = generateEncryptedChatKey();
-    const keys = conversationStorageKeys("conv-1");
-    const legacyKey = keys.legacyEncryptedChatKeys[index];
-    localStorage.setItem(legacyKey, key);
+  it.each([0, 1])(
+    "adopts a key written under pre-rename storage key #%i",
+    (index) => {
+      const key = generateEncryptedChatKey();
+      const keys = conversationStorageKeys("conv-1");
+      const legacyKey = keys.legacyEncryptedChatKeys[index];
+      localStorage.setItem(legacyKey, key);
 
-    // The browser holds the only copy outside escrow, so a chat created
-    // before the rename has to keep opening.
-    expect(getEncryptedChatKey("conv-1")).toBe(key);
-    // Moved rather than copied, so the old entry stops shadowing it.
-    expect(localStorage.getItem(keys.encryptedChatKey)).toBe(key);
-    expect(localStorage.getItem(legacyKey)).toBeNull();
-  });
+      // The browser holds the only copy outside escrow, so a chat created
+      // before the rename has to keep opening.
+      expect(getEncryptedChatKey("conv-1")).toBe(key);
+      // Moved rather than copied, so the old entry stops shadowing it.
+      expect(localStorage.getItem(keys.encryptedChatKey)).toBe(key);
+      expect(localStorage.getItem(legacyKey)).toBeNull();
+    },
+  );
 
   it("prefers the current storage key over a stale legacy one", () => {
     const current = generateEncryptedChatKey();

@@ -37,7 +37,7 @@ const layerTable = [
   {
     // Configuration, logging, the database client and the helpers below models.
     name: "core",
-    path: "^src/((config|app-version|cache-manager|in-memory-lru-cache|process-local-cache-registry|constants|templating)\\.ts$|utils/|logging/|database/|log-content/|content-encryption/|secrets-manager/|observability/|integrations/|tokenizers/|git-hosts/)",
+    path: "^src/((config|app-version|cache-manager|in-memory-lru-cache|process-local-cache-registry|constants|templating)\\.ts$|utils/|logging/|database/|log-content/|content-encryption/|secrets-manager/|observability/|integrations/|tokenizers/|git-hosts/|blob-providers/)",
     files: [
       // The API route table config.ts and the request metrics read.
       "src/routes/route-paths.ts",
@@ -96,12 +96,13 @@ const layerTable = [
       // models filter by.
       "src/services/environments/environment-isolation.ts",
       // Pricing and catalog data the model rows are enriched with, and the
-      // price table the Bedrock pricing reads.
+      // price tables the Bedrock pricing reads.
       "src/services/media-pricing.ts",
       "src/services/vendor-published-pricing.ts",
       "src/services/cross-provider-pricing.ts",
       "src/services/bedrock-aws-pricing.ts",
       "src/services/bedrock-aws-prices.json",
+      "src/services/bedrock-aws-regional-prices.json",
       "src/clients/models-dev-client.ts",
       // Contracts the agent run and app render diagnostics models store: the
       // runtime contract, and the app diagnostics with the native app runtime
@@ -180,6 +181,7 @@ const layerTable = [
       "src/models/user.ts",
       // The access checks the agent models make and the enterprise tier
       // they count users for.
+      "src/auth/iac-managed-lock.ts",
       "src/auth/permission-gated.ts",
       "src/auth/utils.ts",
       "src/enterprise-tier.ts",
@@ -196,9 +198,13 @@ const layerTable = [
     // tool calls and usage, and the models barrel.
     name: "models-upper",
     files: [
+      // Reads usage facts through the statistics model.
+      "src/models/agent-usage-statistics.ts",
       "src/models/app.ts",
       "src/models/conversation-enabled-tool.ts",
       "src/models/conversation.ts",
+      // Reads usage facts through the statistics model.
+      "src/models/cost-export.ts",
       "src/models/environment.ts",
       "src/models/external-mcp-skill-usage-event.ts",
       "src/models/hook-file.ts",
@@ -221,13 +227,14 @@ const layerTable = [
       "src/models/usage-statistics.ts",
       "src/models/virtual-api-key.ts",
       // The auth helpers that check access to agents, catalogs, OAuth
-      // clients and skills, and the auth barrel.
+      // clients, plugins and skills, and the auth barrel.
       "src/auth/agent-type-permissions.ts",
       "src/auth/idp.ee.ts",
       "src/auth/index.ts",
       "src/auth/linked-idp.ts",
       "src/auth/mcp-catalog-permissions.ts",
       "src/auth/oauth-client-permissions.ts",
+      "src/auth/plugin-permissions.ts",
       "src/auth/request-lookups.ts",
       "src/auth/skill-permissions.ts",
       // Observability setup and the active-user metric, which count through
@@ -241,6 +248,8 @@ const layerTable = [
       // identity provider check and the team access to a model.
       "src/routes/proxy/utils/model-team-access.ts",
       "src/services/apps/app-mcp-backing.ts",
+      // The tool-name prefix allocation the app MCP backing mints with.
+      "src/services/mcp-tool-names.ts",
       "src/services/credential-resource-permissions.ts",
       "src/services/identity-providers/linked-idp-auth.ts",
       "src/services/mcp-advanced-settings.ts",
@@ -269,6 +278,7 @@ const layerTable = [
       "src/services/azure-model-capabilities.ts",
       "src/services/billable-usage.ts",
       "src/services/fireworks-model.ts",
+      "src/services/github-copilot-model.ts",
       "src/routes/proxy/utils/cost-optimization.ts",
       "src/routes/chat/normalization/apply-prompt-cache.ts",
     ],
@@ -294,6 +304,10 @@ const layerTable = [
       "src/task-queue/index.ts",
       "src/task-queue/task-queue.ts",
       "src/task-queue/periodic-tasks.ts",
+      "src/task-queue/task-interrupted-error.ts",
+      "src/task-queue/task-reschedule.ts",
+      // Building a blob provider from its row and secret, for the file store.
+      "src/blob-providers/resolve.ts",
       // Active-use tracking belongs with the MCP runtime that owns hibernation.
       "src/services/mcp-active-use.ee.ts",
     ],
@@ -302,24 +316,36 @@ const layerTable = [
   {
     name: "llm-protocol",
     files: [
+      "src/routes/mcp-gateway/grok-tool-names.ts",
+      "src/routes/proxy/adapters/grok-native-catalog.ts",
       "src/knowledge-base/embedding-clients/bedrock-models.ts",
       "src/knowledge-base/embedding-clients/cohere-models.ts",
       "src/knowledge-base/embedding-clients/vertex-models.ts",
       "src/knowledge-base/embedding-clients/voyage-models.ts",
       "src/knowledge-base/connectors/pdf-utils.ts",
 
+      // The ask_user argument schema: the proxy checks a question against it
+      // before handing it to a client's own question tool.
+      "src/archestra-mcp-server/ask-user-schema.ts",
       "src/archestra-mcp-server/run-tool-target.ts",
       "src/archestra-mcp-server/search-text.ts",
       "src/archestra-mcp-server/tool-attestation.ts",
       "src/clients/realtime-audio.ts",
+      "src/openappa/call-id.ts",
       "src/openappa/child-trajectory-receipt.ts",
+      "src/openappa/child-trajectory-reference-format.ts",
+      "src/openappa/command-normalization.ts",
+      "src/openappa/grok-durable-history.ts",
       "src/openappa/compaction-carrier.ts",
       "src/openappa/notice.ts",
       "src/openappa/result-view.ts",
+      "src/openappa/spawn-return-contract.ts",
       "src/openappa/trajectory-stamp.ts",
       "src/openappa/wire.ts",
       "src/routes/chat/anthropic-provider-options.ts",
       "src/routes/chat/attachment-content-type.ts",
+      "src/routes/chat/context-trimming.ts",
+      "src/routes/chat/bedrock-provider-options.ts",
       "src/routes/chat/augment-last-user-message.ts",
       "src/routes/chat/error-message.ts",
       "src/routes/chat/gemini-provider-options.ts",
@@ -404,11 +430,18 @@ const layerTable = [
   {
     name: "provider-adapters",
     files: [
+      "src/routes/proxy/adapters/xai-native-session.ts",
       "src/routes/proxy/adapters/anthropic-openai-translator.ts",
       "src/routes/proxy/adapters/anthropic-openai.ts",
       "src/routes/proxy/adapters/anthropic.ts",
       "src/routes/proxy/adapters/archestra.ts",
+      "src/routes/proxy/adapters/assert-provider-api-key.ts",
       "src/routes/proxy/adapters/audio.ts",
+      "src/routes/proxy/adapters/azure-decisions.ts",
+      "src/routes/proxy/adapters/azure-parse.ts",
+      "src/routes/proxy/adapters/azure-rerank.ts",
+      "src/routes/proxy/adapters/bedrock-embeddings.ts",
+      "src/routes/proxy/adapters/azure-foundry-client.ts",
       "src/routes/proxy/adapters/azure-image-edits.ts",
       "src/routes/proxy/adapters/azure-images.ts",
       "src/routes/proxy/adapters/azure-realtime.ts",
@@ -432,12 +465,14 @@ const layerTable = [
       "src/routes/proxy/adapters/gemini-schema.ts",
       "src/routes/proxy/adapters/gemini-tool-names.ts",
       "src/routes/proxy/adapters/gemini.ts",
+      "src/routes/proxy/adapters/github-copilot-messages.ts",
       "src/routes/proxy/adapters/github-copilot-responses.ts",
       "src/routes/proxy/adapters/github-copilot.ts",
       "src/routes/proxy/adapters/groq.ts",
       "src/routes/proxy/adapters/image-generation.ts",
       "src/routes/proxy/adapters/index.ts",
       "src/routes/proxy/adapters/jev.ts",
+      "src/routes/proxy/adapters/json-schema-children.ts",
       "src/routes/proxy/adapters/kimi-code.ts",
       "src/routes/proxy/adapters/kimi.ts",
       "src/routes/proxy/adapters/microsoft-365-copilot-graph-translator.ts",
@@ -447,6 +482,7 @@ const layerTable = [
       "src/routes/proxy/adapters/ollama-native.ts",
       "src/routes/proxy/adapters/ollama.ts",
       "src/routes/proxy/adapters/openai-anthropic-translator.ts",
+      "src/routes/proxy/adapters/openai-bedrock-translator.ts",
       "src/routes/proxy/adapters/openai-codex-client.ts",
       "src/routes/proxy/adapters/openai-codex-responses-client.ts",
       "src/routes/proxy/adapters/openai-codex-session.ts",
@@ -495,6 +531,7 @@ const layerTable = [
       "src/knowledge-base/connectors/linear/linear-connector.ts",
       "src/knowledge-base/connectors/mfiles/mfiles-connector.ts",
       "src/knowledge-base/connectors/notion/notion-connector.ts",
+      "src/knowledge-base/connectors/notion/notion-content.ts",
       "src/knowledge-base/connectors/onedrive/onedrive-connector.ts",
       "src/knowledge-base/connectors/outline/outline-connector.ts",
       "src/knowledge-base/connectors/perforce/perforce-connector.ts",
@@ -503,6 +540,7 @@ const layerTable = [
       "src/knowledge-base/connectors/servicenow/servicenow-connector.ts",
       "src/knowledge-base/connectors/sharepoint/sharepoint-connector.ts",
       "src/knowledge-base/connectors/web-crawler/web-crawler-connector.ts",
+      "src/knowledge-base/connectors/zendesk/zendesk-connector.ts",
     ],
     project: "tsconfig.kb-connectors.json",
   },
@@ -521,6 +559,20 @@ const layerTable = [
     // Connection/bootstrap artifacts, below live execution orchestration.
     name: "connections",
     files: [
+      "src/services/agent-connection-setup/agents/grok.ts",
+      "src/services/agent-connection-setup/guard/clients/grok.ts",
+      "src/services/agent-connection-setup/payloads/grok-config-transaction.ts",
+      "src/services/agent-connection-setup/payloads/grok-config.ts",
+      "src/services/agent-connection-setup/payloads/grok-http.ts",
+      "src/services/agent-connection-setup/payloads/grok-legacy-plugins.ts",
+      "src/services/agent-connection-setup/payloads/grok-loopback-proxy.ts",
+      "src/services/agent-connection-setup/payloads/grok-mcp-sign-in.ts",
+      "src/services/agent-connection-setup/payloads/grok-model-discovery.ts",
+      "src/services/agent-connection-setup/payloads/grok-native-transport.ts",
+      "src/services/agent-connection-setup/payloads/grok-shell.ts",
+      "src/services/agent-connection-setup/payloads/grok-skills.ts",
+      "src/services/agent-connection-setup/payloads/grok-startup.ts",
+      "src/services/agent-connection-setup/payloads/grok-toml.generated.ts",
       "src/services/agent-connection-setup/agents/claude-code.ts",
       "src/services/agent-connection-setup/agents/claude-desktop.ts",
       "src/services/agent-connection-setup/agents/codex.ts",
@@ -528,6 +580,7 @@ const layerTable = [
       "src/services/agent-connection-setup/agents/cursor.ts",
       "src/services/agent-connection-setup/agents/kimi-code.ts",
       "src/services/agent-connection-setup/agents/opencode.ts",
+      "src/services/agent-connection-setup/plans/startup-wrapper.ts",
       "src/services/agent-connection-setup/agents/pi.ts",
       "src/services/agent-connection-setup/bootstrap/client-connection-installer.ts",
       "src/services/agent-connection-setup/credentials/primary-providers.ts",
@@ -551,6 +604,9 @@ const layerTable = [
       "src/services/agent-connection-setup/payloads/codex-sandbox-preflight.ts",
       "src/services/agent-connection-setup/payloads/codex-setup-preflight.ts",
       "src/services/agent-connection-setup/payloads/copilot-provider-config.ts",
+      "src/services/agent-connection-setup/payloads/cursor-disconnect.ts",
+      "src/services/agent-connection-setup/payloads/cursor-guardrails-hook.ts",
+      "src/services/agent-connection-setup/payloads/cursor-web-tools.ts",
       "src/services/agent-connection-setup/payloads/kimi-code-connection.ts",
       "src/services/agent-connection-setup/payloads/managed-instructions-refresh.ts",
       "src/services/agent-connection-setup/payloads/managed-instructions-refresh.windows.ts",
@@ -582,6 +638,7 @@ const layerTable = [
       "src/services/archestra-mark.ts",
       "src/services/connection-instructions-token.ts",
       "src/services/connection-managed-instructions.ts",
+      "src/services/connection-disconnect-reference.ts",
       "src/services/connection-proxy-setup-context.ts",
       "src/services/connection-runtime-token.ts",
       "src/services/connection-runtime.ts",
@@ -596,8 +653,10 @@ const layerTable = [
     name: "policy-config",
     files: [
       "src/git-hosts/git-access.ts",
+      "src/openappa/annotator-status.ts",
       "src/openappa/archestra-audience.ts",
       "src/openappa/batteries.ts",
+      "src/openappa/battery-root-change.ts",
       "src/openappa/battery-target.ts",
       "src/openappa/bound-github-api-url.ts",
       "src/openappa/composition-view.ts",
@@ -605,15 +664,21 @@ const layerTable = [
       "src/openappa/declarations.ts",
       "src/openappa/draft-helper-sources.ts",
       "src/openappa/failure.ts",
+      "src/openappa/github-context-noop.ts",
       "src/openappa/helper-bridge.ts",
       "src/openappa/helper-slots.ts",
+      "src/openappa/personal-connection.ts",
+      "src/openappa/personal-credential.ts",
       "src/openappa/host-tool-rules.ts",
       "src/openappa/policy-moved.ts",
       "src/openappa/policy-text.ts",
+      "src/openappa/repository-batteries.ts",
       "src/openappa/replay-owner.ts",
       "src/openappa/rule-targets.ts",
       "src/openappa/template.generated.ts",
       "src/services/agent-runtime/runtime-credentials.ts",
+      "src/services/cursor-web-setup-tool-name.ts",
+      "src/services/docs-mcp-tool-names.ts",
       "src/services/github-app-manifest-setup.ts",
       "src/services/github-copilot-app-setup.ts",
       "src/services/guardrails-deployment.ts",
@@ -621,6 +686,7 @@ const layerTable = [
       "src/services/guardrails-policy.ts",
       "src/services/integration-overrides.ts",
       "src/services/model-sync.ts",
+      "src/services/oauth-refresh-classification.ts",
       "src/services/openappa-external-consults.ts",
       "src/services/openappa-github-access.ts",
       "src/services/openappa-github-app-setup.ts",
@@ -628,8 +694,10 @@ const layerTable = [
       "src/services/openappa-github-sync.ts",
       "src/services/openappa-gitlab.ts",
       "src/services/openappa-label-changes.ts",
+      "src/services/openappa-leases.ts",
       "src/services/openappa-policy-change.ts",
       "src/services/openappa-policy-tests.ts",
+      "src/services/openappa-template-files.ts",
       "src/services/openappa-validation-change.ts",
       "src/services/openappa-yells.ts",
       "src/skills/github-app-token.ts",
@@ -641,17 +709,44 @@ const layerTable = [
     // Business operations that do not invoke MCP execution or route handlers.
     name: "services-support",
     files: [
+      // The CLI grant and the connection setups it builds, which the client
+      // connection service and the refresh shield use, and the agents' own
+      // gateway sign-ins that end with it.
+      "src/services/archestra-cli-grant.ts",
+      "src/services/agent-own-sign-ins.ts",
+      "src/services/connection-base-urls.ts",
+      "src/services/connection-setup-access.ts",
+      "src/services/connection-setup-create.ts",
+      "src/services/connection-setup-defaults.ts",
+      "src/services/connection-setup-revocation.ts",
+      "src/hooks/hook-run-parts.ts",
+      "src/openappa/runtime-tool-proof.ts",
       "src/plugins/delivery-budget.ts",
       "src/routes/mcp-gateway/protocol.ts",
       "src/routes/mcp-gateway/tasks.ts",
       "src/services/a2a-outbound-assignments.ts",
       "src/services/a2a-outbound-registry.ts",
+      "src/services/blob-provider.ts",
+      "src/log-archive/archive.ee.ts",
+      "src/log-archive/content.ee.ts",
+      "src/log-archive/hydrate.ee.ts",
+      "src/services/log-archive.ee.ts",
+      "src/services/cost-export/focus.ts",
+      "src/services/cost-export/index.ts",
       "src/services/active-chat-run-notifier.ts",
       "src/services/active-chat-run.ts",
+      "src/services/agent-connection-setup/plans/index.ts",
+      "src/services/agent-connection-setup/plans/claude-code.ts",
+      "src/services/agent-connection-setup/plans/antigravity.ts",
+      "src/services/agent-connection-setup/plans/chatgpt.ts",
+      "src/services/agent-connection-setup/plans/claude-desktop.ts",
+      "src/services/agent-connection-setup/plans/codex.ts",
+      "src/services/agent-connection-setup/plans/startup-descriptor.ts",
       "src/services/agent-credential-readiness.ts",
       "src/services/agent-export.ts",
       "src/services/agent-knowledge-source-exclusions.ts",
       "src/services/agent-ownership.ts",
+      "src/services/agent-runtime/account-resolution.ts",
       "src/services/agent-runtime/agent-config-validation.ts",
       "src/services/agent-runtime/agent-run-attachments.ts",
       "src/services/agent-runtime/backends/index.ts",
@@ -665,9 +760,9 @@ const layerTable = [
       "src/services/agent-runtime/run-access.ts",
       "src/services/agent-runtime/run-handle.ts",
       "src/services/agent-runtime/runtime-tier-settings.ts",
+      "src/services/mcp-runtime-tier-settings.ts",
       "src/services/agent-runtime/title.ts",
       "src/services/agent-runtime/transcript-store.ts",
-      "src/services/agent-skill-assignment.ts",
       "src/services/agent-skill-resolution.ts",
       "src/services/agent-subagent-exclusions.ts",
       "src/services/agent-tool-exclusions.ts",
@@ -683,8 +778,12 @@ const layerTable = [
       "src/services/chat-agent-visibility.ts",
       "src/services/chat-model-pools.ts",
       "src/services/claude-code-tool-token-count.ts",
+      "src/services/cli-setup-code.ts",
+      "src/services/client-connection-previous.ts",
+      "src/services/client-connection-run.ts",
       "src/services/client-connection.ts",
       "src/services/compaction-llm.ts",
+      "src/services/connect-tickets.ts",
       "src/services/connected-client.ts",
       "src/services/container-registry.ts",
       "src/services/context-compaction.ts",
@@ -702,12 +801,15 @@ const layerTable = [
       "src/services/github-actions-access.ts",
       "src/services/github-app-config.ts",
       "src/services/github-pat.ts",
+      "src/services/iac-managed-children.ts",
       "src/services/identity-providers/access-token-refresh.ts",
       "src/services/identity-providers/enterprise-managed/authorization.ts",
+      "src/services/identity-providers/enterprise-managed/client-authentication.ts",
       "src/services/identity-providers/enterprise-managed/exchange-strategies/entra-obo-strategy.ts",
       "src/services/identity-providers/enterprise-managed/exchange-strategies/okta-managed-credential-exchange.ts",
       "src/services/identity-providers/enterprise-managed/exchange-strategies/rfc8693-token-exchange.ts",
       "src/services/identity-providers/enterprise-managed/exchange.ts",
+      "src/services/identity-providers/enterprise-managed/spiffe-issuer.ts",
       "src/services/identity-providers/oidc.ts",
       "src/services/identity-providers/session-token.ts",
       "src/services/instance-analytics.ts",
@@ -715,12 +817,14 @@ const layerTable = [
       "src/services/jira-chatops-outbound.ts",
       "src/services/jwks-validator.ts",
       "src/services/knowledge-base-access.ts",
+      "src/services/knowledge-file-bytes.ts",
       "src/services/knowledge-file-ingestion.ts",
       "src/services/knowledge-settings.ts",
       "src/services/limit-access.ts",
       "src/services/limit.ts",
       "src/services/llm-throughput.ts",
       "src/services/llm-usage-rollup.ts",
+      "src/services/loopback-sign-in.ts",
       "src/services/mcp-catalog-secrets.ts",
       "src/services/mcp-deployment-statuses.ts",
       "src/services/mcp-gateway-task-reaper.ts",
@@ -739,11 +843,11 @@ const layerTable = [
       "src/services/oauth-client-credentials.ts",
       "src/services/oauth-client-providers.ts",
       "src/services/oauth-client-revocation.ts",
-      "src/services/oauth-refresh-classification.ts",
       "src/services/oauth-refresh-replay.ts",
       "src/services/oauth-revocation-rate-limit.ts",
       "src/services/oauth-service-account.ts",
       "src/services/oauth-token-rate-limit.ts",
+      "src/services/organization-stored-files.ts",
       "src/services/project.ts",
       "src/services/request-attribution-labels.ts",
       "src/services/resource-ownership.ts",
@@ -751,7 +855,6 @@ const layerTable = [
       "src/services/role-assignment.ts",
       "src/services/routing-plan-cache.ts",
       "src/services/schedule-trigger-access.ts",
-      "src/services/schedule-trigger-management.ts",
       "src/services/scheduled-run-conversation.ts",
       "src/services/skill-publication-backfill.ts",
       "src/services/skill-publication.ts",
@@ -772,7 +875,7 @@ const layerTable = [
   },
   {
     name: "policy",
-    path: "^src/(openappa|proxy|auto-routing|skills|task-queue|plugins|features|data-retention)/",
+    path: "^src/(openappa|proxy|auto-routing|decisions|skills|task-queue|plugins|features|data-retention)/",
     project: APP,
   },
   {
@@ -790,17 +893,23 @@ const layerTable = [
       {
         project: APP,
         files: [
+          "src/routes/proxy/utils/grok-deferred-tools.ts",
+          "src/routes/proxy/utils/reasoning-effort.ts",
+          "src/routes/proxy/utils/default-reasoning-effort.ts",
           "src/routes/proxy/image-edit-handler.ts",
           "src/routes/proxy/llm-proxy-auth.ts",
           "src/routes/proxy/llm-proxy-handler.ts",
           "src/routes/proxy/llm-proxy-helpers.ts",
           "src/routes/proxy/llm-proxy-resource-auth.ts",
+          "src/routes/proxy/model-pool-capabilities.ts",
           "src/routes/proxy/model-pool-failover.ts",
           "src/routes/proxy/model-pool-transport.ts",
           "src/routes/proxy/model-router-access.ts",
+          "src/routes/proxy/model-router-catalog.ts",
           "src/routes/proxy/model-router-resolver.ts",
           "src/routes/proxy/passthrough-log.ts",
           "src/routes/proxy/provider-file-handler.ts",
+          "src/routes/proxy/realtime/gemini-live-proxy.ts",
           "src/routes/proxy/realtime/openai-realtime-proxy.ts",
           "src/routes/proxy/routes/audio.ts",
           "src/routes/proxy/routes/model-router.ts",
@@ -808,6 +917,7 @@ const layerTable = [
           "src/routes/proxy/upstream-connection-retry.ts",
           "src/routes/proxy/utils/bedrock-prompt-budget.ts",
           "src/routes/proxy/utils/client-gateway-bindings.ts",
+          "src/routes/proxy/utils/client-model-name.ts",
           "src/routes/proxy/utils/delegation-markers.ts",
         ],
       },
@@ -821,14 +931,17 @@ const layerTable = [
       {
         project: APP,
         files: [
-          "src/routes/chat/context-trimming.ts",
           "src/routes/chat/encrypted-chat.ts",
           "src/routes/chat/errors.ts",
           "src/routes/chat/token-bucket-refit.ts",
+          "src/routes/mcp-gateway/built-in-files.ts",
+          "src/routes/mcp-gateway/cursor-forms.ts",
+          "src/routes/mcp-gateway/files.ts",
           "src/routes/mcp-gateway/mrtr.ts",
           "src/routes/mcp-gateway/reauth-elicitation.ts",
           "src/routes/mcp-gateway/skills.ts",
           "src/routes/mcp-gateway/undeclared-tool-call.ts",
+          "src/routes/mcp-gateway/upload-store.ts",
           "src/routes/mcp-gateway/utils.ts",
         ],
       },
@@ -842,6 +955,7 @@ const layerTable = [
       {
         project: APP,
         files: [
+          "src/routes/mcp-app-auth-error.utils.ts",
           "src/routes/mcp-app-gateway.utils.ts",
           "src/routes/oauth-issuer-binding.ts",
           "src/routes/oauth-issuer-validation.ts",
@@ -864,6 +978,8 @@ const layerTable = [
       // through ports (models/ports.ts).
       "src/auth/better-auth.ts",
       "src/auth/sso-email-reconciliation.ee.ts",
+      "src/auth/sso-soft-deleted.ee.ts",
+      "src/auth/sso-tier-admission.ee.ts",
       "src/auth/jwks-signing-key-guard.ts",
       "src/auth/fastify-plugin/index.ts",
       "src/auth/fastify-plugin/plugin.ts",
@@ -880,19 +996,39 @@ const layerTable = [
         files: [
           "src/auth/better-auth.ts",
           "src/auth/sso-email-reconciliation.ee.ts",
+          "src/auth/sso-soft-deleted.ee.ts",
+          "src/auth/sso-tier-admission.ee.ts",
           "src/entrypoints/_shared/log-capture.ts",
           "src/fastify-instance.ts",
           "src/hooks/hook-dispatcher-service.ts",
-          "src/hooks/hook-run-parts.ts",
           "src/hooks/hook-runner.ts",
           "src/middleware/audit-log-hook.ts",
           "src/middleware/audit-log-registry.ts",
           "src/middleware/browser-api-document.ts",
           "src/ngrok-tunnel-manager.ts",
+          "src/server/api-compression.ts",
+          "src/server/deprecated-port.ts",
           "src/server/error-handler.ts",
           "src/server/llm-proxy-drain.ts",
           "src/server/llm-proxy-timing.ts",
+          "src/server/request-logging.ts",
           "src/server/source-maps.ts",
+          "src/server/spa/compress.ts",
+          "src/server/spa/dev-server-proxy.ts",
+          "src/server/spa/dev-server-start.ts",
+          "src/server/spa/document-boot.ts",
+          "src/server/spa/document.ts",
+          "src/server/spa/frontend-build.ts",
+          "src/server/spa/index.ts",
+          "src/server/spa/not-found.ts",
+          "src/server/spa/redirects.ts",
+          "src/server/spa/reserved-paths.ts",
+          "src/server/spa/setup-documents/connect.ts",
+          "src/server/spa/setup-documents/deployment-target.ts",
+          "src/server/spa/setup-documents/disconnect.ts",
+          "src/server/spa/setup-documents/index.ts",
+          "src/server/spa/setup-documents/welcome.ts",
+          "src/server/spa/unknown-page.ts",
           "src/websocket.ts",
         ],
       },
@@ -968,22 +1104,10 @@ export default {
           ", ",
         )} files. Move the imported code down, the importing code up, or invert the dependency (layers.mjs).`,
       // A file belongs to the first layer whose pattern matches it.
-      from: {
-        path: layer.path,
-        pathNot: [TESTS, ...layers.slice(0, index).map((lower) => lower.path)],
-      },
-      to: {
-        path: layers
-          .slice(index + 1)
-          .map((higher) => higher.path)
-          .join("|"),
-        // A file of a higher layer's directory may sit in a lower layer
-        // (e.g. utils/uuid.ts in schema): it is not above the importer.
-        pathNot: [
-          TESTS,
-          ...layers.slice(0, index + 1).map((lower) => lower.path),
-        ],
-      },
+      from: filesOfLayers({ first: index, end: index + 1 }),
+      // A file of a higher layer's directory may sit in a lower layer
+      // (e.g. utils/uuid.ts in schema): it is not above the importer.
+      to: filesOfLayers({ first: index + 1, end: layerTable.length }),
     })),
     {
       name: "source-file-in-a-layer",
@@ -992,7 +1116,12 @@ export default {
         "Every backend source file belongs to a layer, so the order covers it. Add its directory to a layer in layers.mjs.",
       from: {
         path: "^src/",
-        pathNot: [TESTS, "^src/static/", ...layers.map((layer) => layer.path)],
+        pathNot: [
+          TESTS,
+          "^src/static/",
+          `^(?:${PINNED})$`,
+          `^(?:${directoriesOf(layerTable)})`,
+        ],
       },
       to: {},
     },
@@ -1016,7 +1145,7 @@ export default {
         // Helper modules that scripts or the test setup import, not entry points.
         pathNot: [
           TESTS,
-          "^src/standalone-scripts/(hydration-schema|rebuild-interaction-user-activity-command|build-ext-apps-inline)\\.ts$",
+          "^src/standalone-scripts/(hydration-schema|rebuild-interaction-user-activity-command|build-ext-apps-inline|catalog-check-support)\\.ts$",
         ],
       },
       to: { path: "^src/server/composition\\.ts$" },
@@ -1031,6 +1160,55 @@ export default {
     skipAnalysisNotInRules: true,
   },
 };
+
+/**
+ * A rule condition that matches the files whose layer is one of
+ * `layerTable[first]` to `layerTable[end - 1]`, a file's layer being the
+ * first one that pins it or, for a file no layer pins, the first whose
+ * `path` matches it.
+ *
+ * The same files as joining those layers' own patterns and excluding the
+ * patterns of the layers before them, written so the list of pinned files
+ * appears once per condition instead of once per layer: dependency-cruiser
+ * parses every pattern for safety at startup, and that list is long.
+ */
+function filesOfLayers({ first, end }) {
+  const own = layerTable.slice(first, end);
+  const lower = layerTable.slice(0, first);
+  const ownFiles = pinnedFilesOf(own);
+  const ownDirectories = directoriesOf(own);
+  const lowerFiles = pinnedFilesOf(lower);
+  const lowerDirectories = directoriesOf(lower);
+  return {
+    path: [
+      ...(ownFiles ? [`^(?:${ownFiles})$`] : []),
+      ...(ownDirectories
+        ? [
+            `^(?!(?:${PINNED})$)${
+              lowerDirectories ? `(?!(?:${lowerDirectories}))` : ""
+            }(?:${ownDirectories})`,
+          ]
+        : []),
+    ],
+    pathNot: [TESTS, ...(lowerFiles ? [`^(?:${lowerFiles})$`] : [])],
+  };
+}
+
+/** The files `layerRows` pin, as regex alternatives; empty for none. */
+function pinnedFilesOf(layerRows) {
+  return layerRows
+    .flatMap((layer) => layer.files ?? [])
+    .map(escapeRegex)
+    .join("|");
+}
+
+/** The `path` patterns of `layerRows`, as regex alternatives; empty for none. */
+function directoriesOf(layerRows) {
+  return layerRows
+    .filter((layer) => layer.path)
+    .map((layer) => `(?:${layer.path})`)
+    .join("|");
+}
 
 function escapeRegex(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

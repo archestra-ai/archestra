@@ -11,6 +11,7 @@ import {
   Copy,
   FileSearch,
   Globe,
+  Laptop,
   MessageSquare,
   Pencil,
   Plus,
@@ -19,7 +20,6 @@ import {
   User,
   Wrench,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type MouseEventHandler,
   useEffect,
@@ -60,13 +60,16 @@ import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useFeature } from "@/lib/config/config.query";
 import { useEnvironments } from "@/lib/environment.query";
+import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useReinstallInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import type { McpRegistryRow } from "@/lib/mcp/mcp-registry.query";
-import type { McpDeploymentFeedState } from "@/lib/mcp/mcp-server.query";
 import {
   canReinstallInstall,
   type McpServerIssue,
+  statusIssueOf,
 } from "@/lib/mcp/mcp-server-issues";
+import type { McpDeploymentFeedState } from "@/lib/mcp/mcp-server.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useAssignableTeams } from "@/lib/teams/team.query";
 import { isCardShowingInstallInProgress } from "./card-install-state";
 import { useCanModifyCatalogItem } from "./catalog-edit-access";
@@ -78,6 +81,11 @@ import {
   DeploymentStatusIconDot,
   STATE_PRIORITY,
 } from "./deployment-status";
+import { desktopAddAction } from "./desktop-mcp-install";
+import {
+  DesktopMcpNoDeviceStatus,
+  DesktopMcpWaitingStatus,
+} from "./desktop-mcp-install-status";
 import { CatalogEditNoAccess } from "./edit-catalog-dialog";
 import { InstallationProgress } from "./installation-progress";
 import { McpCapabilityBadges } from "./mcp-capability-badges";
@@ -90,12 +98,14 @@ import { McpServerIssueBadge } from "./mcp-server-issue-badge";
 import { McpServerIssueNotice } from "./mcp-server-issue-notice";
 import { OAuthReauthIndicator } from "./oauth-reauth-indicator";
 import { useRegistryPageServers } from "./registry-page-servers";
+import { EnvironmentBadge } from "./shared-environments-badge";
 import { isOwnPersonalInstall } from "./uninstall-scope";
 import {
   UninstallServerDialog,
   type UninstallServerInstall,
 } from "./uninstall-server-dialog";
 import { useChatWithCatalogItem } from "./use-chat-with-catalog-item";
+import { useDesktopInstallState } from "./use-desktop-install-state";
 
 export type CatalogItem =
   archestraApiTypes.GetInternalMcpCatalogResponses["200"][number];
@@ -152,7 +162,7 @@ export type McpServerCardProps = {
   };
 };
 
-export type McpServerCardVariant = "remote" | "local" | "builtin";
+export type McpServerCardVariant = "remote" | "local" | "builtin" | "desktop";
 
 export type McpServerCardBaseProps = McpServerCardProps & {
   variant: McpServerCardVariant;
@@ -329,6 +339,7 @@ export function McpServerCard({
               name: install.name,
               scope: install.scope,
               teamId: install.teamId,
+              serverType: install.serverType,
             },
           },
         ]
@@ -352,7 +363,7 @@ export function McpServerCard({
       className="flex-1 px-2.5"
       onClick={handleUninstallClick}
     >
-      Uninstall
+      {variant === "desktop" ? DESKTOP_MCP_COPY.remove : "Uninstall"}
     </PermissionButton>
   ) : null;
 
@@ -391,10 +402,9 @@ export function McpServerCard({
 
   const _mcpServersCount = mcpServerOfCurrentCatalogItem?.length ?? 0;
 
-  // Worst live issue first, since issues are kind-ordered; an item whose only
-  // trouble the viewer muted still shows it, muted.
-  const statusIssue =
-    issues?.find((issue) => !issue.muted) ?? issues?.[0] ?? null;
+  // The viewer's own issue first: the one that ranked the item and that its
+  // actions fix. An item whose only trouble was muted shows it, muted.
+  const statusIssue = statusIssueOf(issues);
   // The re-auth marker follows the shared issue rule: it shows only when a
   // connection the viewer's own calls resolve to lost its sign-in, never for a
   // colleague's connection an admin merely sees. It is a click target when the
@@ -613,10 +623,10 @@ export function McpServerCard({
   const hasOperationalDetails = toolsCount > 0 || hasTrailingCluster;
   const hasCardMetadata = Boolean(
     environmentLabel ||
-      statusIssue ||
-      item.providesUi ||
-      item.providesSkills ||
-      showApprovalPanel,
+    statusIssue ||
+    item.providesUi ||
+    item.providesSkills ||
+    showApprovalPanel,
   );
 
   const hasCompactInfoContent = hasCardMetadata || hasOperationalDetails;
@@ -636,10 +646,11 @@ export function McpServerCard({
   */
   const compactInfoRow = hasCompactInfoContent ? (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
-      {environmentLabel && (
-        <Badge variant="outline" className="shrink-0 text-muted-foreground">
-          <span className="max-w-32 truncate">{environmentLabel}</span>
-        </Badge>
+      {variant === "builtin" ? null : (
+        <EnvironmentBadge
+          label={environmentLabel}
+          sharedEnvironmentIds={item.sharedEnvironmentIds}
+        />
       )}
       {statusIssue && (
         <span
@@ -790,31 +801,29 @@ export function McpServerCard({
   );
 
   const remoteCardContent = (
-    <>
-      <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
-        {primaryIssueAction}
-        {chatButton}
-        {!isInstalling && isCurrentUserAuthenticated && needsReinstall && (
-          <PermissionButton
-            permissions={{ mcpServerInstallation: ["create"] }}
-            onClick={triggerReinstall}
-            disabled={showApprovalPanel}
-            size="sm"
-            variant="outline"
-            className="flex-1 text-destructive border-destructive/30 hover:bg-destructive/10"
-          >
-            <RefreshCw className="h-4 w-4" />
-            Reinstall
-          </PermissionButton>
-        )}
-        {!isInstalling && (
-          <>
-            {uninstallButton}
-            {!hasPersonalConnection && remoteInstallButton}
-          </>
-        )}
-      </div>
-    </>
+    <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
+      {primaryIssueAction}
+      {chatButton}
+      {!isInstalling && isCurrentUserAuthenticated && needsReinstall && (
+        <PermissionButton
+          permissions={{ mcpServerInstallation: ["create"] }}
+          onClick={triggerReinstall}
+          disabled={showApprovalPanel}
+          size="sm"
+          variant="outline"
+          className="flex-1 text-destructive border-destructive/30 hover:bg-destructive/10"
+        >
+          <RefreshCw className="h-4 w-4" />
+          Reinstall
+        </PermissionButton>
+      )}
+      {!isInstalling && (
+        <>
+          {uninstallButton}
+          {!hasPersonalConnection && remoteInstallButton}
+        </>
+      )}
+    </div>
   );
 
   // `showApprovalPanel` is declared above (before the card-content variants).
@@ -878,45 +887,85 @@ export function McpServerCard({
   );
 
   const localCardContent = (
-    <>
-      <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
-        {primaryIssueAction}
-        {chatButton}
-        {!isInstalling && showCombinedReinstall && (
-          <PermissionButton
-            permissions={
-              showAdminCatalogReinstall
-                ? { mcpRegistry: ["update"] }
-                : { mcpServerInstallation: ["create"] }
-            }
-            permissionScope={showAdminCatalogReinstall ? item.id : undefined}
-            onClick={triggerCombinedReinstall}
-            disabled={reinstallCatalogMutation.isPending || showApprovalPanel}
-            size="sm"
-            variant="outline"
-            className="flex-1 text-destructive border-destructive/30 hover:bg-destructive/10"
-          >
-            <RefreshCw className="h-4 w-4" />
-            Reinstall
-          </PermissionButton>
-        )}
-        {!isInstalling && (
-          <>
-            {uninstallButton}
-            {!hasPersonalConnection && localInstallButton}
-          </>
-        )}
-      </div>
-    </>
+    <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
+      {primaryIssueAction}
+      {chatButton}
+      {!isInstalling && showCombinedReinstall && (
+        <PermissionButton
+          permissions={
+            showAdminCatalogReinstall
+              ? { mcpRegistry: ["update"] }
+              : { mcpServerInstallation: ["create"] }
+          }
+          permissionScope={showAdminCatalogReinstall ? item.id : undefined}
+          onClick={triggerCombinedReinstall}
+          disabled={reinstallCatalogMutation.isPending || showApprovalPanel}
+          size="sm"
+          variant="outline"
+          className="flex-1 text-destructive border-destructive/30 hover:bg-destructive/10"
+        >
+          <RefreshCw className="h-4 w-4" />
+          Reinstall
+        </PermissionButton>
+      )}
+      {!isInstalling && (
+        <>
+          {uninstallButton}
+          {!hasPersonalConnection && localInstallButton}
+        </>
+      )}
+    </div>
   );
 
   const builtinCardContent = (
-    <>
-      <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
+    <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
+      {primaryIssueAction}
+      {chatButton}
+    </div>
+  );
+
+  // A desktop MCP server runs on the computer of the user who adds it: only
+  // the viewer's own installation counts, and the card says where it stands
+  // on that computer, with Remove from my computer.
+  const desktopState = useDesktopInstallState({
+    items: [item],
+    // Undefined while they load, so the card shows nothing until then.
+    servers: allMcpServers ? allServersForCatalog : undefined,
+  })(item);
+  const desktopAdd = desktopAddAction({
+    state: desktopState,
+    installedForViewer: isInstalledForViewer,
+  });
+  const desktopInstallButton = desktopAdd ? (
+    <PermissionButton
+      permissions={{ mcpServerInstallation: ["create"] }}
+      onClick={onInstallRemoteServer}
+      disabled={isInstalling || desktopAdd.disabledReason !== null}
+      tooltip={desktopAdd.disabledReason ?? undefined}
+      size="sm"
+      variant="outline"
+      className="flex-1"
+      aria-label={`Connect ${item.name} from my device`}
+    >
+      <Laptop className="h-4 w-4" />
+      {DESKTOP_MCP_COPY.add}
+    </PermissionButton>
+  ) : null;
+  const desktopCardContent = (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
         {primaryIssueAction}
         {chatButton}
+        {uninstallButton}
+        {desktopInstallButton}
       </div>
-    </>
+      {desktopState === "waiting" && (
+        <DesktopMcpWaitingStatus className="text-xs text-muted-foreground" />
+      )}
+      {desktopState === "no-device" && (
+        <DesktopMcpNoDeviceStatus className="text-xs text-muted-foreground" />
+      )}
+    </div>
   );
 
   const dialogs = (
@@ -971,7 +1020,9 @@ export function McpServerCard({
       ? builtinCardContent
       : isRemoteVariant
         ? remoteCardContent
-        : localCardContent);
+        : variant === "desktop"
+          ? desktopCardContent
+          : localCardContent);
   const hasCardBody = Boolean(
     compactInfoRow || (variant === "local" && isInstalling),
   );

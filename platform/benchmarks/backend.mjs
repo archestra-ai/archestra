@@ -28,6 +28,9 @@ const env = {
   ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
   KUBECONFIG: "/dev/null",
   NODE_ENV: "production",
+  ARCHESTRA_PORT: String(ports.backend),
+  // The benchmark drives the API; no frontend is built for it.
+  ARCHESTRA_FRONTEND_ENABLED: "false",
   ARCHESTRA_INTERNAL_API_BASE_URL: `http://127.0.0.1:${ports.backend}`,
   ARCHESTRA_API_BASE_URL: `http://127.0.0.1:${ports.backend}`,
   ARCHESTRA_FRONTEND_URL: "http://127.0.0.1:13000",

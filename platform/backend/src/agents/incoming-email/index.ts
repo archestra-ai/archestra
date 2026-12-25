@@ -10,6 +10,7 @@ import OrganizationModel from "@/models/organization";
 import ProcessedEmailModel from "@/models/processed-email";
 import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
+import { productAnalytics } from "@/observability/product-analytics";
 import { RouteCategory, startActiveChatSpan } from "@/observability/tracing";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import { startDetachedAgentTask } from "@/services/agent-runtime/start-task";
@@ -23,6 +24,8 @@ import type {
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
 import {
+  EMAIL_SUBSCRIPTION_RENEW_WITHIN_MS,
+  EMAIL_SUBSCRIPTION_REVIVE_WITHIN_MS,
   getDefaultAgentEmailName,
   MAX_EMAIL_BODY_SIZE,
   PROCESSED_EMAIL_RETENTION_MS,
@@ -170,6 +173,18 @@ export function getEmailProvider(): AgentIncomingEmailProvider | null {
 }
 
 /**
+ * The newest subscription, unless it lapsed so long ago that nobody uses it.
+ */
+async function getSubscriptionToKeep() {
+  const subscription = await IncomingEmailSubscriptionModel.getMostRecent();
+  const lapsedMs =
+    subscription && Date.now() - subscription.expiresAt.getTime();
+  return subscription && lapsedMs <= EMAIL_SUBSCRIPTION_REVIVE_WITHIN_MS
+    ? subscription
+    : null;
+}
+
+/**
  * Auto-setup subscription with retry logic
  * Retries with exponential backoff if webhook validation fails (e.g., tunnel not ready)
  */
@@ -185,25 +200,30 @@ async function autoSetupSubscriptionWithRetry(
   while (attempt < maxRetries) {
     attempt++;
 
-    // Check if there's already an active subscription (might have been created manually)
-    const existingSubscription =
-      await IncomingEmailSubscriptionModel.getActiveSubscription();
-
-    if (existingSubscription) {
-      logger.info(
-        {
-          subscriptionId: existingSubscription.subscriptionId,
-          expiresAt: existingSubscription.expiresAt,
-        },
-        "[IncomingEmail] Active subscription already exists, stopping auto-setup retries",
-      );
-      return;
-    }
-
     try {
+      // Check if there's already an active subscription (might have been created manually)
+      const existingSubscription =
+        await IncomingEmailSubscriptionModel.getActiveSubscription();
+
+      if (
+        existingSubscription &&
+        (await provider.isSubscriptionSigned(
+          existingSubscription.subscriptionId,
+        ))
+      ) {
+        logger.info(
+          {
+            subscriptionId: existingSubscription.subscriptionId,
+            expiresAt: existingSubscription.expiresAt,
+          },
+          "[IncomingEmail] Active subscription already exists, stopping auto-setup retries",
+        );
+        return;
+      }
+
       logger.info(
         { webhookUrl, attempt, maxRetries },
-        "[IncomingEmail] Auto-creating subscription from env var config",
+        "[IncomingEmail] Creating subscription",
       );
 
       // Clean up ALL existing subscriptions from Microsoft Graph first
@@ -297,10 +317,13 @@ export async function initializeEmailProvider(): Promise<void> {
     return;
   }
 
-  // Auto-setup subscription if webhookUrl is configured
+  // Set up the subscription if webhookUrl is configured, or if one made in the
+  // UI needs replacing.
   // Run in background with retries to handle tunnel not being ready
   const providerConfig = getEmailProviderConfig();
-  const webhookUrl = providerConfig.outlook?.webhookUrl;
+  const webhookUrl =
+    providerConfig.outlook?.webhookUrl ||
+    (await getSubscriptionToKeep())?.webhookUrl;
 
   if (webhookUrl && provider instanceof OutlookEmailProvider) {
     // Fire and forget - don't block server startup
@@ -316,7 +339,8 @@ export async function initializeEmailProvider(): Promise<void> {
 }
 
 /**
- * Renew subscription if it's about to expire (within 24 hours)
+ * Renew the subscription if it's about to expire, or set it up again if it
+ * lapsed or its notifications aren't signed.
  * Called periodically by background job
  */
 export async function renewEmailSubscriptionIfNeeded(): Promise<void> {
@@ -325,20 +349,23 @@ export async function renewEmailSubscriptionIfNeeded(): Promise<void> {
     return;
   }
 
-  const subscription =
-    await IncomingEmailSubscriptionModel.getActiveSubscription();
+  const subscription = await getSubscriptionToKeep();
   if (!subscription) {
-    logger.debug("[IncomingEmail] No active subscription to renew");
+    logger.debug("[IncomingEmail] No subscription to renew");
     return;
   }
 
-  // Check if subscription expires within 24 hours
-  const now = new Date();
-  const expiresAt = subscription.expiresAt;
-  const hoursUntilExpiry =
-    (expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60);
+  const msUntilExpiry = subscription.expiresAt.getTime() - Date.now();
+  if (
+    msUntilExpiry <= 0 ||
+    !(await provider.isSubscriptionSigned(subscription.subscriptionId))
+  ) {
+    await autoSetupSubscriptionWithRetry(provider, subscription.webhookUrl);
+    return;
+  }
 
-  if (hoursUntilExpiry <= 24) {
+  if (msUntilExpiry <= EMAIL_SUBSCRIPTION_RENEW_WITHIN_MS) {
+    const hoursUntilExpiry = msUntilExpiry / (1000 * 60 * 60);
     logger.info(
       {
         subscriptionId: subscription.subscriptionId,
@@ -529,6 +556,15 @@ export async function processIncomingEmail(
   const securityMode = agent.incomingEmailSecurityMode;
   const senderEmail = email.fromAddress.toLowerCase();
   const senderUser = await UserModel.findByEmail(senderEmail);
+  if (senderUser?.softDeleted) {
+    logger.warn(
+      { messageId: email.messageId, agentId },
+      "[IncomingEmail] Sender was deactivated in the identity provider",
+    );
+    throw new Error(
+      "The sender's account was deactivated in the identity provider",
+    );
+  }
 
   logger.debug(
     {
@@ -823,6 +859,14 @@ ${formattedHistory}
   // and public messages run as the system actor even when the address happens
   // to match a user, so they cannot consume that user's personal credentials.
   const emailUser = userId === "system" ? null : senderUser;
+
+  productAnalytics.capture("incoming_email_handled", {
+    userId: emailUser?.id,
+    properties: {
+      provider: provider.providerId,
+      security_mode: securityMode,
+    },
+  });
 
   const runtime = resolveAgentRuntime(agent);
   if (runtime) {

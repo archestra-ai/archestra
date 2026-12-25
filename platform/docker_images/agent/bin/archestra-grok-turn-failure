@@ -21,7 +21,7 @@ case "${1:-}" in
   unavailable)
     # Retriable: the provider or the CLI failed, not the model's own decision.
     code=grok_unavailable
-    message="Grok Build could not complete the turn because the model provider did not answer. Check the configured provider credential, model availability, and network access, then retry." ;;
+    message="Grok Build could not complete the turn because a model request failed or got no answer. Check the configured provider credential, model availability, the LLM budget and limits, and network access, then retry." ;;
   *)
     message="Grok Build could not complete the turn. Grok reported: ${1:-unknown}." ;;
 esac

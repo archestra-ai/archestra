@@ -39,6 +39,7 @@ import {
   A2ATaskModel,
   AgentRunModel,
   AgentWorkspaceModel,
+  LlmProviderApiKeyModel,
   ModelModel,
   OrganizationModel,
   VirtualApiKeyModel,
@@ -57,8 +58,16 @@ import { handleServerError } from "@/server/error-handler";
 import { buildAgentRunLaunchSpec } from "@/services/agent-runtime/launch-spec";
 import { resolveAgentRunLimits } from "@/services/agent-runtime/runtime-tiers";
 import { getObservedClaudeCodeToolTokenCount } from "@/services/claude-code-tool-token-count";
+import { llmToolCallSessions } from "@/services/llm-tool-call-sessions";
 import { buildClaudeMcpToolDefinitions } from "@/services/mcp-tool-token-estimate";
-import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import {
+  accessGrants,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { createAnthropicTestClient } from "@/test/llm-provider-stubs";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
@@ -214,7 +223,11 @@ describe("Anthropic anthropic-beta forwarding", () => {
 
   // Drive a real /messages request and return the headers the handler actually
   // hands the upstream client (the strip/forward decision's observable effect).
-  async function forwardedHeaders(agentId: string, model: string) {
+  async function forwardedHeaders(
+    agentId: string,
+    model: string,
+    extraRequestHeaders: Record<string, string> = {},
+  ) {
     let captured: Record<string, string> | undefined;
     vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(((
       _apiKey: string | undefined,
@@ -244,6 +257,7 @@ describe("Anthropic anthropic-beta forwarding", () => {
           "x-api-key": "test-anthropic-key",
           // Loopback-only override that marks the upstream as a custom base URL.
           "x-archestra-provider-base-url": "http://localhost:9/v1",
+          ...extraRequestHeaders,
         },
         payload: {
           model,
@@ -271,6 +285,22 @@ describe("Anthropic anthropic-beta forwarding", () => {
     const agent = await makeAgent({ name: "Beta Forward Agent" });
     const headers = await forwardedHeaders(agent.id, "claude-opus-4-20250514");
     expect(headers?.["anthropic-beta"]).toBe("pdfs-2024-09-25");
+  });
+
+  test("forwards session-affinity headers to a custom base URL", async ({
+    makeAgent,
+  }) => {
+    const agent = await makeAgent({ name: "Affinity Forward Agent" });
+    const headers = await forwardedHeaders(agent.id, "kimi-k2", {
+      "x-claude-code-session-id": "cc-session-1",
+      "x-session-affinity": "affinity-1",
+    });
+    expect(headers).toMatchObject({
+      "x-claude-code-session-id": "cc-session-1",
+      "x-session-affinity": "affinity-1",
+    });
+    expect(headers?.authorization).toBeUndefined();
+    expect(headers?.["x-api-key"]).toBeUndefined();
   });
 });
 
@@ -346,6 +376,69 @@ describe("Anthropic cost tracking", () => {
     expect(interaction.baselineCost).toBeTruthy();
     expect(typeof interaction.cost).toBe("string");
     expect(typeof interaction.baselineCost).toBe("string");
+  });
+});
+
+describe("Anthropic answers without content", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // An Anthropic-compatible server can answer 200 with an error body and no
+  // `content`. The client gets that error, not a crash of the proxy.
+  test("relays an error body as a provider error", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(
+      () =>
+        ({
+          messages: {
+            create: () =>
+              Promise.resolve({
+                type: "error",
+                error: { type: "overloaded_error", message: "Overloaded" },
+              }),
+          },
+        }) as never,
+    );
+    const app = Fastify().withTypeProvider<ZodTypeProvider>();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    app.setErrorHandler(handleServerError);
+    await app.register(anthropicProxyRoutes);
+    const agent = await makeAgent({ name: "Contentless Answer Agent" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/anthropic/${agent.id}/v1/messages`,
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer test-key",
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "test-anthropic-key",
+        },
+        payload: {
+          model: "claude-opus-4-20250514",
+          messages: [{ role: "user", content: "Hello!" }],
+          max_tokens: 1024,
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(502);
+      expect(response.body).toContain("Overloaded");
+      expect(response.body).not.toContain("Cannot read properties");
+    } finally {
+      await app.close();
+    }
   });
 });
 
@@ -447,82 +540,86 @@ describe("Anthropic streaming mode", () => {
     expect(typeof interaction.baselineCost).toBe("string");
   });
 
-  test("streaming mode interrupted still records interaction", {
-    timeout: 10000,
-  }, async ({ makeAgent, makeMember, makeUser }) => {
-    const app = Fastify().withTypeProvider<ZodTypeProvider>();
-    app.setValidatorCompiler(validatorCompiler);
-    app.setSerializerCompiler(serializerCompiler);
+  test(
+    "streaming mode interrupted still records interaction",
+    {
+      timeout: 10000,
+    },
+    async ({ makeAgent, makeMember, makeUser }) => {
+      const app = Fastify().withTypeProvider<ZodTypeProvider>();
+      app.setValidatorCompiler(validatorCompiler);
+      app.setSerializerCompiler(serializerCompiler);
 
-    // Configure stub to interrupt at chunk 3.
-    anthropicStubOptions.interruptAtChunk = 3;
+      // Configure stub to interrupt at chunk 3.
+      anthropicStubOptions.interruptAtChunk = 3;
 
-    await app.register(anthropicProxyRoutes);
+      await app.register(anthropicProxyRoutes);
 
-    await ModelModel.upsert({
-      externalId: "anthropic/claude-opus-4-20250514",
-      provider: "anthropic",
-      modelId: "claude-opus-4-20250514",
-      inputModalities: null,
-      outputModalities: null,
-      customPricePerMillionInput: "15.00",
-      customPricePerMillionOutput: "75.00",
-      lastSyncedAt: new Date(),
-    });
+      await ModelModel.upsert({
+        externalId: "anthropic/claude-opus-4-20250514",
+        provider: "anthropic",
+        modelId: "claude-opus-4-20250514",
+        inputModalities: null,
+        outputModalities: null,
+        customPricePerMillionInput: "15.00",
+        customPricePerMillionOutput: "75.00",
+        lastSyncedAt: new Date(),
+      });
 
-    const agent = await makeAgent({
-      name: "Test Interrupted Streaming Agent",
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const platformCredential = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
+      const agent = await makeAgent({
+        name: "Test Interrupted Streaming Agent",
+      });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const platformCredential = await makePassthroughCredential({
+        organizationId: agent.organizationId,
+        ownerId: owner.id,
+      });
 
-    const { InteractionModel } = await import("@/models");
+      const { InteractionModel } = await import("@/models");
 
-    const initialInteractions =
-      await InteractionModel.getAllInteractionsForProfile(agent.id);
-    const initialCount = initialInteractions.length;
+      const initialInteractions =
+        await InteractionModel.getAllInteractionsForProfile(agent.id);
+      const initialCount = initialInteractions.length;
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/anthropic/${agent.id}/v1/messages`,
-      headers: {
-        "content-type": "application/json",
-        authorization: "Bearer test-key",
-        "x-archestra-virtual-key": platformCredential,
-        "user-agent": "test-client",
-        "anthropic-version": "2023-06-01",
-        "x-api-key": "test-anthropic-key",
-      },
-      payload: {
-        model: "claude-opus-4-20250514",
-        messages: [{ role: "user", content: "Hello!" }],
-        max_tokens: 1024,
-        stream: true,
-      },
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/anthropic/${agent.id}/v1/messages`,
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer test-key",
+          "x-archestra-virtual-key": platformCredential,
+          "user-agent": "test-client",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "test-anthropic-key",
+        },
+        payload: {
+          model: "claude-opus-4-20250514",
+          messages: [{ role: "user", content: "Hello!" }],
+          max_tokens: 1024,
+          stream: true,
+        },
+      });
 
-    expect(response.statusCode).toBe(200);
+      expect(response.statusCode).toBe(200);
 
-    await new Promise((resolve) => setTimeout(resolve, 200));
+      await new Promise((resolve) => setTimeout(resolve, 200));
 
-    const interactions = await InteractionModel.getAllInteractionsForProfile(
-      agent.id,
-    );
-    expect(interactions.length).toBe(initialCount + 1);
+      const interactions = await InteractionModel.getAllInteractionsForProfile(
+        agent.id,
+      );
+      expect(interactions.length).toBe(initialCount + 1);
 
-    const interaction = interactions[interactions.length - 1];
+      const interaction = interactions[interactions.length - 1];
 
-    expect(interaction.type).toBe("anthropic:messages");
-    expect(interaction.model).toBe("claude-opus-4-20250514");
-    expect(interaction.inputTokens).toBe(12);
-    expect(interaction.outputTokens).toBe(10); // Usage from message_start event
-    expect(interaction.cost).toBeTruthy();
-    expect(interaction.baselineCost).toBeTruthy();
-  });
+      expect(interaction.type).toBe("anthropic:messages");
+      expect(interaction.model).toBe("claude-opus-4-20250514");
+      expect(interaction.inputTokens).toBe(12);
+      expect(interaction.outputTokens).toBe(10); // Usage from message_start event
+      expect(interaction.cost).toBeTruthy();
+      expect(interaction.baselineCost).toBeTruthy();
+    },
+  );
 });
 
 describe("Anthropic virtual key auth", () => {
@@ -1225,9 +1322,6 @@ describe("Anthropic count_tokens passthrough", () => {
       stampToolCallId({
         callId,
         sessionId: "count-tokens-session",
-        organizationId: "org-count-tokens",
-        callerId: "user:count-tokens",
-        secret,
       });
     // Leftover offer material from persisted history. Not minted, and not a route.
     const offer = {
@@ -1334,7 +1428,7 @@ describe("Anthropic count_tokens passthrough", () => {
     expect(response.json()).toEqual({ input_tokens: 42 });
     expect(forwardedBodies).toHaveLength(1);
     expect(forwardedBodies[0]).not.toMatch(
-      /appat1|"signature"|"offers"|"execution"/,
+      /appat[12]|"signature"|"offers"|"execution"/,
     );
     expect(JSON.parse(forwardedBodies[0])).toEqual({
       model: "claude-opus-4-20250514",
@@ -1485,6 +1579,131 @@ describe("Anthropic count_tokens passthrough", () => {
   });
 });
 
+describe("Anthropic count_tokens through a key with its own base URL", () => {
+  let defaultUpstream: FastifyInstance;
+  let keyUpstream: FastifyInstance;
+  let defaultUpstreamHits: number;
+  let keyUpstreamRequests: Array<{
+    url: string;
+    headers: Record<string, string | string[] | undefined>;
+  }>;
+  let keyUpstreamReply: { status: number; body: unknown };
+  let agentId: string;
+  let virtualKey: string;
+
+  beforeEach(async ({ makeAgent, makeSecret, makeLlmProviderApiKey }) => {
+    defaultUpstreamHits = 0;
+    defaultUpstream = Fastify();
+    defaultUpstream.all("/*", async (_request, reply) => {
+      defaultUpstreamHits++;
+      return reply.code(401).send({ type: "error" });
+    });
+    config.llm.anthropic.baseUrl = await defaultUpstream.listen({
+      port: 0,
+      host: "127.0.0.1",
+    });
+
+    keyUpstreamRequests = [];
+    keyUpstreamReply = { status: 200, body: { input_tokens: 42 } };
+    keyUpstream = Fastify();
+    keyUpstream.post(
+      "/inference/v1/messages/count_tokens",
+      (request, reply) => {
+        keyUpstreamRequests.push({
+          url: request.url,
+          headers: request.headers,
+        });
+        return reply.code(keyUpstreamReply.status).send(keyUpstreamReply.body);
+      },
+    );
+    const keyUpstreamUrl = await keyUpstream.listen({
+      port: 0,
+      host: "127.0.0.1",
+    });
+
+    const agent = await makeAgent({ name: "count_tokens key endpoint" });
+    agentId = agent.id;
+    const secret = await makeSecret({
+      secret: { apiKey: "fw-compatible-key" },
+    });
+    const providerKey = await makeLlmProviderApiKey(
+      agent.organizationId,
+      secret.id,
+      { provider: "anthropic", baseUrl: `${keyUpstreamUrl}/inference` },
+    );
+    await LlmProviderApiKeyModel.update(providerKey.id, {
+      extraHeaders: { "x-gateway-tenant": "team-a" },
+    });
+    virtualKey = (
+      await VirtualApiKeyModel.create({
+        organizationId: agent.organizationId,
+        name: "count_tokens key endpoint",
+        ...accessGrants("org"),
+        providerApiKeys: [
+          { provider: "anthropic", providerApiKeyId: providerKey.id },
+        ],
+      })
+    ).value;
+  });
+
+  afterEach(async () => {
+    await defaultUpstream.close();
+    await keyUpstream.close();
+  });
+
+  async function countTokens() {
+    const app = Fastify().withTypeProvider<ZodTypeProvider>();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    app.setErrorHandler(handleServerError);
+    await app.register(anthropicProxyRoutes);
+    try {
+      return await app.inject({
+        method: "POST",
+        url: `/v1/anthropic/${agentId}/v1/messages/count_tokens`,
+        headers: {
+          "content-type": "application/json",
+          "anthropic-version": "2023-06-01",
+          authorization: `Bearer ${virtualKey}`,
+        },
+        payload: JSON.stringify({
+          model: "accounts/fireworks/models/kimi-k2",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      });
+    } finally {
+      await app.close();
+    }
+  }
+
+  test("sends the call to the key's base URL with the key and its extra headers", async () => {
+    const response = await countTokens();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ input_tokens: 42 });
+    expect(defaultUpstreamHits).toBe(0);
+    expect(keyUpstreamRequests).toHaveLength(1);
+    const [forwarded] = keyUpstreamRequests;
+    expect(forwarded.url).toBe("/inference/v1/messages/count_tokens");
+    expect(forwarded.headers["x-api-key"]).toBe("fw-compatible-key");
+    expect(forwarded.headers["x-gateway-tenant"]).toBe("team-a");
+    expect(forwarded.headers.authorization).toBeUndefined();
+  });
+
+  test("relays the endpoint's own answer when it does not count tokens", async () => {
+    keyUpstreamReply = {
+      status: 404,
+      body: { error: { message: "Not found" } },
+    };
+
+    const response = await countTokens();
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: { message: "Not found" } });
+    expect(defaultUpstreamHits).toBe(0);
+  });
+});
+
 describe("Anthropic delta encoding (claude_metadata sessions)", () => {
   beforeEach(() => {
     vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(
@@ -1593,7 +1812,7 @@ describe("Anthropic delta encoding (claude_metadata sessions)", () => {
     expect(child?.threadId).toBe(head?.threadId);
 
     // The read path reconstructs the full request that was originally sent.
-    expect((child?.request as { messages: unknown[] }).messages).toEqual(
+    expect((child?.request as { messages: unknown[] })?.messages).toEqual(
       secondMessages,
     );
   });
@@ -1835,6 +2054,7 @@ describe("Claude Code subscription run one-off virtual key resolution", () => {
 
     const runtime = {
       agentId: agent.id,
+      accountLock: null,
       organizationId: agent.organizationId,
       secretId: null,
       environmentId: null,
@@ -2231,7 +2451,7 @@ describe("Claude Code subscription run one-off virtual key resolution", () => {
         observedAt: expect.any(String),
       });
 
-      // 6. If the owner loses access to the agent, model listing is refused with 403
+      // 6. If the owner loses access to the agent, model listing answers as if it did not exist
       const agentPolicy = await ResourcePermissionPolicyModel.find({
         organizationId: agent.organizationId,
         resource: "agent",
@@ -2252,7 +2472,7 @@ describe("Claude Code subscription run one-off virtual key resolution", () => {
           "anthropic-version": "2023-06-01",
         },
       });
-      expect(restrictedModels.statusCode).toBe(403);
+      expect(restrictedModels.statusCode).toBe(404);
 
       // Restore owner's use grant on the agent for the remaining checks
       const revokedPolicy = await ResourcePermissionPolicyModel.find({
@@ -2384,4 +2604,77 @@ describe("Claude Code subscription run one-off virtual key resolution", () => {
       await customUpstream.close();
     }
   });
+});
+
+describe("Anthropic tool call sessions for the MCP gateway", () => {
+  setupTestCacheManager();
+
+  let anthropicStubOptions: Parameters<typeof createAnthropicTestClient>[0];
+
+  beforeEach(() => {
+    anthropicStubOptions = {};
+    vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(
+      () => createAnthropicTestClient(anthropicStubOptions) as never,
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test.for([{ stream: true }, { stream: false }])(
+    "records the Claude Code session of an MCP tool call it hands the client (stream: $stream)",
+    async ({ stream }, { makeAgent, makeMember, makeUser }) => {
+      const app = Fastify().withTypeProvider<ZodTypeProvider>();
+      app.setValidatorCompiler(validatorCompiler);
+      app.setSerializerCompiler(serializerCompiler);
+      await app.register(anthropicProxyRoutes);
+
+      const agent = await makeAgent({ name: "Tool Call Session Agent" });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const platformCredential = await makePassthroughCredential({
+        organizationId: agent.organizationId,
+        ownerId: owner.id,
+      });
+      const send = async (call: { id: string; name: string }) => {
+        const toolUse = { ...call, input: {} };
+        anthropicStubOptions = stream
+          ? { includeToolUse: true, streamingToolUse: toolUse }
+          : { nonStreamingToolUse: toolUse };
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/anthropic/${agent.id}/v1/messages`,
+          headers: {
+            "content-type": "application/json",
+            "x-archestra-virtual-key": platformCredential,
+            "x-claude-code-session-id": "claude-session",
+            "anthropic-version": "2023-06-01",
+            "x-api-key": "test-anthropic-key",
+          },
+          payload: {
+            model: "claude-opus-4-20250514",
+            messages: [{ role: "user", content: "Who am I?" }],
+            max_tokens: 1024,
+            stream,
+          },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.body).toContain(call.id);
+      };
+      const sessionOf = (toolCallId: string) =>
+        llmToolCallSessions.resolve({
+          organizationId: agent.organizationId,
+          userId: owner.id,
+          toolCallId,
+        });
+
+      await send({ id: "toolu_gateway", name: "mcp__archestra__whoami" });
+      await send({ id: "toolu_builtin", name: "get_weather" });
+
+      expect(await sessionOf("toolu_gateway")).toBe("claude-session");
+      // A client's own tool never reaches the gateway, so it leaves nothing.
+      expect(await sessionOf("toolu_builtin")).toBeUndefined();
+    },
+  );
 });

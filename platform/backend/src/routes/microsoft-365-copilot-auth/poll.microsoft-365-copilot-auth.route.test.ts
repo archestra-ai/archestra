@@ -40,9 +40,8 @@ describe("POST /api/microsoft-365-copilot-auth/device/poll", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: microsoft365CopilotAuthRoutes } = await import(
-      "./microsoft-365-copilot-auth.routes"
-    );
+    const { default: microsoft365CopilotAuthRoutes } =
+      await import("./microsoft-365-copilot-auth.routes");
     await app.register(microsoft365CopilotAuthRoutes);
   });
 

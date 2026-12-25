@@ -61,8 +61,15 @@ function bindings(overrides: Partial<PortBindings> = {}): PortBindings {
     authAccounts: unused,
     jwksSigningKey: unused,
     mcpInstallationEvents: unused,
+    scopedPermissions: unused,
     mountedSkillsReadability: unused,
     embeddingFinalization: unused,
+    selfServiceInclude: unused,
+    ownedResourceHandoff: unused,
+    chatOpsMessageReplay: unused,
+    nocturneRun: unused,
+    webhookTriggerDelivery: unused,
+    archivedLogContent: unused,
     ...overrides,
   };
 }

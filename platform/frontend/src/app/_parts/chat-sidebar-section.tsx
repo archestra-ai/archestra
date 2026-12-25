@@ -10,32 +10,32 @@ import {
   ChevronDown,
   Folder,
   Loader2,
+  Lock,
   MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
-  Search,
+  RotateCw,
   Sparkles,
   Square,
   Trash2,
   UsersRound,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ChatListSkeleton } from "@/app/_parts/chat-list-skeleton";
 import { ConversationProjectActions } from "@/app/_parts/conversation-project-actions";
 import { groupSidebarTasks } from "@/app/_parts/scheduled-run-sidebar.utils";
-import { ShortcutHint } from "@/app/_parts/shortcut-hint";
 import { AgentIcon } from "@/components/agent-icon";
 import { runActionConfirmCopy } from "@/components/agent-pages/agent-run-actions-copy";
 import { useConversationActions } from "@/components/chat/conversation-actions";
-import { EncryptedChatIcon } from "@/components/chat/encrypted-chat-icon";
 import { RunStateIcon } from "@/components/chat/run-state-icon";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { IntentPrefetchLink } from "@/components/intent-prefetch-link";
+import { Spinner } from "@/components/kit/skeleton";
+import { Tooltip as KitTooltip } from "@/components/kit/tooltip";
+import { Truncate } from "@/components/kit/truncate";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { ProjectBadgeButton } from "@/components/project-badge-button";
-import { TruncatedText } from "@/components/truncated-text";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -69,8 +69,6 @@ import {
 } from "@/components/ui/tooltip";
 import { TypingText } from "@/components/ui/typing-text";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { SHORTCUT_SEARCH } from "@/consts";
-import { ATTENTION_DOT_CLASS } from "@/lib/agent-run-status-marks";
 import {
   SIDEBAR_PINNED_RUNS,
   SIDEBAR_RECENT_RUNS,
@@ -92,21 +90,22 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIsAuthenticated } from "@/lib/auth/use-is-authenticated";
 import {
+  getConversationDisplayTitle,
+  getConversationShareTooltip,
+} from "@/lib/chat/chat-utils";
+import {
   useConversations,
   useGenerateConversationTitle,
   useUpdateConversation,
 } from "@/lib/chat/chat.query";
-import {
-  getConversationDisplayTitle,
-  getConversationShareTooltip,
-} from "@/lib/chat/chat-utils";
 import { conversationHref } from "@/lib/chat/conversation-href";
 import { isActionAvailableForConversation } from "@/lib/chat/encrypted-chat";
 import { useGlobalChat } from "@/lib/chat/global-chat.context";
-import { groupConversationsByDay } from "@/lib/chat/group-conversations-by-date";
+import { groupConversationsByAge } from "@/lib/chat/group-conversations-by-date";
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
 import type { Once } from "@/lib/hooks/use-once";
+import { isNavigationPending, usePathname, useRouter } from "@/lib/navigation";
 import {
   SIDEBAR_PINNED_PROJECTS_QUERY,
   useCreateProject,
@@ -117,11 +116,28 @@ import { cn } from "@/lib/utils/tailwind";
 
 const DEFAULT_SIDEBAR_CHAT_SLOTS = 3;
 const MAX_TITLE_LENGTH = 100;
-// Fades an overflowing title out at the right edge instead of an ellipsis.
-// flex-1 stretches the box across the row, so short titles never reach the
-// faded strip. text-clip! beats SidebarMenuButton's last-span `truncate`.
-const TITLE_FADE_CLASS =
-  "min-w-0 flex-1 overflow-hidden whitespace-nowrap text-clip! [mask-image:linear-gradient(to_right,#000_calc(100%_-_1.5rem),transparent)]";
+// A title still typing in: it grows, so it is clipped rather than measured.
+const TYPING_TITLE_CLASS = "min-w-0 flex-1 overflow-hidden whitespace-nowrap";
+
+/**
+ * The 16px leading icon of a row that has one (a run's state, a project's or
+ * an app's icon). A plain chat has none: its title starts at the padding.
+ */
+function LeadingSlot({ children }: { children?: ReactNode }) {
+  return (
+    <span
+      aria-hidden={children ? undefined : true}
+      className="flex size-4 shrink-0 items-center justify-center"
+    >
+      {children}
+    </span>
+  );
+}
+
+/** A row's title, cut off with "…" and shown whole on hover when it is. */
+function RowTitle({ children }: { children: string }) {
+  return <Truncate className="flex-1">{children}</Truncate>;
+}
 
 function ChatListFadeIn({
   fadeIn,
@@ -135,9 +151,72 @@ function ChatListFadeIn({
     fadeIn.pending() ? "animate-in fade-in-0 duration-300" : "",
   );
 
-  useEffect(() => fadeIn.done(), [fadeIn.done]);
+  const { done } = fadeIn;
+  useEffect(() => done(), [done]);
 
   return <div className={className}>{children}</div>;
+}
+
+/**
+ * Loads a run list's next page once its last row scrolls into view, so the
+ * sidebar scrolls through every run with no "More runs" control to aim for.
+ *
+ * Re-observes after each page lands: a page too short to fill the sidebar
+ * leaves the row visible, and the next page follows on its own. A failed page
+ * stops that loop and waits for a click, or the still-visible row would retry
+ * the request back to back.
+ */
+function RunsPageSentinel({
+  label,
+  retryLabel,
+  query,
+}: {
+  label: string;
+  retryLabel: string;
+  query: {
+    isFetchingNextPage: boolean;
+    isFetchNextPageError: boolean;
+    fetchNextPage: () => unknown;
+  };
+}) {
+  const ref = useRef<HTMLLIElement>(null);
+  const { isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+
+  useEffect(() => {
+    const element = ref.current;
+    if (isFetchingNextPage || isFetchNextPageError || !element) return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void fetchNextPage();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+
+  if (isFetchNextPageError && !isFetchingNextPage) {
+    return (
+      <SidebarMenuSubItem ref={ref}>
+        <SidebarMenuSubButton
+          className="h-8 cursor-pointer text-sidebar-foreground/70"
+          onClick={() => void fetchNextPage()}
+        >
+          <RotateCw />
+          <span>{retryLabel}</span>
+        </SidebarMenuSubButton>
+      </SidebarMenuSubItem>
+    );
+  }
+
+  return (
+    <SidebarMenuSubItem
+      ref={ref}
+      role="status"
+      aria-label={label}
+      className="flex h-8 items-center justify-center text-sidebar-foreground/50"
+    >
+      <Loader2 aria-hidden className="size-3.5 animate-spin" />
+    </SidebarMenuSubItem>
+  );
 }
 
 function AISparkleIcon({ isAnimating = false }: { isAnimating?: boolean }) {
@@ -153,6 +232,7 @@ export function ChatSidebarSection({
   slots = DEFAULT_SIDEBAR_CHAT_SLOTS,
   flat = false,
   fadeIn,
+  searchAction,
 }: {
   /** How many chats to show before the "More" affordance. */
   slots?: number;
@@ -160,6 +240,8 @@ export function ChatSidebarSection({
   flat?: boolean;
   /** One-shot latch so the list fades in only the first time it's shown this session. */
   fadeIn: Once;
+  /** At the right end of the history's first label: chat search. */
+  searchAction?: ReactNode;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -182,6 +264,10 @@ export function ChatSidebarSection({
     selectedRunId,
     runsEnabled && !!selectedRunId,
   );
+  const viewedRunRef = useRef({ pathname, run: selectedRunQuery.data });
+  useEffect(() => {
+    viewedRunRef.current = { pathname, run: selectedRunQuery.data };
+  }, [pathname, selectedRunQuery.data]);
   const runs = [
     ...new Map(
       [
@@ -446,13 +532,13 @@ export function ChatSidebarSection({
                 href={conversationHref(conv)}
                 onClick={handleConversationLinkClick}
               >
-                <CalendarClock
-                  className="h-3.5 w-3.5 shrink-0"
-                  aria-label="Scheduled task"
-                />
-                <span className={TITLE_FADE_CLASS}>
-                  {conv.scheduledRun.scheduleName}
-                </span>
+                <LeadingSlot>
+                  <CalendarClock
+                    className="size-3.5 shrink-0"
+                    aria-label="Scheduled task"
+                  />
+                </LeadingSlot>
+                <RowTitle>{conv.scheduledRun.scheduleName}</RowTitle>
               </IntentPrefetchLink>
             </SidebarMenuButton>
             {conv.projectId && conv.projectName && (
@@ -484,7 +570,6 @@ export function ChatSidebarSection({
       generateTitleMutation.isPending &&
       generateTitleMutation.variables?.id === conv.id;
     const isMenuOpen = openMenuId === conv.id;
-    const hasIndicator = isGenerating || isUnread;
     // Export is open to every reader, so the menu always has something.
     const showChatMenu = editingId !== conv.id;
     // AI title generation is rejected for encrypted chats (the server would
@@ -493,6 +578,58 @@ export function ChatSidebarSection({
       conv,
       "generateTitle",
     );
+    // After the title, in this order: what the chat is (encrypted, shared),
+    // a title being written, then its state (running or unread).
+    const marks = [
+      conv.encryptedChat && (
+        <KitTooltip key="encrypted" content="Encrypted chat">
+          <Lock
+            role="img"
+            aria-label="Encrypted"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        </KitTooltip>
+      ),
+      conv.share && (
+        <KitTooltip
+          key="shared"
+          content={getConversationShareTooltip(conv.share.visibility)}
+        >
+          <UsersRound
+            role="img"
+            aria-label="Shared"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        </KitTooltip>
+      ),
+      (hasRecentlyGeneratedTitle || isRegenerating) && (
+        <AISparkleIcon key="sparkle" isAnimating />
+      ),
+      isGenerating && (
+        <KitTooltip key="running" content="Running">
+          <span
+            role="img"
+            aria-label="Running"
+            data-testid={getChatItemGeneratingIndicatorTestId(conv.id)}
+            className="flex size-4 shrink-0 items-center justify-center"
+          >
+            <Spinner className="size-3" />
+          </span>
+        </KitTooltip>
+      ),
+      isUnread && (
+        <KitTooltip key="unread" content="Unread">
+          <span
+            role="img"
+            aria-label="Unread"
+            data-testid={getChatItemUnreadIndicatorTestId(conv.id)}
+            className="flex size-4 shrink-0 items-center justify-center"
+          >
+            <span className="size-2 rounded-full bg-muted-foreground" />
+          </span>
+        </KitTooltip>
+      ),
+    ].filter(Boolean);
 
     return (
       <SidebarMenuSubItem key={conv.id}>
@@ -500,10 +637,10 @@ export function ChatSidebarSection({
           className={cn(
             "relative flex items-center justify-between w-full gap-2 rounded-md pr-2 hover:bg-sidebar-accent focus-within:bg-sidebar-accent",
             isCurrentConversation && "bg-sidebar-accent",
-            // The status indicator and the menu trigger share one right-edge
-            // slot; reserve its gutter while either is visible.
+            // The menu trigger sits inside the row highlight; reserve its
+            // gutter only while the trigger is visible.
             showChatMenu && "hover:pr-7 focus-within:pr-7",
-            showChatMenu && (hasIndicator || isMenuOpen) && "pr-7",
+            showChatMenu && isMenuOpen && "pr-7",
           )}
         >
           {editingId === conv.id ? (
@@ -566,34 +703,9 @@ export function ChatSidebarSection({
                 href={conversationHref(conv)}
                 onClick={handleConversationLinkClick}
               >
+                {/* No leading icon: the title starts at the row's padding,
+                    and its marks follow it. */}
                 <span className="flex items-center gap-2 min-w-0 flex-1">
-                  {conv.encryptedChat && (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <EncryptedChatIcon className="h-3.5 w-3.5" />
-                        </TooltipTrigger>
-                        <TooltipContent side="top">
-                          Encrypted chat
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-                  {conv.share && (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <UsersRound className="h-3.5 w-3.5 shrink-0 text-primary/80" />
-                        </TooltipTrigger>
-                        <TooltipContent side="top">
-                          {getConversationShareTooltip(conv.share.visibility)}
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-                  {(hasRecentlyGeneratedTitle || isRegenerating) && (
-                    <AISparkleIcon isAnimating />
-                  )}
                   {isRegenerating ? (
                     <span
                       key="regenerating"
@@ -602,7 +714,7 @@ export function ChatSidebarSection({
                       Generating...
                     </span>
                   ) : hasRecentlyGeneratedTitle ? (
-                    <span key="typing" className={TITLE_FADE_CLASS}>
+                    <span key="typing" className={TYPING_TITLE_CLASS}>
                       <TypingText
                         text={
                           displayTitle.length > MAX_TITLE_LENGTH
@@ -615,13 +727,9 @@ export function ChatSidebarSection({
                       />
                     </span>
                   ) : (
-                    <TruncatedText
-                      message={displayTitle}
-                      maxLength={MAX_TITLE_LENGTH}
-                      className={TITLE_FADE_CLASS}
-                      showTooltip={false}
-                    />
+                    <Truncate className="min-w-0">{displayTitle}</Truncate>
                   )}
+                  {marks}
                 </span>
               </IntentPrefetchLink>
             </SidebarMenuButton>
@@ -637,36 +745,6 @@ export function ChatSidebarSection({
                 router.push(`/projects/${projectId}`);
               }}
             />
-          )}
-          {/* Same slot as the menu trigger, so the spinner, the dot and the
-              "more" button all share one column; the trigger replaces the
-              indicator while it is visible. */}
-          {showChatMenu && hasIndicator && (
-            <span
-              className={cn(
-                "pointer-events-none absolute right-1 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center transition-opacity",
-                "group-hover/menu-sub-item:opacity-0 group-has-[[aria-haspopup=menu]:focus-visible]/menu-sub-item:opacity-0",
-                isMenuOpen && "opacity-0",
-              )}
-            >
-              {isGenerating ? (
-                <Loader2
-                  aria-label="Generating"
-                  data-testid={getChatItemGeneratingIndicatorTestId(conv.id)}
-                  className="size-3.5 animate-spin text-muted-foreground"
-                />
-              ) : (
-                <span
-                  role="img"
-                  aria-label="New messages"
-                  data-testid={getChatItemUnreadIndicatorTestId(conv.id)}
-                  className={cn(
-                    "size-2 rounded-full",
-                    ATTENTION_DOT_CLASS.attention,
-                  )}
-                />
-              )}
-            </span>
           )}
           {showChatMenu && (
             <ConversationRowMenu
@@ -734,21 +812,18 @@ export function ChatSidebarSection({
               className="cursor-pointer flex-1"
             >
               <span className="flex min-w-0 flex-1 items-center gap-2">
-                <RunStateIcon
-                  state={run.state}
-                  attentionState={run.attentionState}
-                  startedAt={run.startedAt}
-                  endedAt={run.endedAt}
-                  hardDeadlineAt={run.hardDeadlineAt}
-                  lastModelActivityAt={run.lastModelActivityAt}
-                  className="size-3.5"
-                />
-                <TruncatedText
-                  message={run.title}
-                  maxLength={MAX_TITLE_LENGTH}
-                  className={TITLE_FADE_CLASS}
-                  showTooltip={false}
-                />
+                <LeadingSlot>
+                  <RunStateIcon
+                    state={run.state}
+                    attentionState={run.attentionState}
+                    startedAt={run.startedAt}
+                    endedAt={run.endedAt}
+                    hardDeadlineAt={run.hardDeadlineAt}
+                    lastModelActivityAt={run.lastModelActivityAt}
+                    className="size-3.5"
+                  />
+                </LeadingSlot>
+                <RowTitle>{run.title}</RowTitle>
               </span>
             </SidebarMenuButton>
           )}
@@ -878,21 +953,18 @@ export function ChatSidebarSection({
             className="cursor-pointer flex-1 justify-between"
           >
             <span className="flex items-center gap-2 min-w-0 flex-1">
-              {project.icon ? (
-                <AgentIcon
-                  icon={project.icon}
-                  fallbackType="project"
-                  size={14}
-                />
-              ) : (
-                <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              )}
-              <TruncatedText
-                message={project.name}
-                maxLength={MAX_TITLE_LENGTH}
-                className={TITLE_FADE_CLASS}
-                showTooltip={false}
-              />
+              <LeadingSlot>
+                {project.icon ? (
+                  <AgentIcon
+                    icon={project.icon}
+                    fallbackType="project"
+                    size={14}
+                  />
+                ) : (
+                  <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                )}
+              </LeadingSlot>
+              <RowTitle>{project.name}</RowTitle>
             </span>
           </SidebarMenuButton>
           {/* Sibling of the row button: interactive controls must not nest, and
@@ -961,17 +1033,14 @@ export function ChatSidebarSection({
               {/* The app's own icon for an owned app, its backing MCP server's
                   registry icon for an external one — matching the app's card on
                   the Apps page, down to the glyph each kind falls back to. */}
-              <McpCatalogIcon
-                icon={appItem.iconUrl ?? appItem.icon}
-                size={14}
-                fallback={appItem.source === "owned" ? AppWindow : undefined}
-              />
-              <TruncatedText
-                message={appItem.name}
-                maxLength={MAX_TITLE_LENGTH}
-                className={TITLE_FADE_CLASS}
-                showTooltip={false}
-              />
+              <LeadingSlot>
+                <McpCatalogIcon
+                  icon={appItem.iconUrl ?? appItem.icon}
+                  size={14}
+                  fallback={appItem.source === "owned" ? AppWindow : undefined}
+                />
+              </LeadingSlot>
+              <RowTitle>{appItem.name}</RowTitle>
             </span>
           </SidebarMenuButton>
           {/* Sibling of the row button: interactive controls must not nest, and
@@ -1021,7 +1090,11 @@ export function ChatSidebarSection({
     return null;
   }
 
-  const subClass = flat ? "mx-0 border-l-0 px-0" : "mx-0 ml-3.5 px-0 pl-2.5";
+  const subClass = flat
+    ? // The flat list lines up with the nav rows above it: no indent and
+      // none of the sub-list's 1px nudge.
+      "mx-0 translate-x-0 border-l-0 px-0 py-0"
+    : "mx-0 ml-3.5 px-0 pl-2.5";
   const recentItems = [
     ...recentUnpinnedChats.slice(0, slots).map((item) => ({
       kind: "conversation" as const,
@@ -1041,8 +1114,8 @@ export function ChatSidebarSection({
   const showMore = recentUnpinnedChats.length > slots;
 
   // The list arrives sorted by lastMessageAt desc, so grouping the visible
-  // slice by the same timestamp yields contiguous date sections.
-  const recentChatGroups = groupConversationsByDay(
+  // slice by the same timestamp yields contiguous age sections.
+  const recentChatGroups = groupConversationsByAge(
     recentItems,
     (entry) => entry.timestamp,
   );
@@ -1053,57 +1126,46 @@ export function ChatSidebarSection({
         <ChatListSkeleton subClass={subClass} />
       ) : (
         <ChatListFadeIn fadeIn={fadeIn}>
+          {/* Pinned rows come first, with no heading: each one's pin
+              control already says what they are. */}
           {pinnedItems.length > 0 && (
-            <CollapsibleSidebarGroup
-              label="Pinned"
-              action={<SearchLabelAction />}
-            >
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <SidebarMenuItem>
-                    <SidebarMenuSub className={subClass}>
-                      {pinnedItems.map((it) =>
-                        it.type === "chat"
-                          ? renderConversationItem(it.item)
-                          : it.type === "project"
-                            ? renderProjectItem(it.item)
-                            : it.type === "app"
-                              ? renderAppItem(it.item)
-                              : renderRunItem(it.item),
-                      )}
-                      {pinnedRunsQuery.hasNextPage && (
-                        <SidebarMenuSubItem>
-                          <SidebarMenuSubButton asChild>
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              disabled={pinnedRunsQuery.isFetchingNextPage}
-                              onClick={() =>
-                                void pinnedRunsQuery.fetchNextPage()
-                              }
-                            >
-                              More pinned runs
-                            </Button>
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
-                      )}
-                    </SidebarMenuSub>
-                  </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </CollapsibleSidebarGroup>
+            <section aria-label="Pinned">
+              <SidebarGroup className="p-0">
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    <SidebarMenuItem>
+                      <SidebarMenuSub className={subClass}>
+                        {pinnedItems.map((it) =>
+                          it.type === "chat"
+                            ? renderConversationItem(it.item)
+                            : it.type === "project"
+                              ? renderProjectItem(it.item)
+                              : it.type === "app"
+                                ? renderAppItem(it.item)
+                                : renderRunItem(it.item),
+                        )}
+                        {pinnedRunsQuery.hasNextPage && (
+                          <RunsPageSentinel
+                            label="Loading more pinned runs"
+                            retryLabel="Retry loading pinned runs"
+                            query={pinnedRunsQuery}
+                          />
+                        )}
+                      </SidebarMenuSub>
+                    </SidebarMenuItem>
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            </section>
           )}
 
           {recentChatGroups.map((group, groupIndex) => (
             <CollapsibleSidebarGroup
               key={group.label}
               label={group.label}
-              // Search rides on whichever label comes first.
-              action={
-                pinnedItems.length === 0 && groupIndex === 0 ? (
-                  <SearchLabelAction />
-                ) : undefined
-              }
+              // The first label opens the list when nothing is pinned.
+              first={pinnedItems.length === 0 && groupIndex === 0}
+              action={groupIndex === 0 ? searchAction : undefined}
             >
               <SidebarGroupContent>
                 <SidebarMenu>
@@ -1118,30 +1180,23 @@ export function ChatSidebarSection({
                         groupIndex === recentChatGroups.length - 1 && (
                           <SidebarMenuSubItem>
                             <SidebarMenuSubButton
-                              className="cursor-pointer text-sidebar-foreground/70"
+                              className="h-8 cursor-pointer text-sidebar-foreground/70"
                               onClick={openConversationSearch}
                             >
-                              <MoreHorizontal />
+                              <LeadingSlot>
+                                <MoreHorizontal />
+                              </LeadingSlot>
                               <span>More</span>
                             </SidebarMenuSubButton>
                           </SidebarMenuSubItem>
                         )}
                       {recentRunsQuery.hasNextPage &&
                         groupIndex === recentChatGroups.length - 1 && (
-                          <SidebarMenuSubItem>
-                            <SidebarMenuSubButton asChild>
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                disabled={recentRunsQuery.isFetchingNextPage}
-                                onClick={() =>
-                                  void recentRunsQuery.fetchNextPage()
-                                }
-                              >
-                                More runs
-                              </Button>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
+                          <RunsPageSentinel
+                            label="Loading more runs"
+                            retryLabel="Retry loading runs"
+                            query={recentRunsQuery}
+                          />
                         )}
                     </SidebarMenuSub>
                   </SidebarMenuItem>
@@ -1158,10 +1213,14 @@ export function ChatSidebarSection({
         {...runActionConfirmCopy({ action: "stop", count: 1 })}
         isPending={cancelRunMutation.isPending}
         pendingLabel="Stopping…"
-        onConfirm={async () => {
+        onConfirm={() => {
           if (!stopRunId) return;
-          await cancelRunMutation.mutateAsync(stopRunId);
-          setStopRunId(null);
+          cancelRunMutation.mutate(stopRunId, {
+            onSuccess: () =>
+              setStopRunId((current) =>
+                current === stopRunId ? null : current,
+              ),
+          });
         }}
       />
 
@@ -1171,81 +1230,82 @@ export function ChatSidebarSection({
         {...runActionConfirmCopy({ action: "delete", count: 1 })}
         isPending={deleteRunMutation.isPending}
         pendingLabel="Deleting…"
-        onConfirm={async () => {
+        onConfirm={() => {
           if (!deleteRunId) return;
-          if (currentRunTaskId === deleteRunId) {
-            router.push("/chat");
-          }
-          await deleteRunMutation.mutateAsync(deleteRunId);
-          setDeleteRunId(null);
+          const taskId = deleteRunId;
+          const sessionId = runs.find(
+            (run) => run.taskId === taskId,
+          )?.sessionId;
+          void deleteRunMutation.mutateAsync(taskId).then(
+            () => {
+              const currentPath = window.location.pathname;
+              const viewedRun = viewedRunRef.current;
+              const viewingDeletedRun =
+                viewedRun.pathname === currentPath &&
+                (viewedRun.run?.taskId === taskId ||
+                  (sessionId && viewedRun.run?.sessionId === sessionId));
+              if (
+                !isNavigationPending() &&
+                (currentPath === `/chat/runs/${taskId}` ||
+                  (sessionId && currentPath === `/chat/runs/${sessionId}`) ||
+                  viewingDeletedRun)
+              ) {
+                router.push("/chat");
+              }
+              setDeleteRunId((current) =>
+                current === taskId ? null : current,
+              );
+            },
+            () => undefined,
+          );
         }}
       />
     </>
   );
 }
 
+/**
+ * A history bucket under its 12px muted label: 16px above the label, 4px
+ * below it. The label folds the bucket away.
+ */
 function CollapsibleSidebarGroup({
   label,
+  first,
   action,
   children,
 }: {
   label: string;
-  /** Sits at the label's right end, in the rows' indicator column. */
+  /** Nothing above it in the list, so no space either. */
+  first: boolean;
+  /** Right-aligned on the label's row, e.g. chat search. */
   action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <Collapsible defaultOpen asChild>
-      <SidebarGroup className="pt-0 pb-1">
-        <SidebarGroupLabel role="heading" aria-level={2} className="px-0">
+      <SidebarGroup className={cn("p-0", !first && "pt-4")}>
+        <SidebarGroupLabel
+          role="heading"
+          aria-level={2}
+          className={cn("relative mb-1 h-4 px-0", action && "pr-7")}
+        >
           <CollapsibleTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="group/section min-w-0 flex-1 justify-start gap-1 px-2 text-xs font-medium text-sidebar-foreground/70 hover:bg-transparent"
+            <UnstyledButton
+              type="button"
+              className="group/section flex h-4 min-w-0 flex-1 items-center gap-1 rounded-sm px-2 text-xs font-normal text-muted-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
             >
               <span>{label}</span>
               <ChevronDown
                 aria-hidden
                 className="size-3 opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100 group-data-[state=closed]/section:-rotate-90"
               />
-            </Button>
+            </UnstyledButton>
           </CollapsibleTrigger>
           {action}
         </SidebarGroupLabel>
         <CollapsibleContent>{children}</CollapsibleContent>
       </SidebarGroup>
     </Collapsible>
-  );
-}
-
-/**
- * Opens the search palette, which Cmd/Ctrl+K also toggles. Hovering swaps the
- * magnifier for the shortcut, so the click that would open search teaches the
- * key instead.
- */
-function SearchLabelAction() {
-  const { isMobile, setOpenMobile } = useSidebar();
-  return (
-    <UnstyledButton
-      type="button"
-      aria-label="Search"
-      className="group/search mr-1 flex h-5 min-w-4 shrink-0 items-center justify-center rounded-sm text-sidebar-foreground/70 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
-      onClick={() => {
-        if (isMobile) setOpenMobile(false);
-        window.dispatchEvent(new CustomEvent("open-conversation-search"));
-      }}
-    >
-      <Search
-        aria-hidden
-        className="size-4 group-hover/search:hidden group-focus-visible/search:hidden"
-      />
-      <ShortcutHint
-        modifier="mod"
-        letter={SHORTCUT_SEARCH.label}
-        className="ml-0 hidden group-hover/search:inline group-focus-visible/search:inline"
-      />
-    </UnstyledButton>
   );
 }
 

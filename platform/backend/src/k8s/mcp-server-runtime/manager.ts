@@ -6,10 +6,12 @@ import type * as k8s from "@kubernetes/client-node";
 import { Watch } from "@kubernetes/client-node";
 import config from "@/config";
 import { getK8sCapabilitiesFromApi } from "@/k8s/capabilities";
+import { retiredWorkloadNamespaces } from "@/k8s/retired-namespaces";
 import {
   checkNamespaceDeployAccess,
   createK8sClients,
   isK8sNotFoundError,
+  isKubeconfigFilePending,
   loadKubeConfig,
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -28,6 +30,7 @@ import {
   McpDeploymentLeaseModel,
   McpHttpSessionModel,
   McpServerModel,
+  McpSharedEnvironmentReplicaModel,
   OrganizationModel,
 } from "@/models";
 import PlaywrightRuntimeModel from "@/models/playwright-runtime";
@@ -37,7 +40,7 @@ import { resolveEffectiveNetworkPolicy } from "@/services/environments/network-p
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 import type {
   EffectiveNetworkPolicy,
@@ -63,24 +66,25 @@ import {
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import {
   FOREIGN_RESUME_COOLDOWN_MAX_EXPONENT,
   FOREIGN_RESUME_LIMIT,
   type HibernationRuntimeHost,
   idleHibernationWindowSeconds,
+  isIdleHibernationLicensedAndOffered,
   isIdleHibernationOffered,
   SWEEP_DEADLINE_MS,
   sweepIdleDeployments,
   wakeDeployment,
   wakeResponseBudgetMs,
   withDeadline,
-  // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
 } from "./hibernation.ee";
 // SPDX-SnippetEnd
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { McpImagePrepuller } from "./image-prepuller.ee";
 // SPDX-SnippetEnd
 import K8sDeployment, {
@@ -89,6 +93,7 @@ import K8sDeployment, {
   fetchPlatformPodTolerations,
   type RunningMcpImage,
 } from "./k8s-deployment";
+import { constructManagedNetworkPolicyName } from "./network-policy";
 import type { PlatformCredentials } from "./platform-credential-guard";
 import { resolveRuntimeOwnerReferences } from "./runtime-owner";
 import type {
@@ -100,10 +105,10 @@ import type {
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE error import
 import {
   McpServerWakeError,
   McpServerWakePendingError,
-  // biome-ignore lint/style/noRestrictedImports: runtime-gated EE error import
 } from "./wake-errors.ee";
 
 // SPDX-SnippetEnd
@@ -257,6 +262,8 @@ export class McpServerRuntimeManager {
   // Periodic sweep of Failed/Evicted MCP pods (DiskPressure eviction cascades
   // can leave hundreds of Failed pod corpses that nothing else cleans up).
   private failedPodReapTimer?: NodeJS.Timeout;
+  // Periodic removal of MCP server objects whose server row is gone.
+  private orphanedServerSweepTimer?: NodeJS.Timeout;
 
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -344,6 +351,12 @@ export class McpServerRuntimeManager {
   private resolveDeploymentNamesAdopted!: () => void;
   private rejectDeploymentNamesAdopted!: (error: Error) => void;
 
+  // Set when the kubeconfig did not exist yet at construction; settled once
+  // start() has loaded the clients, failed to, or given up.
+  private clientsDeferred = false;
+  private clientsSettled: Promise<void> = Promise.resolve();
+  private settleClients: () => void = () => {};
+
   // Callbacks for initialization events
   onRuntimeStartupSuccess: () => void = () => {};
   onRuntimeStartupError: (error: Error) => void = () => {};
@@ -357,42 +370,17 @@ export class McpServerRuntimeManager {
     // surface as an unhandled rejection.
     this.deploymentNamesAdopted.catch(() => {});
 
-    try {
-      const { kubeConfig, namespace } = loadKubeConfig();
-      const clients = createK8sClients(kubeConfig, namespace);
-
-      // Retained for the deployment-state watch streams (k8s.Watch takes the
-      // config, not a generated API client).
-      this.kubeConfig = kubeConfig;
-      this.k8sApi = clients.coreApi;
-      this.k8sAppsApi = clients.appsApi;
-      this.k8sAuthApi = clients.authApi;
-      this.k8sRbacApi = clients.rbacApi;
-      this.k8sNetworkingApi = clients.networkingApi;
-      this.k8sCustomObjectsApi = clients.customObjectsApi;
-      this.k8sAttach = clients.attach;
-      this.k8sExec = clients.exec;
-      this.k8sLog = clients.log;
-      this.namespace = clients.namespace;
-    } catch (error) {
-      logger.error({ err: error }, "Failed to load Kubernetes config");
-      this.rejectDeploymentNamesAdopted(
-        new Error(
-          "Kubernetes runtime failed to initialize; deployment names were not adopted",
-        ),
-      );
-      this.status = "error";
-      this.k8sApi = undefined;
-      this.k8sAppsApi = undefined;
-      this.k8sAuthApi = undefined;
-      this.k8sRbacApi = undefined;
-      this.k8sNetworkingApi = undefined;
-      this.k8sCustomObjectsApi = undefined;
-      this.k8sAttach = undefined;
-      this.k8sLog = undefined;
-      this.namespace = "";
-      return; // graceful fallback: constructor completes with runtime disabled
+    // A kubeconfig that another process writes once its cluster answers (the
+    // Docker quickstart's embedded KinD cluster) may not exist yet. The runtime
+    // stays enabled, and start() waits for the file.
+    if (isKubeconfigFilePending()) {
+      this.clientsDeferred = true;
+      this.clientsSettled = new Promise((resolve) => {
+        this.settleClients = resolve;
+      });
+      return;
     }
+    this.loadClients();
   }
 
   /**
@@ -419,6 +407,7 @@ export class McpServerRuntimeManager {
   }
 
   async validateNamespace(namespaceName: string): Promise<void> {
+    await this.waitForClients();
     if (!this.k8sAuthApi) {
       throw new Error("Kubernetes API client not initialized");
     }
@@ -435,6 +424,19 @@ export class McpServerRuntimeManager {
    * Initialize the runtime and start all installed MCP servers
    */
   async start(): Promise<void> {
+    if (!this.k8sApi && this.status === "not_initialized") {
+      try {
+        if (
+          isKubeconfigFilePending() &&
+          !(await this.waitForKubeconfigFile())
+        ) {
+          return;
+        }
+        if (!this.loadClients()) return;
+      } finally {
+        this.settleClients();
+      }
+    }
     if (
       !this.k8sApi ||
       !this.k8sAppsApi ||
@@ -461,7 +463,14 @@ export class McpServerRuntimeManager {
       this.status = "running";
 
       // Get all installed local MCP servers from database
-      const installedServers = await McpServerModel.findAll();
+      const installedServers = await McpServerModel.findAll(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { includeReplicas: true },
+      );
 
       // Filter for local servers only (remote servers don't need deployments)
       const localServers: McpServer[] = [];
@@ -550,6 +559,9 @@ export class McpServerRuntimeManager {
       });
 
       logger.debug("MCP Server Runtime initialization complete");
+      // The lite dev stack reads this line to know that e2e specs that need
+      // Kubernetes can run (scripts/dev-lite.sh kubernetes_state).
+      logger.info("MCP Server Runtime is running");
       this.onRuntimeStartupSuccess();
 
       // Fire-and-forget: backfill team-id labels on existing regcred secrets
@@ -565,6 +577,7 @@ export class McpServerRuntimeManager {
       });
 
       this.startFailedPodReaper();
+      this.startOrphanedServerSweeper();
       this.startCredentialRefresh();
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -865,6 +878,7 @@ export class McpServerRuntimeManager {
       resolvedCredentials?: Awaited<ReturnType<typeof resolveMcpCredentials>>;
     },
   ): Promise<void> {
+    await this.waitForClients();
     if (
       mcpServer.catalogId === PLAYWRIGHT_MCP_CATALOG_ID &&
       !(await PlaywrightRuntimeModel.isEnabled())
@@ -1500,6 +1514,48 @@ export class McpServerRuntimeManager {
       resolvedCredentials?: Awaited<ReturnType<typeof resolveMcpCredentials>>;
     },
   ): Promise<void> {
+    await this.reinstallOneSharedDeployment(catalogId, options);
+    // The server's environment variants run the same configuration in the
+    // environments it is shared with: a catalog-level rollout covers them. A
+    // hard reset (which passes its lease) rebuilds only the deployment it holds.
+    if (options?.transitionLease) return;
+    const variants =
+      await McpSharedEnvironmentReplicaModel.findVariants(catalogId);
+    for (const variant of variants) {
+      if ((await McpServerModel.findByCatalogId(variant.id)).length === 0)
+        continue;
+      try {
+        await this.reinstallOneSharedDeployment(variant.id, {
+          freshImagePull: options?.freshImagePull,
+          awaitDeletion: options?.awaitDeletion,
+          awaitReady: options?.awaitReady,
+        });
+      } catch (error) {
+        logger.error(
+          { err: error, catalogId, variantCatalogId: variant.id },
+          "Failed to reinstall an environment variant of a shared deployment",
+        );
+      }
+    }
+  }
+
+  private async reinstallOneSharedDeployment(
+    catalogId: string,
+    options?: {
+      freshImagePull?: boolean;
+      awaitDeletion?: boolean;
+      /**
+       * Wait for the recreated deployment to actually serve before returning.
+       * On by default. A caller that confirms readiness itself turns it off, so
+       * one rebuild is never budgeted for two consecutive ready-waits.
+       */
+      awaitReady?: boolean;
+      /** Existing transition owner, used only by the hard-reset rebuild. */
+      transitionLease?: ClusterLeaseGuard;
+      /** Reuse the successful renewal preflight after tearing down the old process. */
+      resolvedCredentials?: Awaited<ReturnType<typeof resolveMcpCredentials>>;
+    },
+  ): Promise<void> {
     logger.info(`Reinstalling shared deployment for catalog: ${catalogId}`);
 
     const installs = await McpServerModel.findByCatalogId(catalogId);
@@ -1569,6 +1625,15 @@ export class McpServerRuntimeManager {
       }
       await lease.assertOwned();
 
+      // Status feeds read the in-memory map without lazy-loading installs.
+      // Restore each sibling's own object: they share a physical Deployment,
+      // but still carry distinct install identity and connection context.
+      for (const install of installs) {
+        if (install.id !== representative.id) {
+          await this.getOrLoadDeployment(install.id);
+        }
+      }
+
       logger.info(
         { catalogId, representativeId: representative.id },
         "Shared deployment reinstalled successfully",
@@ -1624,6 +1689,35 @@ export class McpServerRuntimeManager {
    * Restart a single MCP server deployment
    */
   async restartServer(
+    mcpServerId: string,
+    options?: { freshImagePull?: boolean },
+  ): Promise<void> {
+    await this.restartOneServer(mcpServerId, options);
+    // An install's environment replicas run its configuration and credentials
+    // in the environments its server is shared with, so they restart with it.
+    // A replica that fails to come back is recorded on the replica; the
+    // install itself restarted.
+    const replicas =
+      await McpSharedEnvironmentReplicaModel.findReplicasOf(mcpServerId);
+    for (const replica of replicas) {
+      try {
+        await this.restartOneServer(replica.id, options);
+        await McpServerModel.updateInstallationStatuses({
+          ids: [replica.id],
+          status: "success",
+          error: null,
+        });
+      } catch (error) {
+        await McpServerModel.updateInstallationStatuses({
+          ids: [replica.id],
+          status: "error",
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  private async restartOneServer(
     mcpServerId: string,
     options?: { freshImagePull?: boolean },
   ): Promise<void> {
@@ -2049,14 +2143,14 @@ export class McpServerRuntimeManager {
 
     // During a rolling config change, another replica may still be sweeping.
     // Unknown is therefore conservative: the sync accessor starts hydration,
-    // and only a known-false org toggle plus local-off config restores the
-    // zero-cost cache fast path.
+    // and only a known-false org toggle plus local-off config (kill switch
+    // set, or no enterprise licence) restores the zero-cost cache fast path.
     const loaded = this.mcpServerIdToDeploymentMap.get(mcpServerId);
     let hibernationMayExist =
-      isIdleHibernationOffered() ||
+      isIdleHibernationLicensedAndOffered() ||
       Boolean(
         loaded?.hasCredentialBindings &&
-          (await loaded.usesRenewableCredentials()),
+        (await loaded.usesRenewableCredentials()),
       ) ||
       OrganizationModel.getMcpIdleHibernationEnabledSync() !== false;
 
@@ -2217,7 +2311,7 @@ export class McpServerRuntimeManager {
     if (!deployment) return { ran: true, value: await operation() };
 
     const hibernationMayExist =
-      isIdleHibernationOffered() ||
+      isIdleHibernationLicensedAndOffered() ||
       (deployment.hasCredentialBindings &&
         (await deployment.usesRenewableCredentials())) ||
       OrganizationModel.getMcpIdleHibernationEnabledSync() !== false;
@@ -2539,13 +2633,17 @@ export class McpServerRuntimeManager {
           // Priority & Fairness throttling (429s).
           deployments,
           K8S_API_FANOUT_CONCURRENCY,
-          async ([, deployment]) => {
+          async ([mcpServerId, deployment]) => {
             // SPDX-SnippetBegin
             // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
             // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
             const before = deployment.statusSummary;
             // SPDX-SnippetEnd
             await deployment.refreshState();
+            await this.reloadIfReplacedByAnotherProcess(
+              mcpServerId,
+              deployment,
+            );
             // SPDX-SnippetBegin
             // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
             // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -2647,6 +2745,10 @@ export class McpServerRuntimeManager {
     if (this.failedPodReapTimer) {
       clearInterval(this.failedPodReapTimer);
       this.failedPodReapTimer = undefined;
+    }
+    if (this.orphanedServerSweepTimer) {
+      clearInterval(this.orphanedServerSweepTimer);
+      this.orphanedServerSweepTimer = undefined;
     }
 
     // SPDX-SnippetBegin
@@ -3089,6 +3191,206 @@ export class McpServerRuntimeManager {
       }
     } catch (error) {
       logger.warn({ err: error }, "Failed to sweep orphaned MCP deployments");
+    }
+  }
+
+  private startOrphanedServerSweeper(): void {
+    if (this.orphanedServerSweepTimer) {
+      clearInterval(this.orphanedServerSweepTimer);
+    }
+    const sweep = () => {
+      this.removeObjectsOfMissingServers().catch((err) => {
+        logger.warn(
+          { err },
+          "Failed to sweep MCP deployments whose server no longer exists",
+        );
+      });
+    };
+    sweep();
+    this.orphanedServerSweepTimer = setInterval(
+      sweep,
+      ORPHANED_SERVER_SWEEP_INTERVAL_MS,
+    );
+    this.orphanedServerSweepTimer.unref?.();
+  }
+
+  /**
+   * Remove MCP server objects (Deployment, Service, Secrets, NetworkPolicy)
+   * whose server has no live row: the server was deleted, or never finished
+   * being created, and the Kubernetes delete failed or was skipped. Nothing
+   * else manages them, so they would keep running with old credentials
+   * mounted.
+   *
+   * Only this install's objects are touched: each carries an ownerReference
+   * to the release's runtime owner Role in its namespace, so another install
+   * sharing the namespace keeps its servers. Without that Role nothing proves
+   * ownership and the sweep does nothing. A grace period leaves servers that
+   * are still being created alone.
+   */
+  private async removeObjectsOfMissingServers(): Promise<void> {
+    const { k8sAppsApi, k8sRbacApi } = this;
+    if (!k8sAppsApi || !k8sRbacApi) return;
+    if (!config.orchestrator.kubernetes.runtimeOwnerRoleName) return;
+
+    // Every server in a retired namespace runs again where it moved to.
+    const retired = new Set(retiredWorkloadNamespaces());
+    const namespaces = uniqueStrings([
+      this.namespace,
+      ...config.orchestrator.kubernetes.environmentNamespaces,
+      ...retired,
+    ]);
+    for (const namespace of namespaces) {
+      const isRetired = retired.has(namespace);
+      try {
+        const ownerUid = (
+          await resolveRuntimeOwnerReferences(k8sRbacApi, namespace).catch(
+            () => undefined,
+          )
+        )?.[0]?.uid;
+        if (!ownerUid) continue;
+        const ownedBy = (object: k8s.KubernetesObject) =>
+          object.metadata?.ownerReferences?.some(
+            (owner) => owner.uid === ownerUid,
+          ) ?? false;
+
+        const createdBefore = Date.now() - ORPHANED_SERVER_GRACE_MS;
+        const deployments = (
+          await k8sAppsApi.listNamespacedDeployment({
+            namespace,
+            labelSelector: "app=mcp-server",
+          })
+        ).items.filter((deployment) => {
+          const createdAt = deployment.metadata?.creationTimestamp;
+          return (
+            Boolean(deployment.metadata?.labels?.["mcp-server-id"]) &&
+            ownedBy(deployment) &&
+            (isRetired ||
+              (createdAt !== undefined &&
+                new Date(createdAt).getTime() < createdBefore))
+          );
+        });
+        const serverIds = deployments.map(
+          (deployment) =>
+            deployment.metadata?.labels?.["mcp-server-id"] as string,
+        );
+        const missing = isRetired
+          ? new Set(serverIds)
+          : await this.findMissingServerIds(serverIds);
+        for (const deployment of deployments) {
+          const serverId = deployment.metadata?.labels?.[
+            "mcp-server-id"
+          ] as string;
+          if (!missing.has(serverId)) continue;
+          await this.removeObjectsOfMissingServer({
+            namespace,
+            deployment,
+            serverId,
+            ownedBy,
+            reason: isRetired ? "retired-namespace" : "missing-server",
+          });
+        }
+      } catch (err) {
+        logger.warn(
+          { err, namespace },
+          "Failed to sweep MCP deployments whose server no longer exists",
+        );
+      }
+    }
+  }
+
+  /**
+   * The ids in `ids` with neither a live MCP server row nor a catalog item.
+   * A multitenant catalog's shared deployment is labeled with the catalog id.
+   */
+  private async findMissingServerIds(ids: string[]): Promise<Set<string>> {
+    const unique = uniqueStrings(ids);
+    if (unique.length === 0) return new Set();
+    const live = new Set(
+      (await McpServerModel.findByIdsBasic(unique)).map((server) => server.id),
+    );
+    const missing = new Set<string>();
+    for (const id of unique) {
+      if (live.has(id)) continue;
+      if (await InternalMcpCatalogModel.findById(id)) continue;
+      missing.add(id);
+    }
+    return missing;
+  }
+
+  private async removeObjectsOfMissingServer(params: {
+    namespace: string;
+    deployment: k8s.V1Deployment;
+    serverId: string;
+    ownedBy: (object: k8s.KubernetesObject) => boolean;
+    reason: "missing-server" | "retired-namespace";
+  }): Promise<void> {
+    const { k8sApi, k8sAppsApi, k8sNetworkingApi } = this;
+    if (!k8sApi || !k8sAppsApi) return;
+    const { namespace, deployment, serverId, ownedBy } = params;
+    const deploymentName = deployment.metadata?.name as string;
+    const ignoreNotFound = (error: unknown) => {
+      if (!isK8sNotFoundError(error)) throw error;
+    };
+    logger.info(
+      {
+        namespace,
+        deploymentName,
+        serverId,
+        createdAt: deployment.metadata?.creationTimestamp,
+      },
+      params.reason === "retired-namespace"
+        ? "Deleting MCP deployment left in a retired workload namespace"
+        : "Deleting MCP deployment whose server no longer exists",
+    );
+    // The uid precondition keeps a deployment recreated under the same name
+    // since the list from being deleted.
+    await k8sAppsApi
+      .deleteNamespacedDeployment({
+        name: deploymentName,
+        namespace,
+        body: { preconditions: { uid: deployment.metadata?.uid } },
+      })
+      .catch(ignoreNotFound);
+
+    const selector = `mcp-server-id=${sanitizeLabelValue(serverId)}`;
+    const services = await k8sApi.listNamespacedService({
+      namespace,
+      labelSelector: `app=mcp-server,${selector}`,
+    });
+    for (const service of services.items.filter(ownedBy)) {
+      await k8sApi
+        .deleteNamespacedService({
+          name: service.metadata?.name as string,
+          namespace,
+        })
+        .catch(ignoreNotFound);
+    }
+    // The server's own Secret and its registry pull Secrets.
+    const secrets = await k8sApi.listNamespacedSecret({
+      namespace,
+      labelSelector: selector,
+    });
+    for (const secret of secrets.items.filter(ownedBy)) {
+      await k8sApi
+        .deleteNamespacedSecret({
+          name: secret.metadata?.name as string,
+          namespace,
+        })
+        .catch(ignoreNotFound);
+    }
+    if (k8sNetworkingApi) {
+      const policyName = constructManagedNetworkPolicyName(deploymentName);
+      const policy = await k8sNetworkingApi
+        .readNamespacedNetworkPolicy({ name: policyName, namespace })
+        .catch((error) => {
+          ignoreNotFound(error);
+          return null;
+        });
+      if (policy && ownedBy(policy)) {
+        await k8sNetworkingApi
+          .deleteNamespacedNetworkPolicy({ name: policyName, namespace })
+          .catch(ignoreNotFound);
+      }
     }
   }
 
@@ -4388,6 +4690,30 @@ export class McpServerRuntimeManager {
   }
 
   /**
+   * Another process restarted this install: the Deployment under its name is
+   * a new one. The cached object still holds the catalog row, install row and
+   * endpoint it was built from, so rebuild it from the current rows — the same
+   * load a process does the first time it meets an install.
+   */
+  private async reloadIfReplacedByAnotherProcess(
+    mcpServerId: string,
+    deployment: K8sDeployment,
+  ): Promise<void> {
+    if (
+      !deployment.wasReplacedByAnotherProcess ||
+      this.mcpServerIdToDeploymentMap.get(mcpServerId) !== deployment
+    ) {
+      return;
+    }
+    logger.info(
+      { mcpServerId },
+      "MCP server deployment was replaced by another process; reloading it",
+    );
+    this.mcpServerIdToDeploymentMap.delete(mcpServerId);
+    await this.getOrLoadDeployment(mcpServerId);
+  }
+
+  /**
    * Coalesce bursts of watch events (a rollout emits many per pod) into one
    * refreshAllStates() sweep, then notify listeners so fresh states are
    * pushed to websocket subscribers immediately.
@@ -4501,6 +4827,95 @@ export class McpServerRuntimeManager {
       ? { coreApi: this.k8sApi, namespace: this.namespace }
       : undefined;
   }
+
+  /**
+   * Builds the Kubernetes clients from the configured kubeconfig. On failure
+   * the runtime is disabled (status `error`) and the method returns false.
+   */
+  private loadClients(): boolean {
+    try {
+      const { kubeConfig, namespace } = loadKubeConfig();
+      const clients = createK8sClients(kubeConfig, namespace);
+
+      // Retained for the deployment-state watch streams (k8s.Watch takes the
+      // config, not a generated API client).
+      this.kubeConfig = kubeConfig;
+      this.k8sApi = clients.coreApi;
+      this.k8sAppsApi = clients.appsApi;
+      this.k8sAuthApi = clients.authApi;
+      this.k8sRbacApi = clients.rbacApi;
+      this.k8sNetworkingApi = clients.networkingApi;
+      this.k8sCustomObjectsApi = clients.customObjectsApi;
+      this.k8sAttach = clients.attach;
+      this.k8sExec = clients.exec;
+      this.k8sLog = clients.log;
+      this.namespace = clients.namespace;
+      return true;
+    } catch (error) {
+      if (config.orchestrator.enabled !== false) {
+        logger.error({ err: error }, "Failed to load Kubernetes config");
+      } else {
+        logger.info(
+          "Kubernetes orchestrator is disabled (ARCHESTRA_ORCHESTRATOR_ENABLED=false)",
+        );
+      }
+      this.rejectDeploymentNamesAdopted(
+        new Error(
+          "Kubernetes runtime failed to initialize; deployment names were not adopted",
+        ),
+      );
+      this.status = "error";
+      this.k8sApi = undefined;
+      this.k8sAppsApi = undefined;
+      this.k8sAuthApi = undefined;
+      this.k8sRbacApi = undefined;
+      this.k8sNetworkingApi = undefined;
+      this.k8sCustomObjectsApi = undefined;
+      this.k8sAttach = undefined;
+      this.k8sLog = undefined;
+      this.namespace = "";
+      return false; // graceful fallback: the runtime stays disabled
+    }
+  }
+
+  /**
+   * Waits until the configured kubeconfig file exists, at most
+   * KUBECONFIG_WAIT_TIMEOUT_MS. Returns false when the runtime is stopped
+   * meanwhile.
+   */
+  private async waitForKubeconfigFile(): Promise<boolean> {
+    logger.info(
+      { kubeconfig: config.orchestrator.kubernetes.kubeconfig },
+      "Waiting for the Kubernetes config; the MCP Server Runtime starts when it exists",
+    );
+    const deadline = Date.now() + KUBECONFIG_WAIT_TIMEOUT_MS;
+    while (isKubeconfigFilePending() && Date.now() < deadline) {
+      if (this.status === "stopped") return false;
+      await new Promise((resolve) =>
+        setTimeout(resolve, KUBECONFIG_WAIT_POLL_MS),
+      );
+    }
+    return this.status !== "stopped";
+  }
+
+  /**
+   * While the kubeconfig is still being written (the Docker quickstart starts
+   * its cluster after the backend), waits for start() to load the clients
+   * instead of failing a request that needs them. Gives up after
+   * CLIENTS_WAIT_TIMEOUT_MS with an error that says why.
+   */
+  private async waitForClients(): Promise<void> {
+    if (!this.clientsDeferred || this.k8sApi) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), CLIENTS_WAIT_TIMEOUT_MS);
+    });
+    const outcome = await Promise.race([this.clientsSettled, timedOut]);
+    clearTimeout(timer);
+    if (outcome === "timeout" && !this.k8sApi) {
+      throw new Error("Kubernetes is still starting. Try again in a minute.");
+    }
+  }
 }
 
 function uniqueStrings(values: string[]): string[] {
@@ -4602,9 +5017,19 @@ function watchStreamKey(namespace: string, kind: WatchStreamKind): string {
 }
 
 /** Coalesce watch-event bursts (rollouts emit many events) into one sweep. */
+// How often MCP objects of deleted servers are removed, and how old a
+// deployment must be before its missing row counts (creation in flight).
+const ORPHANED_SERVER_SWEEP_INTERVAL_MS = 10 * 60_000;
+const ORPHANED_SERVER_GRACE_MS = 30 * 60_000;
 const WATCH_REFRESH_DEBOUNCE_MS = 1_000;
 /** Reopen delay after a watch stream closes (routine or error). */
 const WATCH_STREAM_RECONNECT_DELAY_MS = 15_000;
 const WATCH_STREAM_RECONNECT_JITTER_MS = 5_000;
+
+// Long enough for the quickstart to create its KinD cluster on a slow machine.
+const KUBECONFIG_WAIT_TIMEOUT_MS = 10 * 60_000;
+const KUBECONFIG_WAIT_POLL_MS = 500;
+// How long a request that needs Kubernetes waits for a cluster still starting.
+const CLIENTS_WAIT_TIMEOUT_MS = 2 * 60_000;
 
 export default new McpServerRuntimeManager();

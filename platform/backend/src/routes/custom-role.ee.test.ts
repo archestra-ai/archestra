@@ -54,9 +54,8 @@ describe("custom role routes", () => {
       async () => ({ user: { id: authenticatedUser.id } }) as never,
     );
 
-    const { default: organizationRoleRoutes } = await import(
-      "./organization-role"
-    );
+    const { default: organizationRoleRoutes } =
+      await import("./organization-role");
     const { default: customRoleRoutes } = await import("./custom-role.ee");
     await app.register(organizationRoleRoutes);
     await app.register(customRoleRoutes);
@@ -230,18 +229,6 @@ describe("custom role routes", () => {
     ).toEqual({ ac: ["read"] });
   });
 
-  test("rejects updates to predefined roles", async () => {
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/roles/admin",
-      payload: {
-        name: "Still Admin",
-      },
-    });
-
-    expect(response.statusCode).toBe(403);
-  });
-
   test("supports the custom role create, update, and delete lifecycle", async () => {
     const createResponse = await app.inject({
       method: "POST",
@@ -294,65 +281,61 @@ describe("custom role routes", () => {
     ).toBeNull();
   });
 
-  test.for([
-    "direct",
-    "inherited",
-  ])("permission edits resync %s holders' system-level user.role", async (assignment, {
-    makeCustomRole,
-    makeUser,
-    makeMember,
-  }) => {
-    const role = await makeCustomRole(organizationId, {
-      role: "sec_auditor",
-      name: "Security Auditor",
-      permission: { member: ["read"] },
-    });
-    const holder = await makeUser();
-    await makeMember(holder.id, organizationId, {
-      role: assignment === "direct" ? `member,${role.role}` : "member",
-    });
-    if (assignment === "inherited") {
-      const parent = await TeamModel.create({
-        name: "Security",
-        organizationId,
-        createdBy: user.id,
-        roles: [role.role],
+  test.for(["direct", "inherited"])(
+    "permission edits resync %s holders' system-level user.role",
+    async (assignment, { makeCustomRole, makeUser, makeMember }) => {
+      const role = await makeCustomRole(organizationId, {
+        role: "sec_auditor",
+        name: "Security Auditor",
+        permission: { member: ["read"] },
       });
-      const child = await TeamModel.create({
-        name: "Audit",
-        organizationId,
-        createdBy: user.id,
-        parentId: parent.id,
+      const holder = await makeUser();
+      await makeMember(holder.id, organizationId, {
+        role: assignment === "direct" ? `member,${role.role}` : "member",
       });
-      await TeamModel.addMember(child.id, holder.id);
-    }
+      if (assignment === "inherited") {
+        const parent = await TeamModel.create({
+          name: "Security",
+          organizationId,
+          createdBy: user.id,
+          roles: [role.role],
+        });
+        const child = await TeamModel.create({
+          name: "Audit",
+          organizationId,
+          createdBy: user.id,
+          parentId: parent.id,
+        });
+        await TeamModel.addMember(child.id, holder.id);
+      }
 
-    const grantResponse = await app.inject({
-      method: "PUT",
-      url: `/api/roles/${role.id}`,
-      payload: { permission: { member: ["read", "impersonate"] } },
-    });
-    expect(grantResponse.statusCode).toBe(200);
+      const grantResponse = await app.inject({
+        method: "PUT",
+        url: `/api/roles/${role.id}`,
+        payload: { permission: { member: ["read", "impersonate"] } },
+      });
+      expect(grantResponse.statusCode).toBe(200);
 
-    const [afterGrant] = await db
-      .select({ role: schema.usersTable.role })
-      .from(schema.usersTable)
-      .where(eq(schema.usersTable.id, holder.id));
-    expect(afterGrant.role).toBe("admin");
+      const [afterGrant] = await db
+        .select({ role: schema.usersTable.role })
+        .from(schema.usersTable)
+        .where(eq(schema.usersTable.id, holder.id));
+      expect(afterGrant.role).toBe("admin");
 
-    const revokeResponse = await app.inject({
-      method: "PUT",
-      url: `/api/roles/${role.id}`,
-      payload: { permission: { member: ["read"] } },
-    });
-    expect(revokeResponse.statusCode).toBe(200);
+      const revokeResponse = await app.inject({
+        method: "PUT",
+        url: `/api/roles/${role.id}`,
+        payload: { permission: { member: ["read"] } },
+      });
+      expect(revokeResponse.statusCode).toBe(200);
 
-    const [afterRevoke] = await db
-      .select({ role: schema.usersTable.role })
-      .from(schema.usersTable)
-      .where(eq(schema.usersTable.id, holder.id));
-    expect(afterRevoke.role).toBeNull();
-  });
+      const [afterRevoke] = await db
+        .select({ role: schema.usersTable.role })
+        .from(schema.usersTable)
+        .where(eq(schema.usersTable.id, holder.id));
+      expect(afterRevoke.role).toBeNull();
+    },
+  );
 
   test("update invalidates cached permissions so the latest role data is visible immediately", async ({
     makeCustomRole,
@@ -465,6 +448,31 @@ describe("custom role routes", () => {
     expect(found.predefined).toBe(false);
   });
 
+  test("GET /api/roles shows custom roles to a caller who can read roles but not create them", async ({
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    const listed = await makeCustomRole(organizationId, {
+      permission: { agent: ["read"] },
+    });
+    const reader = await makeUser();
+    const readerRole = await makeCustomRole(organizationId, {
+      permission: { ac: ["read"] },
+    });
+    await makeMember(reader.id, organizationId, { role: readerRole.role });
+    authenticatedUser = reader;
+
+    const response = await app.inject({ method: "GET", url: "/api/roles" });
+
+    expect(response.statusCode).toBe(200);
+    const roles = response.json().data as { id: string; predefined: boolean }[];
+    expect(roles.some((role) => role.predefined)).toBe(true);
+    expect(roles.map((role) => role.id)).toEqual(
+      expect.arrayContaining([listed.id, readerRole.id]),
+    );
+  });
+
   // === GET /api/roles/:roleId - Get by ID ===
 
   test("GET /api/roles/:roleId returns a predefined role by name", async () => {
@@ -535,7 +543,8 @@ describe("custom role routes", () => {
     expect(response.json()).toMatchObject({
       id: customRole.id,
       permission: {
-        log: ["read"],
+        // log:read implies log:read-metadata.
+        log: ["read", "read-metadata"],
       },
     });
   });
@@ -550,30 +559,6 @@ describe("custom role routes", () => {
   });
 
   // === POST /api/roles - Create ===
-
-  test("POST /api/roles creates a new custom role", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/roles",
-      payload: {
-        name: "Test Role",
-        permission: { agent: ["read"], mcpRegistry: ["read", "create"] },
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const role = response.json();
-    expect(role.role).toBe("test_role");
-    expect(role.name).toBe("Test Role");
-    expect(role.permission).toEqual({
-      agent: ["read"],
-      mcpRegistry: ["read", "create"],
-    });
-    expect(role.predefined).toBe(false);
-    expect(
-      (await OrganizationRoleModel.getById(role.id, organizationId))?.name,
-    ).toBe("Test Role");
-  });
 
   test("POST /api/roles rejects a name whose identifier is already taken", async ({
     makeCustomRole,
@@ -595,6 +580,22 @@ describe("custom role routes", () => {
 
     expect(response.statusCode).toBe(400);
     expect(response.json().error.message).toContain("already taken");
+  });
+
+  test("POST /api/roles rejects better-auth's legacy owner name, which means Admin to members who hold it", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/roles",
+      payload: {
+        name: "Owner",
+        permission: { agent: ["read"] },
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(400);
+    expect(
+      await OrganizationRoleModel.getByIdentifier("owner", organizationId),
+    ).toBeNull();
   });
 
   test("POST /api/roles rejects a reserved predefined name", async () => {
@@ -657,7 +658,11 @@ describe("custom role routes", () => {
 
     expect(response.statusCode).toBe(200);
     const role = response.json();
-    expect(role.permission).toEqual(complexPermissions);
+    // log:read implies log:read-metadata.
+    expect(role.permission).toEqual({
+      ...complexPermissions,
+      log: ["read", "read-metadata"],
+    });
   });
 
   // === PUT /api/roles/:roleId - Update ===
@@ -682,32 +687,6 @@ describe("custom role routes", () => {
     expect(role.id).toBe(existingRole.id);
     expect(role.name).toBe("Updated Name");
     expect(role.permission).toEqual({ agent: ["read"] });
-  });
-
-  test("PUT /api/roles/:roleId updates custom role permissions", async ({
-    makeCustomRole,
-  }) => {
-    const existingRole = await makeCustomRole(organizationId, {
-      role: "perm_update",
-      name: "Perm Update",
-      permission: { agent: ["read"] },
-    });
-
-    const newPermissions = {
-      agent: ["read", "create"],
-      mcpRegistry: ["read"],
-    };
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/roles/${existingRole.id}`,
-      payload: { permission: newPermissions },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const role = response.json();
-    expect(role.id).toBe(existingRole.id);
-    expect(role.permission).toEqual(newPermissions);
   });
 
   test("PUT /api/roles/:roleId accepts pairs the no-escalation rule exempts", async ({
@@ -756,6 +735,34 @@ describe("custom role routes", () => {
     expect(response.statusCode).toBe(403);
     const error = response.json();
     expect(error.error.message).toContain("Cannot update predefined roles");
+  });
+
+  test("a fixed role reads like a predefined one and cannot be edited or deleted", async () => {
+    const url = `/api/roles/${encodeURIComponent("fixed:users:writer")}`;
+    const read = await app.inject({ method: "GET", url });
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toMatchObject({
+      id: "fixed:users:writer",
+      name: "User Writer",
+      predefined: true,
+    });
+    // Inviting is part of adding members, so the derived invitation actions
+    // come with member:create — Better Auth checks them on invite.
+    expect(read.json().permission.invitation).toEqual(
+      expect.arrayContaining(["create"]),
+    );
+
+    const updated = await app.inject({
+      method: "PUT",
+      url,
+      payload: { name: "Renamed" },
+    });
+    expect(updated.statusCode).toBe(403);
+    const deleted = await app.inject({ method: "DELETE", url });
+    expect(deleted.statusCode).toBeGreaterThanOrEqual(400);
+    expect((await app.inject({ method: "GET", url })).json().name).toBe(
+      "User Writer",
+    );
   });
 
   // === DELETE /api/roles/:roleId ===

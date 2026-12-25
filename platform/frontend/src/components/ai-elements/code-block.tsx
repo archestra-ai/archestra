@@ -59,7 +59,7 @@ export const CodeBlock = ({
         )}
         {...props}
       >
-        {/* biome-ignore-start lint/a11y/noNoninteractiveTabindex: scrollable code regions must be keyboard focusable (WCAG 2.1.1) */}
+        {/* oxlint-disable jsx-a11y/no-noninteractive-tabindex -- scrollable code regions must be keyboard focusable (WCAG 2.1.1) */}
         <section
           className="relative"
           tabIndex={0}
@@ -93,7 +93,7 @@ export const CodeBlock = ({
             </div>
           )}
         </section>
-        {/* biome-ignore-end lint/a11y/noNoninteractiveTabindex: scrollable code regions must be keyboard focusable (WCAG 2.1.1) */}
+        {/* oxlint-enable jsx-a11y/no-noninteractive-tabindex */}
       </div>
     </CodeBlockContext.Provider>
   );
@@ -125,7 +125,7 @@ function CodeBlockFallback({
       <code className="font-mono text-sm">
         {showLineNumbers
           ? lines.map((line, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: line positions are the line-number identity in this static code snapshot
+              // oxlint-disable-next-line react/no-array-index-key -- line positions are the line-number identity in this static code snapshot
               <span className="block" key={`${index}-${line}`}>
                 <span
                   className="inline-block min-w-10 pr-4 text-muted-foreground"

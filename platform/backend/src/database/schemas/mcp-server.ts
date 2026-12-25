@@ -1,4 +1,5 @@
 import {
+  type AnyPgColumn,
   boolean,
   index,
   jsonb,
@@ -53,6 +54,19 @@ const mcpServerTable = softDeletablePgTable(
         onDelete: "set null",
       })
       .notNull(),
+    /**
+     * Set on an environment replica: the copy of an install that runs in an
+     * environment its catalog item is shared with (see
+     * `services/mcp-shared-environment-replicas.ts`). Its catalog is the
+     * item's hidden per-environment variant, so it deploys in that
+     * environment's namespace under that environment's rules. NULL on every
+     * install a person made. A replica is never listed on its own: it belongs
+     * to this install, and goes when the install does.
+     */
+    replicaOfId: uuid("replica_of_id").references(
+      (): AnyPgColumn => mcpServerTable.id,
+      { onDelete: "cascade" },
+    ),
     serverType: text("server_type")
       .$type<InternalMcpCatalogServerType>()
       .notNull(),
@@ -73,6 +87,13 @@ const mcpServerTable = softDeletablePgTable(
       .$type<Record<string, string>>()
       .notNull()
       .default({}),
+    /**
+     * The arguments that the owner of a desktop MCP installation added to
+     * the command of its catalog item. The MCP bridge on the owner's device
+     * puts them after the arguments of that command. Null: none. Only a
+     * `desktop_mcp` installation of a catalog item with a command has them.
+     */
+    desktopArguments: jsonb("desktop_arguments").$type<string[]>(),
     createdByServiceAccountId: uuid("created_by_service_account_id").references(
       () => serviceAccountsTable.id,
       { onDelete: "set null" },
@@ -139,8 +160,10 @@ const mcpServerTable = softDeletablePgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    index("mcp_server_secret_id_idx").on(table.secretId),
     index("mcp_server_scope_idx").on(table.scope),
     index("mcp_server_deleted_at_idx").on(table.deletedAt),
+    index("mcp_server_replica_of_id_idx").on(table.replicaOfId),
   ],
 );
 

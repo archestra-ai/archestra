@@ -7,6 +7,8 @@
 
 import { createHmac, createSecretKey, randomBytes } from "node:crypto";
 import {
+  ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+  CONNECT_OAUTH_SCOPE,
   credentialRequiresPerUserScope,
   hasArchestraTokenPrefix,
   isSupportedProvider,
@@ -50,6 +52,8 @@ import { configCache } from "@/services/config-cache";
 import { resolveOauthClientProviderMappings } from "@/services/oauth-client-providers";
 import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { resolveDelegatedUserId } from "@/services/service-account-delegation";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { assertSubscriptionCredentialForProvider } from "@/services/subscription-credential-guard";
 import { resolveVirtualKeyProviderMappings } from "@/services/virtual-key-providers";
 import { ApiError, type GatewayAgent } from "@/types";
@@ -100,6 +104,52 @@ export async function resolveAgent(
   return configCache.read(`agent:${agentId ?? ""}`, () => readAgent(agentId));
 }
 
+/**
+ * Answers a caller that may not use the agent exactly as if the agent did not
+ * exist. The organization's default LLM proxy serves every member; any other
+ * agent needs a user (or service account user) with use on it.
+ */
+export async function assertMayUseAgent(params: {
+  agent: GatewayAgent;
+  userId: string | null | undefined;
+}): Promise<void> {
+  const { agent, userId } = params;
+  if (agent.agentType === "llm_proxy" && agent.isDefault) return;
+  if (
+    userId &&
+    (await AgentTeamModel.userHasAgentAccess({
+      userId,
+      agentId: agent.id,
+      agentAccessContext: agent,
+      action: "use",
+      isAgentAdmin: await ResourcePermissions.allows({
+        userId,
+        organizationId: agent.organizationId,
+        resource: "agent",
+        scope: "*",
+        action: "update",
+      }),
+    }))
+  )
+    return;
+  throw new ApiError(404, `Agent with ID ${agent.id} not found`);
+}
+
+/**
+ * Whose agent access a virtual key carries: its service account's, or else
+ * its owner's, whoever else the key is shared with. A key with neither was
+ * minted by Archestra itself (an Agent Runtime run for a team or the whole
+ * organization) and is not limited here.
+ */
+export function virtualKeyAgentUserId(virtualKey: {
+  createdByServiceAccountId: string | null;
+  authorId: string | null;
+}): string | undefined {
+  if (virtualKey.createdByServiceAccountId)
+    return serviceAccountUserId(virtualKey.createdByServiceAccountId);
+  return virtualKey.authorId ?? undefined;
+}
+
 // =========================================================================
 // Virtual API Key Validation
 // =========================================================================
@@ -122,6 +172,12 @@ export interface VirtualKeyValidationResult {
    * the pool the requested model names. No provider key is resolved.
    */
   modelPoolId?: string;
+  /**
+   * The key maps no key of this provider and passed only because it was given
+   * model pools (see `allowModelPoolListing`): the organization they are in.
+   * No provider key is resolved.
+   */
+  modelPoolsOrganizationId?: string;
   /** Set when a Claude Code subscription run's passthrough key is used in Authorization. */
   passthroughVirtualKeyId?: string;
 }
@@ -160,6 +216,18 @@ export async function validateVirtualApiKeyToken(
 }
 
 /**
+ * Refuse a credential whose user the identity provider deactivated (SCIM).
+ * 403, not 401: a 401 falls back to anonymous forwarding.
+ */
+export async function assertUserNotSoftDeleted(userId: string): Promise<void> {
+  if (await softDeletedUsers.isSoftDeleted(userId))
+    throw new ApiError(
+      403,
+      "Your account was deactivated in your identity provider",
+    );
+}
+
+/**
  * Validate a platform-managed virtual API key.
  * Checks: token validity, expiration, and provider mapping.
  * Returns the resolved real API key and optional base URL.
@@ -190,10 +258,20 @@ export async function validateVirtualApiKey(params: {
    * model names.
    */
   allowModelPool?: boolean;
-  /** Requested agent ID from the route path, if any. */
+  /**
+   * Set by model listing, which names no model. A key that maps no key of
+   * this provider then still passes when it was given a model pool.
+   */
+  allowModelPoolListing?: boolean;
+  /**
+   * Requested agent ID from the route path, if any. The key must carry use on
+   * that agent (see `assertMayUseAgent`).
+   */
   agentId?: string;
-  /** Resolved gateway agent when already available to the caller. */
+  /** Resolved gateway agent when already available; checked like `agentId`. */
   agent?: GatewayAgent;
+  /** Set by in-process callers, which decided agent access before calling. */
+  agentAccessDecided?: boolean;
 }): Promise<VirtualKeyValidationResult> {
   const { tokenValue, expectedProvider, expectedOrganizationId } = params;
   const resolved = await validateVirtualApiKeyToken(tokenValue);
@@ -243,6 +321,14 @@ export async function validateVirtualApiKey(params: {
       "Passthrough virtual keys carry no provider credential — send them in the X-Archestra-Virtual-Key header, not Authorization.",
     );
   }
+  const agentUserId = virtualKeyAgentUserId(resolved.virtualKey);
+  if (agentUserId && !params.agentAccessDecided) {
+    const targetAgent =
+      params.agent ??
+      (params.agentId ? await resolveAgent(params.agentId) : undefined);
+    if (targetAgent)
+      await assertMayUseAgent({ agent: targetAgent, userId: agentUserId });
+  }
   const mappings = await resolveVirtualKeyProviderMappings(
     resolved.virtualKey.id,
   );
@@ -271,6 +357,16 @@ export async function validateVirtualApiKey(params: {
     return {
       ...(await virtualKeyIdentity(resolved.virtualKey)),
       modelPoolId,
+    };
+  }
+  if (
+    !mappedProviderKey &&
+    params.allowModelPoolListing &&
+    (await ModelPoolModel.hasVirtualApiKeyGrant(resolved.virtualKey.id))
+  ) {
+    return {
+      ...(await virtualKeyIdentity(resolved.virtualKey)),
+      modelPoolsOrganizationId: resolved.virtualKey.organizationId,
     };
   }
   if (!mappedProviderKey) {
@@ -327,9 +423,11 @@ export async function validateVirtualApiKey(params: {
   // Per-user credentials — GitHub/Microsoft Copilot, and a ChatGPT-subscription
   // (Codex) key on `openai` — hold an individual's token, so it may only be
   // served through the owner's OWN personal virtual key mapping to their OWN
-  // personal provider key. Re-checked here at runtime (not just at create/update)
-  // so a virtual key mapped before this rule existed, or one whose scope/mapping
-  // changed, can never hand the token to another user.
+  // personal provider key, or a run key of a service account the owner
+  // approved to act on their behalf for this agent. Re-checked here at runtime
+  // (not just at create/update) so a virtual key mapped before this rule
+  // existed, or one whose scope/mapping changed, can never hand the token to
+  // another user, and a revoked or paused delegation stops at the next call.
   if (
     isSupportedProvider(expectedProvider) &&
     credentialRequiresPerUserScope({ provider: expectedProvider, apiKey })
@@ -337,11 +435,15 @@ export async function validateVirtualApiKey(params: {
     const parentKey = await LlmProviderApiKeyModel.findById(
       mappedProviderKey.providerApiKeyId,
     );
+    const holderId = await perUserCredentialHolderId({
+      virtualKey: resolved.virtualKey,
+      agentId: params.agentId ?? params.agent?.id,
+    });
     if (
-      !(await VirtualApiKeyModel.isPersonal(resolved.virtualKey)) ||
+      !holderId ||
       !parentKey ||
       parentKey.userId == null ||
-      parentKey.userId !== resolved.virtualKey.authorId
+      parentKey.userId !== holderId
     ) {
       throw new ApiError(
         403,
@@ -358,13 +460,44 @@ export async function validateVirtualApiKey(params: {
   };
 }
 
+/**
+ * The person whose per-user credential a virtual key may carry: the author of
+ * a personal key, or for a key a service account made, the person an active
+ * delegation for `agentId` acts on behalf of. Null when there is none.
+ */
+async function perUserCredentialHolderId(params: {
+  virtualKey: {
+    id: string;
+    organizationId: string;
+    authorId: string | null;
+    createdByServiceAccountId: string | null;
+  };
+  agentId: string | undefined;
+}): Promise<string | null> {
+  const { virtualKey } = params;
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  if (virtualKey.createdByServiceAccountId) {
+    if (!params.agentId) return null;
+    return resolveDelegatedUserId({
+      serviceAccountId: virtualKey.createdByServiceAccountId,
+      agentId: params.agentId,
+      organizationId: virtualKey.organizationId,
+    });
+  }
+  // SPDX-SnippetEnd
+  return (await VirtualApiKeyModel.isPersonal(virtualKey))
+    ? virtualKey.authorId
+    : null;
+}
+
 async function usableModelPoolId(params: {
   organizationId: string;
   caller: ModelPoolCaller;
   requestedModel?: string | null;
 }): Promise<string | undefined> {
-  if (!config.llmProxy.modelPoolsEnabled || !params.requestedModel)
-    return undefined;
+  if (!params.requestedModel) return undefined;
   const pool = await ModelPoolModel.findByName({
     organizationId: params.organizationId,
     name: stripClaudeContextVariantSuffix(params.requestedModel),
@@ -379,9 +512,13 @@ async function virtualKeyIdentity(
     ReturnType<typeof validateVirtualApiKeyToken>
   >["virtualKey"],
 ) {
+  const virtualKeyIsPersonal = await VirtualApiKeyModel.isPersonal(virtualKey);
+  // A personal key acts as its author, so it stops working with them.
+  if (virtualKeyIsPersonal && virtualKey.authorId)
+    await assertUserNotSoftDeleted(virtualKey.authorId);
   return {
     virtualKeyId: virtualKey.id,
-    virtualKeyIsPersonal: await VirtualApiKeyModel.isPersonal(virtualKey),
+    virtualKeyIsPersonal,
     virtualKeyAuthorId: virtualKey.authorId,
     serviceAccountId: virtualKey.createdByServiceAccountId ?? undefined,
     billingTeamId: virtualKey.billingTeamId ?? undefined,
@@ -483,29 +620,12 @@ export async function validatePassthroughVirtualKey(params: {
     throw noAccessError();
   }
   MemberModel.remember(membership);
+  await assertUserNotSoftDeleted(virtualKey.authorId);
 
   // The default organization proxy serves every current member and has no
   // scoped grant namespace. The fresh membership and organization checks above
   // already prove access; other agent kinds still need their scoped grants.
-  if (agent.agentType !== "llm_proxy" || !agent.isDefault) {
-    const ownerIsAgentAdmin = await ResourcePermissions.allows({
-      userId: virtualKey.authorId,
-      organizationId: agent.organizationId,
-      resource: "agent",
-      scope: "*",
-      action: "update",
-    });
-    const hasProxyAccess = await AgentTeamModel.userHasAgentAccess({
-      userId: virtualKey.authorId,
-      agentId: agent.id,
-      agentAccessContext: agent,
-      isAgentAdmin: ownerIsAgentAdmin,
-      action: "use",
-    });
-    if (!hasProxyAccess) {
-      throw noAccessError();
-    }
-  }
+  await assertMayUseAgent({ agent, userId: virtualKey.authorId });
 
   return {
     userId: virtualKey.authorId,
@@ -588,6 +708,9 @@ export async function validateLlmOAuthAccessToken(params: {
   if (isAppConnectorAudienceRef(accessToken.referenceId)) {
     throw new ApiError(403, "Access token is bound to an app connector.");
   }
+  if (accessToken.scopes?.includes(CONNECT_OAUTH_SCOPE)) {
+    throw new ApiError(403, "Connect tokens cannot access the LLM proxy.");
+  }
   if (!hasLlmProxyScope(accessToken.scopes)) {
     throw new ApiError(403, "Access token is missing LLM proxy scope.");
   }
@@ -618,6 +741,38 @@ export async function validateLlmOAuthAccessToken(params: {
     requestedModel: params.requestedModel,
     providerKeySelection: params.providerKeySelection,
     allowModelPool: params.allowModelPool,
+  });
+}
+
+export async function validateLlmProxyIdentityToken(params: {
+  tokenValue: string;
+  expectedProvider: string;
+  agent: GatewayAgent;
+}): Promise<LlmOAuthAccessTokenValidationResult | null> {
+  const accessToken = await OAuthAccessTokenModel.getByTokenHash(
+    OAuthAccessTokenModel.hashTokenForLookup(params.tokenValue),
+  );
+  if (!accessToken) return null;
+  if (
+    accessToken.clientId !== ARCHESTRA_CLI_OAUTH_CLIENT_ID ||
+    !accessToken.grantId ||
+    accessToken.refreshId !== null ||
+    accessToken.scopes?.length !== 1 ||
+    accessToken.scopes[0] !== LLM_PROXY_OAUTH_SCOPE ||
+    accessToken.expiresAt <= new Date() ||
+    accessToken.refreshTokenRevoked
+  ) {
+    throw new ApiError(401, "Invalid LLM identity token.");
+  }
+  if (!accessToken.userId) {
+    throw new ApiError(401, "Invalid LLM identity token.");
+  }
+  return validateUserLlmOAuthAccessToken({
+    userId: accessToken.userId,
+    clientId: accessToken.clientId,
+    expectedProvider: params.expectedProvider,
+    agent: params.agent,
+    identityOnly: true,
   });
 }
 
@@ -749,6 +904,8 @@ export async function assertPlatformAuthenticated(params: {
   hasPlatformCredential: boolean;
   /** A passthrough virtual key from `X-Archestra-Virtual-Key` was validated. */
   wasPassthroughKeyValidated: boolean;
+  /** A derived llm:proxy token from the same identity header was validated. */
+  wasIdentityTokenValidated?: boolean;
   wasJwksAuthenticated: boolean;
   /** The request carried a valid in-process proof (see `internalCallProvenance`). */
   isInternalCall: boolean;
@@ -768,6 +925,7 @@ export async function assertPlatformAuthenticated(params: {
     apiKey,
     hasPlatformCredential,
     wasPassthroughKeyValidated,
+    wasIdentityTokenValidated = false,
     wasJwksAuthenticated,
     isInternalCall,
     providerSuppliesServerCredential = false,
@@ -777,7 +935,11 @@ export async function assertPlatformAuthenticated(params: {
 
   const callerSuppliesProviderKey =
     Boolean(apiKey) && !providerSuppliesServerCredential;
-  if (wasPassthroughKeyValidated && callerSuppliesProviderKey) return;
+  if (
+    (wasPassthroughKeyValidated || wasIdentityTokenValidated) &&
+    callerSuppliesProviderKey
+  )
+    return;
 
   const allowUnauthenticated =
     callerSuppliesProviderKey && (await params.allowsUnauthenticated());
@@ -809,6 +971,15 @@ export async function assertPlatformAuthenticated(params: {
  */
 export function createPassthroughAuthenticator(
   provider: SupportedProvider,
+  options: {
+    /**
+     * The route forwards to `getPassthroughUpstream`. A virtual key whose
+     * provider key has its own base URL is then sent there, with that key,
+     * as the handled endpoints send it. Without this, such a key forwards no
+     * credential, so it never reaches the provider's default endpoint.
+     */
+    upstreamFollowsKey?: boolean;
+  } = {},
 ): (params: {
   request: FastifyRequest;
   agentId?: string;
@@ -819,6 +990,7 @@ export function createPassthroughAuthenticator(
         request,
         provider,
         agentId,
+        upstreamFollowsKey: options.upstreamFollowsKey ?? false,
       });
     } catch (error) {
       if (!(error instanceof ApiError) || error.statusCode !== 401) throw error;
@@ -1127,24 +1299,11 @@ async function validateClientCredentialsLlmOAuthAccessToken(params: {
         organizationId: params.agent.organizationId,
       })
     : null;
-  if (
-    account &&
-    !(params.agent.agentType === "llm_proxy" && params.agent.isDefault) &&
-    !(await AgentTeamModel.userHasAgentAccess({
+  if (account)
+    await assertMayUseAgent({
+      agent: params.agent,
       userId: serviceAccountUserId(account.id),
-      agentId: params.agent.id,
-      agentAccessContext: params.agent,
-      action: "use",
-      isAgentAdmin: await ResourcePermissions.allows({
-        userId: serviceAccountUserId(account.id),
-        organizationId: params.agent.organizationId,
-        resource: "agent",
-        scope: "*",
-        action: "update",
-      }),
-    }))
-  )
-    throw new ApiError(403, "Service account cannot access this LLM proxy.");
+    });
   const mappings = await resolveOauthClientProviderMappings(oauthClient);
   const mappedProviderKey = isSupportedProvider(params.expectedProvider)
     ? await selectMappedProviderKey({
@@ -1257,6 +1416,7 @@ async function validateUserLlmOAuthAccessToken(params: {
   agent: GatewayAgent;
   requestedModel?: string | null;
   providerKeySelection?: ProviderKeySelection;
+  identityOnly?: boolean;
 }): Promise<LlmOAuthAccessTokenValidationResult> {
   const member = await MemberModel.getByUserId(
     params.userId,
@@ -1266,16 +1426,7 @@ async function validateUserLlmOAuthAccessToken(params: {
     throw new ApiError(401, "OAuth user is no longer available.");
   }
 
-  const hasAgentAccess = await AgentTeamModel.userHasAgentAccess({
-    userId: params.userId,
-    agentId: params.agent.id,
-    agentAccessContext: params.agent,
-    isAgentAdmin: false,
-    action: "use",
-  });
-  if (!hasAgentAccess) {
-    throw new ApiError(403, "OAuth user cannot access this LLM Proxy.");
-  }
+  await assertMayUseAgent({ agent: params.agent, userId: params.userId });
   if (!isSupportedProvider(params.expectedProvider)) {
     throw new ApiError(
       400,
@@ -1283,19 +1434,21 @@ async function validateUserLlmOAuthAccessToken(params: {
     );
   }
 
-  const resolved = await resolveProviderApiKey({
-    organizationId: member.organizationId,
-    userId: params.userId,
-    provider: params.expectedProvider,
-    modelName: params.requestedModel,
-    selection: params.providerKeySelection,
-  });
+  const resolved = params.identityOnly
+    ? null
+    : await resolveProviderApiKey({
+        organizationId: member.organizationId,
+        userId: params.userId,
+        provider: params.expectedProvider,
+        modelName: params.requestedModel,
+        selection: params.providerKeySelection,
+      });
   const oauthClient = await OAuthClientModel.findByClientId(params.clientId);
 
   return {
-    apiKey: resolved.apiKey,
-    baseUrl: resolved.baseUrl ?? undefined,
-    chatApiKeyId: resolved.chatApiKeyId,
+    apiKey: resolved?.apiKey,
+    baseUrl: resolved?.baseUrl ?? undefined,
+    chatApiKeyId: resolved?.chatApiKeyId,
     authMethod: "oauth_user",
     authenticatedApp: oauthClient
       ? {
@@ -1432,8 +1585,9 @@ async function authenticatePassthroughProxyRequest(params: {
   request: FastifyRequest;
   provider: SupportedProvider;
   agentId?: string;
+  upstreamFollowsKey: boolean;
 }): Promise<PassthroughIdentity | undefined> {
-  const { request, provider, agentId } = params;
+  const { request, provider, agentId, upstreamFollowsKey } = params;
 
   // In-process callers that carry the internal proof are trusted, matching the
   // keyless-provider allowance in the instrumented handler. The proof is a
@@ -1454,8 +1608,11 @@ async function authenticatePassthroughProxyRequest(params: {
   const passthroughToken = getPassthroughVirtualKeyToken(headers);
   // Read from the raw headers so a route-level schema transform cannot strip
   // the "Bearer " prefix out from under us (same reasoning as attemptJwksAuth).
+  // Google's SDKs never send a bearer, so for Gemini a platform token in
+  // x-goog-api-key or ?key= takes the bearer's place.
   const bearerToken =
-    request.raw.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
+    request.raw.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1] ??
+    (provider === "gemini" ? geminiPlatformKey(request) : null);
 
   if (!passthroughToken && !bearerToken) {
     throw unauthenticated;
@@ -1464,6 +1621,7 @@ async function authenticatePassthroughProxyRequest(params: {
   const presentedCredential = passthroughToken ?? bearerToken ?? undefined;
   let authenticatedBearer = false;
   let providerApiKey: string | null = null;
+  let providerApiKeyExtraHeaders: Record<string, string> | null = null;
   await virtualKeyRateLimiter.check({
     ip: request.ip,
     credential: presentedCredential,
@@ -1471,6 +1629,18 @@ async function authenticatePassthroughProxyRequest(params: {
   const authenticate = async (): Promise<PassthroughIdentity> => {
     if (passthroughToken) {
       const agent = await resolveAgent(agentId);
+      const identity = await validateLlmProxyIdentityToken({
+        tokenValue: passthroughToken,
+        expectedProvider: provider,
+        agent,
+      });
+      if (identity?.userId) {
+        return {
+          agent,
+          authMethod: "oauth_user",
+          userId: identity.userId,
+        };
+      }
       const resolved = await validatePassthroughVirtualKey({
         tokenValue: passthroughToken,
         agent,
@@ -1525,6 +1695,7 @@ async function authenticatePassthroughProxyRequest(params: {
           ));
         if (!member) throw unauthenticated;
         authenticatedBearer = true;
+        await assertMayUseAgent({ agent, userId: personalToken.userId });
         return {
           agent,
           authMethod: "personal_token",
@@ -1566,12 +1737,21 @@ async function authenticatePassthroughProxyRequest(params: {
           billingTeamId: resolved.billingTeamId,
         };
       }
-      providerApiKey = await passthroughProviderApiKey({
+      const agentUserId = virtualKeyAgentUserId(virtualKey);
+      if (agentUserId) await assertMayUseAgent({ agent, userId: agentUserId });
+      const forwarded = await passthroughProviderApiKey({
         tokenValue: bearerToken,
         provider,
         organizationId: agent.organizationId,
         requestedModel: requestedModelFromBody(request),
+        upstreamFollowsKey,
       });
+      if (forwarded) {
+        providerApiKey = forwarded.apiKey;
+        providerApiKeyExtraHeaders = forwarded.extraHeaders;
+        if (forwarded.upstream)
+          passthroughUpstreamOverrides.set(request, forwarded.upstream);
+      }
       return {
         agent,
         authMethod: "virtual_key",
@@ -1588,6 +1768,8 @@ async function authenticatePassthroughProxyRequest(params: {
     const jwks = await attemptJwksAuth(request, agent, provider);
     if (jwks) {
       authenticatedBearer = true;
+      // A token from the agent's own identity provider may name no user.
+      if (jwks.userId) await assertMayUseAgent({ agent, userId: jwks.userId });
       return { agent, authMethod: "jwks", userId: jwks.userId };
     }
     const oauth = await validateLlmOAuthAccessToken({
@@ -1619,6 +1801,9 @@ async function authenticatePassthroughProxyRequest(params: {
 
   try {
     const identity = await authenticate();
+    // A user the identity provider deactivated (SCIM) cannot use their
+    // credentials. 403, not 401: a 401 falls back to anonymous forwarding.
+    if (identity?.userId) await assertUserNotSoftDeleted(identity.userId);
     if (authenticatedBearer && bearerToken) {
       stripAuthenticatedBearer(request, bearerToken);
       if (providerApiKey) {
@@ -1628,6 +1813,8 @@ async function authenticatePassthroughProxyRequest(params: {
           apiKey: providerApiKey,
         });
       }
+      if (providerApiKeyExtraHeaders)
+        setProviderApiKeyExtraHeaders(request, providerApiKeyExtraHeaders);
     }
     await virtualKeyRateLimiter.recordSuccess({
       credential: presentedCredential,
@@ -1646,16 +1833,24 @@ async function authenticatePassthroughProxyRequest(params: {
 
 /**
  * The provider key a virtual key maps for a pass-through request's provider,
- * or null when it maps none that may be forwarded. Not forwarded: a key bound
- * to another endpoint (its own base URL), and subscription or per-user
- * credentials, which are no API key for the provider's public API.
+ * or null when it maps none that may be forwarded. A key bound to its own
+ * endpoint (its own base URL) comes with that endpoint as the upstream, and
+ * is not forwarded at all by a route whose upstream cannot follow the key.
+ * Never forwarded: subscription or per-user credentials, which are no API key
+ * for the provider's public API.
  */
 async function passthroughProviderApiKey(params: {
   tokenValue: string;
   provider: SupportedProvider;
   organizationId: string;
   requestedModel: string | null | undefined;
-}): Promise<string | null> {
+  upstreamFollowsKey: boolean;
+}): Promise<{
+  apiKey: string;
+  /** The key's own endpoint, when it is not the provider's configured one. */
+  upstream?: string;
+  extraHeaders: Record<string, string> | null;
+} | null> {
   let mapped: VirtualKeyValidationResult;
   try {
     mapped = await validateVirtualApiKey({
@@ -1669,17 +1864,42 @@ async function passthroughProviderApiKey(params: {
     if (error instanceof ApiError && error.statusCode < 500) return null;
     throw error;
   }
-  const { apiKey, baseUrl } = mapped;
+  const { apiKey, baseUrl, chatApiKeyId } = mapped;
   if (!apiKey) return null;
-  const upstream = getProviderConfiguredBaseUrl(params.provider);
-  if (baseUrl && trimTrailingSlash(baseUrl) !== trimTrailingSlash(upstream))
-    return null;
   if (
     credentialRequiresPerUserScope({ provider: params.provider, apiKey }) ||
     apiKey.startsWith("sk-ant-oat")
   )
     return null;
-  return apiKey;
+  const ownEndpoint =
+    baseUrl &&
+    trimTrailingSlash(baseUrl) !==
+      trimTrailingSlash(getProviderConfiguredBaseUrl(params.provider))
+      ? baseUrl
+      : undefined;
+  if (ownEndpoint && !params.upstreamFollowsKey) return null;
+  // The same per-key headers the handled endpoints send with this key.
+  const extraHeaders = chatApiKeyId
+    ? ((await LlmProviderApiKeyModel.findById(chatApiKeyId))?.extraHeaders ??
+      null)
+    : null;
+  return { apiKey, upstream: ownEndpoint, extraHeaders };
+}
+
+/**
+ * Puts a provider key's configured extra headers on a forwarded request. They
+ * replace what the caller sent under the same name, as they do on the handled
+ * endpoints, where the caller's own headers never reach the provider.
+ */
+function setProviderApiKeyExtraHeaders(
+  request: FastifyRequest,
+  extraHeaders: Record<string, string>,
+) {
+  for (const [name, value] of Object.entries(extraHeaders)) {
+    const key = name.toLowerCase();
+    request.headers[key] = value;
+    request.raw.headers[key] = value;
+  }
 }
 
 const CLAUDE_OAUTH_BETA_HEADER = "oauth-2025-04-20";
@@ -1698,7 +1918,9 @@ function forwardPassthroughProviderApiKey(params: {
     ? ["authorization", `Bearer ${apiKey.slice(7)}`]
     : provider === "anthropic"
       ? ["x-api-key", apiKey]
-      : ["authorization", `Bearer ${apiKey}`];
+      : provider === "gemini"
+        ? ["x-goog-api-key", apiKey]
+        : ["authorization", `Bearer ${apiKey}`];
   if (request.raw.headers[name] !== undefined) return;
   request.headers[name] = value;
   request.raw.headers[name] = value;
@@ -1717,6 +1939,24 @@ function forwardPassthroughProviderApiKey(params: {
       request.raw.headers["anthropic-beta"] = nextBeta;
     }
   }
+}
+
+/**
+ * A platform token a Gemini client put where Google's SDKs put the API key:
+ * the x-goog-api-key header or the ?key= query parameter. A raw Gemini key
+ * there is the caller's own provider credential, not a platform credential.
+ */
+function geminiPlatformKey(request: FastifyRequest): string | null {
+  const header = request.raw.headers["x-goog-api-key"];
+  const url = request.raw.url ?? "";
+  const query = url.includes("?") ? url.slice(url.indexOf("?") + 1) : "";
+  const candidates = [
+    ...(Array.isArray(header) ? header : header ? [header] : []).flatMap(
+      (value) => value.split(","),
+    ),
+    ...new URLSearchParams(query).getAll("key"),
+  ].map((value) => value.trim());
+  return candidates.find((value) => hasArchestraTokenPrefix(value)) ?? null;
 }
 
 function trimTrailingSlash(url: string | undefined): string | undefined {

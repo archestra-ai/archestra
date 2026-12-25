@@ -1,7 +1,5 @@
-/**
- * biome-ignore-all lint/correctness/noEmptyPattern: oddly enough in extend below this is required
- * see https://vitest.dev/guide/test-context.html#extend-test-context
- */
+/* oxlint-disable no-empty-pattern -- oddly enough in extend below this is required */
+// see https://vitest.dev/guide/test-context.html#extend-test-context
 import type { SupportedProvider } from "@archestra/shared";
 import { ARCHESTRA_MCP_CATALOG_ID } from "@archestra/shared/archestra-mcp-server";
 import { DEFAULT_APP_NAME } from "@archestra/shared/consts";
@@ -127,6 +125,7 @@ export interface TestFixtures {
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   removeObjectPolicies: typeof removeObjectPolicies;
+  makeWorkloadIdentityProvider: typeof makeWorkloadIdentityProvider;
   // SPDX-SnippetEnd
 }
 
@@ -203,6 +202,7 @@ async function makeOrganization(
       | "defaultMemberRole"
       | "defaultNetworkPolicy"
       | "skillMarketplaceAnonymousAccess"
+      | "agentRuntimeTiers"
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -271,7 +271,11 @@ async function makeTeam(
 async function makeTeamMember(
   teamId: string,
   userId: string,
-  overrides: { role?: "admin" | "member"; syncedFromSso?: boolean } = {},
+  overrides: {
+    /** Also gives the user edit access to the team ("Can edit"). */
+    manages?: boolean;
+    syncedFromSso?: boolean;
+  } = {},
 ): Promise<TeamMember> {
   // Team members are organization members in the product. Keep fixtures valid
   // now that grant resolution enforces that boundary for every principal.
@@ -280,12 +284,19 @@ async function makeTeamMember(
   if (!(await MemberModel.getByUserId(userId, team.organizationId))) {
     await makeMember(userId, team.organizationId);
   }
-  return await TeamModel.addMember(
-    teamId,
-    userId,
-    overrides.role ?? MEMBER_ROLE_NAME,
-    overrides.syncedFromSso ?? false,
-  );
+  const member = await TeamModel.addMember(teamId, userId, {
+    syncedFromSso: overrides.syncedFromSso ?? false,
+  });
+  if (overrides.manages) {
+    await ResourcePermissionPolicyModel.addSubjectGrant({
+      organizationId: team.organizationId,
+      resource: "team",
+      scope: teamId,
+      subject: { type: "user", id: userId },
+      actions: ["read", "update"],
+    });
+  }
+  return member;
 }
 
 type MakeAgentOverrides = Partial<
@@ -677,6 +688,37 @@ async function makeServiceAccount(
   return result;
 }
 
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/**
+ * Creates a workload identity provider, by default one that reads its keys
+ * from the issuer's metadata.
+ */
+async function makeWorkloadIdentityProvider(
+  organizationId: string,
+  overrides: Partial<
+    Pick<
+      typeof schema.workloadIdentityProvidersTable.$inferInsert,
+      "name" | "issuer" | "keySource" | "jwksUrl" | "jwks"
+    >
+  > = {},
+) {
+  const suffix = crypto.randomUUID().substring(0, 8);
+  const [result] = await db
+    .insert(schema.workloadIdentityProvidersTable)
+    .values({
+      organizationId,
+      name: `test-provider-${suffix}`,
+      issuer: `https://issuer-${suffix}.example.com`,
+      keySource: "issuer_metadata",
+      ...overrides,
+    })
+    .returning();
+  return result;
+}
+// SPDX-SnippetEnd
+
 /**
  * Creates a test member relationship between user and organization
  */
@@ -770,6 +812,7 @@ async function makeInternalMcpCatalog(
       | "authDescription"
       | "authFields"
       | "localConfig"
+      | "desktopConfig"
       | "localConfigSecretId"
       | "userConfig"
       | "oauthConfig"
@@ -1006,6 +1049,8 @@ async function makeInteraction(
       | "attempt"
       | "attemptOutcome"
       | "failureReason"
+      | "failed"
+      | "toolCallBlock"
       | "createdAt"
     >
   > = {},
@@ -1628,6 +1673,9 @@ export const test = baseTest.extend<TestFixtures>({
   },
   makeServiceAccount: async ({}, use) => {
     await use(makeServiceAccount);
+  },
+  makeWorkloadIdentityProvider: async ({}, use) => {
+    await use(makeWorkloadIdentityProvider);
   },
   makeMember: async ({}, use) => {
     await use(makeMember);

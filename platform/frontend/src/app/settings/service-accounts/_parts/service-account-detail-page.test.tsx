@@ -21,7 +21,7 @@ Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
 Element.prototype.setPointerCapture = vi.fn();
 Element.prototype.releasePointerCapture = vi.fn();
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
@@ -53,19 +53,19 @@ function HeaderAction() {
   return <>{node as ReactNode}</>;
 }
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useAllPermissions,
   useHasPermissions,
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAppearanceSettings,
   useOrganization,
 } from "@/lib/organization.query";
-import { account, baseHandlers, origin } from "./service-account.test-data";
 import { ServiceAccountDetailPage } from "./service-account-detail-page";
+import { account, baseHandlers, origin } from "./service-account.test-data";
 
 const server = setupServer(...baseHandlers);
 
@@ -126,6 +126,23 @@ function renderWithClient(ui: React.ReactNode) {
     </QueryClientProvider>,
   );
 }
+
+test("leads the overview with what the account is for", async () => {
+  server.use(
+    http.get(`${origin}/api/service-accounts/:id`, () =>
+      HttpResponse.json({
+        ...account,
+        description: "Syncs tickets into the support knowledge base",
+        tokens: [],
+      }),
+    ),
+  );
+  renderWithClient(<ServiceAccountDetailPage serviceAccountId={account.id} />);
+
+  expect(
+    await screen.findByText("Syncs tickets into the support knowledge base"),
+  ).toBeVisible();
+});
 
 test("gives API keys and federated credentials a tab each", async () => {
   searchParams = new URLSearchParams({ tab: "api-keys" });

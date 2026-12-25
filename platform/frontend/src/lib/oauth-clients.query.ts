@@ -3,8 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { toBulkOutcome } from "@/lib/bulk-action";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import {
+  fetchAllPages,
+  wholeListPagination,
+} from "@/lib/utils/fetch-all-pages";
 
 const {
+  getOauthClient,
   getOauthClients,
   createOauthClient,
   updateOauthClient,
@@ -19,6 +24,11 @@ type OauthClientsQuery = NonNullable<
 type OauthClientsParams = Partial<OauthClientsQuery> & {
   enabled?: boolean;
   toastOnError?: boolean;
+  /**
+   * Read every matching client, page by page, instead of one page: for
+   * pickers, id→name lookups and counts that treat the list as complete.
+   */
+  everyPage?: boolean;
 };
 
 export function useOauthClients(params?: OauthClientsParams) {
@@ -32,12 +42,14 @@ export function useOauthClients(params?: OauthClientsParams) {
   const access = params?.access;
   const sharedWith = params?.sharedWith;
   const owner = params?.owner;
+  const everyPage = params?.everyPage ?? false;
+  const toastOnError = params?.toastOnError ?? true;
 
   return useQuery({
     queryKey: [
       "oauth-clients",
-      limit,
-      offset,
+      everyPage ? "every-page" : limit,
+      everyPage ? 0 : offset,
       search,
       capability,
       providerApiKeyId,
@@ -46,6 +58,26 @@ export function useOauthClients(params?: OauthClientsParams) {
       { access, sharedWith, owner },
     ],
     queryFn: async () => {
+      const filters = {
+        search: search || undefined,
+        capability,
+        providerApiKeyId: providerApiKeyId || undefined,
+        grantType: grantType || undefined,
+        labels,
+        access,
+        sharedWith,
+        owner,
+      };
+      if (everyPage) {
+        const rows = await fetchAllPages(async (page) => {
+          const { data, error } = await getOauthClients({
+            query: { ...page, ...filters },
+          });
+          throwOnApiError(error, { toastOnError });
+          return { data: data?.data ?? [], total: data?.pagination?.total };
+        });
+        return { data: rows, pagination: wholeListPagination(rows.length) };
+      }
       const { data, error } = await getOauthClients({
         query: {
           limit,
@@ -60,7 +92,7 @@ export function useOauthClients(params?: OauthClientsParams) {
           owner,
         },
       });
-      throwOnApiError(error, { toastOnError: params?.toastOnError ?? true });
+      throwOnApiError(error, { toastOnError });
       return (
         data ?? {
           data: [],
@@ -79,6 +111,19 @@ export function useOauthClients(params?: OauthClientsParams) {
   });
 }
 
+/** One client, for its own page. `null` when it does not exist (or is hidden). */
+export function useOauthClient(id: string) {
+  return useQuery({
+    queryKey: ["oauth-clients", "detail", id],
+    queryFn: async () => {
+      const { data, error } = await getOauthClient({ path: { id } });
+      // The page renders its own QueryLoadError panel.
+      throwOnApiError(error, { toastOnError: false, allowNotFound: true });
+      return data ?? null;
+    },
+  });
+}
+
 export function useCreateOauthClient() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -94,12 +139,7 @@ export function useCreateOauthClient() {
     },
     onSuccess: () => {
       toast.success("OAuth client created");
-      for (const key of [
-        "oauth-clients",
-        "mcp-oauth-clients",
-        "llm-oauth-clients",
-      ])
-        queryClient.invalidateQueries({ queryKey: [key] });
+      queryClient.invalidateQueries({ queryKey: ["oauth-clients"] });
     },
   });
 }
@@ -126,12 +166,7 @@ export function useUpdateOauthClient() {
     },
     onSuccess: () => {
       toast.success("OAuth client updated");
-      for (const key of [
-        "oauth-clients",
-        "mcp-oauth-clients",
-        "llm-oauth-clients",
-      ])
-        queryClient.invalidateQueries({ queryKey: [key] });
+      queryClient.invalidateQueries({ queryKey: ["oauth-clients"] });
     },
   });
 }
@@ -151,12 +186,7 @@ export function useRotateOauthClientSecret() {
     },
     onSuccess: () => {
       toast.success("OAuth client secret rotated");
-      for (const key of [
-        "oauth-clients",
-        "mcp-oauth-clients",
-        "llm-oauth-clients",
-      ])
-        queryClient.invalidateQueries({ queryKey: [key] });
+      queryClient.invalidateQueries({ queryKey: ["oauth-clients"] });
     },
   });
 }
@@ -174,12 +204,7 @@ export function useDeleteOauthClient() {
     },
     onSuccess: () => {
       toast.success("OAuth client deleted");
-      for (const key of [
-        "oauth-clients",
-        "mcp-oauth-clients",
-        "llm-oauth-clients",
-      ])
-        queryClient.invalidateQueries({ queryKey: [key] });
+      queryClient.invalidateQueries({ queryKey: ["oauth-clients"] });
     },
   });
 }
@@ -200,12 +225,7 @@ export function useBulkDeleteOauthClients() {
       }),
     // Settled rather than success: a partly applied batch still moved rows.
     onSettled: () => {
-      for (const key of [
-        "oauth-clients",
-        "mcp-oauth-clients",
-        "llm-oauth-clients",
-      ])
-        queryClient.invalidateQueries({ queryKey: [key] });
+      queryClient.invalidateQueries({ queryKey: ["oauth-clients"] });
     },
   });
 }

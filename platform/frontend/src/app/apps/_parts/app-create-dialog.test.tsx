@@ -12,13 +12,13 @@ vi.mock("@/components/initial-resource-permissions", () => ({
   InitialResourcePermissions: () => null,
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/app.query", () => ({
   useCreateApp: useCreateAppMock,
 }));
 
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/navigation";
 import { AppCreateDialog } from "./app-create-dialog";
 
 describe("AppCreateDialog", () => {

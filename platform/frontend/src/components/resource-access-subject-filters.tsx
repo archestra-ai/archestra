@@ -135,8 +135,9 @@ function SubjectFilter({
           <span>{label}</span>
           {value.length > 0 && (
             <Badge
+              size="xs"
               variant="secondary"
-              className="h-4 min-w-4 rounded-full px-1 text-[10px] tabular-nums"
+              className="h-4 min-w-4 rounded-full px-1 tabular-nums"
             >
               {value.length}
             </Badge>
@@ -278,8 +279,8 @@ function SubjectPicker({
           className="min-h-40"
         />
       ) : (
-        // biome-ignore lint/a11y/useSemanticElements: a group of checkbox rows, not a form fieldset
         <div
+          // oxlint-disable-next-line archestra/use-semantic-elements -- a group of checkbox rows, not a form fieldset
           role="group"
           aria-label={listLabel}
           className="max-h-[300px] overflow-y-auto p-1"
@@ -347,7 +348,7 @@ function OptionGroup({
 }) {
   if (!label) return <div className="py-1">{children}</div>;
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a section of checkbox rows inside a popover, not a form fieldset
+    // oxlint-disable-next-line archestra/use-semantic-elements -- a section of checkbox rows inside a popover, not a form fieldset
     <div role="group" aria-label={label} className="py-1">
       <div
         aria-hidden="true"

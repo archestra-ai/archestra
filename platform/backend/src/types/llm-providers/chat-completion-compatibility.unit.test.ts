@@ -28,18 +28,17 @@ const choice = {
 };
 
 describe.each(providers)("$provider completion compatibility", ({ schema }) => {
-  test.each([
-    {},
-    { logprobs: null },
-    { logprobs: { content: [] } },
-  ])("accepts omitted, null, and present logprobs: %j", (logprobs) => {
-    const result = schema.safeParse({
-      ...envelope,
-      choices: [{ ...choice, ...logprobs }],
-    });
-    expect(result.success).toBe(true);
-    expect(result.data?.choices[0]).toMatchObject({ ...choice, ...logprobs });
-  });
+  test.each([{}, { logprobs: null }, { logprobs: { content: [] } }])(
+    "accepts omitted, null, and present logprobs: %j",
+    (logprobs) => {
+      const result = schema.safeParse({
+        ...envelope,
+        choices: [{ ...choice, ...logprobs }],
+      });
+      expect(result.success).toBe(true);
+      expect(result.data?.choices[0]).toMatchObject({ ...choice, ...logprobs });
+    },
+  );
 
   test("still rejects a malformed assistant message", () => {
     const result = schema.safeParse({

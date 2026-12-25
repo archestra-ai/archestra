@@ -1,3 +1,5 @@
+import { isAzureAnthropicBackingModel } from "@archestra/shared/azure-models";
+
 export function buildAzureDeploymentsUrl(params: {
   baseUrl: string;
 }): string | null {
@@ -52,6 +54,29 @@ export function buildAzureFoundryDeploymentsUrl(
   try {
     const url = new URL(baseUrl);
     return `${url.origin}/openai/deployments?api-version=${AZURE_DEPLOYMENTS_API_VERSION}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Anthropic Messages base URL of the Foundry resource behind an Azure base
+ * URL, which is where Claude deployments are served. Null when the URL names
+ * no Azure AI resource.
+ */
+export function buildAzureFoundryAnthropicBaseUrl(
+  baseUrl: string | null | undefined,
+): string | null {
+  if (!baseUrl) return null;
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    const suffix = AZURE_AI_RESOURCE_HOST_SUFFIXES.find((candidate) =>
+      host.endsWith(candidate),
+    );
+    const resource = suffix ? host.slice(0, -suffix.length) : "";
+    return resource && !resource.includes(".")
+      ? `https://${resource}.services.ai.azure.com/anthropic`
+      : null;
   } catch {
     return null;
   }
@@ -286,24 +311,24 @@ export function isAzureOpenAiFirstPartyModelName(
 }
 
 /**
- * Whether an Azure deployment name denotes a model that produces separate
- * thinking output when asked for it.
- *
- * Foundry serves open models on vLLM, and a reasoning model only splits its
- * thinking into `reasoning_content` when the request carries
- * `reasoning_effort` — without it the thinking is narrated inline in
- * `content`, indistinguishable from the answer. Archestra therefore defaults
- * the parameter for these deployments.
- *
- * Deliberately an allowlist rather than "every non-OpenAI deployment": a
- * deployment whose backend does not accept `reasoning_effort` rejects the
- * whole request, so a family belongs here only once it is known to accept it.
- * DeepSeek (including Microsoft's R1 derivative) is verified; add others as
- * they are confirmed.
+ * Whether chat reaches this Azure deployment over the Responses API rather
+ * than Chat Completions. OpenAI's own models use Responses (Chat Completions
+ * can reject function tools with reasoning on), and Claude deployments serve
+ * Responses but reject Chat Completions. Everything else — Foundry's open
+ * models — stays on Chat Completions.
  */
-export function isAzureThinkingModelName(deploymentName: string): boolean {
-  const name = deploymentName.toLowerCase();
-  return name.startsWith("deepseek") || name.startsWith("mai-ds");
+export function azureChatUsesResponsesApi(params: {
+  deploymentName: string;
+  underlyingModelName?: string | null;
+}): boolean {
+  return (
+    isAzureOpenAiFirstPartyModelName(
+      params.underlyingModelName ?? params.deploymentName,
+    ) ||
+    isAzureAnthropicBackingModel({
+      underlyingModelName: params.underlyingModelName,
+    })
+  );
 }
 
 function getRequestUrl(input: URL | RequestInfo): string {
@@ -364,4 +389,31 @@ function getAzureOpenAiPathname(url: URL): string | null {
   }
 
   return null;
+}
+
+const AZURE_AI_RESOURCE_HOST_SUFFIXES = [
+  ".services.ai.azure.com",
+  ".openai.azure.com",
+  ".cognitiveservices.azure.com",
+];
+
+/**
+ * Where Foundry serves Microsoft's decision models: on the resource itself,
+ * whatever deployment path the connection's base URL names.
+ */
+export function buildAzureDecisionsUrl(baseUrl: string): string {
+  return `${new URL(baseUrl).origin}/providers/microsoft/v1/systemone`;
+}
+
+/**
+ * Where Foundry serves Cohere rerank deployments: on the resource itself,
+ * whatever deployment path the connection's base URL names.
+ */
+export function buildAzureRerankUrl(baseUrl: string): string {
+  return `${new URL(baseUrl).origin}/providers/cohere/v2/rerank`;
+}
+
+/** Where Foundry serves Cohere parse deployments, like rerank. */
+export function buildAzureParseUrl(baseUrl: string): string {
+  return `${new URL(baseUrl).origin}/providers/cohere/v2/parse`;
 }

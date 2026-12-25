@@ -37,6 +37,7 @@ const userTokensTable = pgTable(
     lastUsedAt: timestamp("last_used_at", { mode: "date" }),
   },
   (table) => [
+    index("user_token_secret_id_idx").on(table.secretId),
     // One token per user per organization
     unique().on(table.organizationId, table.userId),
     index("idx_user_token_org_id").on(table.organizationId),

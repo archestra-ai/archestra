@@ -1,13 +1,10 @@
 /**
- * Query keys of the reads the connection approval page makes before it can
- * show its final state, kept free of React so the server seed
- * (`lib/connection-approval-seed.ts`) writes exactly the keys the hooks read.
+ * Query keys shared by hooks that read the same data, kept free of React so
+ * a server seed can write exactly the keys the hooks read.
  */
 export const defaultMcpGatewayQueryKey = ["mcp-gateways", "default"] as const;
 
 export const llmProxyQueryKey = ["llm-proxy"] as const;
-
-export const skillNamesQueryKey = ["skills", "names"] as const;
 
 export function clientConnectionQueryKey(id: string) {
   return ["client-connection", id] as const;
@@ -18,6 +15,7 @@ export function pluginsQueryKey(filters: {
   access?: unknown;
   sharedWith?: unknown;
   owner?: unknown;
+  status?: "active" | "deleted";
 }) {
   return ["plugins", filters] as const;
 }
@@ -30,11 +28,6 @@ export function agentOptionsPageQueryKey(query: Record<string, unknown>) {
 /** `ids` as `useAgentOptionsByIds` normalises them: unique and sorted. */
 export function agentOptionsByIdsQueryKey(ids: string[], filters: unknown) {
   return ["agents", "options", "ids", ids, filters] as const;
-}
-
-/** A setup the server prepared for an approval document's first payload. */
-export function connectionSetupSeedQueryKey(connectRequest: string) {
-  return ["connection-setup-seed", connectRequest] as const;
 }
 
 /**

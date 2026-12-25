@@ -1,6 +1,7 @@
 import {
   type ResourcePermissionGrant,
   TOOL_DELETE_APP_SHORT_NAME,
+  TOOL_DOWNLOAD_FILE_SHORT_NAME,
   TOOL_EDIT_APP_SHORT_NAME,
   TOOL_GET_APP_DIAGNOSTICS_SHORT_NAME,
   TOOL_LIST_APP_VERSIONS_SHORT_NAME,
@@ -11,7 +12,9 @@ import {
   TOOL_REFINE_APP_SHORT_NAME,
   TOOL_RENDER_APP_SHORT_NAME,
   TOOL_RESTORE_APP_VERSION_SHORT_NAME,
+  TOOL_SAVE_FILE_SHORT_NAME,
   TOOL_SCAFFOLD_APP_SHORT_NAME,
+  TOOL_SEARCH_FILES_SHORT_NAME,
   TOOL_SET_APP_LABELS_SHORT_NAME,
   TOOL_SET_APP_LOCK_SHORT_NAME,
   TOOL_SET_APP_TOOLS_SHORT_NAME,
@@ -20,6 +23,7 @@ import {
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { DEFAULT_APP_TEMPLATE_ID, resolveCreateAppHtml } from "@/app-templates";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { userHasPermission } from "@/auth/utils";
 import mcpClient, { type TokenAuthContext } from "@/clients/mcp-client";
 import logger from "@/logging";
@@ -54,6 +58,10 @@ import {
   formatDiagnosticEntryLines,
 } from "@/services/apps/app-diagnostics";
 import {
+  assertEnvironmentAssignable,
+  resolveNewAppEnvironmentId,
+} from "@/services/apps/app-environment";
+import {
   createAppBacking,
   deleteAppBacking,
 } from "@/services/apps/app-mcp-backing";
@@ -76,7 +84,6 @@ import { mergeStaleBaseDocument } from "@/services/apps/app-version-merge";
 import { restoreAppVersion } from "@/services/apps/app-version-restore";
 import { resolveNewAppLifecycleDefaults } from "@/services/apps/new-app-defaults";
 import { loadConversationAttachmentSource } from "@/services/conversation-attachment-source";
-import { resolveDefaultEnvironmentForNewResource } from "@/services/environments/environment";
 import { projectService } from "@/services/project";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { FileBytesMissingError } from "@/skills-sandbox/file-storage";
@@ -605,13 +612,25 @@ const registry = defineArchestraTools([
       // apps decides instead, and only then the Default one. Resolution
       // additionally accepts the Default baseline
       // (toolInEnvironmentOrDefaultPredicate).
-      const environmentId =
-        (await AgentModel.findEnvironmentId(context.agent.id)) ??
-        (await resolveDefaultEnvironmentForNewResource({
-          organizationId,
-          resource: "app",
+      //
+      // As on POST /api/apps: an environment of the agent's the caller may not
+      // deploy to falls back to the default, and the result is checked.
+      const environmentId = await resolveNewAppEnvironmentId({
+        userId,
+        organizationId,
+        requested: undefined,
+        builderAgentId: context.agent.id,
+      });
+      try {
+        await assertEnvironmentAssignable({
           userId,
-        }));
+          organizationId,
+          environmentId,
+        });
+      } catch (error) {
+        if (error instanceof ApiError) return errorResult(error.message);
+        throw error;
+      }
       const toolsResolution = await resolveToolsParam({
         agentId: context.agent.id,
         userId,
@@ -642,6 +661,12 @@ const registry = defineArchestraTools([
       // selection to the REST/UI path, so no teams here; the environment is the
       // authoring agent's (resolved above).
       const appName = args.name;
+      await assertLabelsWritable({
+        organizationId,
+        kind: "app",
+        currentIds: [],
+        nextLabels: args.labels,
+      });
       const lifecycleDefaults =
         await resolveNewAppLifecycleDefaults(organizationId);
       let app: App | null;
@@ -1560,6 +1585,12 @@ const registry = defineArchestraTools([
       // One value per key is a table invariant (PK is (app_id, key_id)), so
       // collapse repeats before the write rather than failing the call.
       const labels = deduplicateLabels(args.labels);
+      await assertLabelsWritable({
+        organizationId: app.organizationId,
+        kind: "app",
+        currentIds: [app.id],
+        nextLabels: labels,
+      });
       await AppLabelModel.syncAppLabels(app.id, labels);
 
       return structuredSuccessResult(
@@ -1844,7 +1875,10 @@ const registry = defineArchestraTools([
       // Execute as the app owner with the caller's own (per-viewer) credentials,
       // mirroring the runtime's dynamic resolution — the audit row is recorded
       // against the app by executeToolCallForOwner.
-      const tokenAuth = previewTokenAuth(userId, organizationId);
+      const tokenAuth = {
+        ...previewTokenAuth(userId, organizationId),
+        source: context.tokenAuth?.source,
+      };
       const result = await mcpClient.executeToolCallForOwner(
         {
           id: `preview-${userId}-${app.id}-${Date.now()}`,
@@ -1853,7 +1887,11 @@ const registry = defineArchestraTools([
         },
         appOwner(app.id),
         tokenAuth,
-        { abortSignal: context.abortSignal },
+        {
+          // Unlike the running app's calls, this one answers in the author's chat.
+          conversationId: context.isolationKey ?? context.conversationId,
+          abortSignal: context.abortSignal,
+        },
       );
       return formatPreviewResult(resolvedToolName, result);
     },
@@ -2138,7 +2176,7 @@ async function resolveHtmlSource(params: {
 }): Promise<{ html: string; filename: string } | { error: CallToolResult }> {
   const notFound = () => ({
     error: errorResult(
-      `No file ${params.fileId} that you can read. Check the id from download_file, save_file, or search_files.`,
+      `No file ${params.fileId} that you can read. Check the id from ${archestraMcpBranding.getToolName(TOOL_DOWNLOAD_FILE_SHORT_NAME)}, ${archestraMcpBranding.getToolName(TOOL_SAVE_FILE_SHORT_NAME)}, or ${archestraMcpBranding.getToolName(TOOL_SEARCH_FILES_SHORT_NAME)}.`,
     ),
   });
 

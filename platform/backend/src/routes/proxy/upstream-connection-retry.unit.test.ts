@@ -304,24 +304,24 @@ describe("withFirstChunk", () => {
     expect(close).not.toHaveBeenCalled();
   });
 
-  test.each([
-    false,
-    true,
-  ])("closes a failed prefetch and preserves its error when cleanup rejects: %s", async (cleanupRejects) => {
-    const error = new Error("connection reset before first chunk");
-    const next = vi.fn().mockRejectedValue(error);
-    const close = cleanupRejects
-      ? vi.fn().mockRejectedValue(new Error("cleanup failed"))
-      : vi.fn().mockResolvedValue({ done: true });
+  test.each([false, true])(
+    "closes a failed prefetch and preserves its error when cleanup rejects: %s",
+    async (cleanupRejects) => {
+      const error = new Error("connection reset before first chunk");
+      const next = vi.fn().mockRejectedValue(error);
+      const close = cleanupRejects
+        ? vi.fn().mockRejectedValue(new Error("cleanup failed"))
+        : vi.fn().mockResolvedValue({ done: true });
 
-    await expect(
-      withFirstChunk({
-        [Symbol.asyncIterator]: () => ({ next, return: close }),
-      }),
-    ).rejects.toBe(error);
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(close).toHaveBeenCalledTimes(1);
-  });
+      await expect(
+        withFirstChunk({
+          [Symbol.asyncIterator]: () => ({ next, return: close }),
+        }),
+      ).rejects.toBe(error);
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(close).toHaveBeenCalledTimes(1);
+    },
+  );
 
   test("closes upstream when the consumer stops after the prefetched chunk", async () => {
     let closed = false;

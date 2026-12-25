@@ -1,7 +1,6 @@
 "use client";
 
 import { DocsPage, getDocsUrl } from "@archestra/shared";
-import { usePathname } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import { PageBackLink } from "@/components/page-back-link";
@@ -14,7 +13,10 @@ import {
 } from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname } from "@/lib/navigation";
+import { useServerRulesAccess } from "@/lib/openappa-github-sync.query";
 import { GUARDRAILS_BETA_TOOLTIP } from "@/lib/openappa-maturity";
+import { POLICY_WORKSPACE_PATH } from "@/lib/openappa-policy-views";
 import {
   OpenAppaHeaderModeContext,
   OpenAppaPageActionSlotContext,
@@ -41,12 +43,11 @@ export function OpenAppaPageLayout({ children }: { children: ReactNode }) {
   // Other pages can ask for the same header with `useOpenAppaDetailHeader`.
   const fileDetail = pathname === "/openappa/validation/file";
   const detail = fileDetail || requestedMode !== null;
-  const { data: canReadYells } = useHasPermissions({
-    log: ["read"],
-  });
   const { data: canReadPolicy } = useHasPermissions({
     guardrailsPolicy: ["read"],
   });
+  // A reader of MCP servers' rules alone: the Policy page, for those files.
+  const scoped = useServerRulesAccess().scoped === true;
   const appName = useAppName();
   const { isFresh } = useOpenAppaSetupState();
   const page =
@@ -70,11 +71,12 @@ export function OpenAppaPageLayout({ children }: { children: ReactNode }) {
             </>
           ),
         }
-      : pathname === "/openappa/policy"
+      : pathname === "/openappa/policy" || pathname === POLICY_WORKSPACE_PATH
         ? {
             title: "Policy",
-            description:
-              "Review your guardrail policy and the effective rules applied to tool calls, including rules from batteries.",
+            description: scoped
+              ? "Review the guardrail rules for the MCP servers you can open."
+              : "Review your guardrail policy and the effective rules applied to tool calls, including rules from batteries.",
           }
         : pathname === "/openappa/tests" ||
             pathname.startsWith("/openappa/validation")
@@ -92,25 +94,17 @@ export function OpenAppaPageLayout({ children }: { children: ReactNode }) {
                     ? "Write a scenario and save it as a validation file."
                     : "Write policy scenarios and check their expected decisions.",
             }
-          : pathname.startsWith("/openappa/yells/")
-            ? { title: "Yell", description: undefined }
-            : pathname === "/openappa/yells"
-              ? {
-                  title: "Yells",
-                  description:
-                    "Yells are agent reports of blocks it could not make sense of or get past. Investigate them in chat and mark them resolved once fixed.",
-                }
-              : {
-                  title: "Guardrails",
-                  description: (
-                    <>
-                      {`${appName} uses OpenAPPA to check tool calls against your policy and keep data visible only to people allowed to see it.`}{" "}
-                      <ExternalDocsLink href={openAppaUrl("/how-it-works")}>
-                        How it works
-                      </ExternalDocsLink>
-                    </>
-                  ),
-                };
+          : {
+              title: "Guardrails",
+              description: (
+                <>
+                  {`${appName} uses OpenAPPA to check tool calls against your policy and keep data visible only to people allowed to see it.`}{" "}
+                  <ExternalDocsLink href={openAppaUrl("/how-it-works")}>
+                    How it works
+                  </ExternalDocsLink>
+                </>
+              ),
+            };
   // Until a policy is saved, the Overview shows only that first step.
   const firstStepOnly = isFresh === true && pathname === "/openappa";
 
@@ -138,6 +132,8 @@ export function OpenAppaPageLayout({ children }: { children: ReactNode }) {
           </span>
         )
       }
+      // The policy source is an editor: it takes the height the viewport has.
+      fillContent={pathname === POLICY_WORKSPACE_PATH}
       documentTitle={fileDetail ? "Validation" : page.title}
       backLink={
         fileDetail || requestedMode?.back ? (
@@ -161,24 +157,24 @@ export function OpenAppaPageLayout({ children }: { children: ReactNode }) {
               ...(canReadPolicy
                 ? [
                     { label: "Overview", href: "/openappa" },
-                    { label: "Batteries", href: "/openappa/batteries" },
                     { label: "Policy", href: "/openappa/policy" },
+                    { label: "Batteries", href: "/openappa/batteries" },
                     { label: "Validations", href: "/openappa/validation" },
                   ]
-                : []),
-              ...(canReadYells
-                ? [{ label: "Yells", href: "/openappa/yells" }]
-                : []),
+                : scoped
+                  ? [{ label: "Policy", href: "/openappa/policy" }]
+                  : []),
             ]
       }
       actionButton={
         pathname === "/openappa/validation" || fileDetail ? (
           <div ref={setPageActionSlot} />
         ) : firstStepOnly ||
-          pathname.startsWith("/openappa/yells") ||
           pathname === "/openappa/tests" ||
           pathname.startsWith("/openappa/validation") ||
-          pathname === "/openappa/policy" ? null : pathname === "/openappa" ? (
+          pathname === "/openappa/policy" ||
+          pathname === POLICY_WORKSPACE_PATH ? null : pathname ===
+          "/openappa" ? (
           <OverviewHeaderActions />
         ) : null
       }

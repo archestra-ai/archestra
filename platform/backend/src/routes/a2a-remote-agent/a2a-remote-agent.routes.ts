@@ -8,6 +8,7 @@ import {
   requireAgentModifyPermission,
   requireAgentTypePermission,
 } from "@/auth";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { clearChatMcpClient } from "@/clients/chat-mcp-client";
 import { A2aOutboundRunModel, A2aRemoteAgentModel, AgentModel } from "@/models";
 import {
@@ -154,6 +155,11 @@ const a2aRemoteAgentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (agent.agentType === "llm_proxy") {
         throw new ApiError(400, "LLM proxies cannot have subagents");
       }
+      await assertNotManaged({
+        organizationId,
+        kind: "agent",
+        ids: [agent.id],
+      });
       const result = await syncA2aDelegations({
         agentId: params.agentId,
         organizationId,

@@ -19,7 +19,9 @@ import TeamModel from "@/models/team";
 /** @public — consumed via dynamic import in src/auth/better-auth.ts */
 export const ssoConfig = {
   organizationProvisioning: {
-    disabled: false,
+    get disabled() {
+      return !enterpriseTier.isCoreActive();
+    },
     defaultRole: MEMBER_ROLE_NAME as "member",
     // IMPORTANT: This callback is ONLY invoked when creating NEW organization memberships
     // (i.e., first-time SSO logins for a user). For existing users who already have memberships,
@@ -36,9 +38,9 @@ export const ssoConfig = {
       );
 
       // Cast to the expected union type (better-auth expects "member" | "admin")
-      const resolvedRole = (await IdentityProviderModel.resolveSsoRole(data)) as
-        | "member"
-        | "admin";
+      const resolvedRole = (await IdentityProviderModel.resolveSsoRole(
+        data,
+      )) as "member" | "admin";
 
       logger.debug(
         {
@@ -53,7 +55,9 @@ export const ssoConfig = {
     },
   },
   defaultOverrideUserInfo: true,
-  disableImplicitSignUp: false,
+  get disableImplicitSignUp() {
+    return !enterpriseTier.isCoreActive();
+  },
   providersLimit: 10,
   trustEmailVerified: true, // Trust email verification from SSO providers
   // Enable configured-domain trust for implicit OIDC and SAML account linking.
@@ -433,7 +437,6 @@ export async function syncSsoTeams(
   try {
     const {
       added,
-      roleChanged,
       removed,
       matchedExternalGroupCount,
       matchedTeamCount,
@@ -457,13 +460,12 @@ export async function syncSsoTeams(
         matchedTeamCount,
         unmappedGroupCount,
         teamsAdded: added.length,
-        teamRolesChanged: roleChanged.length,
         teamsRemoved: removed.length,
       },
       "[syncSsoTeams] Evaluated IdP groups for team sync",
     );
 
-    if (added.length > 0 || roleChanged.length > 0 || removed.length > 0) {
+    if (added.length > 0 || removed.length > 0) {
       logger.info(
         {
           userId,
@@ -472,7 +474,6 @@ export async function syncSsoTeams(
           organizationId,
           groupCount: groups.length,
           teamsAdded: added.length,
-          teamRolesChanged: roleChanged.length,
           teamsRemoved: removed.length,
         },
         "[syncSsoTeams] SSO team sync completed - memberships changed",

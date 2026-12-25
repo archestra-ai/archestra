@@ -107,7 +107,10 @@ function EditProjectDialogForm({
     filters: { agentType: "agent", excludeBuiltIn: true },
     enabled: open && canReadAgents === true,
   });
-  const accessibleAgents = selectedAgent.data ?? [];
+  const accessibleAgents = useMemo(
+    () => selectedAgent.data ?? [],
+    [selectedAgent.data],
+  );
   const awaitingSelectedAgent =
     canReadAgents === true && !!defaultAgentId && !selectedAgent.isSuccess;
   const [labels, setLabels] = useState<ProfileLabel[]>(project.labels);
@@ -316,6 +319,7 @@ function EditProjectDialogForm({
       <ResourceAccessSection
         resource="project"
         id={project.id}
+        labels={project.labels}
         registerSave={registerPermissionsSave}
         onDirtyChange={setPermissionsDirty}
       />

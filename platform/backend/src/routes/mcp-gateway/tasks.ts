@@ -1,3 +1,4 @@
+import { MCP_UPLOAD_REQUIRED_RESULT_TYPE } from "@archestra/shared";
 import config from "@/config";
 import logger from "@/logging";
 import { McpGatewayTaskModel } from "@/models";
@@ -116,6 +117,8 @@ export async function runToolCallMaybeTask(params: {
   toolName: string;
   execute: (signal: AbortSignal) => Promise<Record<string, unknown>>;
   thresholdMs?: number;
+  /** Asked only at the threshold. If false, the caller waits for the result. */
+  mayDetach?: () => Promise<boolean>;
 }): Promise<Record<string, unknown>> {
   const {
     eligible,
@@ -124,6 +127,7 @@ export async function runToolCallMaybeTask(params: {
     toolName,
     execute,
     thresholdMs = taskSyncThresholdMs(),
+    mayDetach,
   } = params;
 
   const controller = new AbortController();
@@ -145,6 +149,7 @@ export async function runToolCallMaybeTask(params: {
     clearTimeout(timer);
     return winner.result;
   }
+  if (mayDetach && !(await mayDetach())) return execution;
 
   const task = await McpGatewayTaskModel.create({
     agentId,
@@ -181,7 +186,18 @@ export async function runToolCallMaybeTask(params: {
                   "The tool requested interactive input while running as a background task. Re-run it without task mode to answer interactively.",
               },
             }
-          : { kind: "completed", result };
+          : // An upload request has to precede the task (File Uploads): one
+            // that arrives after detaching has no caller left to upload.
+            result?.resultType === MCP_UPLOAD_REQUIRED_RESULT_TYPE
+            ? {
+                kind: "failed",
+                error: {
+                  code: -32603,
+                  message:
+                    "The tool asked for files after it was already running as a background task, so it didn't run. Call it again.",
+                },
+              }
+            : { kind: "completed", result };
     } catch (error) {
       outcome = {
         kind: "failed",
@@ -287,31 +303,33 @@ type TaskOutcome =
   | { kind: "completed"; result: Record<string, unknown> }
   | { kind: "failed"; error: Record<string, unknown> };
 
+// The extension puts the fields of a task on the result itself, next to
+// `resultType`. A client reads `taskId` and `status` there, and refuses a
+// handle that nests them.
+
 function buildCreateTaskResult(task: McpGatewayTask): Record<string, unknown> {
   return {
     resultType: TASK_RESULT_TYPE,
-    task: {
-      taskId: task.id,
-      status: task.status,
-      ttlMs: TASK_TTL_MS,
-      pollIntervalMs: TASK_POLL_INTERVAL_MS,
-      createdAt: task.createdAt.toISOString(),
-    },
+    taskId: task.id,
+    status: task.status,
+    ttlMs: TASK_TTL_MS,
+    pollIntervalMs: TASK_POLL_INTERVAL_MS,
+    createdAt: task.createdAt.toISOString(),
+    lastUpdatedAt: task.updatedAt.toISOString(),
   };
 }
 
 function buildTaskState(task: McpGatewayTask): Record<string, unknown> {
   return {
     resultType: COMPLETE_RESULT_TYPE,
-    task: {
-      taskId: task.id,
-      status: task.status,
-      ttlMs: Math.max(0, task.expiresAt.getTime() - Date.now()),
-      pollIntervalMs: TASK_POLL_INTERVAL_MS,
-      ...(task.status === "completed" &&
-        task.result && { result: task.result }),
-      ...(task.status === "failed" && task.error && { error: task.error }),
-    },
+    taskId: task.id,
+    status: task.status,
+    ttlMs: Math.max(0, task.expiresAt.getTime() - Date.now()),
+    pollIntervalMs: TASK_POLL_INTERVAL_MS,
+    createdAt: task.createdAt.toISOString(),
+    lastUpdatedAt: task.updatedAt.toISOString(),
+    ...(task.status === "completed" && task.result && { result: task.result }),
+    ...(task.status === "failed" && task.error && { error: task.error }),
   };
 }
 

@@ -31,6 +31,14 @@ export const CHATOPS_MESSAGE_RETENTION = {
 };
 
 /**
+ * Files a run saved, posted under its reply: at most this many per reply, each
+ * at most this size (as for images a model draws). Bigger files stay in
+ * Archestra, and the thread says so.
+ */
+export const CHATOPS_MAX_RUN_FILES = 10;
+export const CHATOPS_MAX_RUN_FILE_BYTES = 20 * 1024 * 1024;
+
+/**
  * Thread history limits
  */
 export const CHATOPS_THREAD_HISTORY = {
@@ -87,6 +95,14 @@ export const THREAD_MUTE_HINT =
 
 /** Slack's native Stop control cancels a turn without muting the thread. */
 export const SLACK_THREAD_MUTE_HINT = `Press Stop to cancel only the current answer. ${THREAD_MUTE_HINT}`;
+
+/**
+ * The hint on a Slack Agent Runtime run's "I'm on it". A run can take hours, so
+ * the thread does not keep showing it as an answer in progress with a Stop
+ * button: a mute (which cancels the run) or the run's page stops it.
+ */
+export const SLACK_RUNTIME_RUN_HINT =
+  'Reply "mute" or react 🔇 to any message in this thread to stop this run and auto-replies; @mention me to resume';
 
 /** Jira has no mute-reaction ingress; its project label is a persistent stop. */
 export const JIRA_THREAD_MUTE_HINT =
@@ -189,3 +205,14 @@ export const CHATOPS_ATTACHMENT_LIMITS = {
    */
   MAX_CONVERTIBLE_IMAGE_SIZE: 20 * 1024 * 1024,
 } as const;
+
+/**
+ * How long a message that superseded the same sender's earlier message in the
+ * thread waits for more of the burst before it calls the model. A newer message
+ * ends the wait early, so a burst of N messages makes one model call for the
+ * last one. A message with nothing to supersede starts at once.
+ */
+export const CHATOPS_FOLLOW_UP_DEBOUNCE_MS = 1500;
+
+/** Longest a follow-up waits for the turns it cancelled to finish tearing down. */
+export const CHATOPS_SUPERSEDED_RUN_SETTLE_TIMEOUT_MS = 5000;

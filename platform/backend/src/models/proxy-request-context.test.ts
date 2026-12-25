@@ -64,6 +64,7 @@ test("one request snapshot preserves scoped model, team, label and deployment me
     )),
     contextLength: 1_000_000,
     customContextLength: 800_000,
+    configuredParameters: null,
   });
   expect(
     await getGuardrailsDeploymentFromSnapshot({ row: context.guardrails }),
@@ -108,7 +109,6 @@ test("one request snapshot preserves scoped model, team, label and deployment me
   await GuardrailsDeploymentModel.set({
     enabled: true,
     unsupportedClientAction: "block",
-    breakTheGlassEnabled: false,
   });
   expect((await ProxyRequestContextModel.read(params)).guardrails).toEqual(
     await GuardrailsDeploymentModel.get(),

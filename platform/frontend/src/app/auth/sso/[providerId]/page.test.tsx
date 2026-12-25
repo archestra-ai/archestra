@@ -2,7 +2,6 @@
 import { LINKED_IDP_SSO_MODE } from "@archestra/shared";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useParams, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createLinkedIdentityProviderIntent } from "@/lib/auth/linked-idp";
 import {
@@ -10,9 +9,10 @@ import {
   hasSsoSignInAttempt,
 } from "@/lib/auth/sso-sign-in-attempt";
 import { authClient } from "@/lib/clients/auth/auth-client";
+import { useParams, useSearchParams } from "@/lib/navigation";
 import IdpInitiatedSsoPage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/components/app-logo", () => ({
   AppLogo: () => <div data-testid="app-logo" />,

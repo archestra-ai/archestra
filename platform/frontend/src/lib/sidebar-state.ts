@@ -6,10 +6,18 @@ export function parseSidebarOpen(
   return value === "true" ? true : value === "false" ? false : null;
 }
 
+/** The saved sidebar choice, as `parseSidebarOpen` reads it. */
+export function readSidebarOpenCookie(): string | null {
+  const match = new RegExp(`(?:^|; )${SIDEBAR_COOKIE_NAME}=([^;]*)`).exec(
+    document.cookie,
+  );
+  return match?.[1] ?? null;
+}
+
 export function rememberSidebarOpenCookie(open: boolean) {
   try {
-    // Keep the server's next render in sync even when local storage is blocked.
-    // biome-ignore lint/suspicious/noDocumentCookie: non-sensitive layout preference shared with SSR
+    // Read back on the next page load (see readSidebarOpenCookie).
+    // oxlint-disable-next-line unicorn/no-document-cookie -- non-sensitive layout preference
     document.cookie = `${SIDEBAR_COOKIE_NAME}=${open}; path=/; max-age=${60 * 60 * 24 * 7}; samesite=lax`;
   } catch {
     // The in-memory choice still works when browser storage is unavailable.

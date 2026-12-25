@@ -44,11 +44,93 @@ crate-type = ["cdylib"]
 # and Claude Code's SendMessage and RemoteTrigger as internal sinks (#787);
 # then the planner-cap lint's redispatch index (#792), the battery scripts'
 # run lines (#793), kagent demo fixes (#794, #796), and a credential link
-# declaration that requires an internal audience (#798).
-appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "5c94b4c405ddf33171be7fa53aba8244959ba130", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "5c94b4c405ddf33171be7fa53aba8244959ba130" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "5c94b4c405ddf33171be7fa53aba8244959ba130", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "5c94b4c405ddf33171be7fa53aba8244959ba130" }
+# declaration that requires an internal audience (#798); then v0.39.0 and a
+# model sanitizer's rewritten value kept unwrapped (#797), the session module
+# split (#800), credential files and dotenv modes matched as path tokens with a
+# lower-trust return floor (#803), and recorders in place of the runtime file
+# ledger, with the consult recorder renamed `ConsultTranscriber` (#790); then
+# v0.40.1 and the LLM log tools labeled in the archestra battery (#852); then
+# v0.42.0 and empty child turns settled under their recorded return contract (#807);
+# then stale call offers refused as superseded (#884), a typed scope on reviews
+# (#888), and a return declared ahead kept in the family log (#887);
+# then an authority's `except_tags`, and plans that need only stock `approve`
+# authorities applied at the block and recorded (#889); then a remedy whose
+# annotator gave no answer refused as unanswered (#890), and a refusal of numbers
+# whose canonical form is an unsafe integer (#891); then battery sanitizers,
+# which stay off until a root binds them (#791), and logs written before #790
+# replaying (#897); then v0.43.1 and selector alternatives with `|` (#900),
+# file tracking as its own battery, with an annotator binding no declaration
+# names left idle instead of refused (#909), opencode background subagents
+# (#731), the archestra battery ruling `list_openappa_operations` and
+# `propose_tuner_suggestion` (#926), and stops held while a call they did not
+# answer still runs (#936); then v0.44.0, shared policy publication (#938),
+# reused SQLite snapshots (#939), and shell annotations inspecting every
+# pipeline stage, chained command and substitution, with separate result and
+# send labels (#940); then a spawn's tool call carrying the return it
+# declares (#947, #948); then appa-guide teaching newcomers how APPA decides
+# while setting it up (#942); then the label kept on env templates and code
+# named for credentials (#944), protected Claude Code sessions' shell kept
+# working across its updates (#946), the amp battery (#956), opencode's safe
+# shell routed through the file-tracker battery (#959), a subagent's return
+# that a host can defer to its parent's decision, declared on the spawn as
+# `DeclaredReturn` (#960), and the archestra battery ruling the four MCP
+# server rules tools (#965); then OpenAPPA 0.47, whose Rig 0.46 needs Rust 1.97.1
+# (#879), and a deferral notice that tells the parent what to say (#1016); then
+# refusals typed with their deciding outcome, prior-effect waivers, session
+# settings (`auto_apply`, `line_variant`) pinned when a family opens, retry hints
+# on refusals, and a child's return floor observed, not held, where a family
+# accepts narrowings (#1027); then v0.48.0, and Annotator pins that earlier logs
+# stored untagged read again (#1033); then the archestra battery ruling the
+# two resource permission tools (#1057); then a refused group within self and
+# a release's forwards crossed with its chain (#1065), an outcome's labels read
+# from what the view crossed (#1066), and each pinned member list stored once
+# per family, with a family's steps queued before they take a pool connection
+# (#1067); then v0.49.0, a structural analysis of a policy change (#1068);
+# then a spawn's return declared as no return, ahead or by its host, and
+# shorter block feedback and remedy replies (#1070), and a warning for a
+# `delta` audience of `public` (#1076), and parallel single spawns released
+# once their children present their bindings (#1086); then an embedded peer
+# message admitted by its id alone (#1089), context imports (#1090), deferred fan-out
+# returns (#1092), and the floor a parent should declare (#1093); then a yell's
+# subject session (#1091), and a missing fact that names its source, with a
+# `saturated` no-answer class (#1095); then a narrowing within a declared floor
+# accepted at the block (#1094), batched tool-call proposals (#1096),
+# committed-step labels and a byte budget for cached logs and folded views (#1097),
+# unanswerable audience recipient checks reported as gaps (#1099), and
+# body-detached PostgreSQL view checkpoints (#1101), and rules for reading
+# and posting in an agent's own channels (#1098).
+# The annotator applies deployer instructions before worked examples (#1113).
+# Replay keeps recorded decisions instead of deciding them again (#1125).
+# A recipient check reads both sides and an unconfigured audience argument is
+# unroutable (#1127); the replacement menu judges a declaration where the
+# decision lands (#1126).
+# Rules for the workload identity provider and federated credential tools
+# (#1137), with refusal feedback that names missing SafeBash declarations
+# (#1135), declared loopback and private hosts reached through the sandbox
+# proxy (#1129), and the call and its approval reason shown first (#1130).
+# The Google Workspace multi-user target and host-approved principal header, and
+# its reads and writes checked against who can open the file (#1153).
+# v0.51.0: validations that run a battery's own programs, and a person asked last,
+# also after a program refused a call or gave no answer (#1152). A review names the
+# arguments that its approval releases (#1156). Rules for the webhook trigger
+# tools (#1151). A battery's scripts act with each person's own key, and shared
+# keys that a battery works without (#1161).
+# The Google Workspace battery covers the Docs, Sheets and Slides servers, and
+# reads from Google keep the session's trust (#1166).
+# Its rules carry a tag of their Google server (#1168), and a service account key
+# checks everyone's files where it is set (#1169).
+# The `appa-battery` skill makes the data rules of a custom battery final, and
+# finds content that makes a service open an address (#1172). No runtime change.
+# `appa battery check --tools` checks MCP schema coverage and argument names per
+# target, adds validation-coverage warnings, and refreshes `appa-battery` refs (#1170).
+appa-runtime ={ package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "32889e801f35cfa342dd7cdd7aeb0fea6fa1c499", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "32889e801f35cfa342dd7cdd7aeb0fea6fa1c499" }
+# The composed policy as the engine reads it, from which the host's approvers are
+# computed (`src/fragments.rs`).
+appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "32889e801f35cfa342dd7cdd7aeb0fea6fa1c499" }
+appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "32889e801f35cfa342dd7cdd7aeb0fea6fa1c499" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "32889e801f35cfa342dd7cdd7aeb0fea6fa1c499", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "32889e801f35cfa342dd7cdd7aeb0fea6fa1c499" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

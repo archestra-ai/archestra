@@ -53,122 +53,122 @@ function expectActive(name: string) {
   );
 }
 
-describe.each([
-  false,
-  true,
-])("searchable keyboard navigation (multiple=%s)", (multiple) => {
-  it("wraps both ways, skips disabled choices, and selects once without losing search focus", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<Picker multiple={multiple} onChange={onChange} />);
-    const trigger = screen.getByRole("combobox", { name: "Picker" });
-    await user.click(trigger);
-    await user.keyboard("{ArrowUp}");
-    expectActive("Beta");
-    await user.keyboard("{ArrowDown}");
-    expectActive("Alpha");
-    await user.keyboard("{ArrowDown}");
-    expectActive("Beta");
-    await user.keyboard("{ArrowUp}");
-    expectActive("Alpha");
-    expect(screen.getByPlaceholderText("Search...")).toHaveFocus();
-    await user.keyboard("{Enter}");
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(
-      multiple ? ["alpha"] : "alpha",
+describe.each([false, true])(
+  "searchable keyboard navigation (multiple=%s)",
+  (multiple) => {
+    it("wraps both ways, skips disabled choices, and selects once without losing search focus", async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(<Picker multiple={multiple} onChange={onChange} />);
+      const trigger = screen.getByRole("combobox", { name: "Picker" });
+      await user.click(trigger);
+      await user.keyboard("{ArrowUp}");
+      expectActive("Beta");
+      await user.keyboard("{ArrowDown}");
+      expectActive("Alpha");
+      await user.keyboard("{ArrowDown}");
+      expectActive("Beta");
+      await user.keyboard("{ArrowUp}");
+      expectActive("Alpha");
+      expect(screen.getByPlaceholderText("Search...")).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(
+        multiple ? ["alpha"] : "alpha",
+      );
+      if (multiple) {
+        expect(screen.getByRole("option", { name: "Alpha" })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+        await user.keyboard("{Enter}");
+        expect(onChange).toHaveBeenLastCalledWith([]);
+        expect(screen.getByPlaceholderText("Search...")).toHaveFocus();
+        await user.keyboard("{Escape}");
+      }
+      expect(trigger).toHaveFocus();
+    });
+
+    it("keeps typing after navigating, and replaces a stale highlight with a matching result", async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(<Picker multiple={multiple} onChange={onChange} />);
+      await user.click(screen.getByRole("combobox", { name: "Picker" }));
+      await user.keyboard("{ArrowDown}beta");
+      expect(screen.getByPlaceholderText("Search...")).toHaveValue("beta");
+      expectActive("Beta");
+      expect(
+        screen.queryByRole("option", { name: "Alpha" }),
+      ).not.toBeInTheDocument();
+      await user.keyboard("{Enter}");
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(
+        multiple ? ["beta"] : "beta",
+      );
+    });
+
+    it.each([{ choices: [] }, { choices: [items[1]] }])(
+      "handles no enabled options: %j",
+      async ({ choices }) => {
+        const user = userEvent.setup();
+        const onChange = vi.fn();
+        render(
+          <Picker multiple={multiple} choices={choices} onChange={onChange} />,
+        );
+        await user.click(screen.getByRole("combobox", { name: "Picker" }));
+        await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+        expect(onChange).not.toHaveBeenCalled();
+        expect(screen.getByPlaceholderText("Search...")).not.toHaveAttribute(
+          "aria-activedescendant",
+        );
+      },
     );
-    if (multiple) {
-      expect(screen.getByRole("option", { name: "Alpha" })).toHaveAttribute(
-        "aria-selected",
-        "true",
+
+    it("recovers when async results disable or remove the highlighted option", async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      const { rerender } = render(
+        <Picker multiple={multiple} onChange={onChange} />,
+      );
+      await user.click(screen.getByRole("combobox", { name: "Picker" }));
+      await user.keyboard("{ArrowDown}");
+      expectActive("Alpha");
+      rerender(
+        <Picker
+          multiple={multiple}
+          choices={[{ ...items[0], disabled: true }, items[2]]}
+          onChange={onChange}
+        />,
+      );
+      expectActive("Beta");
+      rerender(<Picker multiple={multiple} choices={[]} onChange={onChange} />);
+      await user.keyboard("{Enter}");
+      expect(onChange).not.toHaveBeenCalled();
+      rerender(
+        <Picker multiple={multiple} choices={[items[2]]} onChange={onChange} />,
       );
       await user.keyboard("{Enter}");
-      expect(onChange).toHaveBeenLastCalledWith([]);
-      expect(screen.getByPlaceholderText("Search...")).toHaveFocus();
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(
+        multiple ? ["beta"] : "beta",
+      );
+    });
+
+    it("opens with arrow keys and ignores IME confirmation and modifier shortcuts", async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(<Picker multiple={multiple} onChange={onChange} />);
+      screen.getByRole("combobox", { name: "Picker" }).focus();
+      await user.keyboard("{ArrowUp}");
+      expectActive("Beta");
+      const search = screen.getByPlaceholderText("Search...");
+      fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+      fireEvent.keyDown(search, { key: "ArrowDown", isComposing: true });
+      await user.keyboard("{Control>}{Enter}{/Control}");
+      expect(onChange).not.toHaveBeenCalled();
+      expectActive("Beta");
       await user.keyboard("{Escape}");
-    }
-    expect(trigger).toHaveFocus();
-  });
-
-  it("keeps typing after navigating, and replaces a stale highlight with a matching result", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<Picker multiple={multiple} onChange={onChange} />);
-    await user.click(screen.getByRole("combobox", { name: "Picker" }));
-    await user.keyboard("{ArrowDown}beta");
-    expect(screen.getByPlaceholderText("Search...")).toHaveValue("beta");
-    expectActive("Beta");
-    expect(
-      screen.queryByRole("option", { name: "Alpha" }),
-    ).not.toBeInTheDocument();
-    await user.keyboard("{Enter}");
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(
-      multiple ? ["beta"] : "beta",
-    );
-  });
-
-  it.each([
-    { choices: [] },
-    { choices: [items[1]] },
-  ])("handles no enabled options: %j", async ({ choices }) => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(
-      <Picker multiple={multiple} choices={choices} onChange={onChange} />,
-    );
-    await user.click(screen.getByRole("combobox", { name: "Picker" }));
-    await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
-    expect(onChange).not.toHaveBeenCalled();
-    expect(screen.getByPlaceholderText("Search...")).not.toHaveAttribute(
-      "aria-activedescendant",
-    );
-  });
-
-  it("recovers when async results disable or remove the highlighted option", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    const { rerender } = render(
-      <Picker multiple={multiple} onChange={onChange} />,
-    );
-    await user.click(screen.getByRole("combobox", { name: "Picker" }));
-    await user.keyboard("{ArrowDown}");
-    expectActive("Alpha");
-    rerender(
-      <Picker
-        multiple={multiple}
-        choices={[{ ...items[0], disabled: true }, items[2]]}
-        onChange={onChange}
-      />,
-    );
-    expectActive("Beta");
-    rerender(<Picker multiple={multiple} choices={[]} onChange={onChange} />);
-    await user.keyboard("{Enter}");
-    expect(onChange).not.toHaveBeenCalled();
-    rerender(
-      <Picker multiple={multiple} choices={[items[2]]} onChange={onChange} />,
-    );
-    await user.keyboard("{Enter}");
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(
-      multiple ? ["beta"] : "beta",
-    );
-  });
-
-  it("opens with arrow keys and ignores IME confirmation and modifier shortcuts", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<Picker multiple={multiple} onChange={onChange} />);
-    screen.getByRole("combobox", { name: "Picker" }).focus();
-    await user.keyboard("{ArrowUp}");
-    expectActive("Beta");
-    const search = screen.getByPlaceholderText("Search...");
-    fireEvent.keyDown(search, { key: "Enter", isComposing: true });
-    fireEvent.keyDown(search, { key: "ArrowDown", isComposing: true });
-    await user.keyboard("{Control>}{Enter}{/Control}");
-    expect(onChange).not.toHaveBeenCalled();
-    expectActive("Beta");
-    await user.keyboard("{Escape}");
-    expect(screen.getByRole("combobox", { name: "Picker" })).toHaveFocus();
-  });
-});
+      expect(screen.getByRole("combobox", { name: "Picker" })).toHaveFocus();
+    });
+  },
+);
 
 it("includes pinned choices while navigating filtered results", async () => {
   const user = userEvent.setup();
@@ -206,28 +206,28 @@ it("navigates without a search field, including Home/End and Space", async () =>
   expect(onValueChange).toHaveBeenCalledExactlyOnceWith("beta");
 });
 
-it.each([
-  true,
-  false,
-])("handles custom text versus a navigated existing choice: %s", async (navigate) => {
-  const user = userEvent.setup();
-  const onValueChange = vi.fn();
-  render(
-    <SearchableSelect
-      value="alpha"
-      items={items}
-      allowCustom
-      onValueChange={onValueChange}
-    />,
-  );
-  await user.click(screen.getByRole("combobox"));
-  await user.keyboard("alp");
-  if (navigate) await user.keyboard("{ArrowDown}");
-  await user.keyboard("{Enter}");
-  expect(onValueChange).toHaveBeenCalledExactlyOnceWith(
-    navigate ? "alpha" : "alp",
-  );
-});
+it.each([true, false])(
+  "handles custom text versus a navigated existing choice: %s",
+  async (navigate) => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    render(
+      <SearchableSelect
+        value="alpha"
+        items={items}
+        allowCustom
+        onValueChange={onValueChange}
+      />,
+    );
+    await user.click(screen.getByRole("combobox"));
+    await user.keyboard("alp");
+    if (navigate) await user.keyboard("{ArrowDown}");
+    await user.keyboard("{Enter}");
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith(
+      navigate ? "alpha" : "alp",
+    );
+  },
+);
 
 it("respects min/max selections and skips newly disabled choices", async () => {
   const user = userEvent.setup();

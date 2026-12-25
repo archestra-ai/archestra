@@ -3,7 +3,6 @@
 import {
   type BatteryCredentialRequest,
   BatteryCredentialRequestSchema,
-  DEFAULT_CREDENTIAL_GRANTS,
 } from "@archestra/shared";
 import {
   BatteryCharging,
@@ -72,8 +71,9 @@ export function BatteryCredentialsTool({
   const options = all.filter(
     (entry) => entry.allowOrganization && entry.organizationConfigured,
   );
-  // A new token is an organization secret named for its variable, shared as
-  // the Settings form would share it, and made only once its value is given.
+  // A new token is an organization secret named for its variable, kept to
+  // its creator as the Settings form would keep it, and made only once its
+  // value is given.
   const createToken = ({ battery, name }: Adding) =>
     create.mutateAsync({
       key: slugifyCredentialKey(name),
@@ -88,10 +88,6 @@ export function BatteryCredentialsTool({
       icon: null,
       allowPersonal: false,
       allowOrganization: true,
-      initialGrants: DEFAULT_CREDENTIAL_GRANTS.map(({ subject, actions }) => ({
-        subject,
-        actions,
-      })),
     });
   const battery = request.batteries[index] ?? request.batteries[0];
   const total = request.batteries.length;
@@ -153,13 +149,23 @@ export function BatteryCredentialsTool({
           ) : null}
         </div>
         {battery.setup.length > 0 ? <SetupSteps steps={battery.setup} /> : null}
+        {battery.principalCredentials.length > 0 ? (
+          <p className="text-sm leading-6 text-muted-foreground">
+            Each person also connects their own account to this server.
+          </p>
+        ) : null}
         {battery.credentials.map((variable) => {
           const choice = choices[choiceId(battery, variable)];
           const id = `battery-credential-${toolCallId}-${choiceId(battery, variable)}`;
           return (
             <div key={variable} className="space-y-1">
-              <Label htmlFor={id} className="font-mono text-xs">
-                {variable}
+              <Label htmlFor={id} className="text-xs">
+                <span className="font-mono">{variable}</span>
+                {battery.optionalCredentials.includes(variable) ? (
+                  <span className="font-normal text-muted-foreground">
+                    Optional
+                  </span>
+                ) : null}
               </Label>
               <div className="flex items-center gap-2">
                 <Select

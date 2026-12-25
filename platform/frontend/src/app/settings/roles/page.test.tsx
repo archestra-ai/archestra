@@ -25,7 +25,7 @@ import RolesSettingsPage from "./page";
 
 const mockImpersonate = vi.fn();
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");

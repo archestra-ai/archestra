@@ -316,7 +316,11 @@ describe("prefill SSE keep-alives over HTTP", () => {
         };
         const result = await send(endpoint);
         expect(result.status).toBe(status);
-        expect(result.headers.get("retry-after")).toBe("60");
+        // A provider overload's Retry-After is capped at 10 s; a rate limit
+        // keeps the provider's value.
+        expect(result.headers.get("retry-after")).toBe(
+          status === 503 ? "10" : "60",
+        );
         expect(await result.text()).not.toContain(STREAM_KEEPALIVE_SSE_COMMENT);
         expect(requests).toBe(1);
       });

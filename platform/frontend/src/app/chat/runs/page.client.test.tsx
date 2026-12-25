@@ -1,8 +1,18 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useRouter } from "next/navigation";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  MOBILE_HEADER_ACTIONS_CONTAINER_ID,
+  MOBILE_HEADER_TITLE_CONTAINER_ID,
+} from "@/components/chat/chat-help-link";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
+
+const viewport = vi.hoisted(() => ({ isMobile: false }));
+
+vi.mock("@/lib/hooks/use-mobile", () => ({
+  useIsMobile: () => viewport.isMobile,
+}));
 
 const queryState = vi.hoisted(() => ({
   value: {
@@ -28,6 +38,7 @@ const terminalState = vi.hoisted(() => ({
   props: null as {
     taskId: string;
     title?: string;
+    compactControls?: boolean;
     showManualCommand?: boolean;
     showDisconnectedStatus?: boolean;
     onCommandChange?: (command: string | null) => void;
@@ -37,9 +48,11 @@ const terminalState = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth/auth.query");
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/agent-runtime.query", () => ({
+  useAgentRunOpenappaReview: () => ({ data: null }),
+  useDecideAgentRunOpenappaReview: () => ({ mutate: vi.fn() }),
   useCancelAgentRun: () => cancelState,
   useDeleteAgentRun: () => deleteRunState,
   useDeleteAgentWorkspace: () => ({ isPending: false, mutate: vi.fn() }),
@@ -56,7 +69,39 @@ vi.mock("@/components/agent-run-terminal", () => ({
 
 vi.mock("@/components/agent-run-logs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/agent-run-logs")>()),
-  AgentRunLogs: () => <div>Retained run output</div>,
+  AgentRunLogs: ({
+    title,
+    actions,
+    compact,
+  }: {
+    title?: string;
+    actions?: import("react").ReactNode;
+    compact?: boolean;
+  }) => (
+    <div>
+      <span>{title}</span>
+      {actions}
+      <div data-compact={compact ? "true" : undefined}>Retained run output</div>
+    </div>
+  ),
+}));
+
+const scheduleState = vi.hoisted(() => ({
+  data: undefined as { id: string } | undefined,
+}));
+
+vi.mock("@/lib/schedule-trigger.query", () => ({
+  useScheduleTrigger: () => scheduleState,
+}));
+
+// The schedule panel owns its own data hooks and tests; a marker is enough to
+// prove the page places it.
+vi.mock("@/components/agent-run-schedule-panel", () => ({
+  AgentRunSchedulePanel: ({
+    scheduledRun,
+  }: {
+    scheduledRun: { id: string; triggerId: string };
+  }) => <div>Schedule runs for {scheduledRun.id}</div>,
 }));
 
 const shareDialogState = vi.hoisted(() => ({ open: false }));
@@ -74,11 +119,13 @@ import { AgentRunChatSession } from "./page.client";
 
 describe("AgentRunChatSession", () => {
   beforeEach(() => {
+    viewport.isMobile = false;
     cancelState.isPending = false;
     cancelState.mutate.mockReset();
     deleteRunState.mutate.mockReset();
     terminalState.props = null;
     shareDialogState.open = false;
+    scheduleState.data = undefined;
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
     } as ReturnType<typeof useHasPermissions>);
@@ -89,6 +136,11 @@ describe("AgentRunChatSession", () => {
       error: undefined,
       refetch: vi.fn(),
     };
+  });
+
+  afterEach(() => {
+    document.getElementById(MOBILE_HEADER_TITLE_CONTAINER_ID)?.remove();
+    document.getElementById(MOBILE_HEADER_ACTIONS_CONTAINER_ID)?.remove();
   });
 
   it("reattaches to a completed live session and detaches back to its recording", async () => {
@@ -125,6 +177,40 @@ describe("AgentRunChatSession", () => {
     expect(
       screen.getAllByRole("button", { name: "Resume" })[0],
     ).toBeInTheDocument();
+  });
+
+  it("shows the schedule a session started from beside its terminal", async () => {
+    const user = userEvent.setup();
+    scheduleState.data = { id: "trigger-1" };
+    queryState.value.data = run({
+      scheduledRun: { id: "scheduled-run-1", triggerId: "trigger-1" },
+    });
+
+    render(<AgentRunChatSession taskId="task-1" />);
+
+    expect(
+      screen.getByText("Schedule runs for scheduled-run-1"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Runs" }));
+    expect(
+      screen.queryByText("Schedule runs for scheduled-run-1"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leaves the schedule out when the viewer cannot read it, and in the embedded view", () => {
+    queryState.value.data = run({
+      scheduledRun: { id: "scheduled-run-1", triggerId: "trigger-1" },
+    });
+
+    const { rerender } = render(<AgentRunChatSession taskId="task-1" />);
+    expect(screen.queryByText(/Schedule runs for/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Runs" }),
+    ).not.toBeInTheDocument();
+
+    scheduleState.data = { id: "trigger-1" };
+    rerender(<AgentRunChatSession taskId="task-1" embedded />);
+    expect(screen.queryByText(/Schedule runs for/)).not.toBeInTheDocument();
   });
 
   it("opens the shared terminal while the session is being created", () => {
@@ -322,6 +408,228 @@ describe("AgentRunChatSession", () => {
     expect(screen.getByText("Share run dialog")).toBeInTheDocument();
   });
 
+  it("moves the run title, paused details, and resume action into the mobile top bar", async () => {
+    viewport.isMobile = true;
+    const { titleSlot, actionsSlot } = mobileHeaderSlots();
+    queryState.value.data = run({
+      state: "TASK_STATE_COMPLETED",
+      endedAt: "2099-08-28T18:00:00.000Z",
+      workspace: {
+        state: "suspended",
+        expiresAt: "2100-08-28T18:00:00.000Z",
+        idleAt: null,
+        connection: null,
+      },
+    });
+    const user = userEvent.setup();
+
+    render(<AgentRunChatSession taskId="task-1" />);
+
+    expect(
+      within(titleSlot).getByRole("heading", {
+        name: "Nightly dependency audit",
+      }),
+    ).toBeVisible();
+    const trigger = within(actionsSlot).getByRole("button", {
+      name: "More run actions",
+    });
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(screen.queryByText("Output")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Paused to save resources/),
+    ).not.toBeInTheDocument();
+
+    await user.click(trigger);
+
+    const menu = screen.getByRole("menu");
+    expect(
+      within(menu).getByRole("menuitem", { name: "Resume" }),
+    ).toBeVisible();
+    expect(within(menu).getByText(/Paused to save resources/)).toBeVisible();
+    expect(
+      within(menu).getByRole("menuitem", { name: "Download logs" }),
+    ).toBeVisible();
+  });
+
+  it("collapses prominent live-run actions into the mobile top bar menu", async () => {
+    viewport.isMobile = true;
+    const { actionsSlot } = mobileHeaderSlots();
+    queryState.value.data = run({
+      state: "TASK_STATE_WORKING",
+      attentionState: "auth_required",
+      endedAt: null,
+    });
+    const user = userEvent.setup();
+
+    render(<AgentRunChatSession taskId="task-1" />);
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Authentication required",
+    );
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    await user.click(
+      within(actionsSlot).getByRole("button", { name: "More run actions" }),
+    );
+
+    expect(screen.getByRole("menuitem", { name: "Stop" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Run history" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Share" })).toBeVisible();
+    expect(
+      within(screen.getByRole("menu")).getByText(/Hard stop in/),
+    ).toBeVisible();
+  });
+
+  it("keeps owner-only workspace advice out of a shared viewer's mobile menu", async () => {
+    viewport.isMobile = true;
+    const { actionsSlot } = mobileHeaderSlots();
+    queryState.value.data = run({
+      state: "TASK_STATE_COMPLETED",
+      endedAt: "2099-08-28T18:00:00.000Z",
+      viewerRole: "shared",
+      workspace: {
+        state: "suspended",
+        expiresAt: "2100-08-28T18:00:00.000Z",
+        idleAt: null,
+        connection: null,
+      },
+    });
+    const user = userEvent.setup();
+
+    render(<AgentRunChatSession taskId="task-1" />);
+    await user.click(
+      within(actionsSlot).getByRole("button", { name: "More run actions" }),
+    );
+
+    expect(screen.queryByText(/Paused to save resources/)).toBeNull();
+    expect(screen.queryByText(/Retained for/)).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Resume" })).toBeNull();
+    expect(
+      screen.getByRole("menuitem", { name: "Download logs" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("menuitem", { name: "View Agent: Codex" }),
+    ).toHaveAttribute(
+      "href",
+      "/agents/00000000-0000-4000-8000-000000000001?section=runs",
+    );
+  });
+
+  it("keeps retention visible for an idle run without workspace advice", async () => {
+    viewport.isMobile = true;
+    const { actionsSlot } = mobileHeaderSlots();
+    queryState.value.data = run({
+      state: "TASK_STATE_COMPLETED",
+      endedAt: "2099-08-28T18:00:00.000Z",
+      terminalRetained: true,
+      workspace: {
+        state: "idle",
+        expiresAt: "2100-08-28T18:00:00.000Z",
+        idleAt: null,
+        connection: null,
+      },
+    });
+    const user = userEvent.setup();
+
+    render(<AgentRunChatSession taskId="task-1" />);
+    await user.click(
+      within(actionsSlot).getByRole("button", { name: "More run actions" }),
+    );
+
+    expect(screen.getByText(/Retained for/)).toBeVisible();
+  });
+
+  it.each(["TASK_STATE_FAILED", "TASK_STATE_REJECTED"])(
+    "keeps %s details open after selecting their mobile menu item",
+    async (state) => {
+      viewport.isMobile = true;
+      const { actionsSlot } = mobileHeaderSlots();
+      queryState.value.data = run({
+        state,
+        statusReason: "Synthetic failure details",
+        endedAt: "2099-08-28T18:00:00.000Z",
+      });
+      const user = userEvent.setup();
+
+      const { rerender } = render(<AgentRunChatSession taskId="task-1" />);
+      expect(screen.getByRole("alert")).toHaveTextContent("Run failed");
+      await user.click(
+        within(actionsSlot).getByRole("button", { name: "More run actions" }),
+      );
+
+      expect(
+        within(screen.getByRole("menu")).queryByRole("button", {
+          name: "View failed details",
+        }),
+      ).toBeNull();
+      await user.click(
+        screen.getByRole("menuitem", { name: "View failed details" }),
+      );
+
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(
+        screen.getByRole("dialog", { name: "Run failed" }),
+      ).toHaveTextContent("Synthetic failure details");
+
+      queryState.value.data = run({
+        taskId: "task-2",
+        state,
+        statusReason: "Another run's failure details",
+      });
+      rerender(<AgentRunChatSession taskId="task-1" />);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      rerender(<AgentRunChatSession taskId="task-2" />);
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      queryState.value.data = run({
+        state,
+        statusReason: "Synthetic failure details",
+        endedAt: "2099-08-28T18:00:00.000Z",
+      });
+      rerender(<AgentRunChatSession taskId="task-1" />);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
+  it("omits failure alerts and details for an expired failed run", async () => {
+    viewport.isMobile = true;
+    const { actionsSlot } = mobileHeaderSlots();
+    queryState.value.data = run({
+      state: "TASK_STATE_FAILED",
+      statusReason: "Synthetic failure details",
+      endedAt: "2100-09-01T00:00:00.000Z",
+    });
+    const user = userEvent.setup();
+
+    render(<AgentRunChatSession taskId="task-1" />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(
+      within(actionsSlot).getByRole("button", { name: "More run actions" }),
+    );
+
+    expect(screen.getByText("Expired")).toBeVisible();
+    expect(
+      screen.queryByRole("menuitem", { name: "View failed details" }),
+    ).toBeNull();
+  });
+
+  it("keeps the existing header actions outside the mobile slots on desktop", async () => {
+    const { titleSlot, actionsSlot } = mobileHeaderSlots();
+    queryState.value.data = run({
+      state: "TASK_STATE_WORKING",
+      endedAt: null,
+    });
+    const user = userEvent.setup();
+
+    render(<AgentRunChatSession taskId="task-1" />);
+
+    expect(titleSlot).toBeEmptyDOMElement();
+    expect(actionsSlot).toBeEmptyDOMElement();
+    expect(screen.getAllByRole("button", { name: "Stop" })).not.toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "More run actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Stop" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Run history" })).toBeVisible();
+  });
+
   it("restores retained output after the run has ended", () => {
     queryState.value.data = run({
       state: "TASK_STATE_COMPLETED",
@@ -357,6 +665,44 @@ describe("AgentRunChatSession", () => {
     expect(screen.getByText("Retained run output")).toBeInTheDocument();
   });
 
+  it("shows an ended run's output with no heading above it", () => {
+    queryState.value.data = run({
+      state: "TASK_STATE_COMPLETED",
+      lastModelActivityAt: "2026-08-28T17:30:00.000Z",
+      endedAt: "2026-08-28T18:00:00.000Z",
+    });
+    render(<AgentRunChatSession taskId="task-1" />);
+
+    expect(screen.getByText("Retained run output")).toBeInTheDocument();
+    expect(screen.queryByText("Output")).not.toBeInTheDocument();
+  });
+
+  it("keeps the terminal's controls in its own bars, and the recording compact on a phone", () => {
+    queryState.value.data = run({
+      state: "TASK_STATE_WORKING",
+      endedAt: null,
+    });
+    const { rerender } = render(<AgentRunChatSession taskId="task-1" />);
+    expect(terminalState.props?.compactControls).toBe(true);
+    expect(terminalState.props?.title).toBe("");
+
+    viewport.isMobile = true;
+    mobileHeaderSlots();
+    rerender(<AgentRunChatSession key="mobile" taskId="task-1" />);
+    expect(terminalState.props?.compactControls).toBe(true);
+
+    queryState.value.data = run({
+      state: "TASK_STATE_COMPLETED",
+      lastModelActivityAt: "2026-08-28T17:30:00.000Z",
+      endedAt: "2026-08-28T18:00:00.000Z",
+    });
+    rerender(<AgentRunChatSession key="mobile" taskId="task-1" />);
+    expect(screen.getByText("Retained run output")).toHaveAttribute(
+      "data-compact",
+      "true",
+    );
+  });
+
   it("connects a service-account manager while keeping run mutations owner-only", async () => {
     queryState.value.data = run({
       viewerRole: "shared",
@@ -372,7 +718,7 @@ describe("AgentRunChatSession", () => {
     expect(screen.queryByRole("menuitem", { name: "Share" })).toBeNull();
     await user.click(screen.getByRole("menuitem", { name: "Run history" }));
     expect(screen.getByText("Retained run output")).toBeVisible();
-    expect(screen.queryByText("Read-only terminal")).toBeNull();
+    expect(screen.queryByText("Read-only")).toBeNull();
   });
 
   it("gives a shared viewer read-only output without owner controls on a live run", async () => {
@@ -387,13 +733,12 @@ describe("AgentRunChatSession", () => {
     // Read-only log stream instead of the interactive terminal.
     expect(screen.getByText("Retained run output")).toBeInTheDocument();
     expect(screen.queryByText("Live terminal task-1")).not.toBeInTheDocument();
-    // While the run is live, the shared viewer is told why the terminal is read-only.
-    expect(
-      screen.getByText(/viewing its terminal output in read-only mode/i),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Read-only terminal").closest("[role=status]"),
-    ).toHaveTextContent("Read-only terminal");
+    // While the run is live, the terminal's own header says it is read-only:
+    // one panel, not a banner above a second panel, and no heading naming
+    // the obvious.
+    expect(screen.getByText("Read-only")).toBeInTheDocument();
+    expect(screen.queryByText("Live terminal")).not.toBeInTheDocument();
+    expect(screen.queryByText("Output")).not.toBeInTheDocument();
     // None of the owner-only controls are rendered.
     expect(
       screen.queryByRole("button", { name: "Stop" }),
@@ -476,6 +821,15 @@ describe("AgentRunChatSession", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+function mobileHeaderSlots() {
+  const titleSlot = document.createElement("div");
+  titleSlot.id = MOBILE_HEADER_TITLE_CONTAINER_ID;
+  const actionsSlot = document.createElement("div");
+  actionsSlot.id = MOBILE_HEADER_ACTIONS_CONTAINER_ID;
+  document.body.append(titleSlot, actionsSlot);
+  return { titleSlot, actionsSlot };
+}
 
 function run(overrides: Record<string, unknown>) {
   return {

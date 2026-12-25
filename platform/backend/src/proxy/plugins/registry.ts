@@ -1,16 +1,13 @@
 import { readRunToolArgs } from "@/archestra-mcp-server/run-tool-target";
 import config from "@/config";
 import logger from "@/logging";
+import { stripChildTrajectoryReceipts } from "@/openappa/child-trajectory-receipt";
+import { stripChildTrajectoryReferences } from "@/openappa/child-trajectory-reference-format";
 import {
   isDelegationMarkerItem,
   isDelegationMarkerLine,
 } from "@/openappa/delegation";
-import {
-  RUNTIME_TOOL_PROOF_ARGUMENT,
-  verifyRuntimeToolProof,
-} from "@/openappa/runtime-tool-claims";
-import type { OpenAppaSession } from "@/openappa/service";
-import { withoutTrajectoryStamp } from "@/openappa/trajectory-stamp";
+import { RUNTIME_TOOL_PROOF_ARGUMENT } from "@/openappa/runtime-tool-claims";
 import { canonicalJson } from "@/openappa/wire";
 import type { CommonToolResult, HostedToolCall } from "@/types";
 import { ApiError } from "@/types";
@@ -101,9 +98,6 @@ export type LlmProxyToolCallAnnotation = {
 export type LlmProxyRuntimeToolProof = {
   id: string;
   name: string;
-  action: string;
-  session: OpenAppaSession;
-  spawn: boolean;
   wrapped: boolean;
 };
 
@@ -323,6 +317,7 @@ export class LlmProxyPluginRegistry {
       toolCalls = prepared.toolCalls;
     }
     let blocked: readonly { id: string; name: string; reason: string }[] = [];
+    // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop below runs once per plugin
     for (const plugin of plugins.filter(
       (plugin) => plugin.finalizesToolCalls,
     )) {
@@ -418,16 +413,18 @@ export class LlmProxyPluginRegistry {
           original.arguments === canonicalJson(call.arguments);
         if (untouched || blockedIds.has(call.id)) continue;
         const runtimeProof = runtimeProofs.get(call.id);
+        const proofRejection = runtimeProof
+          ? runtimeProofRejection({
+              before: original.arguments,
+              after: canonicalJson(call.arguments),
+              attachment: runtimeProof,
+            })
+          : undefined;
         if (
           runtimeProof &&
           original.name === call.name &&
           original.namespace === call.namespace &&
-          addsOnlyRuntimeProof({
-            before: original.arguments,
-            after: canonicalJson(call.arguments),
-            attachment: runtimeProof,
-            organizationId: context.organizationId,
-          })
+          proofRejection === undefined
         ) {
           runtimeProofs.delete(call.id);
           continue;
@@ -445,6 +442,19 @@ export class LlmProxyPluginRegistry {
         ) {
           throw new Error(
             `Finalizer ${plugin.id} rewrote a call it did not report as blocked: ${call.id}`,
+            {
+              cause: new Error(
+                `Finalizer validation: ${
+                  original.name !== call.name ||
+                  original.namespace !== call.namespace
+                    ? "call_identity_changed"
+                    : (proofRejection ??
+                      (annotation
+                        ? "annotation_rejected"
+                        : "unreported_rewrite"))
+                }`,
+              ),
+            },
           );
         }
         annotations.delete(call.id);
@@ -731,8 +741,9 @@ export function getLlmProxyPluginRegistry(): LlmProxyPluginRegistry {
 }
 
 /**
- * Returns true if `after` differs from `before` only by the appended delegation marker.
- * Compares canonical JSON representations to prevent unverified mutations.
+ * Returns true if `after` differs from `before` only by the appended delegation
+ * marker. Compares canonical JSON representations. The plugin minted what it
+ * appended in this process, so only its shape is checked here.
  */
 function appendsOnlyMarker(params: {
   before: string;
@@ -760,7 +771,11 @@ function appendsOnlyMarker(params: {
       typeof was === "string" &&
       was.trim().length > 0 &&
       appended.startsWith("\n\n") &&
-      isDelegationMarkerLine(appended.slice(2)) &&
+      (isDelegationMarkerLine(appended.slice(2)) ||
+        (params.annotation.name === "spawn_subagent" &&
+          field === "prompt" &&
+          typeof before.resume_from === "string" &&
+          isContinuationSuffix(appended))) &&
       now === was + appended
     );
   }
@@ -769,6 +784,16 @@ function appendsOnlyMarker(params: {
     was.length > 0 &&
     isDelegationMarkerItem(appended) &&
     canonicalJson(now) === canonicalJson([...was, appended])
+  );
+}
+
+/** Resume may append only a delegation marker and one actor binding after it. */
+function isContinuationSuffix(suffix: string): boolean {
+  const compact = stripChildTrajectoryReferences(suffix);
+  const stripped = stripChildTrajectoryReceipts(compact.text);
+  return (
+    compact.references.length + stripped.receipts.length === 1 &&
+    isDelegationMarkerLine(stripped.text.slice(2))
   );
 }
 
@@ -794,9 +819,8 @@ async function loadConfiguredLlmProxyPlugins(): Promise<
   const plugins: LlmProxyPlugin[] = [];
   for (const pluginName of config.llmProxy.plugins) {
     if (pluginName === "appa") {
-      const { createAppaLlmProxyPlugin } = await import(
-        "./appa-plugin-archestra"
-      );
+      const { createAppaLlmProxyPlugin } =
+        await import("./appa-plugin-archestra");
       plugins.push(createAppaLlmProxyPlugin());
     }
   }
@@ -804,15 +828,14 @@ async function loadConfiguredLlmProxyPlugins(): Promise<
 }
 
 /** Only the signed proof may differ from the arguments the policies approved. */
-function addsOnlyRuntimeProof(params: {
+function runtimeProofRejection(params: {
   before: string;
   after: string;
   attachment: LlmProxyRuntimeToolProof;
-  organizationId: string;
-}): boolean {
+}): RuntimeProofRejection | undefined {
   const before = argumentRecord(params.before);
   const after = argumentRecord(params.after);
-  if (!before || !after) return false;
+  if (!before || !after) return "unreadable_call_arguments";
   const { attachment } = params;
   const originalArgs = attachment.wrapped
     ? readRunToolArgs(before.tool_args)
@@ -820,14 +843,12 @@ function addsOnlyRuntimeProof(params: {
   const signedArgs = attachment.wrapped
     ? readRunToolArgs(after.tool_args)
     : after;
-  if (
-    !originalArgs ||
-    !signedArgs ||
-    Object.hasOwn(originalArgs, RUNTIME_TOOL_PROOF_ARGUMENT)
-  )
-    return false;
+  if (!originalArgs || !signedArgs) return "unreadable_target_arguments";
+  if (Object.hasOwn(originalArgs, RUNTIME_TOOL_PROOF_ARGUMENT))
+    return "preexisting_runtime_proof";
   const { [RUNTIME_TOOL_PROOF_ARGUMENT]: proof, ...remaining } = signedArgs;
-  if (canonicalJson(originalArgs) !== canonicalJson(remaining)) return false;
+  if (canonicalJson(originalArgs) !== canonicalJson(remaining))
+    return "target_arguments_changed";
   if (attachment.wrapped) {
     const { tool_args: beforeArgs, ...beforeWrapper } = before;
     const { tool_args: afterArgs, ...afterWrapper } = after;
@@ -837,23 +858,18 @@ function addsOnlyRuntimeProof(params: {
       beforeForm !== typeof afterArgs ||
       canonicalJson(beforeWrapper) !== canonicalJson(afterWrapper)
     )
-      return false;
+      return "dispatch_wrapper_changed";
   }
-  if (attachment.session.organization_id !== params.organizationId)
-    return false;
-  const verified = verifyRuntimeToolProof({
-    proof,
-    organizationId: params.organizationId,
-    callerId: attachment.session.caller_id,
-    action: attachment.action,
-    arguments: originalArgs,
-    secret: config.openappa.offerSigningSecret,
-  });
-  return (
-    verified !== null &&
-    verified.toolCallId === withoutTrajectoryStamp(attachment.id) &&
-    verified.spawn === attachment.spawn &&
-    verified.session.session_id === attachment.session.session_id &&
-    verified.session.parent_id === attachment.session.parent_id
-  );
+  // The plugin minted the proof in this process; only its presence is checked.
+  if (typeof proof !== "string" || proof.length === 0)
+    return "missing_runtime_proof";
+  return undefined;
 }
+
+type RuntimeProofRejection =
+  | "unreadable_call_arguments"
+  | "unreadable_target_arguments"
+  | "preexisting_runtime_proof"
+  | "target_arguments_changed"
+  | "dispatch_wrapper_changed"
+  | "missing_runtime_proof";

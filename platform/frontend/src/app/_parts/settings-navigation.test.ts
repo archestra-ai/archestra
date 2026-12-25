@@ -9,16 +9,11 @@ import { useSettingsTabs } from "@/app/settings/settings-tabs";
 import { hasPagePermissions } from "@/lib/auth/auth.utils";
 import {
   canSeeSettingsArea,
-  getSettingsNavigationUrl,
   needsOrganizationCredentials,
   SETTINGS_MANAGE_PERMISSIONS,
   SETTINGS_TAB_HREFS,
   settingsAreaFallbackUrl,
 } from "./settings-navigation";
-
-const allPermitted = Object.fromEntries(
-  SETTINGS_TAB_HREFS.map((href) => [href, true]),
-);
 
 vi.mock("@/lib/auth/auth.query", () => ({
   usePermissionMap: () =>
@@ -37,6 +32,7 @@ vi.mock("@/lib/auth/auth.query", () => ({
         "/settings/apps",
         "/settings/skills",
         "/settings/knowledge",
+        "/settings/files",
         "/settings/environments",
         "/settings/users",
         "/settings/teams",
@@ -64,44 +60,19 @@ describe("settings navigation", () => {
   it.each([
     { openappa: true, hidden: null },
     { openappa: false, hidden: "/settings/guardrails" },
-  ])("lists the same tabs, in the same order, as the settings page renders (openappa=%j)", ({
-    openappa,
-    hidden,
-  }) => {
-    openappaEnabled = openappa;
-    const { result } = renderHook(() => useSettingsTabs());
+  ])(
+    "lists the same tabs, in the same order, as the settings page renders (openappa=%j)",
+    ({ openappa, hidden }) => {
+      openappaEnabled = openappa;
+      const { result } = renderHook(() => useSettingsTabs());
 
-    // The sidebar picks the first entry of this list; if a tab is added to
-    // the rendered tabs but not here, the sidebar would skip past it and open
-    // a page further down than the one the user actually lands on via
-    // /settings.
-    expect(result.current.map((tab) => tab.href)).toEqual(
-      SETTINGS_TAB_HREFS.filter((href) => href !== hidden),
-    );
-  });
-
-  it("sends the sidebar to the first tab the reader may open", () => {
-    expect(getSettingsNavigationUrl(allPermitted)).toBe("/settings/appearance");
-
-    expect(
-      getSettingsNavigationUrl({
-        "/settings/appearance": false,
-        "/settings/auth": false,
-        "/settings/llm": true,
-      }),
-    ).toBe("/settings/llm");
-  });
-
-  it("falls back to the stub when it cannot decide", () => {
-    // Nothing readable yet: permissions are still loading.
-    expect(getSettingsNavigationUrl(undefined)).toBe("/settings");
-
-    // Secrets is the one tab that needs more than the permission map, so a
-    // reader with only that one goes through the stub, which resolves it.
-    expect(getSettingsNavigationUrl({ "/settings/secrets": true })).toBe(
-      "/settings",
-    );
-  });
+      // `canSeeSettingsArea` reads this list; a tab added to the rendered
+      // tabs but not here would not open the Settings area on its own.
+      expect(result.current.map((tab) => tab.href)).toEqual(
+        SETTINGS_TAB_HREFS.filter((href) => href !== hidden),
+      );
+    },
+  );
 });
 
 describe("canSeeSettingsArea", () => {
@@ -115,7 +86,7 @@ describe("canSeeSettingsArea", () => {
     credentialId,
     organizationCredentialId,
   ]);
-  // Can update on one credential; Full access adds delete and sharing.
+  // Can edit on one credential; Full access adds delete and sharing.
   const canEdit = (scope: string): ScopedPermission[] =>
     (["read", "use", "update"] as const).map((action) => ({
       organizationId,
@@ -208,7 +179,7 @@ describe("canSeeSettingsArea", () => {
     ).toBe(false);
   });
 
-  it("keeps Settings hidden for Can update on someone else's personal credential", () => {
+  it("keeps Settings hidden for Can edit on someone else's personal credential", () => {
     expect(
       canSee(predefinedPermissionsMap.member, [
         ...sharedCredential,

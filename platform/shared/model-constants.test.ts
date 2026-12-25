@@ -1,25 +1,40 @@
 import { describe, expect, test } from "vitest";
 import {
+  getAgentRuntimeDefaultModelCompatibility,
+  runtimeRequestsClaudeSubscription,
+  runtimeSupportsClaudeSubscription,
+} from "./agent-catalog-images";
+import {
   anthropicEffortForThinkingEffort,
   anthropicSupportsThinkingEffort,
   anthropicThinksByDefault,
   findTierDefault,
   getAgentRuntimeAllowedProtocols,
+  getAgentRuntimeDefaultModelFit,
   getAgentRuntimeModelCompatibility,
   getAgentRuntimeProviderCompatibility,
   getProvidersWithOptionalApiKey,
   isClaudeCodeRuntimeCommand,
   isClaudeOnBedrock,
+  isClaudeOnGithubCopilot,
+  isCodexRuntimeCommand,
+  isCopilotRuntimeCommand,
+  isGrokRuntimeCommand,
+  isKimiRuntimeCommand,
   isProviderApiKeyOptional,
   isSelfHostedProvider,
   isSmallModel,
   lacksOpenAiChatCompletions,
+  modelLacksChatCompletions,
+  modelRequiresResponsesApi,
   providerDisplayNames,
   providerSearchTerms,
   requiresOpenAiResponsesApi,
   resolveClaudeContextVariant,
   SMALL_MODEL_MAX_PARAMETERS,
+  startingClaudeAuthentication,
   stripClaudeContextVariantSuffix,
+  withClaudeAccountItRuns,
 } from "./model-constants";
 
 describe("anthropicThinksByDefault", () => {
@@ -74,18 +89,17 @@ describe("anthropicSupportsThinkingEffort", () => {
 });
 
 describe("anthropicEffortForThinkingEffort", () => {
-  test.each([
-    "low",
-    "medium",
-    "high",
-  ] as const)("%s maps to itself, because the null default carries 'unchanged' instead", (effort) => {
-    // Anthropic's own default is `high`, but a conversation nobody has
-    // touched has no depth and never reaches here — so the levels mean what
-    // they say rather than being shifted to keep one standing in for it.
-    expect(anthropicEffortForThinkingEffort("claude-opus-5", effort)).toBe(
-      effort,
-    );
-  });
+  test.each(["low", "medium", "high"] as const)(
+    "%s maps to itself, because the null default carries 'unchanged' instead",
+    (effort) => {
+      // Anthropic's own default is `high`, but a conversation nobody has
+      // touched has no depth and never reaches here — so the levels mean what
+      // they say rather than being shifted to keep one standing in for it.
+      expect(anthropicEffortForThinkingEffort("claude-opus-5", effort)).toBe(
+        effort,
+      );
+    },
+  );
 
   test("sends nothing for a model without a selectable depth", () => {
     expect(
@@ -141,6 +155,35 @@ describe("requiresOpenAiResponsesApi", () => {
   });
 });
 
+describe("modelLacksChatCompletions and modelRequiresResponsesApi", () => {
+  const model = (
+    provider: string,
+    modelId: string,
+    supportedEndpoints: string[] | null = null,
+  ) => ({ provider, modelId, supportedEndpoints });
+
+  test.each([
+    // No chat-completions endpoint at all.
+    [model("openai", "gpt-5.5-codex"), true, true],
+    [model("openai", "gpt-5.5-pro"), true, true],
+    [model("github-copilot", "any-model", ["/responses"]), true, true],
+    // Chat completions answers, but rejects tools.
+    [model("openai", "gpt-6.1-sol"), false, true],
+    [model("openai", "gpt-5.6-terra"), false, true],
+    // The OpenAI id rules do not apply to another provider's model.
+    [model("azure", "gpt-5.5-codex"), false, false],
+    [model("openai", "gpt-5.5"), false, false],
+    [
+      model("openai", "gpt-5.5", ["/chat/completions", "/responses"]),
+      false,
+      false,
+    ],
+  ])("%o", (described, lacksChat, requiresResponses) => {
+    expect(modelLacksChatCompletions(described)).toBe(lacksChat);
+    expect(modelRequiresResponsesApi(described)).toBe(requiresResponses);
+  });
+});
+
 describe("lacksOpenAiChatCompletions", () => {
   test("matches the models OpenAI serves only over Responses", () => {
     expect(lacksOpenAiChatCompletions("gpt-5.5-pro")).toBe(true);
@@ -180,46 +223,68 @@ describe("getAgentRuntimeModelCompatibility", () => {
         modelId: "claude-sonnet",
       }),
     ).toEqual({ compatible: true });
-    expect(
-      getAgentRuntimeModelCompatibility({
-        inferenceProtocol: "openai_responses",
-        runtimeCommand: ["archestra-codex"],
-        provider: "gemini",
-        modelId: "gemini-2.5-pro",
-      }),
-    ).toMatchObject({
-      compatible: false,
-      message: expect.stringContaining("Codex runtime requires an OpenAI"),
-    });
+    for (const runtimeCommand of [
+      ["archestra-codex"],
+      ["archestra-codex-runtime"],
+    ] as const) {
+      expect(
+        getAgentRuntimeModelCompatibility({
+          inferenceProtocol: "openai_responses",
+          runtimeCommand,
+          provider: "gemini",
+          modelId: "gemini-2.5-pro",
+        }),
+      ).toMatchObject({
+        compatible: false,
+        message: expect.stringContaining("Codex runtime requires an OpenAI"),
+      });
+    }
     expect(isClaudeCodeRuntimeCommand("archestra-claude-code")).toBe(true);
     expect(isClaudeCodeRuntimeCommand("archestra-claude-code-runtime")).toBe(
       true,
     );
     expect(isClaudeCodeRuntimeCommand("archestra-codex")).toBe(false);
+    expect(isCodexRuntimeCommand("archestra-codex")).toBe(true);
+    expect(isCodexRuntimeCommand("archestra-codex-runtime")).toBe(true);
+    expect(isCodexRuntimeCommand("archestra-kimi")).toBe(false);
+    expect(isGrokRuntimeCommand("archestra-grok")).toBe(true);
+    expect(isGrokRuntimeCommand("archestra-grok-runtime")).toBe(true);
+    expect(isGrokRuntimeCommand("archestra-codex")).toBe(false);
+    expect(isKimiRuntimeCommand("archestra-kimi")).toBe(true);
+    expect(isKimiRuntimeCommand("archestra-kimi-runtime")).toBe(true);
+    expect(isKimiRuntimeCommand("archestra-grok")).toBe(false);
+    expect(isCopilotRuntimeCommand("archestra-copilot")).toBe(true);
+    expect(isCopilotRuntimeCommand("archestra-copilot-runtime")).toBe(true);
+    expect(isCopilotRuntimeCommand("archestra-codex")).toBe(false);
   });
 
   test("runs the maintained Kimi Code runtime on Kimi Code models only", () => {
-    const runtime = {
-      inferenceProtocol: "openai_chat" as const,
-      runtimeCommand: ["archestra-kimi"],
-    };
-    expect(
-      getAgentRuntimeModelCompatibility({
-        ...runtime,
-        provider: "kimi-code",
-        modelId: "k3.1-pro",
-      }),
-    ).toEqual({ compatible: true });
-    // A Kimi API Platform key is the Moonshot (Kimi) provider, not Kimi Code.
-    for (const provider of ["kimi", "gemini"] as const) {
+    for (const runtimeCommand of [
+      ["archestra-kimi"],
+      ["archestra-kimi-runtime"],
+    ] as const) {
+      const runtime = {
+        inferenceProtocol: "openai_chat" as const,
+        runtimeCommand,
+      };
       expect(
-        getAgentRuntimeProviderCompatibility({ ...runtime, provider }),
-      ).toMatchObject({
-        compatible: false,
-        message: expect.stringContaining(
-          "Kimi Code runtime requires a Kimi Code model",
-        ),
-      });
+        getAgentRuntimeModelCompatibility({
+          ...runtime,
+          provider: "kimi-code",
+          modelId: "k3.1-pro",
+        }),
+      ).toEqual({ compatible: true });
+      // A Kimi API Platform key is the Moonshot (Kimi) provider, not Kimi Code.
+      for (const provider of ["kimi", "gemini"] as const) {
+        expect(
+          getAgentRuntimeProviderCompatibility({ ...runtime, provider }),
+        ).toMatchObject({
+          compatible: false,
+          message: expect.stringContaining(
+            "Kimi Code runtime requires a Kimi Code model",
+          ),
+        });
+      }
     }
   });
 
@@ -588,16 +653,25 @@ describe("getAgentRuntimeAllowedProtocols", () => {
     expect(
       getAgentRuntimeAllowedProtocols(["archestra-claude-code", "--verbose"]),
     ).toEqual(["anthropic"]);
-    expect(getAgentRuntimeAllowedProtocols(["archestra-codex"])).toEqual([
-      "openai_responses",
-      "openai_chat",
-    ]);
-    expect(getAgentRuntimeAllowedProtocols(["archestra-grok"])).toEqual([
-      "openai_chat",
-    ]);
-    expect(getAgentRuntimeAllowedProtocols(["archestra-kimi"])).toEqual([
-      "openai_chat",
-    ]);
+    for (const command of [
+      ["archestra-codex"],
+      ["archestra-codex-runtime"],
+    ] as const) {
+      expect(getAgentRuntimeAllowedProtocols(command)).toEqual([
+        "openai_responses",
+        "openai_chat",
+      ]);
+    }
+    for (const command of [
+      ["archestra-grok"],
+      ["archestra-grok-runtime"],
+      ["archestra-kimi"],
+      ["archestra-kimi-runtime"],
+      ["archestra-copilot"],
+      ["archestra-copilot-runtime"],
+    ] as const) {
+      expect(getAgentRuntimeAllowedProtocols(command)).toEqual(["openai_chat"]);
+    }
     for (const command of [
       null,
       [],
@@ -643,5 +717,194 @@ describe("isClaudeOnBedrock", () => {
       ),
     ).toBe(true);
     expect(isClaudeOnBedrock("us.zai.glm-5")).toBe(false);
+  });
+});
+
+describe("isClaudeOnGithubCopilot", () => {
+  test("reads Claude from Copilot's bare ids only", () => {
+    expect(isClaudeOnGithubCopilot("claude-sonnet-4.5")).toBe(true);
+    expect(isClaudeOnGithubCopilot("claude-opus-4.6")).toBe(true);
+    expect(isClaudeOnGithubCopilot("gpt-4.1")).toBe(false);
+    expect(isClaudeOnGithubCopilot("gemini-2.5-pro")).toBe(false);
+    expect(isClaudeOnGithubCopilot("us.anthropic.claude-haiku-4-5")).toBe(
+      false,
+    );
+  });
+});
+
+describe("Claude subscription runtimes", () => {
+  test("offers the subscription to Claude Code and to custom images that declare it", () => {
+    expect(
+      runtimeSupportsClaudeSubscription({ command: ["archestra-claude-code"] }),
+    ).toBe(true);
+    expect(
+      runtimeSupportsClaudeSubscription({
+        command: ["custom-agent"],
+        claudeCode: { authentication: "provider" },
+      }),
+    ).toBe(true);
+    expect(
+      runtimeSupportsClaudeSubscription({ command: ["custom-agent"] }),
+    ).toBe(false);
+    expect(
+      runtimeSupportsClaudeSubscription({
+        command: ["archestra-codex"],
+        claudeCode: { authentication: "subscription" },
+      }),
+    ).toBe(false);
+  });
+
+  test("defaults Claude Code to the subscription and custom images to provider billing", () => {
+    expect(
+      runtimeRequestsClaudeSubscription({ command: ["archestra-claude-code"] }),
+    ).toBe(true);
+    expect(
+      runtimeRequestsClaudeSubscription({
+        command: ["archestra-claude-code"],
+        claudeCode: { authentication: "provider" },
+      }),
+    ).toBe(false);
+    expect(runtimeRequestsClaudeSubscription({ command: null })).toBe(false);
+    expect(
+      runtimeRequestsClaudeSubscription({
+        command: null,
+        claudeCode: { authentication: "subscription" },
+      }),
+    ).toBe(true);
+  });
+
+  test("a custom subscription image follows any organization default model", () => {
+    expect(
+      getAgentRuntimeDefaultModelCompatibility({
+        inferenceProtocol: "anthropic",
+        runtimeCommand: ["custom-agent"],
+        provider: "openai",
+        modelId: "gpt-5",
+        claudeCodeAuthentication: "subscription",
+      }),
+    ).toEqual({ compatible: true });
+    expect(
+      getAgentRuntimeDefaultModelCompatibility({
+        inferenceProtocol: "anthropic",
+        runtimeCommand: ["custom-agent"],
+        provider: "openai",
+        modelId: "gpt-5",
+      }).compatible,
+    ).toBe(false);
+  });
+});
+
+describe("getAgentRuntimeDefaultModelFit", () => {
+  const fits = (
+    command: string,
+    provider: "anthropic" | "xai" | "openai" | "kimi-code",
+    modelId: string,
+  ) =>
+    getAgentRuntimeDefaultModelFit({
+      inferenceProtocol: "openai_chat",
+      runtimeCommand: [command],
+      provider,
+      modelId,
+    }).compatible;
+
+  test("a runtime built for one provider family runs a default of that family only", () => {
+    expect(fits("archestra-grok", "xai", "grok-4.3")).toBe(true);
+    expect(fits("archestra-grok-runtime", "xai", "grok-4.3")).toBe(true);
+    expect(fits("archestra-grok", "anthropic", "claude-sonnet-4-5")).toBe(
+      false,
+    );
+    expect(fits("archestra-grok", "openai", "gpt-4.1")).toBe(false);
+    expect(fits("archestra-kimi", "kimi-code", "k3.1-pro")).toBe(true);
+    expect(fits("archestra-kimi", "xai", "grok-4.3")).toBe(false);
+    expect(fits("archestra-codex", "openai", "gpt-4.1")).toBe(true);
+  });
+
+  test("a provider-neutral harness fits any default it can run", () => {
+    for (const command of [
+      "archestra-hermes",
+      "archestra-openclaw",
+      "archestra-copilot",
+      "custom-agent",
+    ]) {
+      expect(fits(command, "anthropic", "claude-sonnet-4-5")).toBe(true);
+      expect(fits(command, "xai", "grok-4.3")).toBe(true);
+    }
+  });
+
+  test("an unfit default is no incompatibility: choosing it as the default stays allowed", () => {
+    // The rule that guards changing the organization's default does not
+    // narrow with the fit rule, so a Grok Build agent that follows the
+    // default never blocks a Claude default.
+    expect(
+      getAgentRuntimeDefaultModelCompatibility({
+        inferenceProtocol: "openai_chat",
+        runtimeCommand: ["archestra-grok"],
+        provider: "anthropic",
+        modelId: "claude-sonnet-4-5",
+      }),
+    ).toEqual({ compatible: true });
+  });
+});
+
+describe("withClaudeAccountItRuns", () => {
+  const custom = {
+    command: ["custom-claude-entrypoint"],
+    claudeCode: { authentication: "subscription" as const, model: "opus" },
+  };
+  const maintained = { ...custom, command: ["archestra-claude-code"] };
+
+  test("an agent saved before people could choose ran a custom image on its provider connection, whatever it stored", () => {
+    expect(
+      withClaudeAccountItRuns({ runtime: custom, savedBeforeChoosing: true }),
+    ).toEqual({
+      ...custom,
+      claudeCode: { authentication: "provider", model: "opus" },
+    });
+  });
+
+  test("the maintained runtime, and an agent saved with its accounts, run what they store", () => {
+    expect(
+      withClaudeAccountItRuns({
+        runtime: maintained,
+        savedBeforeChoosing: true,
+      }),
+    ).toBe(maintained);
+    expect(
+      withClaudeAccountItRuns({ runtime: custom, savedBeforeChoosing: false }),
+    ).toBe(custom);
+  });
+});
+
+describe("startingClaudeAuthentication", () => {
+  const custom = {
+    command: ["custom-claude-entrypoint"],
+    claudeCode: { authentication: "subscription" as const },
+  };
+
+  test("a custom image's stored subscription starts nobody on one without a rule", () => {
+    expect(
+      startingClaudeAuthentication({ runtime: custom, ruleKind: null }),
+    ).toBe("provider");
+  });
+
+  test("the maintained runtime starts new agents on what it stores, and a rule's kind wins everywhere", () => {
+    expect(
+      startingClaudeAuthentication({
+        runtime: { ...custom, command: ["archestra-claude-code"] },
+        ruleKind: null,
+      }),
+    ).toBe("subscription");
+    expect(
+      startingClaudeAuthentication({
+        runtime: custom,
+        ruleKind: "subscription",
+      }),
+    ).toBe("subscription");
+    expect(
+      startingClaudeAuthentication({
+        runtime: { ...custom, claudeCode: { authentication: "subscription" } },
+        ruleKind: "key",
+      }),
+    ).toBe("provider");
   });
 });

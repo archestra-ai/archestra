@@ -1,12 +1,12 @@
 import { render } from "@testing-library/react";
-import { usePathname } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSession } from "@/lib/auth/auth.query";
 import { usePublicConfig } from "@/lib/config/config.query";
+import { usePathname } from "@/lib/navigation";
 import { rumClient } from "@/lib/rum.ee";
 import { RumTracker } from "./rum-tracker.ee";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/auth/auth.query");
 

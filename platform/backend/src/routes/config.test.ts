@@ -42,8 +42,7 @@ describe("config routes", () => {
     await app.register(configRoutes);
   });
 
-  test("advertises plugins with beta disabled", async () => {
-    config.beta = false;
+  test("advertises plugins", async () => {
     const response = await app.inject({ method: "GET", url: "/api/config" });
     expect(response.statusCode).toBe(200);
     expect(response.json().features.plugins).toBe(true);
@@ -63,86 +62,81 @@ describe("config routes", () => {
     expect(on.json().features.devFeedbackEnabled).toBe(true);
   });
 
-  test("advertises auto routing only when its flag is set", async () => {
-    config.autoRouting.enabled = true;
-    const on = await app.inject({ method: "GET", url: "/api/config" });
-    config.autoRouting.enabled = false;
-    const off = await app.inject({ method: "GET", url: "/api/config" });
+  test.for([1, 2])(
+    "returns public config without authentication for isolated database %s",
+    async () => {
+      const expectedAnalyticsState =
+        await OrganizationModel.getAnalyticsState();
+      const getAnalyticsStateSpy = vi.spyOn(
+        OrganizationModel,
+        "getAnalyticsState",
+      );
+      onTestFinished(() => getAnalyticsStateSpy.mockRestore());
 
-    expect(off.json().features.autoRoutingEnabled).toBe(false);
-    expect(on.json().features.autoRoutingEnabled).toBe(true);
-  });
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/config/public",
+      });
 
-  test.for([
-    1, 2,
-  ])("returns public config without authentication for isolated database %s", async () => {
-    const expectedAnalyticsState = await OrganizationModel.getAnalyticsState();
-    const getAnalyticsStateSpy = vi.spyOn(
-      OrganizationModel,
-      "getAnalyticsState",
-    );
-    onTestFinished(() => getAnalyticsStateSpy.mockRestore());
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/config/public",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().analytics.instanceId).toBe(
-      expectedAnalyticsState.analyticsInstanceId,
-    );
-    expect(response.json()).toEqual({
-      disableBasicAuth: expect.any(Boolean),
-      disableInvitations: expect.any(Boolean),
-      disableImpersonation: expect.any(Boolean),
-      devAutoLoginEnabled: expect.any(Boolean),
-      maintenanceMode: null,
-      siteNotificationMessage: null,
-      enterpriseCoreActive: expect.any(Boolean),
-      analytics: {
-        enabled: expect.any(Boolean),
-        instanceId: expect.any(String),
-        posthog: {
-          key: expect.any(String),
-          host: expect.any(String),
-        },
-      },
-      // The test env sets no ARCHESTRA_RUM_EXPORTER_OTLP_ENDPOINT, so the
-      // opt-in RUM pipeline must report itself concretely off here — an
-      // always-true regression would silently turn client telemetry on.
-      rum: {
-        enabled: false,
-        sampleRate: 1,
-      },
-    });
-
-    const cachedResponse = await app.inject({
-      method: "GET",
-      url: "/api/config/public",
-    });
-
-    expect(cachedResponse.statusCode).toBe(200);
-    expect(cachedResponse.json().analytics.instanceId).toBe(
-      response.json().analytics.instanceId,
-    );
-    expect(getAnalyticsStateSpy).toHaveBeenCalledTimes(1);
-  });
-
-  test.for([
-    false,
-    true,
-  ])("exposes Anthropic Vertex routing to the inference selector: %s", async (enabled) => {
-    const original = config.llm.anthropic.vertexAi.enabled;
-    try {
-      config.llm.anthropic.vertexAi.enabled = enabled;
-      const response = await app.inject({ method: "GET", url: "/api/config" });
       expect(response.statusCode).toBe(200);
-      expect(response.json().features.anthropicVertexAiEnabled).toBe(enabled);
-    } finally {
-      config.llm.anthropic.vertexAi.enabled = original;
-    }
-  });
+      expect(response.json().analytics.instanceId).toBe(
+        expectedAnalyticsState.analyticsInstanceId,
+      );
+      expect(response.json()).toEqual({
+        disableBasicAuth: expect.any(Boolean),
+        disableInvitations: expect.any(Boolean),
+        disableImpersonation: expect.any(Boolean),
+        devAutoLoginEnabled: expect.any(Boolean),
+        maintenanceMode: null,
+        siteNotificationMessage: null,
+        enterpriseCoreActive: expect.any(Boolean),
+        analytics: {
+          enabled: expect.any(Boolean),
+          instanceId: expect.any(String),
+          posthog: {
+            key: expect.any(String),
+            host: expect.any(String),
+          },
+        },
+        // The test env sets no ARCHESTRA_RUM_EXPORTER_OTLP_ENDPOINT, so the
+        // opt-in RUM pipeline must report itself concretely off here — an
+        // always-true regression would silently turn client telemetry on.
+        rum: {
+          enabled: false,
+          sampleRate: 1,
+        },
+      });
+
+      const cachedResponse = await app.inject({
+        method: "GET",
+        url: "/api/config/public",
+      });
+
+      expect(cachedResponse.statusCode).toBe(200);
+      expect(cachedResponse.json().analytics.instanceId).toBe(
+        response.json().analytics.instanceId,
+      );
+      expect(getAnalyticsStateSpy).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test.for([false, true])(
+    "exposes Anthropic Vertex routing to the inference selector: %s",
+    async (enabled) => {
+      const original = config.llm.anthropic.vertexAi.enabled;
+      try {
+        config.llm.anthropic.vertexAi.enabled = enabled;
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/config",
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json().features.anthropicVertexAiEnabled).toBe(enabled);
+      } finally {
+        config.llm.anthropic.vertexAi.enabled = original;
+      }
+    },
+  );
 
   test("returns authenticated config with feature flags and provider base URLs", async () => {
     const response = await app.inject({
@@ -177,8 +171,7 @@ describe("config routes", () => {
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      // Beta-derived flags may inherit an ambient ARCHESTRA_BETA in dev/CI.
-      mcpIdleHibernationBetaEnabled: expect.any(Boolean),
+      mcpIdleHibernationBetaEnabled: true,
       // SPDX-SnippetEnd
     });
     expect(typeof payload.features.incomingEmail.enabled).toBe("boolean");
@@ -225,9 +218,7 @@ describe("config routes", () => {
     ]);
   });
 
-  test("reports Agent Runtime and OpenAPPA without enabling beta features", async () => {
-    const originalBeta = config.beta;
-    config.beta = false;
+  test("reports Agent Runtime and OpenAPPA availability", async () => {
     const sandboxInstalled = vi
       .spyOn(agentSandboxApi, "isInstalled", "get")
       .mockReturnValue(false);
@@ -253,7 +244,6 @@ describe("config routes", () => {
       const installed = (
         await app.inject({ method: "GET", url: "/api/config" })
       ).json();
-      expect(installed.features.betaEnabled).toBe(false);
       expect(installed.features.openappaEnabled).toBe(true);
       expect(await GuardrailsDeploymentModel.isEnabled()).toBe(false);
       expect(installed.features.agentRuntime).toBe(true);
@@ -262,7 +252,6 @@ describe("config routes", () => {
         available: true,
       });
     } finally {
-      config.beta = originalBeta;
       sandboxInstalled.mockRestore();
     }
   });

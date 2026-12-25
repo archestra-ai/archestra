@@ -3,6 +3,7 @@ import {
   ENCRYPTED_CHAT_REDACTED_VALUES,
   InteractionSourceSchema,
   isEncryptedChatUnavailableContent,
+  LogArchivedSchema,
   LogContentNotStoredSchema,
   SupportedProvidersDiscriminatorSchema,
 } from "@archestra/shared";
@@ -83,6 +84,8 @@ export type InteractionSessionPreview = z.infer<
 export const UserInfoSchema = z.object({
   id: z.string(),
   name: z.string(),
+  // Two users can share a name; the email tells them apart in the filter.
+  email: z.string(),
 });
 
 export const InteractionAuthMethodSchema = z.enum([
@@ -225,6 +228,8 @@ export const InteractionRequestSchema = z.union([
   Azure.API.ImageGenerationRequestSchema,
   Azure.API.RealtimeTurnRequestSchema,
   Jev.API.DecisionsRequestSchema,
+  Azure.API.RerankRequestSchema,
+  Azure.API.ParseRequestSchema,
   PassthroughRequestSchema,
   RealtimeInteractionRequestSchema,
 ]);
@@ -283,6 +288,8 @@ export const InteractionResponseSchema = z.union([
   Azure.API.ResponsesResponseSchema,
   Azure.API.ImageGenerationResponseSchema,
   Jev.API.DecisionsResponseSchema,
+  Azure.API.RerankResponseSchema,
+  Azure.API.ParseResponseSchema,
   InteractionErrorResponseSchema,
   PassthroughResponseSchema,
   RealtimeInteractionResponseSchema,
@@ -296,8 +303,9 @@ export const InteractionResponseSchema = z.union([
  * interactions list rather than rendering as unavailable.
  */
 const EncryptedChatUnavailableContentSchema = z.union([
-  // First, so the outcome it carries is not stripped by the generic
-  // `__redacted` arm below, which also admits its value.
+  // First, so the outcome and the pointer they carry are not stripped by the
+  // generic `__redacted` arm below, which also admits their values.
+  LogArchivedSchema,
   LogContentNotStoredSchema,
   z.object({ __encryptedChatSealed: z.string() }),
   z.object({ __redacted: z.enum(ENCRYPTED_CHAT_REDACTED_VALUES) }),
@@ -385,7 +393,10 @@ const INTERNAL_ENCRYPTION_COLUMNS = {
 export const CopilotCredentialSourceSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("organization"),
+    /** The GitHub organization's login. */
     organization: z.string().nullable(),
+    /** The name GitHub shows for it, when known. */
+    organizationName: z.string().nullable().optional(),
   }),
   z.object({ kind: z.literal("personal") }),
 ]);
@@ -462,6 +473,12 @@ export const InteractionSummarySchema = DescribedSelectInteractionSchema.pick({
   failureReason: true,
 }).extend({
   attributionLabels: AttributionLabelsSchema.nullish(),
+  /**
+   * Whether the request failed: its stored response is an error, including a
+   * stream that failed after usage came back. The reason is on the detail
+   * endpoint's `response.error`. False for rows logged before this was tracked.
+   */
+  failed: z.boolean(),
   type: SupportedProvidersDiscriminatorSchema,
   externalAgentIdLabel: z.string().nullable(),
   requestType: RequestTypeSchema,
@@ -610,7 +627,7 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
     externalAgentIdLabel: z.string().nullable().optional(),
   }),
   BaseSelectInteractionResponseSchema.extend({
-    type: z.enum(["anthropic:messages"]),
+    type: z.enum(["anthropic:messages", "github-copilot:messages"]),
     request: withReadFallback(Anthropic.API.MessagesRequestSchema),
     processedRequest: withReadFallback(Anthropic.API.MessagesRequestSchema)
       .nullable()
@@ -925,12 +942,32 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
     externalAgentIdLabel: z.string().nullable().optional(),
   }),
   BaseSelectInteractionResponseSchema.extend({
-    type: z.enum(["jev:decisions"]),
+    type: z.enum(["jev:decisions", "azure:decisions"]),
     request: withReadFallback(Jev.API.DecisionsRequestSchema),
     processedRequest: withReadFallback(Jev.API.DecisionsRequestSchema)
       .nullable()
       .optional(),
     response: withErrorResponse(Jev.API.DecisionsResponseSchema),
+    /** Resolved prompt name if externalAgentId matches a prompt ID */
+    externalAgentIdLabel: z.string().nullable().optional(),
+  }),
+  BaseSelectInteractionResponseSchema.extend({
+    type: z.enum(["azure:rerank"]),
+    request: withReadFallback(Azure.API.RerankRequestSchema),
+    processedRequest: withReadFallback(Azure.API.RerankRequestSchema)
+      .nullable()
+      .optional(),
+    response: withErrorResponse(Azure.API.RerankResponseSchema),
+    /** Resolved prompt name if externalAgentId matches a prompt ID */
+    externalAgentIdLabel: z.string().nullable().optional(),
+  }),
+  BaseSelectInteractionResponseSchema.extend({
+    type: z.enum(["azure:parse"]),
+    request: withReadFallback(Azure.API.ParseRequestSchema),
+    processedRequest: withReadFallback(Azure.API.ParseRequestSchema)
+      .nullable()
+      .optional(),
+    response: withErrorResponse(Azure.API.ParseResponseSchema),
     /** Resolved prompt name if externalAgentId matches a prompt ID */
     externalAgentIdLabel: z.string().nullable().optional(),
   }),
@@ -945,7 +982,11 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
     externalAgentIdLabel: z.string().nullable().optional(),
   }),
   BaseSelectInteractionResponseSchema.extend({
-    type: z.enum(["openai:passthrough", "anthropic:passthrough"]),
+    type: z.enum([
+      "openai:passthrough",
+      "anthropic:passthrough",
+      "gemini:passthrough",
+    ]),
     request: withReadFallback(PassthroughRequestSchema),
     processedRequest: withReadFallback(PassthroughRequestSchema)
       .nullable()
@@ -1119,6 +1160,16 @@ export const SessionSummarySchema = z.object({
     .describe(
       "Requests a model pool retried on another member. Each is also counted in requestCount. Only one cut off by a timeout carries tokens or cost: an estimate of the input it read.",
     ),
+  failedRequestCount: z
+    .number()
+    .describe(
+      "Requests that failed, including streams that failed after usage came back. Failed-over pool attempts are counted in failedOverCount instead. Rows logged before failures were tracked count as succeeded.",
+    ),
+  chatErrorCount: z
+    .number()
+    .describe(
+      "Errors the chat showed for this session's conversation. Read them at GET /api/llm-proxy-logs/sessions/:sessionId/chat-errors.",
+    ),
   totalInputTokens: z.number(),
   totalOutputTokens: z.number(),
   totalCacheReadTokens: z.number(),
@@ -1205,6 +1256,25 @@ export const SessionSummarySchema = z.object({
     .describe(
       "Name of the knowledge-base connector a knowledge:* session ran for, when exactly one connector owns it.",
     ),
+  toolCalls: z
+    .object({
+      total: z
+        .number()
+        .describe(
+          "Every tool call: the three outcomes below, plus calls logged before outcomes were recorded.",
+        ),
+      succeeded: z.number(),
+      failed: z.number().describe("Calls that ran and returned an error."),
+      blocked: z.number().describe("Calls guardrails stopped before they ran."),
+    })
+    .optional()
+    .describe(
+      "Tool call outcomes of the session, or of the run when runId is set. Present only when the request filters by sessionId, runId or sessionOrRunId. Recorded with Metadata only log content too.",
+    ),
 });
 
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
+
+export const SessionChatErrorsSchema = z.object({
+  chatErrors: z.array(SelectConversationChatErrorSchema),
+});

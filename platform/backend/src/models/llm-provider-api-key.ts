@@ -1,14 +1,18 @@
 import {
   getProvidersWithOptionalApiKey,
+  isAnthropicOAuthToken,
   isCredentialLevelSubscriptionProvider,
   isGithubAppCredential,
   PROVIDERS_REQUIRING_BASE_URL,
+  type ProviderPlan,
   providerHasEndpointLocalModels,
+  providerKeyPlan,
   providerRequiresPerUserCredential,
   type ResourcePermissionGrant,
   SUBSCRIPTION_CREDENTIALS,
   type SubscriptionCredentialKind,
   type SupportedProvider,
+  subscriptionKindForProvider,
   subscriptionKindFromCredential,
 } from "@archestra/shared";
 import {
@@ -33,7 +37,10 @@ import db, { schema, type Transaction } from "@/database";
 import logger from "@/logging";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
 import { computeSecretStorageType } from "@/secrets-manager/utils";
-import { decodeGithubAppReference } from "@/services/github-app-copilot-token";
+import {
+  decodeGithubAppReference,
+  githubOrganizationDisplayName,
+} from "@/services/github-app-copilot-token";
 import type {
   InsertLlmProviderApiKey,
   LlmProviderApiKey,
@@ -50,12 +57,43 @@ import { escapeLikePattern } from "@/utils/sql-search";
 import ConversationModel from "./conversation";
 import CreatedByModel from "./created-by";
 import { LlmProviderApiKeyLabelModel } from "./entity-labels";
+import GithubAppAccountModel from "./github-app-account";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import ResourcePermissionSubjectModel, {
   type ResourceAccessFilter,
 } from "./resource-permission-subject";
 
 class LlmProviderApiKeyModel {
+  /** The primary keys a promotion in this partition would demote. */
+  static async findPrimaryIds(partition: {
+    organizationId: string;
+    provider: SupportedProvider;
+    /** The key's owner; null for a shared key. */
+    userId: string | null;
+    excludeId?: string;
+  }): Promise<string[]> {
+    const rows = await db
+      .select({ id: schema.llmProviderApiKeysTable.id })
+      .from(schema.llmProviderApiKeysTable)
+      .where(
+        and(
+          eq(
+            schema.llmProviderApiKeysTable.organizationId,
+            partition.organizationId,
+          ),
+          eq(schema.llmProviderApiKeysTable.provider, partition.provider),
+          eq(schema.llmProviderApiKeysTable.isPrimary, true),
+          partition.userId === null
+            ? isNull(schema.llmProviderApiKeysTable.userId)
+            : eq(schema.llmProviderApiKeysTable.userId, partition.userId),
+          partition.excludeId
+            ? ne(schema.llmProviderApiKeysTable.id, partition.excludeId)
+            : undefined,
+        ),
+      );
+    return rows.map((row) => row.id);
+  }
+
   /** Shared primary candidates; credential eligibility is checked by the service. */
   static async findSharedPrimaryKeys(organizationId: string) {
     const rows = await db
@@ -167,6 +205,13 @@ class LlmProviderApiKeyModel {
       publishToOrganization?: boolean;
       /** The value being stored, to record its credential kind. */
       apiKeyValue?: string | null;
+      /**
+       * The GitHub account a new key reaches through a GitHub App (the
+       * organization a GitHub Copilot plan bills), recorded in the same
+       * transaction: an account another key has fails the whole create
+       * (`GithubAppAccountModel.isTaken`).
+       */
+      githubAppAccount?: { githubUrl: string; login: string };
     },
   ): Promise<LlmProviderApiKey> {
     return await db.transaction(async (tx) => {
@@ -210,6 +255,17 @@ class LlmProviderApiKeyModel {
         publishToOrganization: options?.publishToOrganization,
       });
       // SPDX-SnippetEnd
+
+      if (options?.githubAppAccount)
+        await GithubAppAccountModel.create({
+          data: {
+            organizationId: apiKey.organizationId,
+            providerApiKeyId: apiKey.id,
+            githubUrl: options.githubAppAccount.githubUrl,
+            login: options.githubAppAccount.login,
+          },
+          transaction: tx,
+        });
 
       return apiKey;
     });
@@ -260,14 +316,17 @@ class LlmProviderApiKeyModel {
    * chat/agent preflight needs to know that the pinned credential is somebody's
    * personal subscription — and which one — to gate sending behind "connect
    * your own account" for every subscription kind, not just ChatGPT. Only
-   * credential-level subscription providers' secrets are ever resolved, and
-   * only the derived kind is returned — never the value.
+   * credential-level subscription providers' and Anthropic keys' secrets are
+   * inspected (to classify `sk-ant-oat…` OAuth tokens under Claude Code), and
+   * only the derived kind and plan are returned — never the value.
    */
   static async findByIdWithSubscriptionInfo(id: string): Promise<
     | (LlmProviderApiKey & {
         subscriptionKind: SubscriptionCredentialKind | null;
         isGithubAppKey: boolean;
+        plan: ProviderPlan;
         githubOrganization: string | null;
+        githubOrganizationName: string | null;
       })
     | null
   > {
@@ -299,19 +358,37 @@ class LlmProviderApiKeyModel {
       },
     ]);
     const { credentialKind: _credentialKind, ...apiKey } = row.apiKey;
+    const resolvedKind = kinds.get(apiKey.id) ?? null;
+    const subscriptionKind = subscriptionKindOf(apiKey.provider, resolvedKind);
+    const isGithubAppKey = resolvedKind === "github_app";
+    const plan = await resolveKeyPlan(
+      {
+        id: apiKey.id,
+        provider: apiKey.provider,
+        secretId: apiKey.secretId,
+        secret: row.secret,
+        secretIsVault: row.secretIsVault,
+        credentialKind: resolvedKind,
+      },
+      { inspectAnthropicSecret: true },
+    );
 
     return {
       ...apiKey,
-      subscriptionKind: subscriptionKindOf(
-        apiKey.provider,
-        kinds.get(apiKey.id),
+      subscriptionKind,
+      isGithubAppKey,
+      plan,
+      ...githubOrganizationFields(
+        await githubOrganizationOf(
+          {
+            ...row,
+            organizationId: apiKey.organizationId,
+            secretId: apiKey.secretId,
+            credentialKind: kinds.get(apiKey.id) ?? null,
+          },
+          { withName: true },
+        ),
       ),
-      isGithubAppKey: kinds.get(apiKey.id) === "github_app",
-      githubOrganization: await githubOrganizationOf({
-        ...row,
-        secretId: apiKey.secretId,
-        credentialKind: kinds.get(apiKey.id) ?? null,
-      }),
     };
   }
 
@@ -428,6 +505,8 @@ class LlmProviderApiKeyModel {
         baseUrl: schema.llmProviderApiKeysTable.baseUrl,
         inferenceBaseUrl: schema.llmProviderApiKeysTable.inferenceBaseUrl,
         extraHeaders: schema.llmProviderApiKeysTable.extraHeaders,
+        azureIdentity: schema.llmProviderApiKeysTable.azureIdentity,
+        vertexAiSettings: schema.llmProviderApiKeysTable.vertexAiSettings,
         scope: schema.llmProviderApiKeysTable.scope,
         userId: schema.llmProviderApiKeysTable.userId,
         teamId: schema.llmProviderApiKeysTable.teamId,
@@ -484,20 +563,49 @@ class LlmProviderApiKeyModel {
 
     return CreatedByModel.attach(
       await Promise.all(
-        accessibleKeys.map(async (key) => ({
-          ...toApiKeyWithScopeInfo(
-            // `scope` from the owner column and grants, not the retired one.
-            { ...key, scope: displayScopes.get(key.id) ?? key.scope },
+        accessibleKeys.map(async (key) => {
+          const resolvedKind =
+            credentialKinds.get(key.id) ?? key.credentialKind;
+          const subscriptionKind =
             options?.includeSubscriptionInfo === true
               ? subscriptionKindOf(key.provider, credentialKinds.get(key.id))
-              : null,
-          ),
-          githubOrganization: await githubOrganizationOf({
-            ...key,
-            credentialKind: credentialKinds.get(key.id) ?? key.credentialKind,
-          }),
-          labels: labelsByKey.get(key.id) ?? [],
-        })),
+              : null;
+          const plan = await resolveKeyPlan(
+            {
+              id: key.id,
+              provider: key.provider,
+              secretId: key.secretId,
+              secret: key.secret,
+              secretIsVault: key.secretIsVault,
+              credentialKind: resolvedKind,
+            },
+            {
+              inspectAnthropicSecret: options?.includeSubscriptionInfo === true,
+            },
+          );
+          return {
+            ...toApiKeyWithScopeInfo(
+              {
+                ...key,
+                // `scope` from the owner column and grants, not the retired one.
+                scope: displayScopes.get(key.id) ?? key.scope,
+                credentialKind: resolvedKind,
+              },
+              subscriptionKind,
+              plan,
+            ),
+            ...githubOrganizationFields(
+              await githubOrganizationOf(
+                {
+                  ...key,
+                  credentialKind: resolvedKind,
+                },
+                { withName: options?.includeSubscriptionInfo === true },
+              ),
+            ),
+            labels: labelsByKey.get(key.id) ?? [],
+          };
+        }),
       ),
       (key) => key.createdBy,
     );
@@ -570,22 +678,77 @@ class LlmProviderApiKeyModel {
 
     return CreatedByModel.attach(
       await Promise.all(
-        keys.map(async (key) => ({
-          ...toApiKeyWithScopeInfo(
-            key,
+        keys.map(async (key) => {
+          const resolvedKind =
+            credentialKinds.get(key.id) ?? key.credentialKind;
+          const subscriptionKind =
             options?.includeSubscriptionInfo === true
               ? subscriptionKindOf(key.provider, credentialKinds.get(key.id))
-              : null,
-          ),
-          githubOrganization: await githubOrganizationOf({
-            ...key,
-            credentialKind: credentialKinds.get(key.id) ?? key.credentialKind,
-          }),
-          labels: labelsByKey.get(key.id) ?? [],
-        })),
+              : null;
+          const plan = await resolveKeyPlan(
+            {
+              id: key.id,
+              provider: key.provider,
+              secretId: key.secretId,
+              secret: key.secret,
+              secretIsVault: key.secretIsVault,
+              credentialKind: resolvedKind,
+            },
+            {
+              inspectAnthropicSecret: options?.includeSubscriptionInfo === true,
+            },
+          );
+          return {
+            ...toApiKeyWithScopeInfo(
+              {
+                ...key,
+                credentialKind: resolvedKind,
+              },
+              subscriptionKind,
+              plan,
+            ),
+            ...githubOrganizationFields(
+              await githubOrganizationOf(
+                {
+                  ...key,
+                  credentialKind: resolvedKind,
+                },
+                // Only the key lists people read ask GitHub for the name; the
+                // proxy and key resolution use this list too.
+                { withName: options?.includeSubscriptionInfo === true },
+              ),
+            ),
+            labels: labelsByKey.get(key.id) ?? [],
+          };
+        }),
       ),
       (key) => key.createdBy,
     );
+  }
+
+  /**
+   * The company connections `userId` may use, oldest first: keys nobody
+   * owns that hold an API key or, for GitHub Copilot, the organization's
+   * GitHub App. Never a personal subscription, a per-person credential, a
+   * key of the person's own, or a key left without an owner: none of those
+   * is the company's to pay with.
+   */
+  static async findUsableCompanyKeyIds(params: {
+    organizationId: string;
+    userId: string;
+    provider?: SupportedProvider;
+  }): Promise<string[]> {
+    const { keys, credentialKinds } =
+      await LlmProviderApiKeyModel.findUsableKeys(params);
+    const shared = await LlmProviderApiKeyModel.withoutOrphans({
+      organizationId: params.organizationId,
+      keys: keys.filter(
+        (key) =>
+          key.userId === null &&
+          !isPerUserCredential(key.provider, credentialKinds.get(key.id)),
+      ),
+    });
+    return shared.map(({ id }) => id);
   }
 
   /**
@@ -643,6 +806,8 @@ class LlmProviderApiKeyModel {
         baseUrl: schema.llmProviderApiKeysTable.baseUrl,
         inferenceBaseUrl: schema.llmProviderApiKeysTable.inferenceBaseUrl,
         extraHeaders: schema.llmProviderApiKeysTable.extraHeaders,
+        azureIdentity: schema.llmProviderApiKeysTable.azureIdentity,
+        vertexAiSettings: schema.llmProviderApiKeysTable.vertexAiSettings,
         scope: schema.llmProviderApiKeysTable.scope,
         userId: schema.llmProviderApiKeysTable.userId,
         teamId: schema.llmProviderApiKeysTable.teamId,
@@ -734,24 +899,14 @@ class LlmProviderApiKeyModel {
     // one user ride on another's token. Returns null (→ "link your account"
     // prompt) when the user has no personal key of their own.
     if (providerRequiresPerUserCredential(provider)) {
-      // A GitHub App key is a separate, shared way to use Copilot. It is used
-      // only when named: the agent's configured key or the conversation's pick.
-      // It never stands in for a missing personal sign-in.
-      if (
-        provider === "github-copilot" &&
-        (await LlmProviderApiKeyModel.isGithubAppKey(agentLlmApiKeyId))
-      ) {
-        const agentKey = await LlmProviderApiKeyModel.findById(
-          agentLlmApiKeyId as string,
-        );
-        if (agentKey?.organizationId === organizationId) return agentKey;
-      }
-      if (provider === "github-copilot" && conversationId) {
-        const conversation = await ConversationModel.findById({
-          id: conversationId,
-          userId,
-          organizationId,
-        });
+      if (provider === "github-copilot") {
+        const conversation = conversationId
+          ? await ConversationModel.findById({
+              id: conversationId,
+              userId,
+              organizationId,
+            })
+          : null;
         const picked = conversation?.chatApiKeyId
           ? await LlmProviderApiKeyModel.findById(conversation.chatApiKeyId)
           : null;
@@ -766,6 +921,21 @@ class LlmProviderApiKeyModel {
             )))
         ) {
           return picked;
+        }
+        // A model without a stored key denotes the member's personal
+        // connection. Keep the chat's Copilot choice ahead of the agent's App.
+        const chatSelectedCopilot =
+          conversation?.modelId &&
+          (conversation.chatApiKeyId === null ||
+            picked?.provider === "github-copilot");
+        if (
+          !chatSelectedCopilot &&
+          agentLlmApiKeyId &&
+          (await LlmProviderApiKeyModel.isGithubAppKey(agentLlmApiKeyId))
+        ) {
+          const agentKey =
+            await LlmProviderApiKeyModel.findById(agentLlmApiKeyId);
+          if (agentKey?.organizationId === organizationId) return agentKey;
         }
       }
       return LlmProviderApiKeyModel.findPersonalKey({
@@ -826,6 +996,32 @@ class LlmProviderApiKeyModel {
       }
     }
 
+    const available = await LlmProviderApiKeyModel.getRankedAvailableKeys({
+      organizationId,
+      userId,
+      userTeamIds,
+      provider,
+    });
+    return available[0]
+      ? LlmProviderApiKeyModel.findById(available[0].id)
+      : null;
+  }
+
+  /**
+   * Accessible keys for a provider ordered by resolution precedence:
+   * ownership rank (personal → team → org), primary first, then oldest first.
+   */
+  static async getRankedAvailableKeys({
+    organizationId,
+    userId,
+    userTeamIds,
+    provider,
+  }: {
+    organizationId: string;
+    userId: string;
+    userTeamIds: string[];
+    provider: SupportedProvider;
+  }) {
     const available = await LlmProviderApiKeyModel.withoutOrphans({
       organizationId,
       keys: await LlmProviderApiKeyModel.getAvailableKeysForUser(
@@ -847,9 +1043,7 @@ class LlmProviderApiKeyModel {
         Number(b.isPrimary) - Number(a.isPrimary) ||
         a.createdAt.getTime() - b.createdAt.getTime(),
     );
-    return available[0]
-      ? LlmProviderApiKeyModel.findById(available[0].id)
-      : null;
+    return available;
   }
 
   /**
@@ -1033,6 +1227,55 @@ class LlmProviderApiKeyModel {
   }
 
   /**
+   * Whether the user connected this subscription, also while its stored
+   * credential cannot be read: the kind recorded when the value was written
+   * says so without reading it. A row written before the kind was recorded
+   * counts once a read classifies it, as `findPersonalSubscriptionKey` does.
+   */
+  static async hasPersonalSubscriptionKey({
+    organizationId,
+    userId,
+    kind,
+  }: {
+    organizationId: string;
+    userId: string;
+    kind: SubscriptionCredentialKind;
+  }): Promise<boolean> {
+    const [recorded] = await db
+      .select({ id: schema.llmProviderApiKeysTable.id })
+      .from(schema.llmProviderApiKeysTable)
+      .where(
+        and(
+          eq(schema.llmProviderApiKeysTable.organizationId, organizationId),
+          eq(
+            schema.llmProviderApiKeysTable.provider,
+            SUBSCRIPTION_CREDENTIALS[kind].provider,
+          ),
+          eq(schema.llmProviderApiKeysTable.userId, userId),
+          eq(schema.llmProviderApiKeysTable.credentialKind, kind),
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          await LlmProviderApiKeyModel.accessCondition({
+            organizationId,
+            userId,
+            action: "use",
+          }),
+          // SPDX-SnippetEnd
+        ),
+      )
+      .limit(1);
+    return (
+      !!recorded ||
+      !!(await LlmProviderApiKeyModel.findPersonalSubscriptionKey({
+        organizationId,
+        userId,
+        kind,
+      }))
+    );
+  }
+
+  /**
    * The label the retired `scope` column carried, derived for display: a key
    * with an owner is `personal`. A shared key (no owner) is `team` when its
    * grants reach teams and not the organization, and `org` otherwise, the
@@ -1066,6 +1309,21 @@ class LlmProviderApiKeyModel {
   // SPDX-SnippetEnd
 
   /**
+   * Whether only the key's owner may use it: a personal subscription or a
+   * provider whose credential is always personal, but not a shared GitHub App
+   * key. A credential that could not be classified counts as personal.
+   */
+  static async isPersonalCredential(apiKey: {
+    id: string;
+    provider: SupportedProvider;
+  }): Promise<boolean> {
+    return isPerUserCredential(
+      apiKey.provider,
+      await LlmProviderApiKeyModel.findCredentialKind(apiKey.id),
+    );
+  }
+
+  /**
    * Resolution order among keys a caller may use (decision: owner column
    * first, then team-granted, then organization): their own key first, then
    * a key whose grants reach one of the caller's teams (or reach teams only),
@@ -1075,13 +1333,6 @@ class LlmProviderApiKeyModel {
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  /**
-   * Drop the keys nobody was given: a personal key whose owner was deleted,
-   * which the upgrade left without an owner and with a policy that grants no
-   * one. An administrator reaches it through their authority over every key,
-   * to manage it, but it is nobody's to pick as a default credential. A shared
-   * key created without grants is not an orphan: it is for administrators.
-   */
   private static async findCredentialKind(
     id: string,
   ): Promise<LlmProviderCredentialKind | null> {
@@ -1103,6 +1354,13 @@ class LlmProviderApiKeyModel {
     return (await resolveCredentialKinds([row])).get(id) ?? null;
   }
 
+  /**
+   * Drop the keys nobody was given: a personal key whose owner was deleted,
+   * which the upgrade left without an owner and with a policy that grants no
+   * one. An administrator reaches it through their authority over every key,
+   * to manage it, but it is nobody's to pick as a default credential. A shared
+   * key created without grants is not an orphan: it is for administrators.
+   */
   private static async withoutOrphans<
     T extends { id: string; userId: string | null },
   >(params: { organizationId: string; keys: T[] }): Promise<T[]> {
@@ -1200,25 +1458,32 @@ class LlmProviderApiKeyModel {
    * subscription (with its GitHub organization) or a personal sign-in. Keys
    * that no longer exist are left out.
    */
-  static async findCopilotCredentialSources(
-    ids: string[],
-  ): Promise<
+  static async findCopilotCredentialSources(ids: string[]): Promise<
     Map<
       string,
-      | { kind: "organization"; organization: string | null }
+      | {
+          kind: "organization";
+          organization: string | null;
+          organizationName: string | null;
+        }
       | { kind: "personal" }
     >
   > {
     const unique = [...new Set(ids)];
     const sources = new Map<
       string,
-      | { kind: "organization"; organization: string | null }
+      | {
+          kind: "organization";
+          organization: string | null;
+          organizationName: string | null;
+        }
       | { kind: "personal" }
     >();
     if (unique.length === 0) return sources;
     const rows = await db
       .select({
         id: schema.llmProviderApiKeysTable.id,
+        organizationId: schema.llmProviderApiKeysTable.organizationId,
         provider: schema.llmProviderApiKeysTable.provider,
         credentialKind: schema.llmProviderApiKeysTable.credentialKind,
         secretId: schema.llmProviderApiKeysTable.secretId,
@@ -1234,15 +1499,18 @@ class LlmProviderApiKeyModel {
     await Promise.all(
       rows.map(async (row) => {
         if (row.provider !== "github-copilot") return;
-        sources.set(
-          row.id,
-          row.credentialKind === "github_app"
-            ? {
-                kind: "organization",
-                organization: await githubOrganizationOf(row),
-              }
-            : { kind: "personal" },
-        );
+        if (row.credentialKind !== "github_app") {
+          sources.set(row.id, { kind: "personal" });
+          return;
+        }
+        const organization = await githubOrganizationOf(row, {
+          withName: true,
+        });
+        sources.set(row.id, {
+          kind: "organization",
+          organization: organization.login,
+          organizationName: organization.name,
+        });
       }),
     );
     return sources;
@@ -1287,6 +1555,44 @@ class LlmProviderApiKeyModel {
             : readApiKeyValue(row.secret),
       })),
     );
+  }
+
+  /**
+   * Which of its provider's plans a key belongs to (API key, personal
+   * subscription, or GitHub Copilot enterprise plan), read from its recorded
+   * credential kind. A key whose secret could not be classified counts as a
+   * personal subscription on a provider that offers one. Anthropic OAuth
+   * subscription tokens (`sk-ant-oat…`) stored as Anthropic keys also count
+   * as `personal` without changing their stored credential kind.
+   */
+  static async findPlan(apiKey: {
+    id: string;
+    provider: SupportedProvider;
+    secretId?: string | null;
+  }): Promise<ProviderPlan> {
+    const kind = await LlmProviderApiKeyModel.findCredentialKind(apiKey.id);
+    const plan = planFromCredentialKind(apiKey.provider, kind);
+    if (apiKey.provider === "anthropic" && plan === "apiKey") {
+      const secretId =
+        apiKey.secretId !== undefined
+          ? apiKey.secretId
+          : (await LlmProviderApiKeyModel.findById(apiKey.id))?.secretId;
+      if (secretId) {
+        try {
+          const secretValue =
+            await getSecretValueForLlmProviderApiKey(secretId);
+          if (isAnthropicOAuthToken(secretValue)) {
+            return "personal";
+          }
+        } catch (err) {
+          logger.warn(
+            { apiKeyId: apiKey.id, err },
+            "findPlan: failed to read Anthropic secret; falling back to stored plan",
+          );
+        }
+      }
+    }
+    return plan;
   }
 
   /** True when the key stores an organization's GitHub App credential. */
@@ -1395,7 +1701,21 @@ class LlmProviderApiKeyModel {
     organizationId: string,
     provider: SupportedProvider,
   ): Promise<LlmProviderApiKey | null> {
-    const [apiKey] = await db
+    const [apiKey] = await LlmProviderApiKeyModel.findOrganizationWideKeys(
+      organizationId,
+      provider,
+      1,
+    );
+    return apiKey ?? null;
+  }
+
+  /** Every key `findOrganizationWideKey` considers, in its order; at most `limit`. */
+  static async findOrganizationWideKeys(
+    organizationId: string,
+    provider: SupportedProvider,
+    limit?: number,
+  ): Promise<LlmProviderApiKey[]> {
+    const query = db
       .select()
       .from(schema.llmProviderApiKeysTable)
       .where(
@@ -1417,10 +1737,36 @@ class LlmProviderApiKeyModel {
       .orderBy(
         desc(schema.llmProviderApiKeysTable.isPrimary),
         asc(schema.llmProviderApiKeysTable.createdAt),
-      )
-      .limit(1);
+      );
+    return limit === undefined ? query : query.limit(limit);
+  }
 
-    return apiKey ?? null;
+  /**
+   * The keys the organization at large may use, by id: what auto-routing
+   * tiers may run on, since every chat and agent on `auto` uses them.
+   */
+  static async findOrganizationWideKeyIds(
+    organizationId: string,
+  ): Promise<string[]> {
+    const rows = await db
+      .select({ id: schema.llmProviderApiKeysTable.id })
+      .from(schema.llmProviderApiKeysTable)
+      .where(
+        and(
+          eq(schema.llmProviderApiKeysTable.organizationId, organizationId),
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          ResourcePermissionPolicyModel.organizationAccessCondition({
+            organizationId,
+            resource: "llmProviderApiKey",
+            scopeColumn: schema.llmProviderApiKeysTable.id,
+            action: "use",
+          }),
+          // SPDX-SnippetEnd
+        ),
+      );
+    return rows.map((row) => row.id);
   }
 
   /**
@@ -1672,6 +2018,8 @@ class LlmProviderApiKeyModel {
         secretId: keys.secretId,
         baseUrl: keys.baseUrl,
         extraHeaders: keys.extraHeaders,
+        azureIdentity: keys.azureIdentity,
+        vertexAiSettings: keys.vertexAiSettings,
         isSystem: keys.isSystem,
       })
       .from(keys)
@@ -1743,6 +2091,8 @@ class LlmProviderApiKeyModel {
       extraHeaderNames: row.extraHeaders
         ? Object.keys(row.extraHeaders).sort()
         : [],
+      azureIdentity: row.azureIdentity ?? null,
+      vertexAiSettings: row.vertexAiSettings ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -1754,6 +2104,55 @@ class LlmProviderApiKeyModel {
       .from(schema.llmProviderApiKeysTable);
     return new Set(rows.map((r) => r.provider));
   }
+}
+
+function planFromCredentialKind(
+  provider: SupportedProvider,
+  kind: LlmProviderCredentialKind | null | undefined,
+): ProviderPlan {
+  return providerKeyPlan({
+    provider,
+    isGithubAppKey: kind === "github_app",
+    subscriptionKind:
+      kind == null
+        ? subscriptionKindForProvider(provider)
+        : subscriptionKindOf(provider, kind),
+  });
+}
+
+async function resolveKeyPlan(
+  key: {
+    id: string;
+    provider: SupportedProvider;
+    secretId: string | null;
+    secret: SecretValue | null;
+    secretIsVault: boolean | null;
+    credentialKind: LlmProviderCredentialKind | null | undefined;
+  },
+  options: { inspectAnthropicSecret: boolean },
+): Promise<ProviderPlan> {
+  const plan = planFromCredentialKind(key.provider, key.credentialKind);
+  if (
+    options.inspectAnthropicSecret &&
+    key.provider === "anthropic" &&
+    plan === "apiKey"
+  ) {
+    try {
+      const value =
+        key.secretIsVault && key.secretId
+          ? await getSecretValueForLlmProviderApiKey(key.secretId)
+          : readApiKeyValue(key.secret);
+      if (isAnthropicOAuthToken(value)) {
+        return "personal";
+      }
+    } catch (err) {
+      logger.warn(
+        { apiKeyId: key.id, err },
+        "resolveKeyPlan: failed to read Anthropic secret; falling back to stored plan",
+      );
+    }
+  }
+  return plan;
 }
 
 function toApiKeyWithScopeInfo<
@@ -1768,10 +2167,12 @@ function toApiKeyWithScopeInfo<
 >(
   key: T,
   subscriptionKind: SubscriptionCredentialKind | null,
+  plan: ProviderPlan,
 ): Omit<T, "secret" | "secretIsVault" | "credentialKind"> & {
   secretStorageType: SecretStorageType;
   subscriptionKind: SubscriptionCredentialKind | null;
   isGithubAppKey: boolean;
+  plan: ProviderPlan;
 } {
   const {
     secret: _secret,
@@ -1786,6 +2187,7 @@ function toApiKeyWithScopeInfo<
     secretStorageType: computeSecretStorageType(key.secretId, secretIsVault),
     subscriptionKind,
     isGithubAppKey: key.credentialKind === "github_app",
+    plan,
   };
 }
 
@@ -2011,24 +2413,54 @@ export default LlmProviderApiKeyModel;
 
 /**
  * The GitHub organization a GitHub App key is installed on, read from its
- * stored reference. Null for every other key; the credential itself never
- * leaves this function.
+ * stored reference: its login, and, `withName`, the name GitHub shows for it
+ * (asked of GitHub, cached). Nulls for every other key; the credential itself
+ * never leaves this function.
  */
-async function githubOrganizationOf(key: {
-  secretId: string | null;
-  secret: SecretValue | null;
-  secretIsVault: boolean | null;
-  credentialKind: LlmProviderCredentialKind | null;
-}): Promise<string | null> {
-  if (key.credentialKind !== "github_app" || !key.secretId) return null;
+async function githubOrganizationOf(
+  key: {
+    organizationId: string;
+    secretId: string | null;
+    secret: SecretValue | null;
+    secretIsVault: boolean | null;
+    credentialKind: LlmProviderCredentialKind | null;
+  },
+  options: { withName: boolean },
+): Promise<{ login: string | null; name: string | null }> {
+  if (key.credentialKind !== "github_app" || !key.secretId)
+    return NO_GITHUB_ORGANIZATION;
+  let value: string | null;
   try {
-    const value = key.secretIsVault
-      ? await getSecretValueForLlmProviderApiKey(key.secretId)
-      : readApiKeyValue(key.secret);
-    return (
-      decodeGithubAppReference(value as string | null)?.organization ?? null
-    );
+    value = (
+      key.secretIsVault
+        ? await getSecretValueForLlmProviderApiKey(key.secretId)
+        : readApiKeyValue(key.secret)
+    ) as string | null;
   } catch {
-    return null;
+    return NO_GITHUB_ORGANIZATION;
   }
+  const login = decodeGithubAppReference(value)?.organization ?? null;
+  if (!login) return NO_GITHUB_ORGANIZATION;
+  return {
+    login,
+    name: options.withName
+      ? await githubOrganizationDisplayName({
+          value,
+          organizationId: key.organizationId,
+        })
+      : null,
+  };
+}
+
+const NO_GITHUB_ORGANIZATION = { login: null, name: null };
+
+/** A key's GitHub organization, as the key responses carry it. */
+function githubOrganizationFields(organization: {
+  login: string | null;
+  name: string | null;
+}) {
+  return {
+    githubOrganization: organization.login,
+    githubOrganizationName: organization.name,
+  };
 }

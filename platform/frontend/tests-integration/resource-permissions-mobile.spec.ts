@@ -120,12 +120,12 @@ for (const width of [320, 390]) {
       name: `Permission for ${team}`,
     });
     await permission.click();
-    await page.getByRole("option", { name: "Can update", exact: true }).click();
+    await page.getByRole("option", { name: "Can edit", exact: true }).click();
     await settings.press("Space");
     await expect(settings).toHaveAttribute("aria-expanded", "false");
     await settings.press("Enter");
     await expect(sync).toHaveText("Every hour");
-    await expect(permission).toHaveText("Can update");
+    await expect(permission).toHaveText("Can edit");
     await permission.scrollIntoViewIfNeeded();
     await expectInsideViewport(page, permission);
     await expectInsideViewport(
@@ -204,15 +204,26 @@ for (const viewport of [
     await expect(
       dialog.getByRole("button", { name: "Add access" }),
     ).toHaveCount(0);
-    const description = dialog.locator('[data-slot="dialog-description"]');
+    const description = dialog.getByText(
+      "Applies to every MCP registry entry, including other people’s and ones created later.",
+      { exact: true },
+    );
+    // The description spans the dialog's column, as wide as its title.
     const descriptionBox = await description.boundingBox();
-    const dialogBox = await dialog.boundingBox();
-    expect(descriptionBox?.width).toBeGreaterThan((dialogBox?.width ?? 0) - 64);
+    const titleBox = await dialog
+      .getByRole("heading", { name: title })
+      .boundingBox();
+    expect(
+      Math.abs((descriptionBox?.x ?? 0) - (titleBox?.x ?? 0)),
+    ).toBeLessThanOrEqual(4);
+    expect(
+      Math.abs((descriptionBox?.width ?? 0) - (titleBox?.width ?? 0)),
+    ).toBeLessThanOrEqual(4);
     expect(
       await description.evaluate(
         (element) => getComputedStyle(element).textAlign,
       ),
-    ).toBe("left");
+    ).toMatch(/^(left|start)$/);
     expect(
       await dialog.evaluate(
         (element) => element.scrollWidth <= element.clientWidth,
@@ -237,22 +248,29 @@ test("phone controls stay reachable through the permission handoff confirmation"
     name: "Permission for Platform maintainers",
   });
   await expect(permission).toBeVisible();
+  // A phone row keeps the recipient, their access and Remove on one line:
+  // the name gives way, the controls stay whole and inside the screen.
   const nameBox = await dialog
     .getByText("Platform maintainers", { exact: true })
     .boundingBox();
   const controlBox = await permission.boundingBox();
-  expect(controlBox?.y).toBeGreaterThanOrEqual(
-    (nameBox?.y ?? 0) + (nameBox?.height ?? 0),
+  expect(nameBox?.y).toBeGreaterThanOrEqual(controlBox?.y ?? 0);
+  expect((nameBox?.y ?? 0) + (nameBox?.height ?? 0)).toBeLessThanOrEqual(
+    (controlBox?.y ?? 0) + (controlBox?.height ?? 0),
   );
-  await expect
-    .poll(async () => (await permission.boundingBox())?.height ?? 0)
-    .toBeGreaterThanOrEqual(43.99);
+  await expectInsideViewport(page, permission);
+  await expectInsideViewport(
+    page,
+    dialog.getByRole("button", {
+      name: "Remove direct access for Platform maintainers",
+    }),
+  );
   await dialog.getByRole("combobox", { name: "Permission for Admin" }).click();
-  await page.getByRole("option", { name: "Can read", exact: true }).click();
+  await page.getByRole("option", { name: /^Can read/ }).click();
   await expect(dialog.getByRole("alert")).toContainText(
     "You won’t be able to edit or delete MCP registry entries that other people created.",
   );
-  const save = dialog.getByRole("button", { name: "Save permissions" });
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
   await expectInsideViewport(page, save);
   await save.click();
   const confirm = page.getByRole("dialog", {
@@ -330,13 +348,19 @@ test("a phone draft cannot remove the last permission manager", async ({
   await expect(dialog.getByRole("alert")).toContainText(
     "Someone must keep Manage access.",
   );
-  const save = dialog.getByRole("button", { name: "Save permissions" });
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
   await expect(save).toBeDisabled();
   await expectInsideViewport(page, save);
-  await dialog.getByRole("button", { name: "Discard changes" }).click();
+  // Cancel throws the draft away: opened again, Admin keeps its access.
+  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+  await expectInsideViewport(page, cancel);
+  await cancel.click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Permissions", exact: true }).click();
   await expect(
     dialog.getByRole("combobox", { name: "Permission for Admin" }),
   ).toBeEnabled();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
 });
 
 test("the Add access field sits in the body and is a full touch target on a phone", async ({

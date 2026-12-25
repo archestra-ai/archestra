@@ -3,6 +3,10 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import SiteNotificationModel from "@/models/site-notification";
 import { ApiError, constructResponseSchema } from "@/types";
+import {
+  type SiteNotificationTone,
+  SiteNotificationToneSchema,
+} from "@/types/site-notification";
 
 const routes: FastifyPluginAsyncZod = async (app) => {
   app.get(
@@ -14,15 +18,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           "Get the active site notification for the current organization",
         tags: ["Site Notification"],
         response: constructResponseSchema(
-          z
-            .object({
-              id: z.string(),
-              content: z.string(),
-              expiresAt: z.string().nullable(),
-              createdAt: z.string(),
-              isActive: z.boolean(),
-            })
-            .nullable(),
+          SiteNotificationResponseSchema.nullable(),
         ),
       },
     },
@@ -36,13 +32,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         return reply.send(null);
       }
 
-      return reply.send({
-        id: notification.id,
-        content: notification.content,
-        expiresAt: notification.expiresAt?.toISOString() ?? null,
-        createdAt: notification.createdAt.toISOString(),
-        isActive: notification.isActive,
-      });
+      return reply.send(serializeNotification(notification));
     },
   );
 
@@ -54,15 +44,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         description: "Get the latest site notification for settings management",
         tags: ["Site Notification"],
         response: constructResponseSchema(
-          z
-            .object({
-              id: z.string(),
-              content: z.string(),
-              expiresAt: z.string().nullable(),
-              createdAt: z.string(),
-              isActive: z.boolean(),
-            })
-            .nullable(),
+          SiteNotificationResponseSchema.nullable(),
         ),
       },
     },
@@ -91,16 +73,12 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           content: z.string().min(1),
           expiresAt: z.string().datetime().optional(),
           isActive: z.boolean().optional(),
+          dismissible: z.boolean().optional(),
+          tone: SiteNotificationToneSchema.optional(),
+          linkText: LinkTextSchema.nullable().optional(),
+          linkUrl: LinkUrlSchema.nullable().optional(),
         }),
-        response: constructResponseSchema(
-          z.object({
-            id: z.string(),
-            content: z.string(),
-            expiresAt: z.string().nullable(),
-            createdAt: z.string(),
-            isActive: z.boolean(),
-          }),
-        ),
+        response: constructResponseSchema(SiteNotificationResponseSchema),
       },
     },
     async (request, reply) => {
@@ -113,6 +91,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           ? new Date(request.body.expiresAt)
           : undefined,
         isActive: request.body.isActive ?? true,
+        dismissible: request.body.dismissible ?? true,
+        tone: request.body.tone,
+        linkText: request.body.linkText,
+        linkUrl: request.body.linkUrl,
       });
 
       return reply.send(serializeNotification(notification));
@@ -133,16 +115,12 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           content: z.string().min(1).optional(),
           expiresAt: z.string().datetime().nullable().optional(),
           isActive: z.boolean().optional(),
+          dismissible: z.boolean().optional(),
+          tone: SiteNotificationToneSchema.optional(),
+          linkText: LinkTextSchema.nullable().optional(),
+          linkUrl: LinkUrlSchema.nullable().optional(),
         }),
-        response: constructResponseSchema(
-          z.object({
-            id: z.string(),
-            content: z.string(),
-            expiresAt: z.string().nullable(),
-            createdAt: z.string(),
-            isActive: z.boolean(),
-          }),
-        ),
+        response: constructResponseSchema(SiteNotificationResponseSchema),
       },
     },
     async (request, reply) => {
@@ -166,6 +144,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
               : null
             : undefined,
         isActive: request.body.isActive,
+        dismissible: request.body.dismissible,
+        tone: request.body.tone,
+        linkText: request.body.linkText,
+        linkUrl: request.body.linkUrl,
       });
 
       if (!notification) {
@@ -204,12 +186,39 @@ const routes: FastifyPluginAsyncZod = async (app) => {
 
 export default routes;
 
+const SiteNotificationResponseSchema = z.object({
+  id: z.string(),
+  content: z.string(),
+  expiresAt: z.string().nullable(),
+  createdAt: z.string(),
+  isActive: z.boolean(),
+  dismissible: z.boolean(),
+  tone: SiteNotificationToneSchema,
+  linkText: z.string().nullable(),
+  linkUrl: z.string().nullable(),
+});
+
+const LinkTextSchema = z.string().trim().min(1).max(80);
+
+// Only web links: the banner renders this as an anchor every user sees.
+const LinkUrlSchema = z
+  .string()
+  .trim()
+  .url()
+  .refine((value) => /^https?:\/\//i.test(value), {
+    message: "Link must start with http:// or https://",
+  });
+
 function serializeNotification(notification: {
   id: string;
   content: string;
   expiresAt: Date | null;
   createdAt: Date;
   isActive: boolean;
+  dismissible: boolean;
+  tone: SiteNotificationTone;
+  linkText: string | null;
+  linkUrl: string | null;
 }) {
   return {
     id: notification.id,
@@ -217,5 +226,9 @@ function serializeNotification(notification: {
     expiresAt: notification.expiresAt?.toISOString() ?? null,
     createdAt: notification.createdAt.toISOString(),
     isActive: notification.isActive,
+    dismissible: notification.dismissible,
+    tone: notification.tone,
+    linkText: notification.linkText,
+    linkUrl: notification.linkUrl,
   };
 }

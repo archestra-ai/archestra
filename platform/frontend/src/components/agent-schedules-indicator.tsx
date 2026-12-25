@@ -85,7 +85,7 @@ export function AgentScheduleIndicator({
                 {schedule.name}
               </span>
               <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                {schedule.enabled ? nextScheduleTime(schedule) : "Paused"}
+                {nextScheduleTime(schedule)}
               </span>
             </ScheduleLink>
           </DropdownMenuItem>

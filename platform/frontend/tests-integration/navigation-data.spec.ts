@@ -1,7 +1,7 @@
 import { makeAgent, makeAgentCatalog } from "../src/mocks/data/agents";
 import { expect, test } from "./fixtures";
 
-test("the default Agents view uses its server list through hydration", async ({
+test("the default Agents view loads each of its lists once", async ({
   page,
   mswControl,
 }) => {
@@ -10,7 +10,7 @@ test("the default Agents view uses its server list through hydration", async ({
     url: "/api/agent-catalog",
     query: { pinned: "false" },
     body: makeAgentCatalog({
-      agents: [makeAgent({ name: "Server-rendered agent" })],
+      agents: [makeAgent({ name: "Listed agent" })],
     }),
   });
   await mswControl.use({
@@ -19,23 +19,22 @@ test("the default Agents view uses its server list through hydration", async ({
     query: { pinned: "true" },
     body: makeAgentCatalog(),
   });
-  const clientListRequests: string[] = [];
+  const listRequests: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/agent-catalog")
-      clientListRequests.push(request.url());
+    const url = new URL(request.url());
+    if (url.pathname === "/api/agent-catalog")
+      listRequests.push(`pinned=${url.searchParams.get("pinned")}`);
   });
   await page.goto("/agents");
-  await expect(
-    page.getByText("Server-rendered agent", { exact: true }),
-  ).toBeVisible();
-  // A real interaction establishes that hydration finished. Before the fix,
-  // mounting the default visibility filter issued a redundant client GET.
+  await expect(page.getByText("Listed agent", { exact: true })).toBeVisible();
+  // A real interaction establishes that the page settled. Before the fix,
+  // mounting the default visibility filter asked for the list a second time.
   const select = page.getByRole("checkbox", {
-    name: "Select Server-rendered agent",
+    name: "Select Listed agent",
   });
   await select.click();
   await expect(select).toBeChecked();
-  expect(clientListRequests).toEqual([]);
+  expect(listRequests.sort()).toEqual(["pinned=false", "pinned=true"]);
 });
 
 test("hovering the sidebar Agents link loads the page's code without requesting the catalog", async ({

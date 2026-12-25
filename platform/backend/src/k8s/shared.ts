@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as k8s from "@kubernetes/client-node";
 import config from "@/config";
+import { withBuiltinSandboxes } from "@/k8s/agent-runtime/builtin-sandbox-controller";
 import logger from "@/logging";
 import { ensureStringIsRfc1123Compliant } from "./deployment-names";
 
@@ -9,6 +10,8 @@ const {
     kubernetes: { namespace, kubeconfig, loadKubeconfigFromCurrentCluster },
   },
 } = config;
+// Only an explicit `false` turns the orchestrator off.
+const orchestratorEnabled = config.orchestrator.enabled !== false;
 
 interface K8sClients {
   kubeConfig: k8s.KubeConfig;
@@ -107,12 +110,20 @@ export function validateKubeconfig(path?: string) {
 /**
  * Loads and initializes KubeConfig based on environment configuration.
  * Returns the loaded KubeConfig and resolved namespace.
- * Throws if loading fails.
+ * Throws if loading fails, or if the orchestrator is turned off
+ * (`ARCHESTRA_ORCHESTRATOR_ENABLED=false`): every Kubernetes client is built
+ * from this, so throwing here keeps the process away from the cluster.
  */
 export function loadKubeConfig(): {
   kubeConfig: k8s.KubeConfig;
   namespace: string;
 } {
+  if (!orchestratorEnabled) {
+    throw new Error(
+      "Kubernetes orchestrator is disabled (ARCHESTRA_ORCHESTRATOR_ENABLED=false)",
+    );
+  }
+
   const kc = new k8s.KubeConfig();
 
   const kubeconfigPath =
@@ -143,9 +154,15 @@ export function createK8sClients(
   kubeConfig: k8s.KubeConfig,
   resolvedNamespace: string,
 ): K8sClients {
+  const coreApi = withK8sRequestTimeout(
+    kubeConfig.makeApiClient(k8s.CoreV1Api),
+  );
+  const customObjectsApi = withK8sRequestTimeout(
+    kubeConfig.makeApiClient(k8s.CustomObjectsApi),
+  );
   return {
     kubeConfig,
-    coreApi: withK8sRequestTimeout(kubeConfig.makeApiClient(k8s.CoreV1Api)),
+    coreApi,
     appsApi: withK8sRequestTimeout(kubeConfig.makeApiClient(k8s.AppsV1Api)),
     batchApi: withK8sRequestTimeout(kubeConfig.makeApiClient(k8s.BatchV1Api)),
     authApi: withK8sRequestTimeout(
@@ -157,9 +174,8 @@ export function createK8sClients(
     networkingApi: withK8sRequestTimeout(
       kubeConfig.makeApiClient(k8s.NetworkingV1Api),
     ),
-    customObjectsApi: withK8sRequestTimeout(
-      kubeConfig.makeApiClient(k8s.CustomObjectsApi),
-    ),
+    // Agent Runtime's sandbox kinds are served by the platform itself.
+    customObjectsApi: withBuiltinSandboxes(customObjectsApi, coreApi),
     attach: new k8s.Attach(kubeConfig),
     exec: new k8s.Exec(kubeConfig),
     log: new k8s.Log(kubeConfig),
@@ -169,13 +185,32 @@ export function createK8sClients(
 
 /**
  * Check if K8s runtime is enabled based on environment configuration.
- * Returns true when either KUBECONFIG or LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER is set.
+ * Returns true when either KUBECONFIG or LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER is set,
+ * unless the orchestrator is turned off (`ARCHESTRA_ORCHESTRATOR_ENABLED=false`).
  * @public — exported for testability
  */
 export function isK8sConfigured(): boolean {
   return (
-    loadKubeconfigFromCurrentCluster ||
-    (!!kubeconfig && kubeconfig.trim().length > 0)
+    orchestratorEnabled &&
+    (loadKubeconfigFromCurrentCluster ||
+      (!!kubeconfig && kubeconfig.trim().length > 0))
+  );
+}
+
+/**
+ * True when the orchestrator reads a kubeconfig file that does not exist yet.
+ * The Docker quickstart writes its file once the embedded KinD cluster
+ * answers, after the backend has started, so callers wait or check again
+ * instead of treating this as a permanent failure.
+ */
+export function isKubeconfigFilePending(): boolean {
+  const kubernetes = config.orchestrator.kubernetes;
+  const path = kubernetes.kubeconfig?.trim();
+  return (
+    config.orchestrator.enabled !== false &&
+    !kubernetes.loadKubeconfigFromCurrentCluster &&
+    !!path &&
+    !fs.existsSync(path)
   );
 }
 

@@ -1,0 +1,747 @@
+{
+  "mode": "sensitivity",
+  "measuredRequests": 24000,
+  "upstreamRequestsIncludingWarmupProbesAndControls": 51208,
+  "responseBytes": {
+    "False": [
+      358
+    ],
+    "True": [
+      5714
+    ]
+  },
+  "allConstantUser": true,
+  "allCorrelationsUnique": true,
+  "allAccountingChecksPassed": true,
+  "allProxyLimitsMatched": true,
+  "noProxyOOM": true,
+  "resourcesWholeProcessLifetime": {
+    "archestra-cross-proxy-db": {
+      "samples": 68,
+      "maxCpuPercent": 63.43,
+      "maxMemoryBytes": 490838425.6
+    },
+    "archestra-cross-proxy-archestra": {
+      "samples": 12,
+      "maxCpuPercent": 159.76,
+      "maxMemoryBytes": 1152124977.152
+    },
+    "archestra-cross-proxy-litellm-default": {
+      "samples": 42,
+      "maxCpuPercent": 113.3,
+      "maxMemoryBytes": 821349580.8
+    }
+  },
+  "directControlBlocks": [
+    {
+      "target": "direct",
+      "repeat": "litellm-default-2",
+      "startedAt": "2026-11-29T12:32:42.044Z",
+      "finishedAt": "2026-11-29T12:32:42.428Z",
+      "streaming": false,
+      "concurrency": 50,
+      "count": 5000,
+      "warmup": 200,
+      "mode": "sensitivity",
+      "elapsedMs": 220.096363,
+      "requestsPerSecond": 22717.322230354166,
+      "errors": 0,
+      "totalMs": {
+        "count": 5000,
+        "mean": 2.188120409200003,
+        "p50": 1.760942,
+        "p95": 4.43571399999999,
+        "p99": 6.204526999999985,
+        "min": 0.41099600000001146,
+        "max": 9.18962400000001
+      },
+      "clientAddedMs": {
+        "count": 5000,
+        "mean": 2.1745247212003704,
+        "p50": 1.748423000018306,
+        "p95": 4.4249380000190115,
+        "p99": 6.187280999996915,
+        "min": 0.40043000004646956,
+        "max": 9.178547000055374
+      },
+      "firstContentMs": null,
+      "firstContentAddedMs": null,
+      "gatewayOverheadMs": null
+    },
+    {
+      "target": "direct",
+      "repeat": "litellm-default-2",
+      "startedAt": "2026-11-29T12:32:43.274Z",
+      "finishedAt": "2026-11-29T12:32:47.529Z",
+      "streaming": true,
+      "concurrency": 50,
+      "count": 1000,
+      "warmup": 200,
+      "mode": "sensitivity",
+      "elapsedMs": 4125.286881,
+      "requestsPerSecond": 242.40738373996248,
+      "errors": 0,
+      "totalMs": {
+        "count": 1000,
+        "mean": 206.03149414200007,
+        "p50": 206.20876099999987,
+        "p95": 209.01321800000005,
+        "p99": 210.11303799999996,
+        "min": 201.49520100000018,
+        "max": 210.26471500000002
+      },
+      "clientAddedMs": {
+        "count": 1000,
+        "mean": 0.9008592519989611,
+        "p50": 0.5985989999653611,
+        "p95": 2.7831740000037826,
+        "p99": 4.537005999988196,
+        "min": 0.05026600005203363,
+        "max": 4.556034000034288
+      },
+      "firstContentMs": {
+        "count": 1000,
+        "mean": 10.667706246000002,
+        "p50": 10.53514199999995,
+        "p95": 12.13838799999985,
+        "p99": 14.563065000000279,
+        "min": 9.097146000000066,
+        "max": 14.867331999999806
+      },
+      "firstContentAddedMs": {
+        "count": 1000,
+        "mean": 0.4747127969991832,
+        "p50": 0.21669500004190922,
+        "p95": 1.4336809999883826,
+        "p99": 4.226150000007692,
+        "min": 0.0355339999955504,
+        "max": 4.504286999994292
+      },
+      "gatewayOverheadMs": null
+    },
+    {
+      "target": "direct",
+      "repeat": "archestra-2",
+      "startedAt": "2026-11-29T12:33:10.197Z",
+      "finishedAt": "2026-11-29T12:33:10.623Z",
+      "streaming": false,
+      "concurrency": 50,
+      "count": 5000,
+      "warmup": 200,
+      "mode": "sensitivity",
+      "elapsedMs": 221.92516500000002,
+      "requestsPerSecond": 22530.11730328104,
+      "errors": 0,
+      "totalMs": {
+        "count": 5000,
+        "mean": 2.2039891042000015,
+        "p50": 1.789794999999998,
+        "p95": 5.353210000000004,
+        "p99": 6.763194999999996,
+        "min": 0.48412700000000086,
+        "max": 10.297035999999991
+      },
+      "clientAddedMs": {
+        "count": 5000,
+        "mean": 2.191264126600114,
+        "p50": 1.7777060000153426,
+        "p95": 5.280299999992991,
+        "p99": 6.753009999978985,
+        "min": 0.47404199998373997,
+        "max": 10.284347000004402
+      },
+      "firstContentMs": null,
+      "firstContentAddedMs": null,
+      "gatewayOverheadMs": null
+    },
+    {
+      "target": "direct",
+      "repeat": "archestra-2",
+      "startedAt": "2026-11-29T12:33:11.494Z",
+      "finishedAt": "2026-11-29T12:33:15.814Z",
+      "streaming": true,
+      "concurrency": 50,
+      "count": 1000,
+      "warmup": 200,
+      "mode": "sensitivity",
+      "elapsedMs": 4127.863843,
+      "requestsPerSecond": 242.2560525332715,
+      "errors": 0,
+      "totalMs": {
+        "count": 1000,
+        "mean": 206.2012672280001,
+        "p50": 206.50526600000012,
+        "p95": 208.590864,
+        "p99": 208.89007300000048,
+        "min": 201.94378300000062,
+        "max": 208.90540599999986
+      },
+      "clientAddedMs": {
+        "count": 1000,
+        "mean": 1.226366735000069,
+        "p50": 1.1139709999479237,
+        "p95": 2.7786590000253,
+        "p99": 2.9349519999573204,
+        "min": 0.03111699999499251,
+        "max": 3.246719999968491
+      },
+      "firstContentMs": {
+        "count": 1000,
+        "mean": 10.54789166299999,
+        "p50": 10.448982999999998,
+        "p95": 11.948331999999937,
+        "p99": 12.362073000000237,
+        "min": 9.211256000000049,
+        "max": 13.172036999999818
+      },
+      "firstContentAddedMs": {
+        "count": 1000,
+        "mean": 0.39474366800028043,
+        "p50": 0.12810300001137875,
+        "p95": 1.3878719999920577,
+        "p99": 2.4833650000186935,
+        "min": 0.035384000005706184,
+        "max": 2.8236249999645224
+      },
+      "gatewayOverheadMs": null
+    },
+    {
+      "target": "direct",
+      "repeat": "archestra-1",
+      "startedAt": "2026-11-29T12:30:18.610Z",
+      "finishedAt": "2026-11-29T12:30:18.914Z",
+      "streaming": false,
+      "concurrency": 50,
+      "count": 5000,
+      "warmup": 200,
+      "mode": "sensitivity",
+      "elapsedMs": 246.33067999999997,
+      "requestsPerSecond": 20297.918229268074,
+      "errors": 0,
+      "totalMs": {
+        "count": 5000,
+        "mean": 2.449433268600003,
+        "p50": 1.962773999999996,
+        "p95": 5.1017829999999975,
+        "p99": 10.064548000000002,
+        "min": 0.3994989999999916,
+        "max": 13.667602000000002
+      },
+      "clientAddedMs": {
+        "count": 5000,
+        "mean": 2.432412919200229,
+        "p50": 1.9507459999861112,
+        "p95": 5.088493999982461,
+        "p99": 10.053071000012096,
+        "min": -1.7593990000149518,
+        "max": 13.629374999988173
+      },
+      "firstContentMs": null,
+      "firstContentAddedMs": null,
+      "gatewayOverheadMs": null
+    },
+    {
+      "target": "direct",
+      "repeat": "archestra-1",
+      "startedAt": "2026-11-29T12:30:19.770Z",
+      "finishedAt": "2026-11-29T12:30:23.907Z",
+      "streaming": true,
+      "concurrency": 50,
+      "count": 1000,
+      "warmup": 200,
+      "mode": "sensitivity",
+      "elapsedMs": 4096.926885000001,
+      "requestsPerSecond": 244.08539084777925,
+      "errors": 0,
+      "totalMs": {
+        "count": 1000,
+        "mean": 204.69829544099974,
+        "p50": 204.35159699999986,
+        "p95": 208.11855800000012,
+        "p99": 208.63551199999984,
+        "min": 201.80037999999968,
+        "max": 208.92749000000003
+      },
+      "clientAddedMs": {
+        "count": 1000,
+        "mean": 0.7809085030001504,
+        "p50": 0.5513469999968947,
+        "p95": 2.318246999982648,
+        "p99": 3.976995000025454,
+        "min": 0.04818300000556519,
+        "max": 4.3004409999975906
+      },
+      "firstContentMs": {
+        "count": 1000,
+        "mean": 10.352566604,
+        "p50": 10.267060999999558,
+        "p95": 11.376145999999608,
+        "p99": 12.043145999999979,
+        "min": 9.315313999999944,
+        "max": 12.249534999999923
+      },
+      "firstContentAddedMs": {
+        "count": 1000,
+        "mean": 0.2770742069996693,
+        "p50": 0.09239899999784029,
+        "p95": 1.2421340000253167,
+        "p99": 1.4962149999812482,
+        "min": 0.033681000008982664,
+        "max": 1.522293999996009
+      },
+      "gatewayOverheadMs": null
+    },
+    {
+      "target": "direct",
+      "repeat": "litellm-default-1",
+      "startedAt": "2026-11-29T12:31:30.619Z",
+      "finishedAt": "2026-11-29T12:31:30.979Z",
+      "streaming": false,
+      "concurrency": 50,
+      "count": 5000,
+      "warmup": 200,
+      "mode": "sensitivity",
+      "elapsedMs": 244.30348100000003,
+      "requestsPerSecond": 20466.3477553969,
+      "errors": 0,
+      "totalMs": {
+        "count": 5000,
+        "mean": 2.429025965199994,
+        "p50": 2.000111000000004,
+        "p95": 5.429143999999994,
+        "p99": 8.730967000000021,
+        "min": 0.529754999999966,
+        "max": 11.854152
+      },
+      "clientAddedMs": {
+        "count": 5000,
+        "mean": 2.415801654600051,
+        "p50": 1.9891349999921886,
+        "p95": 5.403415999998941,
+        "p99": 8.717107000007871,
+        "min": 0.5170360000087726,
+        "max": 11.843696000010937
+      },
+      "firstContentMs": null,
+      "firstContentAddedMs": null,
+      "gatewayOverheadMs": null
+    },
+    {
+      "target": "direct",
+      "repeat": "litellm-default-1",
+      "startedAt": "2026-11-29T12:31:31.836Z",
+      "finishedAt": "2026-11-29T12:31:36.014Z",
+      "streaming": true,
+      "concurrency": 50,
+      "count": 1000,
+      "warmup": 200,
+      "mode": "sensitivity",
+      "elapsedMs": 4099.005472,
+      "requestsPerSecond": 243.96161625812047,
+      "errors": 0,
+      "totalMs": {
+        "count": 1000,
+        "mean": 204.79961221399986,
+        "p50": 205.0069740000008,
+        "p95": 208.14234699999997,
+        "p99": 210.08219700000018,
+        "min": 200.72684400000026,
+        "max": 210.37877200000003
+      },
+      "clientAddedMs": {
+        "count": 1000,
+        "mean": 0.6604820790003102,
+        "p50": 0.5441869999931441,
+        "p95": 1.6581069999901956,
+        "p99": 2.096214000013333,
+        "min": 0.03697600002396939,
+        "max": 2.9702449999922464
+      },
+      "firstContentMs": {
+        "count": 1000,
+        "mean": 10.474861191000022,
+        "p50": 10.394823000000088,
+        "p95": 11.749825000000328,
+        "p99": 12.190616999999747,
+        "min": 9.243225000000166,
+        "max": 13.411537999999837
+      },
+      "firstContentAddedMs": {
+        "count": 1000,
+        "mean": 0.40180827900036936,
+        "p50": 0.1606210000018109,
+        "p95": 1.350124999993568,
+        "p99": 1.8569860000129665,
+        "min": 0.034893000020019826,
+        "max": 2.9661690000061753
+      },
+      "gatewayOverheadMs": null
+    }
+  ],
+  "profiles": {
+    "archestra": [
+      {
+        "target": "archestra",
+        "repeat": 1,
+        "startedAt": "2026-11-29T12:30:02.601Z",
+        "finishedAt": "2026-11-29T12:30:12.142Z",
+        "streaming": false,
+        "concurrency": 50,
+        "count": 5000,
+        "warmup": 200,
+        "mode": "sensitivity",
+        "elapsedMs": 9498.619435,
+        "requestsPerSecond": 526.3922861859556,
+        "errors": 0,
+        "totalMs": {
+          "count": 5000,
+          "mean": 94.88863254339998,
+          "p50": 91.55317900000045,
+          "p95": 138.36601299999984,
+          "p99": 194.57733499999995,
+          "min": 31.42097399999875,
+          "max": 395.39375900000005
+        },
+        "clientAddedMs": {
+          "count": 5000,
+          "mean": 94.85956101539983,
+          "p50": 91.51596300001256,
+          "p95": 138.32616299999881,
+          "p99": 194.462813000011,
+          "min": 31.401944999981424,
+          "max": 394.74933199997895
+        },
+        "firstContentMs": null,
+        "firstContentAddedMs": null,
+        "gatewayOverheadMs": {
+          "count": 5000,
+          "mean": 90.60569639999996,
+          "p50": 87.921,
+          "p95": 131.926,
+          "p99": 179.329,
+          "min": 29.405,
+          "max": 384.109
+        }
+      },
+      {
+        "target": "archestra",
+        "repeat": 1,
+        "startedAt": "2026-11-29T12:30:13.254Z",
+        "finishedAt": "2026-11-29T12:30:17.766Z",
+        "streaming": true,
+        "concurrency": 50,
+        "count": 1000,
+        "warmup": 200,
+        "mode": "sensitivity",
+        "elapsedMs": 4485.883517,
+        "requestsPerSecond": 222.92152620778805,
+        "errors": 0,
+        "totalMs": {
+          "count": 1000,
+          "mean": 219.49381381400022,
+          "p50": 207.9299549999996,
+          "p95": 269.42467399999987,
+          "p99": 292.03685399999995,
+          "min": 202.2077909999989,
+          "max": 302.23266799999874
+        },
+        "clientAddedMs": {
+          "count": 1000,
+          "mean": 17.60486744399908,
+          "p50": 5.64625000000342,
+          "p95": 67.95247400001244,
+          "p99": 90.63642300001266,
+          "min": 2.400910999991538,
+          "max": 95.7659680000088
+        },
+        "firstContentMs": {
+          "count": 1000,
+          "mean": 15.379277098999992,
+          "p50": 12.058638999998948,
+          "p95": 32.4527020000005,
+          "p99": 40.849136999999246,
+          "min": 10.160541999999623,
+          "max": 50.764172000001054
+        },
+        "firstContentAddedMs": {
+          "count": 1000,
+          "mean": 5.356857119999149,
+          "p50": 1.9513070000066364,
+          "p95": 22.301333999994313,
+          "p99": 30.545691999994233,
+          "min": 0.7513769999932265,
+          "max": 40.597100999997565
+        },
+        "gatewayOverheadMs": null
+      },
+      {
+        "target": "archestra",
+        "repeat": 2,
+        "startedAt": "2026-11-29T12:32:54.078Z",
+        "finishedAt": "2026-11-29T12:33:03.901Z",
+        "streaming": false,
+        "concurrency": 50,
+        "count": 5000,
+        "warmup": 200,
+        "mode": "sensitivity",
+        "elapsedMs": 9659.704814,
+        "requestsPerSecond": 517.6141607094868,
+        "errors": 0,
+        "totalMs": {
+          "count": 5000,
+          "mean": 96.4951649544,
+          "p50": 91.53304800000024,
+          "p95": 146.0302730000003,
+          "p99": 215.66803900000014,
+          "min": 30.151756999999634,
+          "max": 329.2269560000002
+        },
+        "clientAddedMs": {
+          "count": 5000,
+          "mean": 96.47614111719992,
+          "p50": 91.51198599998588,
+          "p95": 146.01132500001768,
+          "p99": 215.6504920000334,
+          "min": 30.13618299998052,
+          "max": 329.2044020000337
+        },
+        "firstContentMs": null,
+        "firstContentAddedMs": null,
+        "gatewayOverheadMs": {
+          "count": 5000,
+          "mean": 92.27462600000018,
+          "p50": 87.981,
+          "p95": 137.98,
+          "p99": 203.906,
+          "min": 26.854,
+          "max": 320.71
+        }
+      },
+      {
+        "target": "archestra",
+        "repeat": 2,
+        "startedAt": "2026-11-29T12:33:05.001Z",
+        "finishedAt": "2026-11-29T12:33:09.658Z",
+        "streaming": true,
+        "concurrency": 50,
+        "count": 1000,
+        "warmup": 200,
+        "mode": "sensitivity",
+        "elapsedMs": 4484.841756,
+        "requestsPerSecond": 222.97330751127623,
+        "errors": 0,
+        "totalMs": {
+          "count": 1000,
+          "mean": 218.9376479020002,
+          "p50": 207.64266099999986,
+          "p95": 265.7486689999987,
+          "p99": 285.33672099999967,
+          "min": 201.8437529999992,
+          "max": 301.7726849999999
+        },
+        "clientAddedMs": {
+          "count": 1000,
+          "mean": 16.96998519200105,
+          "p50": 5.289745000023686,
+          "p95": 63.01170600002115,
+          "p99": 81.8074610000167,
+          "min": 2.264597000037611,
+          "max": 99.43525200002114
+        },
+        "firstContentMs": {
+          "count": 1000,
+          "mean": 15.116265007999994,
+          "p50": 12.06270399999994,
+          "p95": 29.918087000000014,
+          "p99": 41.257424999999785,
+          "min": 10.136875000000146,
+          "max": 45.63031500000034
+        },
+        "firstContentAddedMs": {
+          "count": 1000,
+          "mean": 5.0694136240019345,
+          "p50": 1.9198389999728533,
+          "p95": 19.9821129999782,
+          "p99": 31.429173999986233,
+          "min": 0.723645000027318,
+          "max": 35.189082999988386
+        },
+        "gatewayOverheadMs": null
+      }
+    ],
+    "litellm-default": [
+      {
+        "target": "litellm-default",
+        "repeat": 1,
+        "startedAt": "2026-11-29T12:30:40.134Z",
+        "finishedAt": "2026-11-29T12:31:12.481Z",
+        "streaming": false,
+        "concurrency": 50,
+        "count": 5000,
+        "warmup": 200,
+        "mode": "sensitivity",
+        "elapsedMs": 32255.797578,
+        "requestsPerSecond": 155.0108934032448,
+        "errors": 0,
+        "totalMs": {
+          "count": 5000,
+          "mean": 322.0043752764006,
+          "p50": 286.0961929999994,
+          "p95": 355.7043799999992,
+          "p99": 977.168729,
+          "min": 170.35621100000026,
+          "max": 1048.674492
+        },
+        "clientAddedMs": {
+          "count": 5000,
+          "mean": 321.98413614640015,
+          "p50": 286.0772859999852,
+          "p95": 355.69032899999365,
+          "p99": 977.1537460000209,
+          "min": 170.20667700000376,
+          "max": 1048.660880999998
+        },
+        "firstContentMs": null,
+        "firstContentAddedMs": null,
+        "gatewayOverheadMs": null
+      },
+      {
+        "target": "litellm-default",
+        "repeat": 1,
+        "startedAt": "2026-11-29T12:31:15.003Z",
+        "finishedAt": "2026-11-29T12:31:29.986Z",
+        "streaming": true,
+        "concurrency": 50,
+        "count": 1000,
+        "warmup": 200,
+        "mode": "sensitivity",
+        "elapsedMs": 14905.400297,
+        "requestsPerSecond": 67.089778206176,
+        "errors": 0,
+        "totalMs": {
+          "count": 1000,
+          "mean": 742.6411252629995,
+          "p50": 633.6119899999976,
+          "p95": 1412.9941860000035,
+          "p99": 1533.5677639999994,
+          "min": 469.2968469999978,
+          "max": 1549.012963000001
+        },
+        "clientAddedMs": {
+          "count": 1000,
+          "mean": 540.1983493910006,
+          "p50": 432.397455000013,
+          "p95": 1212.8817240000135,
+          "p99": 1330.3321579999974,
+          "min": 266.23837499999354,
+          "max": 1345.743866000019
+        },
+        "firstContentMs": {
+          "count": 1000,
+          "mean": 489.87021814499974,
+          "p50": 365.8930739999996,
+          "p95": 1200.2379069999952,
+          "p99": 1261.966794,
+          "min": 280.76296300000104,
+          "max": 1262.4167290000041
+        },
+        "firstContentAddedMs": {
+          "count": 1000,
+          "mean": 479.73639002100015,
+          "p50": 356.08492100001604,
+          "p95": 1189.9101140000203,
+          "p99": 1251.180373999996,
+          "min": 270.2559409999958,
+          "max": 1251.900333999998
+        },
+        "gatewayOverheadMs": null
+      },
+      {
+        "target": "litellm-default",
+        "repeat": 2,
+        "startedAt": "2026-11-29T12:31:52.257Z",
+        "finishedAt": "2026-11-29T12:32:24.667Z",
+        "streaming": false,
+        "concurrency": 50,
+        "count": 5000,
+        "warmup": 200,
+        "mode": "sensitivity",
+        "elapsedMs": 32263.56507,
+        "requestsPerSecond": 154.97357434467796,
+        "errors": 0,
+        "totalMs": {
+          "count": 5000,
+          "mean": 322.28462263000023,
+          "p50": 286.80273099999977,
+          "p95": 357.9749789999996,
+          "p99": 1008.4329800000014,
+          "min": 174.7865380000003,
+          "max": 1036.007461000001
+        },
+        "clientAddedMs": {
+          "count": 5000,
+          "mean": 322.2664663300006,
+          "p50": 286.79054300000644,
+          "p95": 357.9614289999672,
+          "p99": 1008.4121389999964,
+          "min": 174.6431330000196,
+          "max": 1035.994892000046
+        },
+        "firstContentMs": null,
+        "firstContentAddedMs": null,
+        "gatewayOverheadMs": null
+      },
+      {
+        "target": "litellm-default",
+        "repeat": 2,
+        "startedAt": "2026-11-29T12:32:27.211Z",
+        "finishedAt": "2026-11-29T12:32:41.406Z",
+        "streaming": true,
+        "concurrency": 50,
+        "count": 1000,
+        "warmup": 200,
+        "mode": "sensitivity",
+        "elapsedMs": 14059.424844000001,
+        "requestsPerSecond": 71.12666493087447,
+        "errors": 0,
+        "totalMs": {
+          "count": 1000,
+          "mean": 699.848387466,
+          "p50": 628.8199339999992,
+          "p95": 1428.170352000001,
+          "p99": 1463.9785940000002,
+          "min": 483.3941459999987,
+          "max": 1577.6371409999992
+        },
+        "clientAddedMs": {
+          "count": 1000,
+          "mean": 497.378001306,
+          "p50": 425.2247630000056,
+          "p95": 1225.649693000043,
+          "p99": 1263.4544100000203,
+          "min": 278.8271070000119,
+          "max": 1375.3997869999585
+        },
+        "firstContentMs": {
+          "count": 1000,
+          "mean": 397.59128780899977,
+          "p50": 363.591975000003,
+          "p95": 468.03317600000446,
+          "p99": 1169.3636939999997,
+          "min": 228.85450899999705,
+          "max": 1224.6190969999952
+        },
+        "firstContentAddedMs": {
+          "count": 1000,
+          "mean": 387.38391071100045,
+          "p50": 353.3442729999733,
+          "p95": 457.3766610000239,
+          "p99": 1159.0087819999899,
+          "min": 218.97164400000474,
+          "max": 1214.0006190000058
+        },
+        "gatewayOverheadMs": null
+      }
+    ]
+  }
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 import type { ScopedPermission } from "@archestra/shared";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 
 import { computeCanModifyAgent } from "@/components/agent-pages/use-agent-access";
 import { useScopedCapabilities } from "@/lib/auth/auth.query";
@@ -77,8 +78,17 @@ export function computeCanModifySkill({
  * can be changed). Permanently deleting one is refused by the API and stays
  * gated on the global admin role, not here.
  */
-export function useSkillAccess(skill: SkillAccessSubject | null | undefined) {
+export function useSkillAccess(
+  skill:
+    | (SkillAccessSubject & {
+        labels?: ReadonlyArray<{ key: string; value: string }>;
+      })
+    | null
+    | undefined,
+) {
   const capabilities = useScopedCapabilities();
+  // A skill managed as code changes only through that code.
+  const lockedReason = useIacManagedLockReason(skill?.labels);
   const actions =
     capabilities.data
       ?.filter(
@@ -88,10 +98,11 @@ export function useSkillAccess(skill: SkillAccessSubject | null | undefined) {
       )
       .map((grant) => grant.action) ?? [];
   return {
-    canModify: actions.includes("update"),
+    canModify: actions.includes("update") && !lockedReason,
     canUpdate: actions.includes("update"),
-    canEdit: actions.includes("update"),
-    canDelete: actions.includes("delete"),
+    canEdit: actions.includes("update") && !lockedReason,
+    canDelete: actions.includes("delete") && !lockedReason,
+    lockedReason,
     isPending: capabilities.isPending,
   };
 }

@@ -27,8 +27,8 @@ vi.mock("@/components/loading", () => ({
   LoadingState: () => <div>Loading...</div>,
 }));
 
-vi.mock("@/components/divider", () => ({
-  default: () => <div data-testid="divider" />,
+vi.mock("@/components/ui/separator", () => ({
+  Separator: () => <div data-testid="divider" />,
 }));
 
 vi.mock("@/components/ui/select", () => ({

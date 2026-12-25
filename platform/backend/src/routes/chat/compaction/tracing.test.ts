@@ -43,41 +43,44 @@ describe("context compaction tracing", () => {
     RouteCategory.A2A,
     RouteCategory.CHATOPS,
     RouteCategory.EMAIL,
-  ])("preserves %s through an intermediate async span", async (routeCategory) => {
-    await startActiveChatSpan({
-      agentId: randomUUID(),
-      agentName: "Test Agent",
-      routeCategory,
-      callback: () =>
-        trace
-          .getTracer("archestra")
-          .startActiveSpan("intermediate", async (span) => {
-            try {
-              await Promise.resolve();
-              const result = await compactMessagesForChat(compactionParams());
-              expect(result.status).toBe("skipped");
-            } finally {
-              span.end();
-            }
-          }),
-    });
+  ])(
+    "preserves %s through an intermediate async span",
+    async (routeCategory) => {
+      await startActiveChatSpan({
+        agentId: randomUUID(),
+        agentName: "Test Agent",
+        routeCategory,
+        callback: () =>
+          trace
+            .getTracer("archestra")
+            .startActiveSpan("intermediate", async (span) => {
+              try {
+                await Promise.resolve();
+                const result = await compactMessagesForChat(compactionParams());
+                expect(result.status).toBe("skipped");
+              } finally {
+                span.end();
+              }
+            }),
+      });
 
-    const spans = exporter.getFinishedSpans();
-    const compaction = spans.find(
-      (span) => span.name === "context_compaction auto",
-    );
-    const parent = spans.find((span) => span.name === "intermediate");
-    expect(compaction?.attributes[ATTR_ROUTE_CATEGORY]).toBe(routeCategory);
-    expect(compaction?.attributes["archestra.context_compaction.reason"]).toBe(
-      "below_threshold",
-    );
-    expect(compaction?.parentSpanContext?.spanId).toBe(
-      parent?.spanContext().spanId,
-    );
-    expect(compaction?.spanContext().traceId).toBe(
-      parent?.spanContext().traceId,
-    );
-  });
+      const spans = exporter.getFinishedSpans();
+      const compaction = spans.find(
+        (span) => span.name === "context_compaction auto",
+      );
+      const parent = spans.find((span) => span.name === "intermediate");
+      expect(compaction?.attributes[ATTR_ROUTE_CATEGORY]).toBe(routeCategory);
+      expect(
+        compaction?.attributes["archestra.context_compaction.reason"],
+      ).toBe("below_threshold");
+      expect(compaction?.parentSpanContext?.spanId).toBe(
+        parent?.spanContext().spanId,
+      );
+      expect(compaction?.spanContext().traceId).toBe(
+        parent?.spanContext().traceId,
+      );
+    },
+  );
 
   test("uses chat for standalone manual compaction after an email invocation", async () => {
     await startActiveChatSpan({

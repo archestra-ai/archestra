@@ -1,6 +1,8 @@
 import type {
   ContextualRetrievalMode,
   KnowledgeConnectorOverrides,
+  IacManagedLabel,
+  McpRuntimeTierSettings,
   MessagingChannelOverrides,
   ModelProviderOverrides,
   OrganizationCustomFont,
@@ -53,6 +55,20 @@ const organizationsTable = pgTable("organization", {
    * admins of an empty, unlicensed instance until submitted once.
    */
   onboardingSurveyCompletedAt: timestamp("onboarding_survey_completed_at"),
+  /**
+   * When an admin finished (or skipped through) the first-run setup dialog:
+   * mailing-list signup and the telemetry choice. Null = not yet, so the
+   * dialog keeps opening for admins of an unlicensed instance. Organizations
+   * that existed before the dialog shipped were backfilled, so only new
+   * installations see it.
+   */
+  firstRunSetupCompletedAt: timestamp("first_run_setup_completed_at"),
+  /**
+   * The admin's telemetry choice. Telemetry leaves the instance only while
+   * this is true and the deployment has not turned it off with
+   * ARCHESTRA_ANALYTICS (see observability/telemetry-preference.ts).
+   */
+  telemetryEnabled: boolean("telemetry_enabled").notNull().default(true),
   theme: text("theme").$type<OrganizationTheme>().notNull().default("caffeine"),
   customFont: text("custom_font")
     .$type<OrganizationCustomFont>()
@@ -94,6 +110,17 @@ const organizationsTable = pgTable("organization", {
     .default(true),
 
   /**
+   * The blob provider new uploaded files are written to; null keeps them in
+   * the database. Files already stored stay where they were written.
+   * FK to blob_providers(id) ON DELETE NO ACTION — enforced by migration only
+   * (Drizzle .references() would be circular: blob_providers → organization).
+   * A selected provider is moved first, never silently dropped; NO ACTION is
+   * checked at the end of the statement, so deleting the organization, which
+   * cascades to its providers, still works.
+   */
+  fileStorageBlobProviderId: uuid("file_storage_blob_provider_id"),
+
+  /**
    * Lets LLM proxy requests run without an Archestra platform credential: a
    * raw provider key alone is accepted, and catch-all provider routes forward
    * anonymous requests. Off by default, so every request must present a
@@ -112,6 +139,15 @@ const organizationsTable = pgTable("organization", {
    * but not its bytes.
    */
   keepMediaInLogs: boolean("keep_media_in_logs").notNull().default(false),
+
+  /**
+   * Whether the LLM proxy refuses requests to a model with no price, the ones
+   * it would otherwise charge at the default estimate. Off by default, so an
+   * unpriced model is still served and charged at that estimate.
+   */
+  blockUnpricedModels: boolean("block_unpriced_models")
+    .notNull()
+    .default(false),
 
   /**
    * @deprecated No longer consulted. Dynamic tool access is now gated solely
@@ -203,9 +239,20 @@ const organizationsTable = pgTable("organization", {
   defaultLlmApiKeyId: uuid("default_llm_api_key_id"),
 
   /**
+   * The auto router chats and agents on the organization default run on.
+   * `defaultModelId` stays what built-in tasks (titles, compaction) and
+   * forked subagents run on.
+   * FK to auto_routers(id) ON DELETE SET NULL — enforced by migration only (same circular issue).
+   */
+  defaultAutoRouterId: uuid("default_auto_router_id"),
+
+  /** Auto routers route sessions. Off: each runs on its normal tier. */
+  autoRoutingEnabled: boolean("auto_routing_enabled").notNull().default(false),
+
+  /**
    * Optional `fast` / `smart` tiers of the default trio, on any provider.
    * With `defaultModelId` as the normal tier, the trio is what forked
-   * subagents pick tiers from and what auto routing routes across.
+   * subagents pick tiers from.
    */
   defaultFastModelId: uuid("default_fast_model_id").references(
     () => modelsTable.id,
@@ -237,6 +284,16 @@ const organizationsTable = pgTable("organization", {
    * predefined or custom organization role identifiers, matching member.role.
    */
   defaultMemberRole: text("default_member_role"),
+
+  /**
+   * Receives what a departing member shared with others when nobody picks a
+   * new owner: SCIM deactivation, leaving or deleting one's own account.
+   * NULL falls back to the longest-standing active admin. An admin removing
+   * someone in the UI picks the new owner themselves.
+   * FK to user(id) ON DELETE SET NULL — enforced by migration only, like
+   * `defaultAgentId`.
+   */
+  departingMemberOwnerId: text("departing_member_owner_id"),
 
   /**
    * Organization-wide default agent ID (fallback when member has no personal default).
@@ -308,6 +365,11 @@ const organizationsTable = pgTable("organization", {
     .notNull()
     .default(DEFAULT_OAUTH_ACCESS_TOKEN_LIFETIME_SECONDS),
 
+  /** Hide Connect from navigation without disabling existing connections. */
+  connectionPageHidden: boolean("connection_page_hidden")
+    .notNull()
+    .default(false),
+
   /**
    * Admin-selected MCP gateway pre-filled on /connection.
    * FK to agents(id) ON DELETE SET NULL — enforced by migration only
@@ -345,7 +407,7 @@ const organizationsTable = pgTable("organization", {
 
   /**
    * Per-URL metadata (description + default flag) for the externally configured
-   * proxy URLs (NEXT_PUBLIC_ARCHESTRA_API_BASE_URL). The URLs themselves are
+   * proxy URLs (ARCHESTRA_API_BASE_URL). The URLs themselves are
    * still env-driven — this table just augments them with admin context.
    */
   connectionBaseUrls: jsonb("connection_base_urls").$type<
@@ -400,6 +462,14 @@ const organizationsTable = pgTable("organization", {
     .default(true),
 
   connectionRuntimeHandoffEnabled: boolean("connection_runtime_handoff_enabled")
+    .notNull()
+    .default(true),
+  /**
+   * Unused: the Connect page always offers the `archestra` app now. The
+   * column stays until a later migration drops it; the API neither reads nor
+   * writes it.
+   */
+  connectionAppEnabled: boolean("connection_app_enabled")
     .notNull()
     .default(true),
   /** Null uses the shipped handoff suggestion instructions. */
@@ -474,6 +544,9 @@ const organizationsTable = pgTable("organization", {
    * environment. NULL falls back to built-in unrestricted behavior.
    */
   defaultNetworkPolicy: jsonb("default_network_policy").$type<NetworkPolicy>(),
+
+  /** Independent administrator-defined CPU/RAM tiers for MCP containers. */
+  mcpRuntimeTiers: jsonb("mcp_runtime_tiers").$type<McpRuntimeTierSettings>(),
 
   /**
    * Administrator overrides of the Agent Runtime tiers' CPU, memory and warm
@@ -555,6 +628,13 @@ const organizationsTable = pgTable("organization", {
   newAppsLockedByDefault: boolean("new_apps_locked_by_default")
     .notNull()
     .default(false),
+
+  /**
+   * Objects carrying this label can only be changed by service accounts
+   * (infrastructure as code such as Terraform or Crossplane); every other
+   * caller is refused. NULL = off.
+   */
+  iacManagedLabel: jsonb("iac_managed_label").$type<IacManagedLabel>(),
 
   /**
    * Legacy preset column (feature removed) — retained inert. Held a validation

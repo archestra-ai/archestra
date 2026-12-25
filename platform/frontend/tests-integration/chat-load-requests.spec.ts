@@ -1,5 +1,5 @@
 import { E2eTestId } from "@archestra/shared/e2e-test-ids";
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
 import { makeAgent } from "../src/mocks/data/agents";
 import {
   adminScopedCapabilitiesSeed,
@@ -165,8 +165,11 @@ test("one visit loads a conversation and its files once, and switching re-reads 
 
 test("a cold new-chat load renders its shell on the server and repeats no lookup", async ({
   page,
+  context,
+  baseURL,
   mswControl,
 }) => {
+  await signIn(context, baseURL as string);
   const { key, agent, model } = composerFixture();
   // The bootstrap roster holds the saved agent below, so no lookup by id
   // is needed; a second roster request would show up in the count.
@@ -238,10 +241,14 @@ test("a cold new-chat load renders its shell on the server and repeats no lookup
 
 test("a cold new-chat load renders a ready composer from the server's one read", async ({
   page,
+  context,
+  baseURL,
   mswControl,
 }) => {
+  await signIn(context, baseURL as string);
   await page.goto("/chat");
-  await expect(page.getByTestId(E2eTestId.ChatPromptTextarea)).toBeVisible();
+  // This warm-up only reads config; the composer fixture is installed below.
+  await expect(page.getByRole("main")).toBeVisible();
   const [config, publicConfig] = await page.evaluate(() =>
     Promise.all(
       ["/api/config", "/api/config/public"].map((url) =>
@@ -252,7 +259,13 @@ test("a cold new-chat load renders a ready composer from the server's one read",
 
   const { key, agent, model } = composerFixture();
   await mswControl.registerMany([
-    bootstrapOverride({ config, publicConfig, agent, model, key }),
+    bootstrapOverride({
+      config,
+      publicConfig,
+      agent,
+      model,
+      key,
+    }),
     {
       method: "get",
       url: "/api/bootstrap/new-chat",
@@ -295,19 +308,23 @@ test("a cold new-chat load renders a ready composer from the server's one read",
     "/api/llm-provider-api-keys",
     "/api/llm-provider-api-keys/available",
     "/api/llm-models/available",
-    // Only the open model menu names the organization default.
-    "/api/organization/default-model",
   ]) {
     expect(requests.count(`GET ${path}`), path).toBe(0);
   }
+  // Auto needs its live tier summary.
+  expect(requests.count("GET /api/organization/default-model")).toBe(1);
 });
 
 test("a cold conversation load renders its end on the server and its history after paint", async ({
   page,
+  context,
+  baseURL,
   mswControl,
 }) => {
+  await signIn(context, baseURL as string);
   await page.goto("/chat");
-  await expect(page.getByTestId(E2eTestId.ChatPromptTextarea)).toBeVisible();
+  // This warm-up only reads config; the conversation fixture is installed below.
+  await expect(page.getByRole("main")).toBeVisible();
   const [config, publicConfig] = await page.evaluate(() =>
     Promise.all(
       ["/api/config", "/api/config/public"].map((url) =>
@@ -396,6 +413,20 @@ test("a cold conversation load renders its end on the server and its history aft
     expect(requests.count(`GET ${path}`), path).toBe(0);
   }
 });
+
+/**
+ * The session cookie: with it, the document carries the signed-in shell's
+ * first data, as one the backend serves does.
+ */
+async function signIn(context: BrowserContext, baseURL: string) {
+  await context.addCookies([
+    {
+      name: "archestra.session_token",
+      value: "test-session-token",
+      url: baseURL,
+    },
+  ]);
+}
 
 function composerFixture() {
   const key = makeLlmProviderApiKey({ provider: "openai" });

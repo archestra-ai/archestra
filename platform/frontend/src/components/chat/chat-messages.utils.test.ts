@@ -3,7 +3,9 @@ import type { UIMessage } from "@ai-sdk/react";
 import {
   getArchestraToolShortName,
   HOOK_RUN_PART_TYPE,
+  MCP_TASK_PART_TYPE,
   SUBAGENT_TOOL_CALL_PART_TYPE,
+  TURN_NOTICE_PART_TYPE,
 } from "@archestra/shared";
 import { describe, expect, it } from "vitest";
 import type { PanelApp } from "./apps-context";
@@ -783,39 +785,39 @@ describe("extractOwnedAppRender", () => {
     },
   };
 
-  it.each([
-    "edit_app",
-    "render_app",
-  ])("matches archestra__%s with a UUID structuredContent.id", (shortName) => {
-    expect(
-      extractOwnedAppRender({
-        toolName: `archestra__${shortName}`,
-        output,
-        getToolShortName,
-      }),
-    ).toEqual({
-      appId: "947051c7-ea8e-48ed-8077-a3cc904d9d61",
-      appName: "To Do App",
-      latestVersion: 3,
-    });
-  });
+  it.each(["edit_app", "render_app"])(
+    "matches archestra__%s with a UUID structuredContent.id",
+    (shortName) => {
+      expect(
+        extractOwnedAppRender({
+          toolName: `archestra__${shortName}`,
+          output,
+          getToolShortName,
+        }),
+      ).toEqual({
+        appId: "947051c7-ea8e-48ed-8077-a3cc904d9d61",
+        appName: "To Do App",
+        latestVersion: 3,
+      });
+    },
+  );
 
-  it.each([
-    "edit_app",
-    "render_app",
-  ])("matches a bare %s name (run_tool accepts bare archestra short names)", (shortName) => {
-    expect(
-      extractOwnedAppRender({
-        toolName: shortName,
-        output,
-        getToolShortName,
-      }),
-    ).toEqual({
-      appId: "947051c7-ea8e-48ed-8077-a3cc904d9d61",
-      appName: "To Do App",
-      latestVersion: 3,
-    });
-  });
+  it.each(["edit_app", "render_app"])(
+    "matches a bare %s name (run_tool accepts bare archestra short names)",
+    (shortName) => {
+      expect(
+        extractOwnedAppRender({
+          toolName: shortName,
+          output,
+          getToolShortName,
+        }),
+      ).toEqual({
+        appId: "947051c7-ea8e-48ed-8077-a3cc904d9d61",
+        appName: "To Do App",
+        latestVersion: 3,
+      });
+    },
+  );
 
   it.each([
     ["foreign server prefix", "other__edit_app", output],
@@ -844,34 +846,7 @@ describe("extractOwnedAppRender", () => {
 });
 
 describe("identifyCompactToolGroups", () => {
-  it("hides a denial notice until its streaming input names the target", () => {
-    const streaming = (input: unknown) =>
-      [
-        {
-          type: "tool-archestra__get_remedy_plans",
-          toolCallId: "notice",
-          state: "input-streaming",
-          input,
-        },
-      ] as UIMessage["parts"];
-
-    const nameless = identifyCompactToolGroups(streaming(undefined), {
-      getToolShortName,
-    });
-    expect(nameless.groupMap.size).toBe(0);
-    expect([...nameless.consumedIndices]).toEqual([0]);
-
-    const named = identifyCompactToolGroups(
-      streaming({ tool: "google__search" }),
-      { getToolShortName },
-    );
-    const [entry] = named.groupMap.get(0)?.entries ?? [];
-    expect(entry?.kind === "tool" && entry.remedyChain?.targetToolName).toBe(
-      "google__search",
-    );
-  });
-
-  it("folds a guarded call into one entry at its first notice", () => {
+  it("keeps a guarded call's notice, remedy and retry as separate entries", () => {
     const ruling =
       '[appa] Blocked.\n  - archestra__execute_remedy_plan(offer_id: "00aa00aa00aa00aa", plan: "Accept")';
     const parts = [
@@ -887,7 +862,6 @@ describe("identifyCompactToolGroups", () => {
         },
         output: ruling,
       },
-      { type: "text", text: "Executing the offered plan." },
       {
         type: "tool-archestra__execute_remedy_plan",
         toolCallId: "remedy",
@@ -898,38 +872,71 @@ describe("identifyCompactToolGroups", () => {
       {
         type: "tool-google__search",
         toolCallId: "retry",
-        state: "input-available",
+        state: "output-available",
         input: { q: "weather" },
-      },
-      {
-        type: "tool-google__search",
-        toolCallId: "retry",
-        state: "approval-requested",
-        input: { q: "weather" },
+        output: "sunny",
       },
     ] as UIMessage["parts"];
 
-    const compact = identifyCompactToolGroups(parts.slice(0, 4), {
-      getToolShortName,
-    });
-    const entry = compact.groupMap.get(0)?.entries[0];
-    expect(compact.groupMap.size).toBe(1);
-    expect(compact.groupMap.get(0)?.entries).toHaveLength(1);
-    expect(entry?.kind === "tool" && entry.remedyChain?.targetToolName).toBe(
-      "google__search",
-    );
-    expect([...compact.consumedIndices].sort()).toEqual([0, 2, 3]);
+    const { groupMap } = identifyCompactToolGroups(parts, { getToolShortName });
 
-    // A member that needs the user turns the whole chain into one full card.
-    const full = identifyCompactToolGroups(
-      [...parts.slice(0, 3), parts[4]] as UIMessage["parts"],
+    expect(groupMap.size).toBe(1);
+    expect(
+      groupMap
+        .get(0)
+        ?.entries.map((entry) => [
+          entry.partIndex,
+          entry.kind === "hook" ? null : entry.toolName,
+        ]),
+    ).toEqual([
+      [0, "archestra__get_remedy_plans"],
+      [1, "archestra__execute_remedy_plan"],
+      [2, "google__search"],
+    ]);
+  });
+
+  it("hides a denial notice until its streaming input names the call it blocked", () => {
+    const streaming = (input: unknown) =>
+      [
+        {
+          type: "tool-archestra__get_remedy_plans",
+          toolCallId: "notice",
+          state: "input-streaming",
+          input,
+        },
+      ] as UIMessage["parts"];
+
+    // Nothing to show it under yet: no circle under the notice's own name.
+    for (const input of [undefined, { tool: "google__sea" }]) {
+      const nameless = identifyCompactToolGroups(streaming(input), {
+        getToolShortName,
+      });
+      expect(nameless.groupMap.size).toBe(0);
+      expect([...nameless.consumedIndices]).toEqual([0]);
+    }
+
+    // Another field follows the name, so the name is whole.
+    const named = identifyCompactToolGroups(
+      streaming({ tool: "google__search", arguments: "{" }),
       { getToolShortName },
     );
-    expect(full.groupMap.size).toBe(0);
-    expect(full.remedyChainCards.get(0)?.finalAttempt?.part.toolCallId).toBe(
-      "retry",
+    expect(named.groupMap.get(0)?.entries).toHaveLength(1);
+  });
+
+  it("keeps a get_remedy_plans call that is not a notice, once its input is in", () => {
+    const { groupMap } = identifyCompactToolGroups(
+      [
+        {
+          type: "tool-archestra__get_remedy_plans",
+          toolCallId: "direct",
+          state: "input-available",
+          input: {},
+        },
+      ] as UIMessage["parts"],
+      { getToolShortName },
     );
-    expect([...full.consumedIndices].sort()).toEqual([2, 3]);
+
+    expect(groupMap.get(0)?.entries).toHaveLength(1);
   });
 
   it("groups adjacent compact-eligible tool calls together", () => {
@@ -1196,11 +1203,11 @@ describe("identifyCompactToolGroups", () => {
     ]);
   });
 
-  it("keeps a failed app render out of the row so it renders the full card", () => {
+  it("degrades a failed, denied, or approval-requested app render to a regular tool circle in the row", () => {
     const parts = [
       {
         type: "tool-slack__post_message",
-        toolCallId: "call_app1",
+        toolCallId: "call_app_err",
         state: "output-error",
         input: {},
         errorText: "boom",
@@ -1209,14 +1216,176 @@ describe("identifyCompactToolGroups", () => {
           _meta: { ui: { resourceUri: "ui://slack/compose" } },
         },
       },
+      {
+        type: "tool-slack__post_message",
+        toolCallId: "call_app_approval",
+        state: "approval-requested",
+        input: {},
+      },
+      {
+        type: "tool-slack__post_message",
+        toolCallId: "call_app_denied",
+        state: "output-denied",
+        input: {},
+      },
     ] as unknown as UIMessage["parts"];
 
     const { groupMap, consumedIndices } = identifyCompactToolGroups(parts, {
       getToolShortName: () => null,
+      mcpAppToolCallIds: new Set(["call_app_approval", "call_app_denied"]),
     });
 
-    expect(groupMap.size).toBe(0);
-    expect(consumedIndices.size).toBe(0);
+    expect(groupMap.size).toBe(1);
+    expect(groupMap.get(0)?.entries.map((entry) => entry.kind)).toEqual([
+      "tool",
+      "tool",
+      "tool",
+    ]);
+    expect(consumedIndices).toEqual(new Set([0, 1, 2]));
+  });
+
+  it("splits circle rows chronologically at visible narration, files, notices, and standalone widgets", () => {
+    const parts = [
+      {
+        type: "tool-archestra__load_skill",
+        toolCallId: "c1",
+        state: "output-available",
+        input: { name: "guardrails" },
+        output: "ok",
+      },
+      { type: "text", text: "Checking the current policy." },
+      {
+        type: "tool-archestra__get_policy",
+        toolCallId: "c2",
+        state: "output-available",
+        input: {},
+        output: "policy",
+      },
+      {
+        type: "file",
+        url: "https://example.com/a.png",
+        mediaType: "image/png",
+      },
+      {
+        type: "tool-archestra__preview_guardrails_policy_change",
+        toolCallId: "c3",
+        state: "output-available",
+        input: {},
+        output: "diff",
+      },
+      { type: TURN_NOTICE_PART_TYPE, data: { message: "output limit" } },
+      {
+        type: "tool-github__delete_branch",
+        toolCallId: "c4",
+        state: "approval-requested",
+        input: { branch: "old" },
+      },
+    ] as unknown as UIMessage["parts"];
+
+    const { groupMap } = identifyCompactToolGroups(parts, {
+      role: "assistant",
+      getToolShortName,
+    });
+
+    expect([...groupMap.keys()]).toEqual([0, 2, 4, 6]);
+    expect(
+      [...groupMap.values()].map((g) =>
+        g.entries.map((e) => (e.kind === "hook" ? "hook" : e.toolName)),
+      ),
+    ).toEqual([
+      ["archestra__load_skill"],
+      ["archestra__get_policy"],
+      ["archestra__preview_guardrails_policy_change"],
+      ["github__delete_branch"],
+    ]);
+  });
+
+  it("keeps circle rows grouped across blank assistant text, step-start, reasoning, mcp tasks, and subagent updates", () => {
+    const parts = [
+      {
+        type: "tool-google__search",
+        toolCallId: "c1",
+        state: "output-available",
+        input: {},
+        output: "ok",
+      },
+      { type: "text", text: "   \n\n  " },
+      { type: "step-start" },
+      { type: "reasoning", text: "thinking between silent tool calls" },
+      { type: MCP_TASK_PART_TYPE, data: { taskId: "t1", toolCallId: "c1" } },
+      {
+        type: SUBAGENT_TOOL_CALL_PART_TYPE,
+        data: { parentToolCallId: "c1", toolCallId: "child-1" },
+      },
+      {
+        type: "tool-google__maps",
+        toolCallId: "c2",
+        state: "output-available",
+        input: {},
+        output: "ok",
+      },
+    ] as unknown as UIMessage["parts"];
+
+    const { groupMap } = identifyCompactToolGroups(parts, {
+      role: "assistant",
+      getToolShortName,
+    });
+
+    expect([...groupMap.keys()]).toEqual([0]);
+    expect(groupMap.get(0)?.entries).toHaveLength(2);
+  });
+
+  it("consumes data-tool-ui-start for grouped calls and synthesizes a streaming app entry when it arrives first", () => {
+    const withToolParts = [
+      {
+        type: "tool-charts__render",
+        toolCallId: "call_app",
+        state: "input-available",
+        input: {},
+      },
+      {
+        type: "data-tool-ui-start",
+        data: {
+          toolCallId: "call_app",
+          toolName: "charts__render",
+          uiResourceUri: "ui://chart",
+        },
+      },
+      {
+        type: "tool-charts__render",
+        toolCallId: "call_app",
+        state: "output-available",
+        output: { _meta: { ui: { resourceUri: "ui://chart" } } },
+      },
+    ] as unknown as UIMessage["parts"];
+
+    const grouped = identifyCompactToolGroups(withToolParts, {
+      getToolShortName,
+    });
+    expect(grouped.groupMap.size).toBe(1);
+    expect(grouped.groupMap.get(0)?.entries).toHaveLength(1);
+    expect(grouped.groupMap.get(0)?.entries[0]?.kind).toBe("app");
+    expect(grouped.consumedIndices).toEqual(new Set([0, 1, 2]));
+
+    const earlyOnly = [
+      {
+        type: "data-tool-ui-start",
+        data: {
+          toolCallId: "call_early",
+          toolName: "charts__render",
+          uiResourceUri: "ui://chart",
+        },
+      },
+    ] as unknown as UIMessage["parts"];
+    const synthesized = identifyCompactToolGroups(earlyOnly, {
+      getToolShortName,
+    });
+    expect(synthesized.groupMap.size).toBe(1);
+    expect(synthesized.groupMap.get(0)?.entries[0]).toMatchObject({
+      kind: "app",
+      toolName: "charts__render",
+    });
+    expect(synthesized.consumedIndices).toEqual(new Set([0]));
   });
 });
 
@@ -1239,18 +1408,6 @@ describe("identifyReasoningRuns", () => {
   const appAnnouncement = (toolCallId: string, toolName: string) => ({
     type: "data-tool-ui-start",
     data: { toolCallId, toolName, uiResourceUri: "ui://chart" },
-  });
-  const appCall = (toolCallId: string) => ({
-    type: "tool-charts__render",
-    toolCallId,
-    state: "input-available",
-    input: {},
-  });
-  const appResult = (toolCallId: string) => ({
-    type: "tool-charts__render",
-    toolCallId,
-    state: "output-available",
-    output: { _meta: { ui: { resourceUri: "ui://chart" } } },
   });
 
   /** Runs as the message stream computes them: grouping pass first, then runs. */
@@ -1287,24 +1444,26 @@ describe("identifyReasoningRuns", () => {
     expect(runs.get(3)?.lastIndex).toBe(6);
   });
 
-  it("splits the run at an MCP App announcement the row left behind", () => {
-    // The circle row opens at index 1 and swallows the app's tool-* parts, but
-    // the announcement at index 5 stays put and renders the app panel itself.
-    // Merging across it would lift the thinking that followed the app above it.
-    const runs = runsFor([
+  it("splits the run at an unconsumed MCP App announcement", () => {
+    // Grouping normally consumes data-tool-ui-start alongside its app entry;
+    // assert the split independently so an ungrouped announcement cannot lift
+    // thinking above its app panel.
+    const parts = [
       thinking("first pass"),
-      toolCall("call_1"),
-      toolResult("call_1"),
-      thinking("second pass"),
-      appCall("call_2"),
       appAnnouncement("call_2", "charts__render"),
-      appResult("call_2"),
-      thinking("third pass"),
-    ]);
+      thinking("second pass"),
+    ] as UIMessage["parts"];
 
-    expect([...runs.keys()]).toEqual([0, 3, 7]);
-    expect(runs.get(3)?.text).toBe("second pass");
-    expect(runs.get(7)?.text).toBe("third pass");
+    const runs = identifyReasoningRuns({
+      parts,
+      role: "assistant",
+      groupMap: new Map(),
+      consumedIndices: new Set(),
+    });
+
+    expect([...runs.keys()]).toEqual([0, 2]);
+    expect(runs.get(0)?.text).toBe("first pass");
+    expect(runs.get(2)?.text).toBe("second pass");
   });
 
   it("splits the run at a hook-run chip even when it is not grouped", () => {
@@ -1466,7 +1625,7 @@ describe("collectSubagentToolCalls", () => {
         toolName,
         state: "output-available",
       },
-      // biome-ignore lint/suspicious/noExplicitAny: minimal part stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal part stub
     }) as any;
 
   const message = (parts: unknown[]): UIMessage =>
@@ -1539,7 +1698,7 @@ describe("collectSubagentToolCalls", () => {
         {
           type: SUBAGENT_TOOL_CALL_PART_TYPE,
           data: { toolName: "x" },
-          // biome-ignore lint/suspicious/noExplicitAny: malformed stub
+          // oxlint-disable-next-line typescript/no-explicit-any -- malformed stub
         } as any,
       ]),
     ]);
@@ -1558,7 +1717,7 @@ describe("collectSubagentToolCalls", () => {
         errorText: "nope",
         state: "output-error",
       },
-      // biome-ignore lint/suspicious/noExplicitAny: minimal part stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal part stub
     } as any;
     const map = collectSubagentToolCalls([message([richPart])]);
     expect(map.get("P1")?.[0]).toMatchObject({
@@ -1584,15 +1743,12 @@ describe("isBlankAssistantTextPart", () => {
     text,
   });
 
-  it.each([
-    " ",
-    "   ",
-    "\n\n",
-    "\t",
-    "\n  \t ",
-  ])("suppresses whitespace-only assistant text %j", (text) => {
-    expect(isBlankAssistantTextPart(textPart(text), "assistant")).toBe(true);
-  });
+  it.each([" ", "   ", "\n\n", "\t", "\n  \t "])(
+    "suppresses whitespace-only assistant text %j",
+    (text) => {
+      expect(isBlankAssistantTextPart(textPart(text), "assistant")).toBe(true);
+    },
+  );
 
   it("suppresses an empty-string assistant text part", () => {
     expect(isBlankAssistantTextPart(textPart(""), "assistant")).toBe(true);
@@ -1621,16 +1777,12 @@ describe("isBlankAssistantTextPart", () => {
 describe("isBlankReasoningPart", () => {
   const reasoningPart = (text?: string) => ({ type: "reasoning", text });
 
-  it.each([
-    "",
-    " ",
-    "   ",
-    "\n\n",
-    "\t",
-    "\n  \t ",
-  ])("suppresses a reasoning part with no readable text %j", (text) => {
-    expect(isBlankReasoningPart(reasoningPart(text))).toBe(true);
-  });
+  it.each(["", " ", "   ", "\n\n", "\t", "\n  \t "])(
+    "suppresses a reasoning part with no readable text %j",
+    (text) => {
+      expect(isBlankReasoningPart(reasoningPart(text))).toBe(true);
+    },
+  );
 
   it("suppresses a reasoning part with undefined text (redacted thinking)", () => {
     expect(isBlankReasoningPart(reasoningPart(undefined))).toBe(true);

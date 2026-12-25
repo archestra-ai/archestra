@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
 import type {
   ComposeBatteryInput,
+  ComposePolicyInput,
   BatteryPackage as NativeBatteryPackage,
   PolicyEditInput,
 } from "@archestra/openappa-rs";
-import { matchBatteries, parseFullToolName } from "@archestra/shared";
+import {
+  catalogToolPrefix,
+  matchBatteries,
+  parseFullToolName,
+} from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import { enterpriseTier } from "@/enterprise-tier";
@@ -22,12 +27,19 @@ import OrganizationModel from "@/models/organization";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ToolModel from "@/models/tool";
+import {
+  asRecord,
+  parsePolicyToml,
+  REPOSITORY_BATTERIES_INCLUDE,
+} from "@/openappa/policy-text";
+import type { RepositoryBatteries } from "@/openappa/repository-batteries";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { CredentialAccess } from "@/services/credential-access";
 import {
   GUARDRAILS_REVISION_CONFLICT,
   guardrailsPolicyService,
 } from "@/services/guardrails-policy";
+import { openappaRepositoryIncludes } from "@/services/openappa-github-access";
 import { ApiError, GITHUB_COM_API_URL, type GitHubUserId } from "@/types";
 import type { GuardrailsPolicy } from "@/types/guardrails-policy";
 import type {
@@ -39,6 +51,7 @@ import type {
   BatteryMatchEvidence,
   BatteryMatches,
   BatteryPackageFile,
+  BatteryPolicySource,
   BatteryScope,
   BatterySummary,
   CompositionView,
@@ -55,13 +68,17 @@ import type {
 } from "@/types/openappa-batteries";
 import { mapWithConcurrency } from "@/utils/concurrency";
 import {
+  type DeployedBattery,
   type DeployedFile,
   declaredAnnotators,
   declaredCredentials,
+  declaredSetup,
   deployBattery,
   deployedFiles,
   deployedSource,
   prospectiveDeployment,
+  credentialNotes,
+  requiredCredentials,
   viewedDeployment,
 } from "./battery-target";
 import {
@@ -83,7 +100,11 @@ import {
   packageContentHash,
   uploadedEntry,
 } from "./declarations";
-import { withHostToolRules } from "./host-tool-rules";
+import {
+  withHostClientCodingAliases,
+  withHostClientToolRules,
+  withHostToolRules,
+} from "./host-tool-rules";
 
 /** A battery after a write, and the derived row that write stands for. */
 type BatteryWriteResult = {
@@ -101,7 +122,7 @@ class OpenAppaBatteriesService {
   private readonly recomposing = new Map<string, Slot<Recomposition>>();
   /** Concurrent reads of one organization share a single policy read. */
   private readonly reading = new Map<string, Promise<EffectivePolicy>>();
-  /** Every battery this organization can include, bundled and uploaded, with its rows. */
+  /** Every battery this organization has or can include, with its rows. */
   async listBatteries(organizationId: string): Promise<BatterySummary[]> {
     const { installs } = await this.current(organizationId);
     const installsByBattery = new Map<string, BatteryInstall[]>();
@@ -122,7 +143,11 @@ class OpenAppaBatteriesService {
         scope: batteryScope(battery),
         helpers: battery.helpers,
         credentials: declaredCredentials(battery),
-        setup: battery.setup ?? null,
+        optionalCredentials: battery.multiUser?.optionalCredentials ?? [],
+        principalCredentials: battery.multiUser?.principalCredentials ?? [],
+        principalFallbacks: battery.multiUser?.principalFallbacks ?? {},
+        credentialNotes: credentialNotes(battery),
+        setup: declaredSetup(battery),
         installs: installsByBattery.get(battery.name) ?? [],
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -164,6 +189,17 @@ class OpenAppaBatteriesService {
     return credentialBindingView(binding, bindable);
   }
 
+  /** A battery of the policy repository the saved policy includes, by name. */
+  private async repositoryBattery(params: {
+    organizationId: string;
+    name: string;
+  }): Promise<NativeBatteryPackage | null> {
+    const found = (await this.availableBatteries(params.organizationId)).get(
+      params.name,
+    );
+    return found?.source === "repository" ? found.package : null;
+  }
+
   /** What each battery this organization can include asks of the person setting it up. */
   async batterySetups(
     organizationId: string,
@@ -180,7 +216,7 @@ class OpenAppaBatteriesService {
           {
             benefit: battery.benefit ?? null,
             setup: deployment.setup,
-            credentials: deployment.credentials,
+            ...credentialNeeds(deployment),
           },
         ];
       }),
@@ -203,7 +239,6 @@ class OpenAppaBatteriesService {
       this.availableBatteries(organizationId),
       InternalMcpCatalogModel.getByIds(catalogIds),
     ]);
-    const availableNames = new Set(available.keys());
     const result = new Map<string, CatalogBattery>();
     for (const catalogId of catalogIds) {
       const installed = installs
@@ -220,7 +255,7 @@ class OpenAppaBatteriesService {
         continue;
       }
       const catalog = catalogs.get(catalogId);
-      const match = catalog && matchBatteries(catalog, availableNames)[0];
+      const match = catalog && catalogMatches(catalog, available)[0];
       const found = match && available.get(match.battery);
       const deployment =
         found &&
@@ -230,16 +265,10 @@ class OpenAppaBatteriesService {
           battery: match.battery,
           status: "available",
           evidence: match.evidence,
-          include:
-            found.contentHash === null
-              ? bundledEntry(match.battery)
-              : uploadedEntry({
-                  name: match.battery,
-                  contentHash: found.contentHash,
-                }),
+          include: includeEntryOf(found),
           description: found.package.description,
           namespaces: found.package.namespaces,
-          credentials: deployment.credentials,
+          ...credentialNeeds(deployment),
           benefit: found.package.benefit ?? null,
           setup: deployment.setup,
           files: deployedFiles(deployment),
@@ -263,17 +292,15 @@ class OpenAppaBatteriesService {
     });
     return {
       attach: readiness,
-      matches: matchBatteries(catalog, new Set(available.keys())).map(
-        (match) => ({
-          ...match,
-          install:
-            installs.find(
-              (install) =>
-                install.catalogId === catalogId &&
-                install.batteryName === match.battery,
-            ) ?? null,
-        }),
-      ),
+      matches: catalogMatches(catalog, available).map((match) => ({
+        ...match,
+        install:
+          installs.find(
+            (install) =>
+              install.catalogId === catalogId &&
+              install.batteryName === match.battery,
+          ) ?? null,
+      })),
     };
   }
 
@@ -281,7 +308,7 @@ class OpenAppaBatteriesService {
   async policyDeclarations(
     organizationId: string,
   ): Promise<PolicyDeclarationsView> {
-    const { policy, batteries, unusedAliases } =
+    const { policy, batteries, unusedAliases, included } =
       await this.current(organizationId);
     const [sync, bindings] = await Promise.all([
       OpenAppaGithubSyncModel.find(organizationId),
@@ -289,11 +316,14 @@ class OpenAppaBatteriesService {
     ]);
     const composition = compositionView(policy);
     return {
-      batteries: batteries.map((battery) => ({
-        ...battery,
-        served: servedOf(composition, battery),
-      })),
+      batteries: batteries
+        .filter((battery) => !isUnattachedRepositoryBattery(battery))
+        .map((battery) => ({
+          ...battery,
+          served: servedOf(composition, battery),
+        })),
       unusedAliases,
+      repositoryFiles: (included ?? []).map(({ path }) => ({ path })),
       rootRevision: policy.rootRevision,
       lastError: policy.lastError,
       composition,
@@ -331,9 +361,28 @@ class OpenAppaBatteriesService {
   }
 
   /** Show the exact policy bytes an include currently resolves to. */
-  async policySource(organizationId: string, entry: string) {
+  async policySource(
+    organizationId: string,
+    entry: string,
+  ): Promise<BatteryPolicySource> {
+    // A file of the policy repository: the bytes the composition folds in,
+    // read at the accepted commit.
+    if (openappaRepositoryIncludes.isRepositoryFile(entry)) {
+      const { included } = await this.current(organizationId);
+      const content = included?.some((file) => file.path === entry)
+        ? (
+            await openappaRepositoryIncludes.readAccepted({
+              organizationId,
+              paths: [entry],
+            })
+          ).get(entry)
+        : undefined;
+      if (content === undefined)
+        throw new ApiError(404, "This policy file is no longer included");
+      return { entry, name: entry, kind: "repository", content };
+    }
     const root = await guardrailsPolicyService.get(organizationId);
-    const resolution = await openappaDeclarations.resolve({
+    const { resolution } = await openappaDeclarations.resolveWithBindings({
       organizationId,
       content: root.content,
     });
@@ -350,7 +399,33 @@ class OpenAppaBatteriesService {
     return {
       entry: included.entry,
       name: included.name,
+      kind: "battery",
       content: deployedSource(deployed),
+    };
+  }
+
+  /**
+   * The policy text a battery adds once the policy includes it, for one the
+   * organization can include: a look at it before any install. It is the text
+   * an include shows once every credential the battery reads is bound.
+   */
+  async availableSource(params: {
+    organizationId: string;
+    name: string;
+  }): Promise<BatteryPolicySource> {
+    const { organizationId, name } = params;
+    const found = (await this.availableBatteries(organizationId)).get(name);
+    if (!found) throw new ApiError(404, `No battery is named ${name}`);
+    return {
+      entry:
+        found.contentHash === null
+          ? bundledEntry(name)
+          : uploadedEntry({ name, contentHash: found.contentHash }),
+      name,
+      kind: "battery",
+      content: deployedSource(
+        prospectiveDeployment(found.package, sandboxRuntimeService.isEnabled),
+      ),
     };
   }
 
@@ -363,6 +438,38 @@ class OpenAppaBatteriesService {
     });
     this.reading.set(organizationId, read);
     return read;
+  }
+
+  /**
+   * The composition stored as the one the runtime serves this organization,
+   * read without recomposing; null while none ever opened and only the root
+   * text is stored.
+   */
+  async servedComposition(organizationId: string): Promise<string | null> {
+    const stored = await OpenAppaEffectivePolicyModel.find(organizationId);
+    return stored && compositionView(stored).served.kind !== "root_only"
+      ? stored.content
+      : null;
+  }
+
+  /**
+   * The served composition, or why none can be checked yet: the stored one
+   * answers an older root revision, or none is stored for a saved root.
+   */
+  async currentComposition(
+    organizationId: string,
+  ): Promise<
+    { kind: "none" } | { kind: "stale" } | { kind: "served"; content: string }
+  > {
+    const [stored, root] = await Promise.all([
+      OpenAppaEffectivePolicyModel.find(organizationId),
+      guardrailsPolicyService.get(organizationId),
+    ]);
+    if (stored ? !answersRoot(stored, root) : root.revision !== 0)
+      return { kind: "stale" };
+    return stored && compositionView(stored).served.kind !== "root_only"
+      ? { kind: "served", content: stored.content }
+      : { kind: "none" };
   }
 
   /** The effective policy as the API shows it: the row and what it serves. */
@@ -400,7 +507,16 @@ class OpenAppaBatteriesService {
   async composeInDeployment(params: {
     organizationId: string;
     content: string;
-  }): Promise<{ refusal: string[]; heldBack: string[] }> {
+    /** Repository batteries `content` spells by hash, read from a commit. */
+    repositoryBatteries?: RepositoryBatteries;
+  }): Promise<{
+    refusal: string[];
+    heldBack: string[];
+    /** The composition the deployment would serve; null when it is refused. */
+    composed: string | null;
+    /** What composed it, for an analysis that composes it again; null when refused. */
+    input: ComposePolicyInput | null;
+  }> {
     const { organizationId, content } = params;
     const [root, installs] = await Promise.all([
       guardrailsPolicyService.get(organizationId),
@@ -410,6 +526,7 @@ class OpenAppaBatteriesService {
       organizationId,
       root: { ...root, content },
       governed: installs.flatMap((install) => install.catalogId ?? []),
+      repositoryBatteries: params.repositoryBatteries,
     });
     const held = heldBack(planned.batteries);
     const composed = await openappaDeclarations.composeForCheck({
@@ -419,8 +536,13 @@ class OpenAppaBatteriesService {
       held: new Set(held.map((battery) => battery.name)),
     });
     return {
-      refusal: (composed.content ?? null) === null ? composed.errors : [],
+      refusal:
+        (composed.content ?? null) === null
+          ? [...(planned.foldErrors ?? []), ...composed.errors]
+          : [],
       heldBack: held.map(heldBackNote),
+      composed: composed.content ?? null,
+      input: (composed.content ?? null) === null ? null : composed.input,
     };
   }
 
@@ -450,6 +572,49 @@ class OpenAppaBatteriesService {
       bindable,
       deploy: params.deploy,
     });
+  }
+
+  /**
+   * The MCP servers each battery that reads a person's own key is attached to:
+   * the ones their connections are read from.
+   */
+  async personalCatalogs(params: {
+    organizationId: string;
+    resolution: PolicyResolution;
+    deployed: DeployedEntries;
+  }): Promise<Map<string, string[]>> {
+    const { organizationId, resolution, deployed } = params;
+    const targetsOf = new Map(
+      resolution.entries.flatMap((entry) =>
+        deployed.get(entry.entry)?.principalCredentials.length
+          ? [
+              [
+                entry.name,
+                resolution.aliases.flatMap((alias) =>
+                  entry.battery?.namespaces.includes(alias.namespace)
+                    ? alias.servers
+                    : [],
+                ),
+              ] as const,
+            ]
+          : [],
+      ),
+    );
+    if (targetsOf.size === 0) return new Map();
+    const { byPrefix } = await catalogToolPrefixes(organizationId, {
+      targets: [...targetsOf.values()].flat(),
+      catalogIds: [],
+    });
+    return new Map(
+      [...targetsOf].map(([name, targets]) => [
+        name,
+        [
+          ...new Set(
+            targets.flatMap((target) => [...(byPrefix.get(target) ?? [])]),
+          ),
+        ],
+      ]),
+    );
   }
 
   async recompileAll(): Promise<void> {
@@ -572,11 +737,19 @@ class OpenAppaBatteriesService {
           contentHash: install.packageHash,
         })
       : bundledEntry(install.batteryName);
-    const battery = await openappaDeclarations.resolveInstalled({
-      organizationId,
-      name: install.batteryName,
-      packageHash: install.packageHash,
-    });
+    const repository = install.packageHash
+      ? null
+      : await this.repositoryBattery({
+          organizationId,
+          name: install.batteryName,
+        });
+    const battery =
+      repository ??
+      (await openappaDeclarations.resolveInstalled({
+        organizationId,
+        name: install.batteryName,
+        packageHash: install.packageHash,
+      }));
     if (!battery)
       throw new ApiError(404, `Unknown battery ${install.batteryName}`);
     const catalog = await this.installCatalog({
@@ -588,7 +761,7 @@ class OpenAppaBatteriesService {
       organizationId,
       userId,
       edits: async (latest) => {
-        const resolution = await openappaDeclarations.resolve({
+        const { resolution } = await openappaDeclarations.resolveWithBindings({
           organizationId,
           content: latest.content,
         });
@@ -597,21 +770,27 @@ class OpenAppaBatteriesService {
         // not name, so the request has to name the included entry.
         const included = resolution.entries.find(
           (candidate) =>
-            candidate.name === install.batteryName && candidate.entry !== entry,
+            candidate.name === install.batteryName &&
+            candidate.source !== "repository" &&
+            candidate.entry !== entry,
         );
         if (included)
           throw new ApiError(
             409,
             `${install.batteryName} is already included as ${included.entry}. Install it under that entry, or upload the bytes it should run.`,
           );
-        if (catalog === null) return [{ kind: "addInclude", entry }];
+        // The repository's batteries are included together, by one entry.
+        const include: PolicyEditInput[] = repository
+          ? []
+          : [{ kind: "addInclude", entry }];
+        if (catalog === null) return include;
         const { targets, readiness } = await this.attachTargets({
           organizationId,
           catalogId: catalog.id,
         });
         assertAttachable({ catalog: catalog.name, readiness });
         return [
-          { kind: "addInclude", entry },
+          ...include,
           ...bindEdits({ resolution, namespaces: battery.namespaces, targets }),
         ];
       },
@@ -651,26 +830,24 @@ class OpenAppaBatteriesService {
         409,
         `${existing.batteryName} governs the organization, not a catalog, so there is nothing to detach. Remove the install to drop it.`,
       );
-    const battery = await openappaDeclarations.resolveInstalled({
-      organizationId,
-      name: existing.batteryName,
-      packageHash: existing.packageHash,
-    });
     await this.editRoot({
       organizationId,
       userId,
       edits: async (latest) => {
-        const resolution = await openappaDeclarations.resolve({
+        const { resolution } = await openappaDeclarations.resolveWithBindings({
           organizationId,
           content: latest.content,
         });
         if (catalog === null) return [];
+        const included = resolution.entries.find(
+          (entry) => entry.name === existing.batteryName,
+        );
         return this.catalogBindingEdits({
           organizationId,
           resolution,
           catalog,
           batteryName: existing.batteryName,
-          namespaces: battery?.namespaces ?? [],
+          battery: included?.battery ?? null,
           enabled: changes.enabled,
         });
       },
@@ -766,27 +943,35 @@ class OpenAppaBatteriesService {
             organizationId,
             catalogId: existing.catalogId,
           });
-    const battery = await openappaDeclarations.resolveInstalled({
-      organizationId,
-      name: existing.batteryName,
-      packageHash: existing.packageHash,
-    });
     await this.editRoot({
       organizationId,
       userId,
       edits: async (latest) => {
-        const resolution = await openappaDeclarations.resolve({
-          organizationId,
-          content: latest.content,
-        });
+        const { resolution, foldErrors } =
+          await openappaDeclarations.resolveWithBindings({
+            organizationId,
+            content: latest.content,
+          });
         const included = resolution.entries.find(
           (entry) => entry.name === existing.batteryName,
         );
-        if (!included) return [];
-        // An organization-wide row stands for the include alone.
-        if (catalog === null)
+        if (!included) {
+          // It may be one of the repository's, which could not be read.
+          if (foldErrors) throw new ApiError(409, foldErrors.join("\n"));
+          return [];
+        }
+        // A battery of the policy repository leaves it with its folder.
+        const inRepository = included.source === "repository";
+        if (catalog === null) {
+          if (inRepository)
+            throw new ApiError(
+              409,
+              `${existing.batteryName} is in the policy repository. Remove its folder there to drop it.`,
+            );
+          // An organization-wide row stands for the include alone.
           return [{ kind: "removeInclude", entry: included.entry }];
-        const namespaces = battery?.namespaces ?? [];
+        }
+        const namespaces = included.battery?.namespaces ?? [];
         const { targets } = await this.attachTargets({
           organizationId,
           catalogId: catalog.id,
@@ -799,7 +984,7 @@ class OpenAppaBatteriesService {
         const edits: PolicyEditInput[] = [
           // With no target left anywhere the battery governs nothing, so the
           // entry that declares it goes with its last catalog.
-          ...(remaining
+          ...(remaining || inRepository
             ? []
             : [{ kind: "removeInclude" as const, entry: included.entry }]),
           ...unbindEdits({ resolution, namespaces, targets, keep }),
@@ -836,7 +1021,7 @@ class OpenAppaBatteriesService {
         });
         // A stored text may spell one battery twice; the battery goes as a whole.
         const included = resolution.entries.filter(
-          (entry) => entry.name === name,
+          (entry) => entry.name === name && entry.source !== "repository",
         );
         if (included.length === 0)
           throw new ApiError(404, `The policy includes no ${name} battery`);
@@ -864,6 +1049,132 @@ class OpenAppaBatteriesService {
       },
     });
     await this.recompile(organizationId);
+  }
+
+  /**
+   * The policy text with one battery, bundled or of the policy repository,
+   * attached to, or detached from, one MCP server's catalog, edited as the Batteries page edits it but not
+   * saved: what a server's editor proposes as a pull request while Git sync
+   * owns the policy. A battery that governs the organization is refused here,
+   * since attaching it changes every server, not one.
+   */
+  async serverChangeContent(params: {
+    organizationId: string;
+    content: string;
+    batteryName: string;
+    catalogId: string;
+    change: "attach" | "detach";
+  }): Promise<string> {
+    const { organizationId, content, batteryName, catalogId, change } = params;
+    const { resolution, foldErrors } =
+      await openappaDeclarations.resolveWithBindings({
+        organizationId,
+        content,
+      });
+    if (foldErrors) throw new ApiError(409, foldErrors.join("\n"));
+    const included = resolution.entries.find(
+      (entry) => entry.name === batteryName,
+    );
+    const inRepository = included?.source === "repository";
+    // A server's editor proposes a bundled battery, or one the policy
+    // repository's owners merged: an uploaded package runs code someone with
+    // the credential permission vouched for.
+    const battery = inRepository
+      ? included.battery
+      : await openappaDeclarations.resolveInstalled({
+          organizationId,
+          name: batteryName,
+          packageHash: null,
+        });
+    if (!battery) throw new ApiError(404, `Unknown battery ${batteryName}`);
+    if (batteryScope(battery) === "organization")
+      throw new ApiError(
+        403,
+        `${batteryName} governs every tool call in the organization, not one MCP server's, so changing it takes permission to update guardrails.`,
+      );
+    const catalog = await this.requireCatalog({ organizationId, catalogId });
+    // The policy check passes a server's editor only for the bundled
+    // battery's own entry, so an uploaded package of that name stays theirs
+    // to change who may update guardrails.
+    if (
+      included &&
+      !inRepository &&
+      included.entry !== bundledEntry(batteryName)
+    )
+      throw new ApiError(
+        403,
+        `The policy includes ${batteryName} as an uploaded package, not the bundled battery, so changing which servers it governs takes permission to update guardrails.`,
+      );
+    // A namespace's binding is the server list of every included battery
+    // that declares it, so moving it moves another battery's servers too. A
+    // battery that cannot be read may declare any of them: the policy check
+    // refuses the change, so it is refused here first.
+    const unreadable = resolution.entries.find(
+      (entry) => entry.name !== batteryName && entry.battery === null,
+    );
+    if (unreadable)
+      throw new ApiError(
+        409,
+        `The policy includes ${unreadable.entry}, which cannot be read, so ${batteryName} can change servers only once it is fixed or removed, or through someone who may update guardrails.`,
+      );
+    const others = otherNamespaces(resolution, batteryName);
+    const shared = battery.namespaces.find((namespace) =>
+      others.has(namespace),
+    );
+    if (shared !== undefined)
+      throw new ApiError(
+        403,
+        `Another battery the policy includes also declares the namespace ${shared}, so changing which servers ${batteryName} governs changes that battery's servers too, which takes permission to update guardrails.`,
+      );
+    const { targets, readiness } = await this.attachTargets({
+      organizationId,
+      catalogId: catalog.id,
+    });
+    let edits: PolicyEditInput[];
+    if (change === "attach") {
+      assertAttachable({ catalog: catalog.name, readiness });
+      const entry = included?.entry ?? bundledEntry(batteryName);
+      edits = [
+        ...(included ? [] : [{ kind: "addInclude" as const, entry }]),
+        ...bindEdits({ resolution, namespaces: battery.namespaces, targets }),
+      ];
+    } else {
+      if (!included)
+        throw new ApiError(
+          409,
+          `The policy does not include ${batteryName}, so there is nothing to detach from ${catalog.name}.`,
+        );
+      const remaining = battery.namespaces.some(
+        (namespace) =>
+          remainingTargets({ resolution, namespace, targets }).length > 0,
+      );
+      edits = [
+        // With no target left anywhere the battery governs nothing, so the
+        // entry that declares it goes with its last server.
+        ...(remaining || inRepository
+          ? []
+          : [{ kind: "removeInclude" as const, entry: included.entry }]),
+        ...unbindEdits({
+          resolution,
+          namespaces: battery.namespaces,
+          targets,
+          keep: others,
+        }),
+      ];
+      assertDetaches({ edits, battery: batteryName, catalog: catalog.name });
+    }
+    const native = await loadNative();
+    const edited = await native.editOpenappaPolicy(content, edits);
+    if (edited.content === undefined || edited.content === null)
+      throw new ApiError(400, edited.errors.join("\n"));
+    if (edited.content === content)
+      throw new ApiError(
+        409,
+        change === "attach"
+          ? `${batteryName} is already attached to ${catalog.name}.`
+          : `${batteryName} is not attached to ${catalog.name}.`,
+      );
+    return edited.content;
   }
 
   /**
@@ -945,8 +1256,24 @@ class OpenAppaBatteriesService {
       annotators: declaredAnnotators(inspected),
       helpers: inspected.helpers,
       credentials: declaredCredentials(inspected),
-      setup: inspected.setup ?? null,
+      setup: declaredSetup(inspected),
     };
+  }
+
+  /** Keep the policy repository's batteries, which a composition runs helpers from. */
+  async storeRepositoryBatteries(params: {
+    organizationId: string;
+    batteries: RepositoryBatteries;
+  }): Promise<void> {
+    await OpenAppaBatteryPackageModel.insertFromRepository({
+      organizationId: params.organizationId,
+      packages: [...params.batteries].map(([contentHash, battery]) => ({
+        name: battery.name,
+        description: battery.description,
+        contentHash,
+        files: battery.files,
+      })),
+    });
   }
 
   /** Delete stored bytes nothing spells: the policy keeps every version it names. */
@@ -984,16 +1311,7 @@ class OpenAppaBatteriesService {
   ): Promise<EffectivePolicy> {
     const root = await guardrailsPolicyService.get(organizationId);
     const effective = await OpenAppaEffectivePolicyModel.find(organizationId);
-    // Revision zero is shipped policy text and can change without a database revision.
-    if (
-      effective &&
-      effective.rootRevision === root.revision &&
-      effective.installFingerprint.startsWith(COMPOSITION_VERSION) &&
-      effective.installFingerprint.endsWith(
-        root.revision === 0 ? `:${root.contentHash}` : "",
-      )
-    )
-      return effective;
+    if (effective && answersRoot(effective, root)) return effective;
     logger.info(
       {
         organizationId,
@@ -1015,7 +1333,7 @@ class OpenAppaBatteriesService {
   }): Promise<boolean> {
     const { organizationId, contentHash } = params;
     const latest = await guardrailsPolicyService.get(organizationId);
-    const resolution = await openappaDeclarations.resolve({
+    const { resolution } = await openappaDeclarations.resolveWithBindings({
       organizationId,
       content: latest.content,
     });
@@ -1080,6 +1398,12 @@ class OpenAppaBatteriesService {
         root,
         governed: previous.flatMap((install) => install.catalogId ?? []),
       });
+      // Their scripts run from the stored packages, whatever the host of the
+      // repository answers later.
+      await this.storeRepositoryBatteries({
+        organizationId,
+        batteries: planned.repositoryBatteries,
+      });
       // Rows the plan already agrees with are left alone: rewriting them would
       // touch every row of the organization on a call that changed nothing.
       const held = expected?.lastError ?? null;
@@ -1128,6 +1452,7 @@ class OpenAppaBatteriesService {
         previousInstalls: previous,
         installs,
         now,
+        foldErrors: planned.foldErrors,
       });
       const policy = await OpenAppaEffectivePolicyModel.save({
         organizationId,
@@ -1232,6 +1557,8 @@ class OpenAppaBatteriesService {
     installs: readonly BatteryInstall[];
     /** When this composition is stored; its record says it was composed then. */
     now: Date;
+    /** Why the root's repository files could not be read, named in the refusal. */
+    foldErrors?: readonly string[];
   }): Promise<EffectivePolicyValues> {
     const {
       root,
@@ -1242,11 +1569,27 @@ class OpenAppaBatteriesService {
       serverName,
     } = params;
     const native = await loadNative();
-    const result = await native.composeOpenappaPolicy({
-      root: root.content,
+    const rosters = memberRosters(params.roster);
+    const augmentedRoot = withHostClientToolRules({
+      root: withHostClientCodingAliases({
+        root: root.content,
+        batteries: composed,
+      }),
       batteries: composed,
-      memberRosters: memberRosters(params.roster),
+      originalRoot: root.content,
     });
+    let result = await native.composeOpenappaPolicy({
+      root: augmentedRoot,
+      batteries: composed,
+      memberRosters: rosters,
+    });
+    if ((result.content ?? null) === null && augmentedRoot !== root.content) {
+      result = await native.composeOpenappaPolicy({
+        root: root.content,
+        batteries: composed,
+        memberRosters: rosters,
+      });
+    }
     // A refused composition carries no document. napi renders that absence as
     // `undefined`, not the `null` the generated typing spells, so normalize it
     // before deciding whether the runtime refused: an identity test against
@@ -1277,6 +1620,7 @@ class OpenAppaBatteriesService {
     };
     if (accepted === null) {
       const error = [
+        ...(params.foldErrors ?? []),
         ...result.errors,
         ...heldBack(planned).map(heldBackNote),
       ].join("\n");
@@ -1326,14 +1670,21 @@ class OpenAppaBatteriesService {
     root: GuardrailsPolicy;
     /** Catalogs the organization already governs; read even if no target names them. */
     governed: readonly string[];
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<PlannedComposition> {
     const { organizationId, governed } = params;
     const bound = await openappaDeclarations.resolveWithBindings({
       organizationId,
       content: params.root.content,
+      repositoryBatteries: params.repositoryBatteries,
     });
     const { resolution, credentialSource } = bound;
-    const root = { ...params.root, content: bound.content };
+    // A root whose repository files cannot be read composes as written: the
+    // runtime refuses its unanswered entries, and the last composition stays.
+    const root = {
+      ...params.root,
+      content: bound.foldErrors ? params.root.content : bound.content,
+    };
     const [prefixes, bindable] = await Promise.all([
       catalogToolPrefixes(organizationId, {
         targets: resolution.aliases.flatMap((alias) => alias.servers),
@@ -1386,8 +1737,12 @@ class OpenAppaBatteriesService {
         }));
       // A battery with targets is missing its credentials until every variable
       // its multi-user target reads is bound, though its base alone composes.
+      const required = new Set(
+        entry.battery ? requiredCredentials(entry.battery) : [],
+      );
       const credentials = reads(entry).map((variable) => ({
         variable,
+        optional: !required.has(variable),
         key: resolution.credentials[variable] ?? null,
         source: credentialSource[variable] ?? null,
         readers: readers.get(variable) ?? [],
@@ -1396,7 +1751,7 @@ class OpenAppaBatteriesService {
         ...new Set(servers.flatMap(({ catalogs }) => [...catalogs])),
       ];
       const statusOf = (
-        read: ReadonlyArray<{ variable: string; key: string | null }>,
+        read: Parameters<typeof batteryStatus>[0]["credentials"],
       ) =>
         batteryStatus({
           resolved: entry.battery !== null && !duplicated.has(entry.name),
@@ -1471,6 +1826,16 @@ class OpenAppaBatteriesService {
         scope,
         composed: draft.composed,
         helpers: entry.battery?.helpers ?? [],
+        principalCredentials:
+          entry.battery?.multiUser?.principalCredentials ?? [],
+        principalFallbacks: entry.battery?.multiUser?.principalFallbacks ?? {},
+        missingSharedKey: missingSharedKey({
+          deployed: deployed.get(entry.entry),
+          catalogIds,
+          keyOf: (variable) => resolution.credentials[variable] ?? null,
+          bindable,
+        }),
+        credentialNotes: entry.battery ? credentialNotes(entry.battery) : [],
         servers: servers.map(({ target, catalogs }) => ({
           target,
           catalogId: catalogs.size === 1 ? ([...catalogs][0] as string) : null,
@@ -1505,6 +1870,9 @@ class OpenAppaBatteriesService {
       unusedAliases: resolution.aliases.filter(
         (alias) => !declared.has(alias.namespace),
       ),
+      repositoryBatteries: bound.repositoryBatteries,
+      ...(bound.included ? { included: bound.included } : {}),
+      ...(bound.foldErrors ? { foldErrors: bound.foldErrors } : {}),
     };
   }
 
@@ -1526,10 +1894,13 @@ class OpenAppaBatteriesService {
     );
     if (targets.length === 0) return new Map();
     const keys = targets.flatMap(({ externals }) =>
-      externals.flatMap(({ kind, tokenEnv }) => {
-        const key = tokenEnv && resolution.credentials[tokenEnv];
-        return kind === "audience" && key ? [key] : [];
-      }),
+      externals.flatMap(({ kind, tokenEnv }) =>
+        kind === "audience"
+          ? tokenEnv.flatMap(
+              (variable) => resolution.credentials[variable] ?? [],
+            )
+          : [],
+      ),
     );
     const definitions = await RuntimeCredentialDefinitionModel.findByKeys({
       organizationId,
@@ -1564,7 +1935,10 @@ class OpenAppaBatteriesService {
     );
   }
 
-  /** Bundled batteries and the newest stored package of every uploaded name. */
+  /**
+   * Bundled batteries, the newest stored package of every uploaded name and
+   * the policy repository's own, which its include line already takes in.
+   */
   private async availableBatteries(
     organizationId: string,
   ): Promise<AvailableBatteries> {
@@ -1577,8 +1951,10 @@ class OpenAppaBatteriesService {
       });
     // One stored package's bytes say nothing about another's, so the newest
     // version of every name is inspected concurrently, bounded like a recompile.
-    const newest =
-      await OpenAppaBatteryPackageModel.listNewestPerName(organizationId);
+    const [newest, root] = await Promise.all([
+      OpenAppaBatteryPackageModel.listNewestPerName(organizationId),
+      guardrailsPolicyService.get(organizationId),
+    ]);
     const inspected = await mapWithConcurrency(
       newest,
       RECOMPILE_CONCURRENCY,
@@ -1598,6 +1974,16 @@ class OpenAppaBatteriesService {
         package: result.value.battery,
       });
     });
+    const { batteries } = await openappaRepositoryIncludes.expand({
+      organizationId,
+      content: root.content,
+    });
+    for (const [contentHash, battery] of batteries)
+      available.set(battery.name, {
+        source: "repository",
+        contentHash,
+        package: battery,
+      });
     return available;
   }
 
@@ -1826,11 +2212,12 @@ class OpenAppaBatteriesService {
     resolution: PolicyResolution;
     catalog: { id: string; name: string };
     batteryName: string;
-    namespaces: readonly string[];
+    battery: NativeBatteryPackage | null;
     enabled: boolean | undefined;
   }): Promise<PolicyEditInput[]> {
-    const { organizationId, resolution, catalog, batteryName, namespaces } =
+    const { organizationId, resolution, catalog, batteryName, battery } =
       params;
+    const namespaces = battery?.namespaces ?? [];
     const { targets, readiness } = await this.attachTargets({
       organizationId,
       catalogId: catalog.id,
@@ -1991,25 +2378,71 @@ function prefixesOf(
   return { byCatalog, byPrefix, conflicting };
 }
 
-type AvailableBatteries = Map<
-  string,
-  {
-    source: BatterySummary["source"];
-    contentHash: string | null;
-    package: NativeBatteryPackage;
-  }
->;
+type AvailableBattery = {
+  source: BatterySummary["source"];
+  contentHash: string | null;
+  package: NativeBatteryPackage;
+};
+
+type AvailableBatteries = Map<string, AvailableBattery>;
+
+/** The `include` entry that takes in an available battery. */
+function includeEntryOf({
+  source,
+  contentHash,
+  package: { name },
+}: AvailableBattery): string {
+  if (source === "repository") return REPOSITORY_BATTERIES_INCLUDE;
+  return contentHash === null
+    ? bundledEntry(name)
+    : uploadedEntry({ name, contentHash });
+}
+
+/**
+ * The batteries that fit a catalog, the best first. No rule knows what a
+ * repository battery is for but its author, who wrote the namespace: one that
+ * is the catalog's own tool prefix fits it by name.
+ */
+function catalogMatches(
+  catalog: Parameters<typeof matchBatteries>[0] &
+    Parameters<typeof catalogToolPrefix>[0],
+  available: AvailableBatteries,
+): ReturnType<typeof matchBatteries> {
+  const prefix = catalogToolPrefix(catalog);
+  return [
+    ...matchBatteries(catalog, new Set(available.keys())),
+    ...[...available.values()]
+      .filter(
+        ({ source, package: battery }) =>
+          source === "repository" && battery.namespaces.includes(prefix),
+      )
+      .map(({ package: battery }) => ({
+        battery: battery.name,
+        evidence: "name" as const,
+      })),
+  ];
+}
 
 type BatterySetup = {
   benefit: string | null;
   setup: string[];
-  credentials: string[];
-};
+} & CredentialNeeds;
+
+type CredentialNeeds = Pick<
+  DeployedBattery,
+  "credentials" | "optionalCredentials" | "principalCredentials"
+>;
+
+/** What a deployment reads, for the views that ask someone to supply it. */
+function credentialNeeds(deployment: DeployedBattery): CredentialNeeds {
+  const { credentials, optionalCredentials, principalCredentials } = deployment;
+  return { credentials, optionalCredentials, principalCredentials };
+}
 
 /** A catalog's battery: its install, or the match it could install. */
 type CatalogBattery =
   | { battery: string; status: BatteryInstallStatus }
-  | {
+  | ({
       battery: string;
       status: "available";
       evidence: BatteryMatchEvidence;
@@ -2017,13 +2450,11 @@ type CatalogBattery =
       include: string;
       description: string;
       namespaces: string[];
-      /** Credential variables that need a runtime credential key bound. */
-      credentials: string[];
       benefit: string | null;
       setup: string[];
       /** Its policy files in compose order, the target before its base. */
       files: DeployedFile[];
-    };
+    } & CredentialNeeds);
 
 type CatalogPrefixes = {
   byCatalog: Map<string, Set<string>>;
@@ -2033,6 +2464,21 @@ type CatalogPrefixes = {
 };
 
 type PlannedBattery = PolicyBatteryView;
+
+/**
+ * A battery of the policy repository no MCP server is attached to. One include
+ * entry takes in every folder, so the entry alone declares none of them: until
+ * it is attached, such a battery is one the organization can add.
+ */
+export function isUnattachedRepositoryBattery(
+  battery: Pick<PolicyBatteryView, "source" | "scope" | "servers">,
+): boolean {
+  return (
+    battery.source === "repository" &&
+    battery.scope === "catalogs" &&
+    battery.servers.length === 0
+  );
+}
 
 /** Members by the GitHub account they connected: the host's member roster. */
 type HostMemberRoster = ReadonlyMap<GitHubUserId, string>;
@@ -2057,6 +2503,12 @@ type PlannedComposition = {
   batteries: PlannedBattery[];
   rows: BatteryInstallRow[];
   unusedAliases: PolicyDeclarationsView["unusedAliases"];
+  /** The policy repository's own batteries among the resolved ones. */
+  repositoryBatteries: RepositoryBatteries;
+  /** The repository files folded into the root, when it includes any. */
+  included?: Array<{ path: string; sha256: string; tools?: string[] }>;
+  /** Why the root's repository files could not be read; it is then refused. */
+  foldErrors?: string[];
 };
 
 type Recomposition = PlannedComposition & {
@@ -2068,13 +2520,17 @@ type Slot<T> = { running: Promise<T>; queued: Promise<T> | null };
 
 /**
  * The status precedence of the design: an entry that resolves to nothing first,
- * then a variable no key can be bound to, then an ambiguous prefix, then a target
+ * then a needed variable without a value, then an ambiguous prefix, then a target
  * no catalog carries. A battery governing the organization has no server to
  * resolve: after its credentials, `plan` checks a rule routes to its annotators.
  */
 function batteryStatus(params: {
   resolved: boolean;
-  credentials: ReadonlyArray<{ variable: string; key: string | null }>;
+  credentials: ReadonlyArray<{
+    variable: string;
+    key: string | null;
+    optional: boolean;
+  }>;
   bindable: ReadonlySet<string>;
   governs: BatteryGovernance;
 }): BatteryInstallStatus {
@@ -2082,7 +2538,7 @@ function batteryStatus(params: {
   if (!resolved) return "unavailable";
   if (
     credentials.some(
-      (credential) => !credential.key || !bindable.has(credential.key),
+      ({ key, optional }) => !optional && !(key && bindable.has(key)),
     )
   )
     return "missing_credentials";
@@ -2101,6 +2557,59 @@ function batteryStatus(params: {
       return "active";
     }
   }
+}
+
+/**
+ * The shared key a battery lacks once it governs more than one MCP server and
+ * one of its scripts reads each person's own key for a question that names no
+ * tool. Such a consult names no server whose connection holds that key, and
+ * the helper bridge answers it with the shared key alone (`resolvePerson`),
+ * which needs a value. An annotator that is sent the call's name needs no
+ * shared key for this: the name says which server's connection to read.
+ */
+function missingSharedKey(params: {
+  deployed: DeployedBattery | undefined;
+  catalogIds: readonly string[];
+  keyOf: (variable: string) => string | null;
+  bindable: ReadonlySet<string>;
+}): PolicyBatteryView["missingSharedKey"] {
+  const { deployed, catalogIds, keyOf, bindable } = params;
+  if (!deployed || catalogIds.length < 2) return null;
+  const unnamed = annotatorsNotSentTheToolName(deployed);
+  for (const external of deployed.externals) {
+    if (external.kind === "annotators" && !unnamed.has(external.name)) continue;
+    if (external.principalTokenEnv.length === 0) continue;
+    const variable = external.principalTokenFallback;
+    if (variable === undefined) return { variable: null, key: null };
+    const key = keyOf(variable);
+    if (!(key && bindable.has(key))) return { variable, key };
+  }
+  return null;
+}
+
+/**
+ * The annotators of a deployment whose consults do not name the tool that is
+ * called. An annotator is sent the whole call unless it declares `inputs`, and
+ * then only what they select: the helper bridge finds the tool in `name`.
+ */
+function annotatorsNotSentTheToolName(
+  deployed: DeployedBattery,
+): ReadonlySet<string> {
+  const declared = new Set<string>();
+  const unnamed = new Set<string>();
+  // A target's declaration replaces its base's.
+  for (const { text } of deployedFiles(deployed)) {
+    const policy = asRecord(parsePolicyToml(text)?.policy);
+    const annotators = Array.isArray(policy?.annotator) ? policy.annotator : [];
+    for (const annotator of annotators) {
+      const entry = asRecord(annotator);
+      if (typeof entry?.name !== "string" || declared.has(entry.name)) continue;
+      declared.add(entry.name);
+      const inputs = asRecord(entry.inputs);
+      if (inputs && inputs.name !== "$tool_call.name") unnamed.add(entry.name);
+    }
+  }
+  return unnamed;
 }
 
 /**
@@ -2166,9 +2675,33 @@ function heldBackRemedy(battery: HeldBackBattery): string {
 // rows that leave `yell` to the catch-all (v9), rows that dropped a retired
 // name live opening policies bound differently (v10), rows that keep
 // retired annotators for conversations opened under earlier policies (v11),
-// rows without the empty peer read rule (v12), and rows that rule the peer
-// read under the default server name on a white-labeled deployment (v13).
-const COMPOSITION_VERSION = "v13:";
+// rows without the empty peer read rule (v12), rows that rule the peer read
+// under the default server name on a white-labeled deployment (v13), rows
+// composed before host client coding tool aliases were supplied to saved
+// revisions (v14), rows composed before client web_search aliases and
+// session-local built-in rules were supplied to saved revisions (v15), and
+// rows composed before Kilo Code built-ins, background_process management
+// selectors and posture-gated subagent parity rules were supplied (v16), and
+// rows refused for an exception of the retired `google-workspace-text` tag,
+// which composition now leaves out (v17).
+const COMPOSITION_VERSION = "v17:";
+
+/**
+ * Whether a stored composition answers `root`. Revision zero is shipped policy
+ * text and can change without a database revision.
+ */
+function answersRoot(
+  stored: Pick<EffectivePolicy, "rootRevision" | "installFingerprint">,
+  root: Pick<GuardrailsPolicy, "revision" | "contentHash">,
+): boolean {
+  return (
+    stored.rootRevision === root.revision &&
+    stored.installFingerprint.startsWith(COMPOSITION_VERSION) &&
+    stored.installFingerprint.endsWith(
+      root.revision === 0 ? `:${root.contentHash}` : "",
+    )
+  );
+}
 
 /**
  * What a stored composition answers: the batteries it composed, the credential
@@ -2192,6 +2725,10 @@ function compositionFingerprint(params: {
         // A base composes while its target waits on a credential; the rows still move.
         statuses: planned.batteries.map(({ name, status }) => [name, status]),
         ...(held.length > 0 ? { held } : {}),
+        // Absent unless the root includes repository files, so every other
+        // organization keeps the fingerprint its stored composition carries.
+        ...(planned.included ? { included: planned.included } : {}),
+        ...(planned.foldErrors ? { foldErrors: planned.foldErrors } : {}),
       }),
     ) +
     (root.revision === 0 ? `:${root.contentHash}` : "")
@@ -2200,15 +2737,14 @@ function compositionFingerprint(params: {
 
 /**
  * How each resolved entry deploys, given the key each variable is bound to
- * and the keys that hold an organization value. Helpers run in the sandbox, so
- * without it no battery deploys a target.
+ * and the keys that hold an organization value. Native helpers need no sandbox.
  */
 function deployEntries(params: {
   resolution: PolicyResolution;
   keyOf: (variable: string) => string | null;
   bindable: ReadonlySet<string>;
   deploy?: typeof deployBattery;
-}): DeployedEntries {
+}): Map<string, ReturnType<typeof deployBattery>> {
   const { resolution, keyOf, bindable, deploy = deployBattery } = params;
   const isBound = (variable: string) => {
     const key = keyOf(variable);

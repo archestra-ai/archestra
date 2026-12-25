@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { githubPolicyTestVersion } from "@/openappa/policy-test-hashes";
@@ -34,6 +35,8 @@ class OpenAppaPolicyTestsModel {
   static async enqueuePolicyValidation(
     organizationId: string,
     expectedPolicyHash: string,
+    /** The accepted commit, when a file or battery the policy includes may have changed alone. */
+    sourceCommit?: string,
   ) {
     return db.transaction(async (tx) => {
       await lockGuardrailsPolicy(tx, organizationId);
@@ -77,6 +80,7 @@ class OpenAppaPolicyTestsModel {
         policy.revision,
         policy.contentHash,
         sourceIdentity,
+        ...(sourceCommit ? [sourceCommit] : []),
       ]);
       const [completed] = await tx
         .select({ id: runs.id })
@@ -138,9 +142,9 @@ class OpenAppaPolicyTestsModel {
       .orderBy(desc(policies.revision));
     return Boolean(
       revisions.length &&
-        revisions[0].contentHash === policyHash &&
-        (queuedRevision === undefined ||
-          revisions.every((row) => row.contentHash === policyHash)),
+      revisions[0].contentHash === policyHash &&
+      (queuedRevision === undefined ||
+        revisions.every((row) => row.contentHash === policyHash)),
     );
   }
   static async shouldRetryPolicyValidation(job: {
@@ -344,6 +348,7 @@ class OpenAppaPolicyTestsModel {
     },
     automaticKey?: string,
     automaticSourceIdentity?: string,
+    options?: { requireCurrentPolicy?: boolean },
   ) {
     return db.transaction(async (tx) => {
       await lockGuardrailsPolicy(tx, organizationId);
@@ -443,6 +448,48 @@ class OpenAppaPolicyTestsModel {
         )
           return null;
         retryRunId = previous?.id;
+      } else if (options?.requireCurrentPolicy) {
+        const [source] = await tx
+          .select()
+          .from(schema.openappaGithubSyncTable)
+          .where(
+            eq(schema.openappaGithubSyncTable.organizationId, organizationId),
+          );
+        const [suite] = await tx
+          .select()
+          .from(suites)
+          .where(eq(suites.organizationId, organizationId));
+        const [policy] = await tx
+          .select()
+          .from(schema.guardrailsPolicyRevisionsTable)
+          .where(
+            eq(
+              schema.guardrailsPolicyRevisionsTable.organizationId,
+              organizationId,
+            ),
+          )
+          .orderBy(desc(schema.guardrailsPolicyRevisionsTable.revision))
+          .limit(1);
+        const [effective] = await tx
+          .select()
+          .from(schema.openappaEffectivePoliciesTable)
+          .where(
+            eq(
+              schema.openappaEffectivePoliciesTable.organizationId,
+              organizationId,
+            ),
+          )
+          .for("update");
+        const currentRevision = policy?.revision ?? 0;
+        if (
+          Boolean(source?.interval) !== (result.source === "github") ||
+          (result.source === "local" &&
+            (suite?.version ?? "empty") !== result.sourceVersion) ||
+          currentRevision !== result.policyRevision ||
+          (currentRevision > 0 && policy?.contentHash !== result.policyHash) ||
+          (effective && effective.contentHash !== result.effectivePolicyHash)
+        )
+          return null;
       }
       const values = {
         organizationId,
@@ -510,12 +557,11 @@ class OpenAppaPolicyTestsModel {
       .from(runs)
       .where(eq(runs.organizationId, organizationId))
       .orderBy(desc(runs.createdAt), desc(runs.id))
-      .limit(RECENT_RUNS + MAX_SAVED_FILES);
+      .limit(RECENT_RUNS + OPENAPPA_VALIDATIONS_MAX);
   }
 }
 
 const RECENT_RUNS = 20;
-const MAX_SAVED_FILES = 32;
 
 /**
  * Runs past the newest 20, except the newest run holding each saved file's

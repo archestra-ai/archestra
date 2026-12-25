@@ -29,9 +29,9 @@ const INSTALLER = path.join(PLATFORM_DIR, "scripts/napi-prebuilt.mjs");
 const CRATES = [
   "app-runtime-rs",
   "image-rs",
+  "nocturne-rs",
   "openappa-rs",
   "router-rs",
-  "sandbox-rs",
 ];
 const LINUX: AddonTarget = { platform: "linux", arch: "x64", musl: false };
 const RETRY_AFTER_MS = 10 * 60_000;
@@ -79,7 +79,7 @@ describe("ensureNativeAddons", () => {
 
   test("a missing addon has the installer put the published ones in place", () => {
     repo = checkout();
-    repo.install(["app-runtime-rs", "image-rs", "sandbox-rs"], repo.key);
+    repo.install(["app-runtime-rs", "image-rs"], repo.key);
     const run = repo.run("installs");
     expect(run.result).toEqual({ outcome: "installed", missing: [] });
     expect(run.lines).toEqual([]);
@@ -111,7 +111,7 @@ describe("ensureNativeAddons", () => {
     expect(repo.calls()).toHaveLength(1);
     expect(first.lines).toHaveLength(1);
     expect(first.lines[0]).toContain(
-      "the addons of app-runtime-rs, image-rs, openappa-rs, router-rs, sandbox-rs were installed for another archestra-rs tree and could not be refreshed",
+      "the addons of app-runtime-rs, image-rs, nocturne-rs, openappa-rs, router-rs were installed for another archestra-rs tree and could not be refreshed",
     );
     expect(first.lines[0]).toContain(
       "pnpm --dir archestra-rs/openappa-rs build:dev",
@@ -145,12 +145,12 @@ describe("ensureNativeAddons", () => {
     const run = repo.run("fails");
     expect(run.result).toEqual({
       outcome: "unavailable",
-      missing: ["image-rs", "openappa-rs", "router-rs", "sandbox-rs"],
+      missing: ["image-rs", "nocturne-rs", "openappa-rs", "router-rs"],
     });
     expect(repo.calls()).toHaveLength(1);
     expect(run.lines).toHaveLength(1);
     expect(run.lines[0]).toContain(
-      "no addon for image-rs, openappa-rs, router-rs, sandbox-rs",
+      "no addon for image-rs, nocturne-rs, openappa-rs, router-rs",
     );
     expect(run.lines[0]).toContain("Unable to load @archestra/<crate>");
     expect(run.lines[0]).toContain(
@@ -193,14 +193,14 @@ describe("ensureNativeAddons", () => {
       "native addons: the prebuilt installer gave up after 0.5 s",
     );
     expect(run.lines[1]).toContain(
-      "no addon for app-runtime-rs, image-rs, openappa-rs, router-rs, sandbox-rs",
+      "no addon for app-runtime-rs, image-rs, nocturne-rs, openappa-rs, router-rs",
     );
   });
 
   test("ARCHESTRA_DEV_NAPI_PREBUILT=false skips the installer and only says what is missing", () => {
     repo = checkout();
     repo.install(
-      ["app-runtime-rs", "image-rs", "openappa-rs", "router-rs"],
+      ["app-runtime-rs", "image-rs", "nocturne-rs", "openappa-rs"],
       repo.key,
     );
     const run = repo.run("installs", {
@@ -208,11 +208,11 @@ describe("ensureNativeAddons", () => {
     });
     expect(run.result).toEqual({
       outcome: "disabled",
-      missing: ["sandbox-rs"],
+      missing: ["router-rs"],
     });
     expect(repo.calls()).toEqual([]);
     expect(run.lines).toHaveLength(1);
-    expect(run.lines[0]).toContain("no addon for sandbox-rs");
+    expect(run.lines[0]).toContain("no addon for router-rs");
     expect(run.lines[0]).toContain("ARCHESTRA_DEV_NAPI_PREBUILT=false");
   });
 
@@ -255,10 +255,10 @@ describe("ensureNativeAddons", () => {
       path.join(repo.rustDir, "router-rs", "index.linux-x64-gnu.node.tmp"),
       "",
     );
-    writeFileSync(path.join(repo.rustDir, "sandbox-rs", "sandbox_rs.node"), "");
     expect(missingAddons(repo.rustDir, CRATES, LINUX)).toEqual([
       "app-runtime-rs",
       "image-rs",
+      "nocturne-rs",
       "openappa-rs",
       "router-rs",
     ]);
@@ -268,7 +268,7 @@ describe("ensureNativeAddons", () => {
         arch: "arm64",
         musl: false,
       }),
-    ).toEqual(["app-runtime-rs", "openappa-rs", "router-rs"]);
+    ).toEqual(["app-runtime-rs", "nocturne-rs", "openappa-rs", "router-rs"]);
   });
 
   test("outside a git checkout an addon that exists is taken as it is", () => {

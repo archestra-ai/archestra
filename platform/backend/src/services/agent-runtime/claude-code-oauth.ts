@@ -90,10 +90,13 @@ export const claudeCodeOAuth = {
     if (!result.success)
       throw new ApiError(502, "Claude returned an invalid model list.");
     return [
+      // Claude Code moves its `opus` alias to each new Opus release; the
+      // versioned models below stay fixed.
       {
         value: DEFAULT_CLAUDE_CODE_MODEL,
-        displayName: "Opus",
-        description: "Default for new Claude Code runs",
+        displayName: "Claude Opus Latest",
+        description:
+          "The newest Opus model, the default for new Claude Code runs",
       },
       {
         value: "default",

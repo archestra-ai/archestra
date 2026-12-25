@@ -30,8 +30,11 @@ describe("normalizeVersion", () => {
     ["dev", "dev"],
     ["version-preview", "version-preview"],
     ["", ""],
-  ])("normalizes %j to %j without changing build identifiers", (input, expected) => {
-    expect(normalizeVersion(input)).toBe(expected);
-    expect(normalizeVersion(normalizeVersion(input))).toBe(expected);
-  });
+  ])(
+    "normalizes %j to %j without changing build identifiers",
+    (input, expected) => {
+      expect(normalizeVersion(input)).toBe(expected);
+      expect(normalizeVersion(normalizeVersion(input))).toBe(expected);
+    },
+  );
 });

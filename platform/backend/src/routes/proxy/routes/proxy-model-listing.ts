@@ -6,15 +6,22 @@ import {
 } from "@archestra/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
-import { LlmProviderApiKeyModel, ModelModel } from "@/models";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
+import { LlmProviderApiKeyModel, ModelModel, ModelPoolModel } from "@/models";
 import type { ModelInfo } from "@/routes/chat/model-fetchers/types";
+import { githubCopilotCatalogModelId } from "@/services/github-copilot-model";
 import { assertSubscriptionCredentialForProvider } from "@/services/subscription-credential-guard";
 import { ApiError } from "@/types";
 import {
   createPassthroughAuthenticator,
+  resolveAgent,
   validateVirtualApiKey,
   virtualKeyRateLimiter,
 } from "../llm-proxy-auth";
+import { type ModelPoolCaller, mayUseModelPool } from "../model-pool-failover";
+import { canReachMember, type PoolWire } from "../model-pool-transport";
+
+import { checkModelTeamAccess } from "../utils/model-team-access";
 
 export const AnthropicModelsHeadersSchema = z.object({
   "x-api-key": z.string().optional(),
@@ -56,6 +63,11 @@ export interface ResolvedProxyModelsKey {
   extraHeaders: Record<string, string> | null;
   /** The stored provider key a virtual key maps to; none for a raw key. */
   providerApiKeyId?: string;
+  /**
+   * Set instead of a key when the caller has no key of this provider and
+   * reaches it only through model pools (see `allowModelPool`).
+   */
+  modelPoolCaller?: { organizationId: string; caller: ModelPoolCaller };
 }
 
 /**
@@ -71,6 +83,14 @@ export async function resolveProxyModelsApiKey(params: {
   provider: SupportedProvider;
   token: string | undefined;
   allowKeyless?: boolean;
+  /** Model-scoped auxiliary operations enforce model and target-agent access. */
+  requestedModel?: string;
+  /**
+   * Set by a listing whose wire model pools serve. A virtual key that maps no
+   * key of this provider but was given pools, or an identity provider's
+   * token, then resolves to `modelPoolCaller` instead of a key.
+   */
+  allowModelPool?: boolean;
 }): Promise<ResolvedProxyModelsKey> {
   const { request, agentId, provider, token, allowKeyless = false } = params;
 
@@ -81,12 +101,70 @@ export async function resolveProxyModelsApiKey(params: {
     );
   }
 
+  // Match inference: context-window hints are not distinct catalog models,
+  // and a Copilot Claude id is checked under its catalog spelling.
+  const requestedModel = params.requestedModel
+    ? githubCopilotCatalogModelId(
+        provider,
+        stripClaudeContextVariantSuffix(params.requestedModel),
+      )
+    : undefined;
+  const agent = requestedModel ? await resolveAgent(agentId) : undefined;
+  const assertModelAccess = async (authenticatedUserId?: string) => {
+    if (!requestedModel || !agent) return;
+    await ModelModel.assertAvailable({
+      provider,
+      modelId: requestedModel,
+    });
+    const access = await checkModelTeamAccess({
+      provider,
+      modelId: requestedModel,
+      organizationId: agent.organizationId,
+      authenticatedUserId,
+    });
+    if (!access.allowed) throw new ApiError(403, access.message);
+  };
+
   // Raw keys carry no per-key extra headers, matching the inference path's
   // raw-bearer branch (no parent provider-key row to read them from).
   if (!hasArchestraTokenPrefix(token)) {
     // A raw provider key is the caller's own upstream credential, not a
     // platform credential: the same check as the catch-all routes applies.
-    await createPassthroughAuthenticator(provider)({ request, agentId });
+    const identity = await createPassthroughAuthenticator(provider)({
+      request,
+      agentId,
+    });
+    // An identity provider's token is no provider key: it must not be sent
+    // upstream. Like inference, it reaches the pools its user's keys are in.
+    if (
+      params.allowModelPool &&
+      !requestedModel &&
+      identity?.authMethod === "jwks"
+    ) {
+      const organizationId = identity.agent.organizationId;
+      const providerApiKeyIds = identity.userId
+        ? (
+            await LlmProviderApiKeyModel.findUsableKeys({
+              organizationId,
+              userId: identity.userId,
+            })
+          ).keys.map(({ id }) => id)
+        : [];
+      return {
+        apiKey: "",
+        baseUrl: undefined,
+        extraHeaders: null,
+        modelPoolCaller: {
+          organizationId,
+          caller: { userId: identity.userId, providerApiKeyIds },
+        },
+      };
+    }
+    await assertModelAccess(
+      identity?.serviceAccountId
+        ? serviceAccountUserId(identity.serviceAccountId)
+        : identity?.userId,
+    );
     assertSubscriptionCredentialForProvider({ apiKey: token, provider });
     return { apiKey: token, baseUrl: undefined, extraHeaders: null };
   }
@@ -96,9 +174,33 @@ export async function resolveProxyModelsApiKey(params: {
     const resolved = await validateVirtualApiKey({
       tokenValue: token,
       expectedProvider: provider,
-      expectedOrganizationId: null,
+      expectedOrganizationId: agent?.organizationId ?? null,
+      requestedModel,
       agentId,
+      allowModelPoolListing: params.allowModelPool && !requestedModel,
     });
+    if (resolved.modelPoolsOrganizationId && resolved.virtualKeyId) {
+      await virtualKeyRateLimiter.recordSuccess({ credential: token });
+      return {
+        apiKey: "",
+        baseUrl: undefined,
+        extraHeaders: null,
+        modelPoolCaller: {
+          organizationId: resolved.modelPoolsOrganizationId,
+          caller: {
+            virtualKeyId: resolved.virtualKeyId,
+            providerApiKeyIds: [],
+          },
+        },
+      };
+    }
+    await assertModelAccess(
+      resolved.serviceAccountId
+        ? serviceAccountUserId(resolved.serviceAccountId)
+        : resolved.virtualKeyIsPersonal
+          ? (resolved.virtualKeyAuthorId ?? undefined)
+          : undefined,
+    );
     if (!resolved.apiKey && !allowKeyless) {
       throw new ApiError(401, `Could not resolve an API key for ${provider}.`);
     }
@@ -118,9 +220,10 @@ export async function resolveProxyModelsApiKey(params: {
     // back to the provider default (undefined) when no base is configured.
     return {
       apiKey: resolved.apiKey ?? "",
-      baseUrl:
-        providerKey?.baseUrl ??
-        (resolved.passthroughVirtualKeyId ? resolved.baseUrl : undefined),
+      baseUrl: params.requestedModel
+        ? resolved.baseUrl
+        : (providerKey?.baseUrl ??
+          (resolved.passthroughVirtualKeyId ? resolved.baseUrl : undefined)),
       extraHeaders: providerKey?.extraHeaders ?? null,
       providerApiKeyId: providerKey?.id,
     };
@@ -133,6 +236,35 @@ export async function resolveProxyModelsApiKey(params: {
     }
     throw error;
   }
+}
+
+/**
+ * The pools a caller may use whose enabled members can all serve requests on
+ * `wire`, by the names it sends as the model, the same ones inference accepts.
+ */
+export async function listUsableModelPools(params: {
+  organizationId: string;
+  caller: ModelPoolCaller;
+  wire: PoolWire;
+}): Promise<ModelInfo[]> {
+  const pools = await ModelPoolModel.list(params.organizationId);
+  return pools
+    .filter((pool) => {
+      const enabled = pool.members.filter((member) => member.enabled);
+      return (
+        enabled.length > 0 &&
+        enabled.every((member) =>
+          canReachMember(params.wire, member.provider),
+        ) &&
+        mayUseModelPool({ pool, caller: params.caller })
+      );
+    })
+    .map((pool) => ({
+      id: pool.name,
+      displayName: pool.name,
+      provider: pool.members[0].provider,
+      createdAt: pool.createdAt.toISOString(),
+    }));
 }
 
 function headerValue(value: string | string[] | undefined): string | undefined {

@@ -16,6 +16,10 @@ fi
 # Prefer that alias so a fresh pod opens directly into the native TUI.
 unset ANTHROPIC_API_KEY
 
+# Name each request's class in a header, so Guardrails tell Claude Code's side
+# requests from its agent loop.
+export CLAUDE_CODE_GATEWAY_HINT_HEADERS=1
+
 # Keep every tool declared on each request: with tool search on, Guardrails
 # refuse a call to a tool that Claude Code has not loaded yet.
 if [[ "${ARCHESTRA_AGENT_RUNTIME_OPENAPPA:-0}" == "1" ]]; then
@@ -182,6 +186,12 @@ fi
 # API failures fire StopFailure instead of Stop. Without this hook a delegated
 # TUI stays open forever, even though the provider has already rejected the turn.
 if [[ "$(jq -r '.hook_event_name // empty' <<<"${payload}")" == "StopFailure" ]]; then
+  # A subagent's failure arrives with the main session_id plus its agent_id.
+  # The main agent receives that failure as a tool result and keeps working,
+  # so it must not end the turn.
+  if [[ -n "$(jq -r '.agent_id // empty' <<<"${payload}")" ]]; then
+    exit 0
+  fi
   if [[ "${ARCHESTRA_AGENT_RUNTIME_MODE:-one_shot}" != "one_shot" ]]; then
     "${ARCHESTRA_AGENT_ATTENTION_COMMAND:-archestra-agent-attention}" set "API error: check terminal" || true
     exit 0

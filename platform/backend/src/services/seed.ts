@@ -57,6 +57,8 @@ import { secretManager } from "@/secrets-manager";
 import { verifySecretsEncryptionKey } from "@/secrets-manager/encryption-key-guard";
 import { createAppBacking } from "@/services/apps/app-mcp-backing";
 import { DEFAULT_APPS, loadDefaultAppHtml } from "@/services/apps/default-apps";
+import { migrateFileStorageEnvToBlobProvider } from "@/services/file-storage-env-migration";
+import { migrateReviewSummaryEnvSelection } from "@/services/guardrails-deployment";
 import { modelSyncService } from "@/services/model-sync";
 import { sreAgentService } from "@/services/sre-agent";
 import { migrateTeamTokensToServiceAccounts } from "@/services/team-token-migration";
@@ -376,7 +378,6 @@ export async function seedArchestraCatalogAndTools(): Promise<void> {
   await ToolModel.backfillNewSkillToolsToEnabledOrgs(newlyCreatedToolNames);
   await ToolModel.backfillNewAppToolsToEnabledOrgs(newlyCreatedToolNames);
   await ToolModel.backfillNewSandboxToolsToAgents(newlyCreatedToolNames);
-  await ToolModel.backfillOpenAppaToolsToAllAgents();
   // A brand-new built-in tool must not silently reach existing Auto-mode
   // agents: pre-exclude it for them. Runs after the assignment backfills above
   // so a tool those just assigned is skipped (assignments beat the pre-fill);
@@ -441,6 +442,11 @@ export async function syncOpenAppaConfigAgentCapabilities(): Promise<void> {
     "request_runtime_credential_setup",
     "request_battery_credentials",
     "sync_guardrails_repository",
+    // A server's editors change its own rules through pull requests.
+    "get_guardrails_server_rules",
+    "preview_guardrails_server_rules_change",
+    "propose_guardrails_server_rules_change",
+    "get_guardrails_server_rules_change_status",
     "list_mcp_server_deployments",
     "inspect_guardrails_server",
     "load_skill",
@@ -1189,6 +1195,24 @@ export async function seedDefaultAppsForPristineOrgs(): Promise<void> {
   }
 }
 
+/**
+ * Give existing agents the required OpenAPPA tools without holding up
+ * startup. Checking every agent takes tens of seconds on a large deployment,
+ * and readiness waited on it. New agents get these tools when they are
+ * created, so only agents from before OpenAPPA was turned on wait for this.
+ * Not tracked as background work, so shutdown does not wait for it; an
+ * interrupted pass resumes on the next start. OpenAPPA tools are exempt from
+ * the All-tools exclusion pre-fill, so running after it changes nothing.
+ */
+function backfillOpenAppaToolsInBackground(): void {
+  void ToolModel.backfillOpenAppaToolsToAllAgents().catch((error) => {
+    logger.warn(
+      { error: error instanceof Error ? error.message : String(error) },
+      "Failed to give existing agents the OpenAPPA tools; will retry on next start",
+    );
+  });
+}
+
 export async function seedRequiredStartingData(): Promise<void> {
   ensureEncryptionKeyAvailable();
   // Abort startup on an auth-secret / encryption-key mismatch BEFORE
@@ -1205,6 +1229,7 @@ export async function seedRequiredStartingData(): Promise<void> {
   await AgentModel.ensureLlmProxiesForAllOrganizations();
   await syncBuiltInAgents();
   await seedArchestraCatalogAndTools();
+  backfillOpenAppaToolsInBackground();
   await syncOpenAppaConfigAgentCapabilities();
   await enableSkillToolsForExistingOrgs();
   await seedPlaywrightCatalog();
@@ -1214,6 +1239,9 @@ export async function seedRequiredStartingData(): Promise<void> {
   await seedTestMcpServer();
   await migrateTeamTokensToServiceAccounts();
   await seedChatApiKeysFromEnv();
+  // After the env keys and their models exist.
+  await migrateReviewSummaryEnvSelection();
+  await migrateFileStorageEnvToBlobProvider();
   // Ensure all existing members have a personal default chat agent
   await ensureExistingUsersHavePersonalChatAgents();
   // Ensure all existing members have a personal MCP gateway

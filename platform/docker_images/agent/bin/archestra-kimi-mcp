@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Connect Kimi Code to the Agent's MCP gateway as a local stdio server.
 
-Kimi starts its MCP servers before the first prompt and waits for their
-catalogs, but a gateway whose initialize or tools/list fails is only logged:
-the turn runs without the gateway's tools. This bridge relays JSON-RPC to the
+Kimi starts its MCP servers when a session opens and waits for their catalogs
+before the first prompt runs, but a gateway whose initialize or tools/list
+fails is only logged: the turn runs without the gateway's tools. This bridge relays JSON-RPC to the
 gateway unchanged and records the outcome of Kimi's own catalog request in
 `ARCHESTRA_KIMI_GATEWAY_STATE`, which the launcher's task gate reads.
 

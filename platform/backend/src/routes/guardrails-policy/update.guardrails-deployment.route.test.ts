@@ -10,7 +10,11 @@ import {
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
-import { LlmProviderApiKeyModelLinkModel, ModelModel } from "@/models";
+import {
+  LlmProviderApiKeyModelLinkModel,
+  ModelModel,
+  ModelPoolModel,
+} from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import { openappaBatteriesService } from "@/openappa/batteries";
@@ -85,8 +89,10 @@ describe("Deployment-wide Guardrails v2 switch", () => {
           environmentOverrides: [],
           annotatorModelId: null,
           annotatorLlmApiKeyId: null,
+          annotatorModelPoolId: null,
           reviewSummaryModelId: null,
           reviewSummaryLlmApiKeyId: null,
+          reviewSummaryModelPoolId: null,
           featureEnabled,
           active: enabled && featureEnabled,
           warnings: [],
@@ -666,6 +672,77 @@ describe("Deployment-wide Guardrails v2 switch", () => {
     expect((await pick(null, null)).json()).toMatchObject({
       reviewSummaryModelId: null,
       reviewSummaryLlmApiKeyId: null,
+    });
+  });
+
+  test("administrators can pick a model pool for the annotator and review summaries, anchored on a shared member", async ({
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const secret = await makeSecret({ secret: { apiKey: "provider-key" } });
+    const personal = await makeLlmProviderApiKey(organizationId, secret.id, {
+      provider: "zhipuai",
+      userId: (await makeUser()).id,
+    });
+    const shared = await makeLlmProviderApiKey(organizationId, secret.id, {
+      provider: "zhipuai",
+    });
+    const member = (providerApiKeyId: string, priority: number) => ({
+      providerApiKeyId,
+      modelId: "glm-5",
+      priority,
+      weight: 1,
+      enabled: true,
+    });
+    const pool = await ModelPoolModel.create({
+      organizationId,
+      input: {
+        name: "glm-5",
+        // The personal member comes first, but these calls run for nobody
+        // in particular: the shared one is kept.
+        members: [member(personal.id, 1), member(shared.id, 2)],
+      },
+    });
+    const personalOnly = await ModelPoolModel.create({
+      organizationId,
+      input: { name: "glm-5-personal", members: [member(personal.id, 1)] },
+    });
+    const put = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PUT",
+        url: "/api/guardrails-deployment",
+        payload,
+      });
+
+    const saved = await put({
+      annotatorModelPoolId: pool.id,
+      reviewSummaryModelPoolId: pool.id,
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const model = await ModelModel.findByProviderAndModelId("zhipuai", "glm-5");
+    expect(saved.json()).toMatchObject({
+      annotatorModelPoolId: pool.id,
+      annotatorModelId: model?.id,
+      annotatorLlmApiKeyId: shared.id,
+      reviewSummaryModelPoolId: pool.id,
+      reviewSummaryModelId: model?.id,
+      reviewSummaryLlmApiKeyId: shared.id,
+    });
+
+    expect(
+      (await put({ reviewSummaryModelPoolId: personalOnly.id })).statusCode,
+    ).toBe(400);
+
+    // "Organization default" for the annotator leaves the pool.
+    expect(
+      (
+        await put({ annotatorModelId: null, annotatorLlmApiKeyId: null })
+      ).json(),
+    ).toMatchObject({
+      annotatorModelPoolId: null,
+      annotatorModelId: null,
+      reviewSummaryModelPoolId: pool.id,
     });
   });
 

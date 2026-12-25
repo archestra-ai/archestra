@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import { autoModelChoice } from "@/lib/chat/auto-model";
 import {
   buildCreateConversationInput,
+  inheritedChatModelChoice,
   isAutoSendHandoffInProgress,
   resolveChatModelState,
   resolveInitialAgentSelection,
@@ -531,5 +532,33 @@ describe("isAutoSendHandoffInProgress", () => {
         autoSendTriggered: true,
       }),
     ).toBe(false);
+  });
+});
+
+describe("inheritedChatModelChoice", () => {
+  const onDefault = { id: "agent-1", modelId: null, llmApiKeyId: null };
+  const pooledDefault = {
+    defaultAutoRouterId: null,
+    autoRouters: [],
+    modelPool: { id: "pool-1" },
+  };
+
+  test("an agent on the organization default starts on its pool", () => {
+    expect(inheritedChatModelChoice(onDefault, pooledDefault)).toBe("pool-1");
+  });
+
+  test("an agent with a model of its own, or a runtime, does not", () => {
+    expect(
+      inheritedChatModelChoice(
+        { ...onDefault, modelId: "model-1", llmApiKeyId: "key-1" },
+        pooledDefault,
+      ),
+    ).toBeNull();
+    expect(
+      inheritedChatModelChoice(
+        { ...onDefault, runtime: { image: "x" } },
+        pooledDefault,
+      ),
+    ).toBeNull();
   });
 });

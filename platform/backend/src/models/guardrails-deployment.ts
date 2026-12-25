@@ -31,8 +31,10 @@ class GuardrailsDeploymentModel {
         unapprovableBlockMode: "refuse" as const,
         annotatorModelId: null,
         annotatorLlmApiKeyId: null,
+        annotatorModelPoolId: null,
         reviewSummaryModelId: null,
         reviewSummaryLlmApiKeyId: null,
+        reviewSummaryModelPoolId: null,
       }
     );
   }

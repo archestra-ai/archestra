@@ -3,7 +3,7 @@ import { PassThrough } from "node:stream";
 import type { LocalConfigSchema } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
 import type { Attach, Exec, Log } from "@kubernetes/client-node";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { z } from "zod";
 import config from "@/config";
 import {
@@ -29,9 +29,11 @@ import K8sDeployment, {
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   classifySchedulingFailure,
   // SPDX-SnippetEnd
+  fetchPlatformCredentials,
   fetchPlatformPodNodeSelector,
   fetchPlatformPodTolerations,
   getCachedPlatformNodeSelector,
+  McpServerDeploymentFailedError,
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -6347,6 +6349,172 @@ describe("K8sDeployment.k8sDeploymentName", () => {
   });
 });
 
+describe("K8sDeployment.generateDeploymentSpec platform credentials", () => {
+  const PLATFORM_POD = {
+    spec: {
+      serviceAccountName: "archestra-platform",
+      containers: [
+        {
+          name: "archestra-platform",
+          env: [
+            {
+              name: "ARCHESTRA_AUTH_SECRET",
+              valueFrom: {
+                secretKeyRef: { name: "archestra-platform-auth", key: "a" },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  beforeEach(async () => {
+    resetPlatformNodeSelectorCache();
+    vi.stubEnv("POD_NAME", "archestra-platform-0");
+    // The Kubernetes API is the boundary: serve the platform pod.
+    await fetchPlatformCredentials(
+      {
+        readNamespacedPod: vi.fn().mockResolvedValue(PLATFORM_POD),
+      } as unknown as k8s.CoreV1Api,
+      "archestra",
+    );
+  });
+
+  afterEach(() => {
+    resetPlatformNodeSelectorCache();
+  });
+
+  function deploymentFor(
+    catalogItem: Partial<InternalMcpCatalog>,
+    environmentValues?: Record<string, string>,
+  ) {
+    return new K8sDeployment({
+      mcpServer: {
+        id: "guarded-server-id",
+        name: "guarded-server",
+        catalogId: "guarded-catalog",
+      } as McpServer,
+      k8sApi: {} as k8s.CoreV1Api,
+      k8sAppsApi: {} as k8s.AppsV1Api,
+      k8sAttach: {} as k8s.Attach,
+      k8sLog: {} as k8s.Log,
+      k8sExec: {} as Exec,
+      namespace: "archestra",
+      catalogItem: catalogItem as InternalMcpCatalog,
+      environmentValues,
+    });
+  }
+
+  test("retries the platform pod read after a failure instead of caching it", async () => {
+    resetPlatformNodeSelectorCache();
+    const readNamespacedPod = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("apiserver unavailable"))
+      .mockResolvedValueOnce(PLATFORM_POD);
+    const k8sApi = { readNamespacedPod } as unknown as k8s.CoreV1Api;
+
+    expect(await fetchPlatformCredentials(k8sApi, "archestra")).toBeNull();
+    const credentials = await fetchPlatformCredentials(k8sApi, "archestra");
+
+    expect(readNamespacedPod).toHaveBeenCalledTimes(2);
+    expect(credentials?.secrets.has("archestra-platform-auth")).toBe(true);
+  });
+
+  test("refuses a stored spec that runs as the platform service account", () => {
+    const localConfig = {
+      command: "node",
+      serviceAccount: "archestra-platform",
+    };
+    const deployment = deploymentFor({ localConfig });
+
+    expect(() =>
+      deployment.generateDeploymentSpec(
+        "test:latest",
+        localConfig,
+        false,
+        8080,
+      ),
+    ).toThrow(McpServerDeploymentFailedError);
+  });
+
+  test("catches a platform Secret chosen through an install-time value", () => {
+    // At save time the name is a placeholder; only the resolved spec shows it.
+    const localConfig = {
+      command: "node",
+      environment: [
+        {
+          key: "SECRET_NAME",
+          type: "plain_text" as const,
+          promptOnInstallation: true,
+          required: false,
+          description: "",
+        },
+      ],
+    };
+    const deployment = deploymentFor(
+      {
+        localConfig,
+        deploymentSpecYaml: `apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: mcp-server
+          image: test:latest
+          envFrom:
+            - secretRef:
+                name: \${env.SECRET_NAME}
+`,
+      },
+      { SECRET_NAME: "archestra-platform-auth" },
+    );
+
+    expect(() =>
+      deployment.generateDeploymentSpec(
+        "test:latest",
+        localConfig,
+        false,
+        8080,
+      ),
+    ).toThrow(/Secret "archestra-platform-auth"/);
+  });
+
+  test("deploys a spec that mounts only the server's own Secret", () => {
+    const localConfig = { command: "node" };
+    const deployment = deploymentFor({
+      localConfig,
+      deploymentSpecYaml: `apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: mcp-server
+          image: test:latest
+      volumes:
+        - name: own
+          secret:
+            secretName: \${archestra.secret_name}
+`,
+    });
+
+    const spec = deployment.generateDeploymentSpec(
+      "test:latest",
+      localConfig,
+      false,
+      8080,
+    );
+    expect(spec.spec?.template.spec?.volumes).toEqual([
+      {
+        name: "own",
+        secret: { secretName: "mcp-server-guarded-server-id-secrets" },
+      },
+    ]);
+  });
+});
+
 // Shared pod-lookup + caching tests (uses nodeSelector fetcher as representative)
 describe("createPlatformPodSpecFetcher (shared pod-lookup logic)", () => {
   test.beforeEach(() => {
@@ -8070,6 +8238,66 @@ describe("K8sDeployment selector self-heal (multitenant drift)", () => {
     expect(deleteNamespacedDeployment).toHaveBeenCalledWith(
       expect.objectContaining({ name: deployment.k8sDeploymentName }),
     );
+  });
+
+  test("recreates an existing deployment that reads a platform Secret instead of adopting it", async () => {
+    resetPlatformNodeSelectorCache();
+    vi.stubEnv("POD_NAME", "archestra-platform-0");
+    // One API serves both the legacy bare-pod probe (absent) and the
+    // platform's own pod.
+    const readNamespacedPod = vi.fn(({ name }: { name: string }) =>
+      name === "archestra-platform-0"
+        ? Promise.resolve({
+            spec: {
+              containers: [
+                {
+                  name: "archestra-platform",
+                  envFrom: [{ secretRef: { name: "archestra-platform-env" } }],
+                },
+              ],
+            },
+          })
+        : Promise.reject(notFound),
+    );
+    const readNamespacedDeployment = vi
+      .fn()
+      .mockResolvedValueOnce({
+        metadata: { uid: "pre-guard-deployment-uid" },
+        spec: {
+          selector: { matchLabels: { "mcp-server-id": "current-install-id" } },
+          template: {
+            spec: {
+              containers: [
+                {
+                  name: "mcp-server",
+                  envFrom: [{ secretRef: { name: "archestra-platform-env" } }],
+                },
+              ],
+            },
+          },
+        },
+        status: { availableReplicas: 1 },
+      })
+      .mockRejectedValue(notFound);
+    const deleteNamespacedDeployment = vi.fn().mockResolvedValue({});
+
+    const deployment = makeDeployment({
+      readNamespacedPod,
+      readNamespacedDeployment,
+      deleteNamespacedDeployment,
+    });
+
+    try {
+      // The recreate fails fast in this mock (no catalog/local config).
+      await expect(deployment.startOrCreateDeployment()).rejects.toThrow();
+      expect(deleteNamespacedDeployment).toHaveBeenCalledTimes(1);
+      expect(deleteNamespacedDeployment).toHaveBeenCalledWith(
+        expect.objectContaining({ name: deployment.k8sDeploymentName }),
+      );
+    } finally {
+      resetPlatformNodeSelectorCache();
+      vi.unstubAllEnvs();
+    }
   });
 
   // Regression: the pod's egress policy MUST be applied before the deployment is

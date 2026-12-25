@@ -97,6 +97,11 @@ import {
   shouldUseCiliumNetworkPolicy,
   shouldUseGkeFqdnNetworkPolicy,
 } from "./network-policy";
+import {
+  findPlatformCredentialReferences,
+  type PlatformCredentials,
+  platformCredentialsFromPodSpec,
+} from "./platform-credential-guard";
 import { resolveRuntimeOwnerReferences } from "./runtime-owner";
 import type { K8sDeploymentStatusSummary } from "./schemas";
 
@@ -490,13 +495,38 @@ async function fetchPlatformPodSpec(
       "Failed to fetch archestra-platform pod spec, MCP servers will use default scheduling",
     );
 
-    platformPodSpecCache = { fetched: true, spec: null };
+    // Not cached: a transient API error must not switch off the platform
+    // credential check for the life of the process. The next call retries.
     return null;
   }
 }
 
 function resetPlatformPodSpecCache(): void {
   platformPodSpecCache = { fetched: false, spec: null };
+}
+
+/**
+ * The service account, Secrets, and volume claims the platform pod runs with,
+ * which MCP server deployment settings must not reference. Shares the
+ * platform pod spec cache, so it costs no extra API call after startup.
+ */
+export async function fetchPlatformCredentials(
+  k8sApi: k8s.CoreV1Api,
+  namespace: string,
+): Promise<PlatformCredentials | null> {
+  await fetchPlatformPodSpec(k8sApi, namespace);
+  const credentials = getCachedPlatformCredentials();
+  if (!credentials) {
+    logger.warn(
+      "Archestra-platform pod not readable; MCP deployment settings are checked only against Archestra-managed Secret names",
+    );
+  }
+  return credentials;
+}
+
+function getCachedPlatformCredentials(): PlatformCredentials | null {
+  const spec = platformPodSpecCache.spec;
+  return spec ? platformCredentialsFromPodSpec(spec) : null;
 }
 
 interface PlatformPodSpecFetcher<T> {
@@ -2281,10 +2311,45 @@ export default class K8sDeployment {
     return requested;
   }
 
+  /**
+   * Build the Deployment for this server. Throws
+   * {@link McpServerDeploymentFailedError} when the result would hand the pod
+   * one of the platform's own credentials (see platform-credential-guard). A
+   * stored spec saved before that check existed fails here rather than being
+   * rewritten: the server reports the error and keeps its stored settings
+   * until someone with deploy permission fixes them.
+   */
   generateDeploymentSpec(
     ...args: Parameters<K8sDeployment["buildDeploymentSpec"]>
   ): k8s.V1Deployment {
-    return this.withEgressSidecar(this.buildDeploymentSpec(...args));
+    const deployment = this.buildDeploymentSpec(...args);
+    // Checked before the egress sidecar, which the platform adds itself.
+    const violations = this.platformCredentialReferences(deployment);
+    if (violations.length > 0) {
+      logger.error(
+        {
+          mcpServerId: this.mcpServer.id,
+          catalogId: this.mcpServer.catalogId,
+          violations,
+        },
+        "Refusing to deploy MCP server: its deployment settings reference Archestra platform credentials",
+      );
+      throw new McpServerDeploymentFailedError(
+        `Deployment ${this.deploymentName} failed: its deployment settings reference Archestra platform credentials. ${violations.join(" ")}`,
+      );
+    }
+    return this.withEgressSidecar(deployment);
+  }
+
+  /** How a Deployment's pod reaches the platform's own credentials, if at all. */
+  private platformCredentialReferences(deployment: k8s.V1Deployment): string[] {
+    const podSpec = deployment.spec?.template?.spec;
+    return findPlatformCredentialReferences({
+      podSpec,
+      serviceAccountName: podSpec?.serviceAccountName,
+      ownSecretName: this.getK8sSecretName(),
+      platform: getCachedPlatformCredentials(),
+    });
   }
 
   /**
@@ -3350,6 +3415,16 @@ export default class K8sDeployment {
           );
         }
 
+        // PLATFORM CREDENTIALS: a Deployment created before the credential
+        // check, or edited by hand, must not keep (or wake with) the
+        // platform's credentials. Recreate it from the stored settings;
+        // generateDeploymentSpec refuses them if they still reference one.
+        await fetchPlatformCredentials(
+          this.k8sApi,
+          process.env.POD_NAMESPACE || this.namespace,
+        );
+        const credentialReferences =
+          this.platformCredentialReferences(existingDeployment);
         // EGRESS SIDECAR: the server's Secret holds placeholders exactly when
         // its credentials are bound to hosts, and only a pod with the sidecar
         // can use them. A Deployment from before a credential gained hosts (or
@@ -3358,11 +3433,22 @@ export default class K8sDeployment {
         const hasEgressSidecar = podSpecHasEgressSidecar(
           existingDeployment.spec?.template?.spec,
         );
-        if (hasEgressSidecar !== Boolean(this.egress)) {
-          logger.info(
-            { deploymentName: this.deploymentName, hasEgressSidecar },
-            `Deployment ${this.deploymentName} needs ${hasEgressSidecar ? "no" : "an"} egress sidecar; recreating it`,
-          );
+        const egressMismatch = hasEgressSidecar !== Boolean(this.egress);
+        if (credentialReferences.length > 0 || egressMismatch) {
+          if (credentialReferences.length > 0) {
+            logger.warn(
+              {
+                deploymentName: this.deploymentName,
+                violations: credentialReferences,
+              },
+              `Deployment ${this.deploymentName} references Archestra platform credentials; recreating it from its stored settings`,
+            );
+          } else {
+            logger.info(
+              { deploymentName: this.deploymentName, hasEgressSidecar },
+              `Deployment ${this.deploymentName} needs ${hasEgressSidecar ? "no" : "an"} egress sidecar; recreating it`,
+            );
+          }
           // SPDX-SnippetBegin
           // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
           // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -3393,7 +3479,7 @@ export default class K8sDeployment {
           );
           await this.waitForDeploymentAbsent();
           // A credential that lost its hosts leaves no copy behind.
-          if (hasEgressSidecar)
+          if (hasEgressSidecar && !this.egress)
             await mutate(() => this.deleteSecret(this.getEgressSecretName()));
           return this.startOrCreateDeployment(
             resolvedImagePullSecretNames,
@@ -3597,6 +3683,12 @@ export default class K8sDeployment {
       // SPDX-SnippetEnd
       const platformNodeSelector = getCachedPlatformNodeSelector();
       const platformTolerations = getCachedPlatformTolerations();
+      // Read once per process (startup normally already did): the deployment
+      // spec is checked against the platform's own credentials.
+      await fetchPlatformCredentials(
+        this.k8sApi,
+        process.env.POD_NAMESPACE || this.namespace,
+      );
 
       // Create the pod's egress policy before the pod itself, so the pod is
       // confined the instant it starts. A pod that starts before its policy lands

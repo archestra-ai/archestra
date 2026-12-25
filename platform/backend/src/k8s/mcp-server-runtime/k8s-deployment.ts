@@ -2335,7 +2335,7 @@ export default class K8sDeployment {
         "Refusing to deploy MCP server: its deployment settings reference Archestra platform credentials",
       );
       throw new McpServerDeploymentFailedError(
-        `Deployment ${this.deploymentName} failed: its deployment settings reference Archestra platform credentials. ${violations.join(" ")}`,
+        `Deployment ${this.deploymentName} failed: its deployment settings reference the platform's own credentials. ${violations.join(" ")}`,
       );
     }
     return this.withEgressSidecar(deployment);

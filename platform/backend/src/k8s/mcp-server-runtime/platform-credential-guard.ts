@@ -76,7 +76,7 @@ export function findPlatformCredentialReferences(params: {
   const serviceAccountName = params.serviceAccountName?.trim();
   if (serviceAccountName && platform?.serviceAccounts.has(serviceAccountName)) {
     errors.push(
-      `Service account "${serviceAccountName}" belongs to the Archestra platform. Run the MCP server under its own service account.`,
+      `Service account "${serviceAccountName}" belongs to the platform itself. Run the MCP server under its own service account.`,
     );
   }
 
@@ -93,11 +93,11 @@ export function findPlatformCredentialReferences(params: {
       continue;
     if (platform?.secrets.has(name)) {
       errors.push(
-        `${path} references Secret "${name}", which holds Archestra platform credentials. MCP servers cannot read it.`,
+        `${path} references Secret "${name}", which holds the platform's own credentials. MCP servers cannot read it.`,
       );
     } else if (ARCHESTRA_MCP_SECRET_PATTERN.test(name)) {
       errors.push(
-        `${path} references Secret "${name}", which Archestra manages for another MCP server. Use \${archestra.secret_name} for this server's own Secret.`,
+        `${path} references Secret "${name}", which the platform manages for another MCP server. Use \${archestra.secret_name} for this server's own Secret.`,
       );
     }
   }
@@ -105,7 +105,7 @@ export function findPlatformCredentialReferences(params: {
   for (const { name, path } of references.persistentVolumeClaims) {
     if (platform?.persistentVolumeClaims.has(name)) {
       errors.push(
-        `${path} mounts PersistentVolumeClaim "${name}", which holds Archestra platform data. MCP servers cannot mount it.`,
+        `${path} mounts PersistentVolumeClaim "${name}", which holds the platform's own data. MCP servers cannot mount it.`,
       );
     }
   }

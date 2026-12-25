@@ -8191,7 +8191,10 @@ describe("K8sDeployment selector self-heal (multitenant drift)", () => {
       })
       .mockRejectedValue(notFound);
     const deleteNamespacedDeployment = vi.fn().mockResolvedValue({});
-    const createNamespacedDeployment = vi.fn().mockResolvedValue({});
+    const createNamespacedDeployment = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("admission webhook unavailable"))
+      .mockResolvedValue({});
     const deployment = makeDeployment({
       readNamespacedPod: vi.fn().mockRejectedValue(notFound),
       readNamespacedDeployment,
@@ -8228,10 +8231,16 @@ describe("K8sDeployment selector self-heal (multitenant drift)", () => {
       "ensureHttpServerConfigured",
     ).mockResolvedValue(undefined);
 
+    // The old Deployment is gone when the first create fails; the retry
+    // still creates the replacement asleep.
+    await expect(deployment.startOrCreateDeployment()).rejects.toThrow(
+      "admission webhook unavailable",
+    );
     await deployment.startOrCreateDeployment();
 
     expect(deleteNamespacedDeployment).toHaveBeenCalledOnce();
-    expect(createNamespacedDeployment).toHaveBeenCalledWith({
+    expect(createNamespacedDeployment).toHaveBeenCalledTimes(2);
+    expect(createNamespacedDeployment).toHaveBeenLastCalledWith({
       namespace: "default",
       body: expect.objectContaining({
         metadata: expect.objectContaining({

@@ -3306,6 +3306,12 @@ export default class K8sDeployment {
             }),
           { label: `readNamespacedDeployment ${this.deploymentName}` },
         );
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        // A Deployment exists again: an earlier recreate's state is settled.
+        this.recreateHibernated = null;
+        // SPDX-SnippetEnd
         await lifecycle?.assertOwned?.();
         await this.adoptRuntimeOwner(existingDeployment);
         this.recordDeployed(existingDeployment, { ownDeployment: true });
@@ -3585,8 +3591,9 @@ export default class K8sDeployment {
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      // Kept until the replacement exists: a retry after a failure here
+      // still creates it asleep.
       const recreateHibernated = this.recreateHibernated;
-      this.recreateHibernated = null;
       // SPDX-SnippetEnd
       const platformNodeSelector = getCachedPlatformNodeSelector();
       const platformTolerations = getCachedPlatformTolerations();
@@ -3667,6 +3674,11 @@ export default class K8sDeployment {
             body: deploymentSpec,
           }),
         );
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        this.recreateHibernated = null;
+        // SPDX-SnippetEnd
         this.deployedUid = created?.metadata?.uid;
         this.deployedTransport = deployedTransport;
         this.replacedByAnotherProcess = false;

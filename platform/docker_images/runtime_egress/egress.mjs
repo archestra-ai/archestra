@@ -282,17 +282,9 @@ function withWriteLock(liveDir, timeoutMs, write) {
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    let age;
-    try {
-      age = Date.now() - statSync(lock).mtimeMs;
-    } catch (error) {
-      if (error.code === "ENOENT") continue; // released meanwhile
-      throw error;
-    }
-    if (age > STALE_LOCK_MS) {
-      rmdirSync(lock);
-      continue;
-    }
+    const age = lockAge(lock);
+    if (age === null) continue; // released meanwhile
+    if (age > STALE_LOCK_MS && takeOverStaleLock(lock)) continue;
     if (Date.now() > deadline) throw new Error("another bundle write is still in progress");
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   }
@@ -300,6 +292,53 @@ function withWriteLock(liveDir, timeoutMs, write) {
     write();
   } finally {
     rmdirSync(lock);
+  }
+}
+
+/** Milliseconds since `dir` was created, or null if it is gone. */
+function lockAge(dir) {
+  try {
+    return Date.now() - statSync(dir).mtimeMs;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/**
+ * Remove a stale lock, unless another writer took it over first, and say
+ * whether it is gone. Two waiters
+ * can see the same stale lock: each removes it only while holding a guard,
+ * and only if the lock is still stale then, so neither removes a lock a new
+ * writer has taken meanwhile.
+ */
+function takeOverStaleLock(lock) {
+  const guard = `${lock}.takeover`;
+  try {
+    mkdirSync(guard, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    // The guard is held for one stat and one rmdir; one this old was left
+    // by a writer killed in between.
+    if ((lockAge(guard) ?? 0) > STALE_LOCK_MS) rmdirIfPresent(guard);
+    return false;
+  }
+  try {
+    const age = lockAge(lock);
+    if (age === null) return true;
+    if (age <= STALE_LOCK_MS) return false;
+    rmdirIfPresent(lock);
+    return true;
+  } finally {
+    rmdirSync(guard);
+  }
+}
+
+function rmdirIfPresent(dir) {
+  try {
+    rmdirSync(dir);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
   }
 }
 

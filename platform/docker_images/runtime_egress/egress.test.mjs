@@ -482,6 +482,21 @@ describe("writeBundle", () => {
     assert.equal(statSync(join(liveDir, "bundle.json")).isFile(), true);
   });
 
+  test("leaves a fresh lock alone while another waiter holds the takeover guard", () => {
+    const liveDir = join(mkdtempSync(join(tmpdir(), "egress-")), "live");
+    mkdirSync(join(liveDir, "write.lock"), { recursive: true });
+    mkdirSync(join(liveDir, "write.lock.takeover"));
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(join(liveDir, "write.lock"), old, old);
+    // The other waiter is mid-takeover: this one waits rather than removing
+    // a lock that may by now belong to a new writer.
+    assert.throws(
+      () => writeBundle(bundle("http://platform:9000"), { liveDir, lockTimeoutMs: 100 }),
+      /still in progress/,
+    );
+    assert.equal(statSync(join(liveDir, "write.lock")).isDirectory(), true);
+  });
+
   for (const [name, text] of [
     ["not JSON", "nope"],
     ["no taskId", JSON.stringify({ upstream: "http://p", replacements: [] })],

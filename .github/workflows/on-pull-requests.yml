@@ -530,7 +530,7 @@ jobs:
       # download against its pinned manifest and picks the right platform
       # (Linux runners and the mac mini).
       - name: Install cargo-deny
-        uses: taiki-e/install-action@v2.90.19
+        uses: taiki-e/install-action@v2.91.3
         with:
           tool: cargo-deny@0.20.2
 
@@ -899,7 +899,7 @@ jobs:
       # Each test in a process of its own: see .config/nextest.toml.
       - name: Install cargo-nextest
         if: steps.tests.outputs.run == 'true'
-        uses: taiki-e/install-action@v2.90.19
+        uses: taiki-e/install-action@v2.91.3
         with:
           tool: cargo-nextest@0.9.152
 

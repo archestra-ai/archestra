@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-rc.11](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.10...platform-v1.6.0-rc.11) (2026-12-25)
+
+
+### Miscellaneous Chores
+
+* **guardrails:** pin OpenAPPA with the corrected Google Workspace battery README ([#13043](https://github.com/archestra-ai/archestra/issues/13043)) ([16e227a](https://github.com/archestra-ai/archestra/commit/16e227a69909586bba284be2b240dc81fdb5c1df))
+
 ## [1.6.0-rc.10](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.9...platform-v1.6.0-rc.10) (2026-12-25)
 
 

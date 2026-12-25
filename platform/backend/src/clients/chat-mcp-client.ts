@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   ApiError,
   isAgentTool,
@@ -22,7 +23,10 @@ import type {
   McpUiToolMeta,
 } from "@modelcontextprotocol/ext-apps";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { Tool } from "ai";
 import type { GeneratedImageSink } from "@/agents/generated-images";
@@ -75,6 +79,7 @@ import { resolveSessionExternalIdpToken } from "@/services/identity-providers/se
 import type { ClientCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
 import { drainScopeHeaders } from "@/utils/drain-scope";
 import { buildMcpClientInfo } from "@/utils/mcp-client-info";
+import { isFetchConnectivityError } from "@/utils/network-errors";
 
 /**
  * MCP Gateway base URL (internal)
@@ -150,8 +155,11 @@ const loopbackGatewayFetch: FetchLike = (url, init) => {
  * @public — thrown from getChatMcpTools, asserted in its tests
  */
 export class McpToolsUnavailableError extends ApiError {
-  constructor(reason: string) {
+  constructor(reason: string, options?: { cause?: unknown }) {
     super(503, `MCP tools unavailable: ${reason}`, "mcp_tools_unavailable");
+    // The underlying failure, so error tracking shows why the gateway
+    // connection failed instead of only that it did.
+    if (options?.cause !== undefined) this.cause = options.cause;
   }
 }
 
@@ -199,6 +207,8 @@ const TOOL_CACHE_TTL_MS = 30 * TimeInMs.Second;
 const CLIENT_PING_TIMEOUT_MS = 5 * TimeInMs.Second;
 const CLIENT_PING_VALIDATION_INTERVAL_MS = 30 * TimeInMs.Second;
 const CLIENT_CONNECT_TIMEOUT_MS = 15 * TimeInMs.Second;
+/** The `Retry-After` the gateway sends when its authentication is busy. */
+const TRANSIENT_CONNECT_RETRY_DELAY_MS = 1 * TimeInMs.Second;
 
 /**
  * Maximum tool cache size to prevent unbounded memory growth.
@@ -582,6 +592,32 @@ export async function getChatMcpClient(
   /** Pre-resolved token to avoid a redundant selectMCPGatewayToken call */
   preResolvedTokenValue?: string,
 ): Promise<Client | null> {
+  const { client } = await openChatMcpClient(
+    agentId,
+    userId,
+    organizationId,
+    isolationKey,
+    preResolvedTokenValue,
+  );
+  return client;
+}
+
+/**
+ * A chat MCP client, or null with the reason the gateway connection failed
+ * (`error` is absent when there was nothing to connect with: no token, or an
+ * in-process principal).
+ */
+type ChatMcpClientResult =
+  | { client: Client; error?: undefined }
+  | { client: null; error?: unknown };
+
+async function openChatMcpClient(
+  agentId: string,
+  userId: string,
+  organizationId: string,
+  isolationKey?: string,
+  preResolvedTokenValue?: string,
+): Promise<ChatMcpClientResult> {
   const cacheKey = getCacheKey(agentId, userId, isolationKey);
 
   // Check cache first
@@ -599,7 +635,7 @@ export async function getChatMcpClient(
         "Returning cached MCP client for agent/user",
       );
       clientCache.set(cacheKey, cachedClient);
-      return cachedClient;
+      return { client: cachedClient };
     } catch (error) {
       // Connection is dead, invalidate cache and create fresh client
       logger.warn(
@@ -668,11 +704,11 @@ export async function getChatMcpClient(
         { agentId, userId },
         "No valid token available for user - cannot connect to MCP Gateway",
       );
-      return null;
+      return { client: null };
     }
     if (tokenResult.tokenValue === null) {
       // In-process principals (service accounts) have no gateway session.
-      return null;
+      return { client: null };
     }
     tokenValue = tokenResult.tokenValue;
   }
@@ -737,8 +773,30 @@ export async function getChatMcpClient(
     return client;
   };
 
+  // One more attempt after a short pause when the gateway turned the connect
+  // away for a moment: its authentication busy (503 with Retry-After), this
+  // pod draining, or a dropped connection. A refused token or a timed-out
+  // connect fails the same way again, so those are not retried.
+  const connectWithRetry = async (authToken: string) => {
+    try {
+      return await connectWithToken(authToken);
+    } catch (error) {
+      if (!isTransientGatewayConnectError(error)) throw error;
+      logger.warn(
+        {
+          agentId,
+          userId,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "MCP Gateway connect was turned away transiently; retrying once",
+      );
+      await sleep(TRANSIENT_CONNECT_RETRY_DELAY_MS);
+      return await connectWithToken(authToken);
+    }
+  };
+
   try {
-    const client = await connectWithToken(tokenValue);
+    const client = await connectWithRetry(tokenValue);
 
     logger.info(
       { agentId, userId },
@@ -759,7 +817,7 @@ export async function getChatMcpClient(
       "MCP client cached - subsequent requests will reuse this session",
     );
 
-    return client;
+    return { client };
   } catch (error) {
     if (fallbackTokenValue) {
       logger.warn(
@@ -773,7 +831,7 @@ export async function getChatMcpClient(
       );
 
       try {
-        const client = await connectWithToken(fallbackTokenValue);
+        const client = await connectWithRetry(fallbackTokenValue);
 
         logger.info(
           { agentId, userId },
@@ -792,13 +850,13 @@ export async function getChatMcpClient(
           "MCP client cached - subsequent requests will reuse this session",
         );
 
-        return client;
+        return { client };
       } catch (fallbackError) {
         logger.error(
           { error: fallbackError, agentId, userId, url: mcpGatewayUrl },
           "Failed to connect to MCP Gateway for agent/user with fallback token",
         );
-        return null;
+        return { client: null, error: fallbackError };
       }
     }
 
@@ -806,8 +864,18 @@ export async function getChatMcpClient(
       { error, agentId, userId, url: mcpGatewayUrl },
       "Failed to connect to MCP Gateway for agent/user",
     );
-    return null;
+    return { client: null, error };
   }
+}
+
+/**
+ * Whether the loopback gateway turned a connect away for a moment: a 503
+ * (authentication busy, the pod draining, or temporarily unavailable) or a
+ * connection that failed at the socket.
+ */
+function isTransientGatewayConnectError(error: unknown): boolean {
+  if (error instanceof StreamableHTTPError) return error.code === 503;
+  return isFetchConnectivityError(error);
 }
 
 async function pingClientWithTimeout(
@@ -1079,10 +1147,10 @@ export async function getChatMcpTools({
   // is built in-process (it has no bearer value to present).
   // Pass the scope key for per-conversation/per-execution browser isolation.
   // Forward the already-resolved token to avoid a duplicate selectMCPGatewayToken call.
-  const client =
+  const { client, error: connectError } =
     mcpGwToken.tokenValue === null
-      ? null
-      : await getChatMcpClient(
+      ? { client: null }
+      : await openChatMcpClient(
           agentId,
           userId,
           organizationId,
@@ -1095,7 +1163,9 @@ export async function getChatMcpTools({
       { agentId, userId },
       "No MCP client available - failing the turn instead of streaming with empty tools",
     );
-    throw new McpToolsUnavailableError("could not connect to MCP Gateway");
+    throw new McpToolsUnavailableError("could not connect to MCP Gateway", {
+      cause: connectError,
+    });
   }
 
   try {

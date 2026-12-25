@@ -326,6 +326,19 @@ mod tests {
         serde_json::from_slice(&std::fs::read(file).expect("read")).expect("JSON")
     }
 
+    /// Returns once the settle wrote the empty text and waits. A fixed time
+    /// instead can meet that write on a busy machine: a save at the moment
+    /// the file is replaced is lost.
+    fn wait_for_the_empty_text(file: &Path) {
+        while std::fs::read(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_none_or(|v| v["env"]["ANTHROPIC_BASE_URL"] != "")
+        {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// What the open sessions see between the two writes: the file with
     /// each removed variable as the empty text.
     fn settle_and_see(watch: Watch, file: &Path) -> (Vec<&'static str>, Option<Value>) {
@@ -444,7 +457,7 @@ mod tests {
         let own = r#"{"env":{"ANTHROPIC_BASE_URL":"https://own.example.com"}}"#;
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                std::thread::sleep(Duration::from_millis(120));
+                wait_for_the_empty_text(&file);
                 std::fs::write(&file, own).expect("the person");
             });
             watch.settle(Duration::from_millis(400));
@@ -464,7 +477,7 @@ mod tests {
         let half = r#"{"model":"opus","#;
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                std::thread::sleep(Duration::from_millis(120));
+                wait_for_the_empty_text(&file);
                 std::fs::write(&file, half).expect("the editor");
             });
             watch.settle(Duration::from_millis(400));
@@ -493,7 +506,7 @@ mod tests {
         std::fs::write(&file, "{}").expect("the run");
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                std::thread::sleep(Duration::from_millis(120));
+                wait_for_the_empty_text(&file);
                 // macOS refuses a delete that meets the exchange of the two
                 // files itself: "no such file", and the file stays. A person
                 // who gets that deletes it again.
@@ -521,13 +534,7 @@ mod tests {
             scope.spawn(|| {
                 // Once the settle wrote the empty text, Claude Code takes its
                 // lock and saves while the settle waits.
-                while std::fs::read(&file)
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                    .is_none_or(|v| v["env"]["ANTHROPIC_BASE_URL"] != "")
-                {
-                    std::thread::sleep(Duration::from_millis(2));
-                }
+                wait_for_the_empty_text(&file);
                 // The settle lets go of the lock just after its rename.
                 while let Err(error) = std::fs::create_dir(&lock) {
                     assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);

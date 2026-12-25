@@ -23,8 +23,8 @@ importers:
   .:
     dependencies:
       openclaw:
-        specifier: 2026.12.13
-        version: 2026.12.13(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)
+        specifier: 2026.12.14
+        version: 2026.12.14(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)
 
 packages:
 
@@ -365,8 +365,8 @@ packages:
     resolution: {integrity: sha512-juG5VWh4qAivzTAeMzvY9xs9HY5rAcr2E4I7tiSSCokRFi7XIZCAu92ZkSTsIj1OPceCifL3cpfteP3pDT9/QQ==}
     engines: {node: '>=14.0.0'}
 
-  '@openclaw/ai@2026.12.13':
-    resolution: {integrity: sha512-r7v9EVdQGpMvvjDr9Nn0km8nBQL7TJrFCaJH+K58qaaF8detD3cqdr5A1V/bcab3x34tLzdvE47R/spzWUWDKw==}
+  '@openclaw/ai@2026.12.14':
+    resolution: {integrity: sha512-gYVhKJIDL4eNRPGJstUPRR/GNi8rxyiepC7V6iIWwVGhF6uVMe1OJuWC4K7BTC0s644xqSDXlEf7mI9XCZ8vsg==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
       '@opentelemetry/api': ^1.9.0
@@ -1471,8 +1471,8 @@ packages:
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
 
-  openai@7.65.0:
-    resolution: {integrity: sha512-n7tmWKiUptMIugQMGAEDsfeu8MsPLR4uHPFWRcUjy7Mn2w968TuAUMGOlvnh/AghLF1iz4zYop2RoxfHZFKaEw==}
+  openai@7.68.0:
+    resolution: {integrity: sha512-39mz1phfi3O0VplxCnHXHnW7BE+yhcveF7RsLEn9s5zEXdhoknrxd56xErTNVj7NbBsuzPIM1YYCUY6zj+a8OQ==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
@@ -1498,8 +1498,8 @@ packages:
       zod:
         optional: true
 
-  openclaw@2026.12.13:
-    resolution: {integrity: sha512-VZ68nIhFMUZyaABdaCT4Th8ptJwcQEyoHiirrOnWn/wELty20HLeHTm/yQGm2wZJlxn+fzViNia4yfriLkSkaA==}
+  openclaw@2026.12.14:
+    resolution: {integrity: sha512-C4SOuomOGKb6cZmnQs0a2Vy1mrRu3+EUlpY5tHgnJUcMfwfb89RmeuZsVfAwGp/IgqO3K79tzcCYKQdFhbSbKQ==}
     engines: {node: '>=24.16.0 <25 || >=26.1.0'}
     hasBin: true
     bundledDependencies:
@@ -2196,12 +2196,12 @@ snapshots:
 
   '@mozilla/readability@0.6.0': {}
 
-  '@openclaw/ai@2026.12.13(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)':
+  '@openclaw/ai@2026.12.14(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)':
     dependencies:
       '@anthropic-ai/sdk': 0.137.0(zod@4.6.7)
       '@google/genai': 2.32.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@opentelemetry/semantic-conventions': 1.44.0
-      openai: 7.65.0(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)(zod@4.6.7)
+      openai: 7.68.0(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)(zod@4.6.7)
       partial-json: 0.1.7
       proxy-from-env: 2.1.0
       typebox: 1.4.5
@@ -3134,14 +3134,14 @@ snapshots:
     dependencies:
       wrappy: 1.0.2
 
-  openai@7.65.0(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)(zod@4.6.7):
+  openai@7.68.0(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)(zod@4.6.7):
     optionalDependencies:
       google-auth-library: 10.9.1
       undici: 8.14.1
       ws: 8.23.0
       zod: 4.6.7
 
-  openclaw@2026.12.13(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1):
+  openclaw@2026.12.14(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1):
     dependencies:
       '@agentclientprotocol/sdk': 2.1.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@anthropic-ai/sdk': 0.137.0(zod@4.6.7)
@@ -3160,7 +3160,7 @@ snapshots:
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
       '@modelcontextprotocol/server': 2.4.0
       '@mozilla/readability': 0.6.0
-      '@openclaw/ai': 2026.12.13(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)
+      '@openclaw/ai': 2026.12.14(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)
       '@openclaw/fs-safe': 0.28.2
       '@openclaw/proc-safe': 0.7.0
       '@openclaw/proxyline': 0.4.3(undici@8.14.1)
@@ -3195,7 +3195,7 @@ snapshots:
       minimatch: 10.2.6
       node-edge-tts: 1.2.12
       npm: 12.2.1
-      openai: 7.65.0(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)(zod@4.6.7)
+      openai: 7.68.0(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)(zod@4.6.7)
       p-limit: 7.3.3
       p-map: 7.1.1
       parse5: 8.1.1

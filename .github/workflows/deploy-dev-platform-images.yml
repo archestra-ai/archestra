@@ -74,7 +74,7 @@ jobs:
       # Only manual builds use the cluster to resolve the previous image.
       - name: Authenticate to Google Cloud
         if: github.event_name == 'workflow_dispatch'
-        uses: archestra-ai/.github/actions/google-auth@v1.50.0
+        uses: archestra-ai/.github/actions/google-auth@v1.52.0
         with:
           service_account: ${{ secrets.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME || vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
           workload_identity_provider: ${{ secrets.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER || vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

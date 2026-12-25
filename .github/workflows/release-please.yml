@@ -392,7 +392,7 @@ jobs:
       # sha256 the scan run's GitHub artifacts record.
       - name: Authenticate to the release candidate store
         id: candidate-store
-        uses: archestra-ai/.github/actions/google-auth@v1.50.0
+        uses: archestra-ai/.github/actions/google-auth@v1.52.0
         with:
           service_account: ci-release-candidates-reader@friendly-path-465518-r6.iam.gserviceaccount.com
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -782,7 +782,7 @@ jobs:
     permissions:
       id-token: write # Sign the build provenance attestation.
       attestations: write # Store the build provenance attestation.
-    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
+    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@a3d3a450fdd820ffd779db8c9dd57df638a19ca1 # v1.52.0
     with:
       subjects: ${{ needs.release-subjects.outputs.subjects }}
 
@@ -865,7 +865,7 @@ jobs:
       # The runner's skopeo cannot copy an index whose image has zstd layers
       # with its digest preserved.
       - name: Set up skopeo
-        uses: archestra-ai/.github/actions/setup-skopeo@v1.50.0
+        uses: archestra-ai/.github/actions/setup-skopeo@v1.52.0
 
       # Real release digests, already public, staged like a release stages them.
       - name: Stage the published images
@@ -926,7 +926,7 @@ jobs:
     permissions:
       id-token: write # Sign the build provenance attestation.
       attestations: write # Store the build provenance attestation.
-    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
+    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@a3d3a450fdd820ffd779db8c9dd57df638a19ca1 # v1.52.0
     with:
       subjects: ${{ needs.publisher-smoke.outputs.subjects }}
 

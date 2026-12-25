@@ -1,6 +1,7 @@
 import type { Readable, Writable } from "node:stream";
 import type { AgentRunAttachPhase } from "@archestra/shared";
 import type WebSocket from "ws";
+import type { HostCredentialBinding } from "@/services/agent-runtime/credential-hosts";
 import type {
   AgentRunInput,
   AgentRunRecord,
@@ -77,6 +78,12 @@ export type AgentRunLaunchSpec = {
    */
   systemPromptParts?: RuntimeSystemPromptParts;
   renewableCredentials?: Record<string, RenewableCredential>;
+  /**
+   * The hosts each third-party credential in `secretEnv` belongs to. The
+   * egress sidecar holds these and adds them on HTTPS requests to those
+   * hosts; the agent's environment gets placeholders.
+   */
+  hostCredentials?: Record<string, HostCredentialBinding>;
   activeDeadlineSeconds: number | null;
   /** Durable workspace PVC, including nested Docker storage for privileged runtimes. */
   workspaceStorageSize?: string;

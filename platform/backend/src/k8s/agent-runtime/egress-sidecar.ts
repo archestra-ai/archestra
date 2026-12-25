@@ -4,14 +4,19 @@ import type {
   AgentRunEgress,
   AgentRunLaunchSpec,
 } from "@/services/agent-runtime/backends/types";
+import type { HostCredentialBinding } from "@/services/agent-runtime/credential-hosts";
+import type { RenewableCredential } from "@/types/renewable-credential";
 
 /**
- * The egress sidecar holds a run's Archestra credentials next to the agent
- * container (docker_images/runtime_egress). The agent's environment keeps the
- * same variable names with placeholders, and its LLM proxy and MCP gateway
- * URLs point at the sidecar, which puts the real values back only on requests
- * it forwards to the platform. A credential read from the agent's environment
- * or files is worthless anywhere else.
+ * The egress sidecar holds a run's credentials next to the agent container
+ * (docker_images/runtime_egress): Archestra's own, and the third-party
+ * credentials whose hosts are known (a GitHub or GitLab token). The agent's
+ * environment keeps the same variable names with placeholders. Its LLM proxy
+ * and MCP gateway URLs point at the sidecar, which puts Archestra's
+ * credentials back only on requests it forwards to the platform, and its
+ * HTTPS_PROXY is the sidecar, which puts a third-party credential back only
+ * on requests to that credential's hosts. A credential read from the agent's
+ * environment or files is worthless anywhere else.
  */
 export const AGENT_RUNTIME_EGRESS_CONTAINER_NAME = "runtime-egress";
 /** The Secret key, and file name, of the bundle a new Pod starts with. */
@@ -22,11 +27,18 @@ export const AGENT_RUNTIME_EGRESS_SECRET_KEY = "bundle.json";
 // development server the agent starts in the same network namespace.
 const EGRESS_PORT = 39391;
 const EGRESS_ORIGIN = `http://127.0.0.1:${EGRESS_PORT}`;
+const EGRESS_PROXY_PORT = 39392;
 const EGRESS_UID = 65532;
 const LIVE_DIR = "/var/run/archestra-egress/live";
 const SECRET_DIR = "/var/run/archestra-egress/secret";
+/**
+ * Shared with the agent container: the sidecar writes its authority's
+ * certificate here, and the agent adds it to the roots it trusts.
+ */
+export const AGENT_RUNTIME_EGRESS_CA_DIR = "/var/run/archestra-egress/ca";
 const LIVE_VOLUME = "runtime-egress-live";
 const SECRET_VOLUME = "runtime-egress-credentials";
+export const AGENT_RUNTIME_EGRESS_CA_VOLUME = "runtime-egress-ca";
 const EGRESS_COMMAND = ["node", "/app/egress.mjs"];
 
 type CredentialKind = "virtual-key" | "gateway-token" | "runtime-binding";
@@ -79,7 +91,19 @@ export type AgentRuntimeEgressBundle = {
   replacements: Array<
     [placeholder: string, value: string, paths: string[], headers: string[]]
   >;
+  /** Third-party credentials, each for the hosts it belongs to. */
+  hosts?: Array<
+    [placeholder: string, value: string, hosts: string[], headers: string[]]
+  >;
+  /** The HTTP proxy the run's environment names, which the sidecar uses. */
+  proxy?: string;
 };
+
+/** The proxy variables a client may read, in both spellings. */
+const PROXY_ENV = ["HTTPS_PROXY", "https_proxy"];
+const NO_PROXY_ENV = ["NO_PROXY", "no_proxy"];
+/** Requests to the sidecar itself, and anything on loopback, go direct. */
+const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
 
 /**
  * A turn's placeholder for one credential. Derived from the turn's task, so a
@@ -87,7 +111,22 @@ export type AgentRuntimeEgressBundle = {
  * longer knows, just as it held a revoked credential before.
  */
 function egressPlaceholder(kind: CredentialKind, taskId: string): string {
-  return `archestra-egress-${kind}-${taskId}`;
+  return `${PLACEHOLDER_PREFIX}${kind}-${taskId}`;
+}
+
+const PLACEHOLDER_PREFIX = "archestra-egress-";
+
+/** Whether a value is one of the sidecar's placeholders. */
+export function isEgressPlaceholder(value: string): boolean {
+  return value.startsWith(PLACEHOLDER_PREFIX);
+}
+
+/**
+ * A workload's placeholder for a third-party credential, named for its
+ * variable; `id` is the turn or the MCP server.
+ */
+export function hostPlaceholder(key: string, id: string): string {
+  return `${PLACEHOLDER_PREFIX}${key.toLowerCase()}-${id}`;
 }
 
 /**
@@ -97,11 +136,15 @@ function egressPlaceholder(kind: CredentialKind, taskId: string): string {
  * than launching a run the sidecar does not protect.
  */
 export function applyEgressSidecar(
-  spec: Pick<AgentRunLaunchSpec, "taskId" | "env" | "secretEnv">,
+  spec: Pick<
+    AgentRunLaunchSpec,
+    "taskId" | "env" | "secretEnv" | "hostCredentials" | "renewableCredentials"
+  >,
   egress: AgentRunEgress,
 ): {
   env: Record<string, string>;
   secretEnv: Record<string, string>;
+  renewableCredentials: Record<string, RenewableCredential> | undefined;
   bundle: AgentRuntimeEgressBundle;
 } {
   const credentials = new Map<string, CredentialKind>();
@@ -113,6 +156,20 @@ export function applyEgressSidecar(
     if (!value || placeholders.has(value)) continue;
     credentials.set(value, kind);
     placeholders.set(value, egressPlaceholder(kind, spec.taskId));
+  }
+  // A third-party credential under two names (GITHUB_TOKEN and its GH_TOKEN
+  // alias) is one credential: one placeholder, every host either name allows.
+  const hostBindings = new Map<string, HostCredentialBinding>();
+  for (const [key, binding] of Object.entries(spec.hostCredentials ?? {})) {
+    const value = spec.secretEnv[key];
+    if (!value || credentials.has(value)) continue;
+    const current = hostBindings.get(value);
+    hostBindings.set(value, {
+      hosts: [...new Set([...(current?.hosts ?? []), ...binding.hosts])],
+      headers: [...new Set([...(current?.headers ?? []), ...binding.headers])],
+    });
+    if (!placeholders.has(value))
+      placeholders.set(value, hostPlaceholder(key, spec.taskId));
   }
 
   const secretEnv = Object.fromEntries(
@@ -135,6 +192,19 @@ export function applyEgressSidecar(
       })
       .join("\n");
   }
+  // The image's renewal readers check expiry; the value is the placeholder,
+  // which stays the same while the sidecar's copy is renewed.
+  const renewableCredentials = spec.renewableCredentials
+    ? Object.fromEntries(
+        Object.entries(spec.renewableCredentials).map(([key, credential]) => [
+          key,
+          {
+            ...credential,
+            value: placeholders.get(credential.value) ?? credential.value,
+          },
+        ]),
+      )
+    : undefined;
 
   const env = { ...spec.env };
   const endpointPaths: Record<PlatformEndpoint, Set<string>> = {
@@ -149,29 +219,123 @@ export function applyEgressSidecar(
     env[name] = `${EGRESS_ORIGIN}${value.slice(egress.upstream.length)}`;
     endpointPaths[endpoint].add(new URL(value).pathname.replace(/\/+$/, ""));
   }
+  const { env: proxyEnv, proxy } = egressProxyEnvironment({
+    ...env,
+    ...secretEnv,
+  });
+  for (const name of EGRESS_PROXY_ENV_NAMES) delete secretEnv[name];
+  Object.assign(env, proxyEnv);
 
-  const visible = [...Object.values(env), ...Object.values(secretEnv)];
+  const visible = [
+    ...Object.values(env),
+    ...Object.values(secretEnv),
+    ...Object.values(renewableCredentials ?? {}).map(({ value }) => value),
+  ];
   for (const credential of placeholders.keys())
     if (visible.some((value) => value.includes(credential)))
       throw new Error(
         "A run credential would reach the agent outside the egress sidecar",
       );
 
+  const hosts = [...hostBindings].map(
+    ([value, binding]): [string, string, string[], string[]] => [
+      placeholders.get(value) as string,
+      value,
+      binding.hosts,
+      binding.headers,
+    ],
+  );
   return {
     env,
     secretEnv,
+    renewableCredentials,
     bundle: {
       taskId: spec.taskId,
       upstream: egress.upstream,
-      replacements: [...placeholders].map(([value, placeholder]) => {
-        const kind = credentials.get(value) as CredentialKind;
+      replacements: [...credentials].map(([value, kind]) => {
         const paths = CREDENTIAL_ENDPOINTS[kind].flatMap((endpoint) => [
           ...endpointPaths[endpoint],
         ]);
-        return [placeholder, value, paths, CREDENTIAL_HEADERS[kind]];
+        return [
+          placeholders.get(value) as string,
+          value,
+          paths,
+          CREDENTIAL_HEADERS[kind],
+        ];
       }),
+      ...(hosts.length ? { hosts } : {}),
+      ...(proxy ? { proxy } : {}),
     },
   };
+}
+
+/** The variables {@link egressProxyEnvironment} sets. */
+const EGRESS_PROXY_ENV_NAMES = [
+  ...PROXY_ENV,
+  ...NO_PROXY_ENV,
+  "NODE_USE_ENV_PROXY",
+];
+
+/**
+ * A workload's proxy variables, pointing every HTTPS request at the sidecar
+ * and keeping the hosts the workload already reached directly, and the HTTP
+ * proxy the workload's own environment named, which the sidecar then uses.
+ */
+export function egressProxyEnvironment(existing: Record<string, string>): {
+  env: Record<string, string>;
+  proxy: string | null;
+} {
+  const noProxy = [
+    ...new Set([
+      ...NO_PROXY_ENV.flatMap((name) =>
+        (existing[name] ?? "")
+          .split(",")
+          .map((entry) => entry.trim())
+          .filter(Boolean),
+      ),
+      ...LOOPBACK,
+    ]),
+  ].join(",");
+  return {
+    proxy: runProxy(existing),
+    env: {
+      HTTPS_PROXY: `http://127.0.0.1:${EGRESS_PROXY_PORT}`,
+      https_proxy: `http://127.0.0.1:${EGRESS_PROXY_PORT}`,
+      NO_PROXY: noProxy,
+      no_proxy: noProxy,
+      // Node's fetch and http modules read the proxy variables only with this.
+      NODE_USE_ENV_PROXY: "1",
+    },
+  };
+}
+
+/**
+ * The CA variables for a workload that cannot build its own root bundle (it
+ * has no shell at start): the sidecar's public roots plus its authority, and
+ * for Node, which adds to its own roots, the authority alone.
+ */
+export const EGRESS_PUBLIC_TRUST_ENV: Record<string, string> = {
+  SSL_CERT_FILE: `${AGENT_RUNTIME_EGRESS_CA_DIR}/roots.pem`,
+  REQUESTS_CA_BUNDLE: `${AGENT_RUNTIME_EGRESS_CA_DIR}/roots.pem`,
+  CURL_CA_BUNDLE: `${AGENT_RUNTIME_EGRESS_CA_DIR}/roots.pem`,
+  GIT_SSL_CAINFO: `${AGENT_RUNTIME_EGRESS_CA_DIR}/roots.pem`,
+  NODE_EXTRA_CA_CERTS: `${AGENT_RUNTIME_EGRESS_CA_DIR}/ca.pem`,
+};
+
+/**
+ * The HTTP proxy the run's own environment names (a company proxy the agent
+ * would have used). The sidecar connects through it; it reads a proxy that
+ * speaks plain HTTP only.
+ */
+function runProxy(env: Record<string, string>): string | null {
+  const value = PROXY_ENV.map((name) => env[name]).find(Boolean);
+  if (!value) return null;
+  const url = new URL(value.includes("://") ? value : `http://${value}`);
+  if (url.protocol !== "http:")
+    throw new Error(
+      "The run's HTTPS_PROXY must be an http:// proxy for the egress sidecar to use it",
+    );
+  return url.href.replace(/\/$/, "");
 }
 
 /** The bundle a released run leaves: the sidecar answers without forwarding. */
@@ -203,8 +367,10 @@ export function buildEgressSidecar(params: {
     restartPolicy: "Always",
     env: [
       { name: "ARCHESTRA_EGRESS_PORT", value: String(EGRESS_PORT) },
+      { name: "ARCHESTRA_EGRESS_PROXY_PORT", value: String(EGRESS_PROXY_PORT) },
       { name: "ARCHESTRA_EGRESS_LIVE_DIR", value: LIVE_DIR },
       { name: "ARCHESTRA_EGRESS_SECRET_DIR", value: SECRET_DIR },
+      { name: "ARCHESTRA_EGRESS_CA_DIR", value: AGENT_RUNTIME_EGRESS_CA_DIR },
     ],
     startupProbe: {
       exec: { command: [...EGRESS_COMMAND, "healthcheck"] },
@@ -226,6 +392,10 @@ export function buildEgressSidecar(params: {
     },
     volumeMounts: [
       { name: LIVE_VOLUME, mountPath: LIVE_DIR },
+      {
+        name: AGENT_RUNTIME_EGRESS_CA_VOLUME,
+        mountPath: AGENT_RUNTIME_EGRESS_CA_DIR,
+      },
       ...(params.credentialsSecret
         ? [{ name: SECRET_VOLUME, mountPath: SECRET_DIR, readOnly: true }]
         : []),
@@ -234,22 +404,32 @@ export function buildEgressSidecar(params: {
 }
 
 /**
- * The sidecar's own volumes; the agent container mounts neither. The live
- * bundle is in memory, so credentials never reach the node's disk. The Pod's
+ * The sidecar's volumes. The agent container mounts only the authority's
+ * certificate directory. The live bundle and the authority's key are in
+ * memory, so they never reach the node's disk. An Agent Runtime Pod's
  * fsGroup is one of the sidecar's groups, which lets it read the Secret.
  */
 export function buildEgressVolumes(params: {
   credentialsSecretName: string | null;
+  /**
+   * Without an fsGroup for the sidecar, the Secret's files must be readable
+   * by every user: only the sidecar mounts it.
+   */
+  secretReadableByAll?: boolean;
 }): k8s.V1Volume[] {
   return [
     { name: LIVE_VOLUME, emptyDir: { medium: "Memory", sizeLimit: "1Mi" } },
+    {
+      name: AGENT_RUNTIME_EGRESS_CA_VOLUME,
+      emptyDir: { medium: "Memory", sizeLimit: "2Mi" },
+    },
     ...(params.credentialsSecretName
       ? [
           {
             name: SECRET_VOLUME,
             secret: {
               secretName: params.credentialsSecretName,
-              defaultMode: 0o440,
+              defaultMode: params.secretReadableByAll ? 0o444 : 0o440,
               items: [
                 {
                   key: AGENT_RUNTIME_EGRESS_SECRET_KEY,
@@ -280,4 +460,64 @@ export function podSpecHasEgressSidecar(
       (container) => container.name === AGENT_RUNTIME_EGRESS_CONTAINER_NAME,
     ),
   );
+}
+
+const EGRESS_TRUST_BUNDLE = `${AGENT_RUNTIME_EGRESS_CA_DIR}/bundle.pem`;
+
+/**
+ * Points every common TLS client at the bundle, once it exists. Also run by
+ * interactive shells, which do not inherit the bootstrap's environment. No
+ * single quotes: it is embedded in a single-quoted shell word.
+ */
+export const EGRESS_TRUST_EXPORTS = `if [ -s ${EGRESS_TRUST_BUNDLE} ]; then export ${[
+  "SSL_CERT_FILE",
+  "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE",
+  "GIT_SSL_CAINFO",
+  "NODE_EXTRA_CA_CERTS",
+]
+  .map((name) => `${name}=${EGRESS_TRUST_BUNDLE}`)
+  .join(" ")}; fi`;
+
+/**
+ * Shell run in the agent container, by the bootstrap and before each turn:
+ * makes one root bundle of the roots the image and the environment already
+ * trust plus the sidecar's authority, and points every common TLS client at
+ * it. The bootstrap's first pass saves the image's own roots, before its
+ * variables point at the bundle; each turn adds the CA files the run's
+ * environment names. Needs only /bin/sh and cat, which every image has.
+ * Does nothing in a Pod without the sidecar.
+ */
+export function buildEgressTrustScript(): string {
+  const dir = AGENT_RUNTIME_EGRESS_CA_DIR;
+  const imageRoots = `${dir}/image-roots.pem`;
+  const variables =
+    // oxlint-disable-next-line no-template-curly-in-string -- POSIX shell parameter expansion.
+    '"${SSL_CERT_FILE:-}" "${REQUESTS_CA_BUNDLE:-}" "${CURL_CA_BUNDLE:-}" "${GIT_SSL_CAINFO:-}" "${NODE_EXTRA_CA_CERTS:-}"';
+  const collect = (sources: string, target: string) => [
+    `  egress_seen=" "; for egress_file in ${sources}; do`,
+    // The CA directory's own files are never a source.
+    `    case "$egress_file" in ""|${dir}/*) continue;; esac`,
+    '    case "$egress_seen" in *" $egress_file "*) continue;; esac',
+    '    egress_seen="$egress_seen$egress_file "',
+    `    if [ -f "$egress_file" ] && [ -r "$egress_file" ]; then cat "$egress_file" >> "${target}"; echo >> "${target}"; fi`,
+    "  done",
+  ];
+  return [
+    `if [ -s ${dir}/ca.pem ]; then`,
+    `  if [ ! -f ${imageRoots} ]; then`,
+    `    : > ${imageRoots}.$$`,
+    ...collect(
+      `${variables} /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem`,
+      `${imageRoots}.$$`,
+    ).map((line) => `  ${line}`),
+    `    mv ${imageRoots}.$$ ${imageRoots}`,
+    "  fi",
+    `  cat ${imageRoots} > ${EGRESS_TRUST_BUNDLE}.$$`,
+    ...collect(variables, `${EGRESS_TRUST_BUNDLE}.$$`),
+    `  cat ${dir}/ca.pem >> ${EGRESS_TRUST_BUNDLE}.$$`,
+    `  mv ${EGRESS_TRUST_BUNDLE}.$$ ${EGRESS_TRUST_BUNDLE}`,
+    "fi",
+    EGRESS_TRUST_EXPORTS,
+  ].join("\n");
 }

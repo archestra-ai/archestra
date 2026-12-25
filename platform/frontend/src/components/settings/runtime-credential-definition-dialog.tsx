@@ -132,6 +132,7 @@ export function RuntimeCredentialDefinitionDialog({
       installationId: definition?.installationId ?? "",
       githubClientId: definition?.githubClientId ?? "",
       githubAppCredentialKey: definition?.githubAppCredentialKey ?? "",
+      allowedHosts: (definition?.allowedHosts ?? []).join("\n"),
       description: definition?.description ?? initialValues?.description ?? "",
       icon: definition?.icon ?? initialValues?.icon ?? null,
       scope: definition?.allowOrganization
@@ -181,6 +182,7 @@ export function RuntimeCredentialDefinitionDialog({
               values.kind === "github_app_user"
                 ? values.githubAppCredentialKey
                 : null,
+            allowedHosts: parseAllowedHosts(values.allowedHosts),
             description: values.description.trim(),
             icon: values.icon,
             labels,
@@ -206,6 +208,7 @@ export function RuntimeCredentialDefinitionDialog({
             ? values.githubAppCredentialKey
             : null,
         name: values.name.trim(),
+        allowedHosts: parseAllowedHosts(values.allowedHosts),
         description: values.description.trim(),
         icon: values.icon,
         allowPersonal: values.scope === "personal",
@@ -467,6 +470,31 @@ export function RuntimeCredentialDefinitionDialog({
           )}
         />
       )}
+      <FormField
+        control={form.control}
+        name="allowedHosts"
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>Allowed hosts (optional)</FormLabel>
+            <FormDescription>
+              Agents and MCP servers see a placeholder. The real value is added
+              only to HTTPS requests to these hosts.{" "}
+              {form.watch("kind") === "secret"
+                ? "Empty: they get the real value."
+                : "This credential's own service is always included."}
+            </FormDescription>
+            <FormControl>
+              <Textarea
+                {...field}
+                aria-label="Allowed hosts"
+                placeholder={"api.example.com\n*.example.com"}
+                className="min-h-16 font-mono text-sm"
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
       {!definition &&
         !personal &&
         (!hideProvidedBy || form.watch("kind") !== "github_app") && (
@@ -620,8 +648,18 @@ const DefinitionFormSchema = z
     installationId: z.string(),
     githubClientId: z.string(),
     githubAppCredentialKey: z.string(),
+    allowedHosts: z.string(),
   })
   .superRefine((value, ctx) => {
+    const invalid = parseAllowedHosts(value.allowedHosts).find(
+      (host) => !ALLOWED_HOST.test(host),
+    );
+    if (invalid)
+      ctx.addIssue({
+        code: "custom",
+        path: ["allowedHosts"],
+        message: `Enter host names such as api.example.com or *.example.com, without a scheme, port or path: ${invalid}`,
+      });
     if (value.kind === "github_app_user" && !value.githubAppCredentialKey)
       ctx.addIssue({
         code: "custom",
@@ -648,6 +686,21 @@ const DefinitionFormSchema = z
   });
 
 type DefinitionFormValues = z.infer<typeof DefinitionFormSchema>;
+
+const ALLOWED_HOST =
+  /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** Hosts typed one per line or separated by commas, lowercased. */
+function parseAllowedHosts(text: string): string[] {
+  return [
+    ...new Set(
+      text
+        .split(/[\s,]+/)
+        .map((host) => host.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+}
 
 export function slugifyCredentialKey(value: string): string {
   return (

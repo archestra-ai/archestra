@@ -74,7 +74,9 @@ import { resolveAgentRunEgress } from "./egress-image";
 import {
   AGENT_RUNTIME_EGRESS_CONTAINER_NAME,
   AGENT_RUNTIME_EGRESS_SECRET_KEY,
+  type AgentRuntimeEgressBundle,
   emptyEgressBundle,
+  isEgressPlaceholder,
   podSpecHasEgressSidecar,
   WRITE_EGRESS_BUNDLE_COMMAND,
 } from "./egress-sidecar";
@@ -92,6 +94,7 @@ import {
   AGENT_SANDBOX_API,
   type AgentSandbox,
   agentEnvironment,
+  agentRenewableCredentialsFile,
   buildAgentRuntimeEgressSecret,
   buildAgentRuntimePlatformEgressPolicy,
   buildAgentRuntimeSandbox,
@@ -621,10 +624,8 @@ class AgentRuntimeManager {
         name: agentRuntimeNames(params.session.workloadName).secret,
         body: {
           stringData: {
-            [AGENT_RUNTIME_CREDENTIALS_SECRET_KEY]: JSON.stringify({
-              taskId: params.spec.taskId,
-              credentials: params.spec.renewableCredentials ?? {},
-            }),
+            [AGENT_RUNTIME_CREDENTIALS_SECRET_KEY]:
+              agentRenewableCredentialsFile(turnSpec),
           },
         },
       },
@@ -826,11 +827,28 @@ class AgentRuntimeManager {
     );
     if (!parsed.success || parsed.data.taskId !== session.taskId) return [];
     const bundle = parsed.data;
+    // With the sidecar, a third-party credential's file entry holds its
+    // placeholder; the real value is the sidecar's, in its bundle.
+    const egressBundle = await this.readEgressBundle(session);
+    const sidecarValues = new Map(
+      egressBundle?.taskId === session.taskId
+        ? (egressBundle.hosts ?? []).map(([placeholder, value]) => [
+            placeholder,
+            value,
+          ])
+        : [],
+    );
+    const renewed = new Map<string, string>();
     let changed = false;
     // Personal connections that stopped working on this pass and whose owner
     // has not been told yet.
     const reconnect: Array<{ key: string; credentialId: string }> = [];
     for (const [key, current] of Object.entries(bundle.credentials)) {
+      const held = sidecarValues.get(current.value);
+      // A placeholder the sidecar no longer holds is left alone: its real
+      // value must never take the placeholder's place in the agent's file.
+      if (held === undefined && isEgressPlaceholder(current.value)) continue;
+      const currentValue = held ?? current.value;
       const personal = current.scope === "personal";
       const expiring = current.expiresAt - Date.now() <= 15 * 60_000;
       // GitHub revokes a user token as soon as anything refreshes the
@@ -859,7 +877,7 @@ class AgentRuntimeManager {
       }
       if (
         next?.value &&
-        next.value === current.value &&
+        next.value === currentValue &&
         next.expiresAt === current.expiresAt &&
         !current.reconnectNotified
       )
@@ -867,10 +885,14 @@ class AgentRuntimeManager {
       const lost = personal && !next?.value;
       if (lost && !current.reconnectNotified)
         reconnect.push({ key, credentialId: current.credentialId });
+      // A lost connection keeps the sidecar's old value; the file's expiry
+      // of 0 already stops the image's readers from using it.
+      if (held !== undefined && next?.value && next.value !== held)
+        renewed.set(current.value, next.value);
       bundle.credentials[key] = {
         ...current,
         credentialId: current.credentialId,
-        value: next?.value ?? "",
+        value: held !== undefined ? current.value : (next?.value ?? ""),
         expiresAt: next?.expiresAt ?? 0,
         reconnectNotified: lost ? true : undefined,
       };
@@ -880,6 +902,11 @@ class AgentRuntimeManager {
       await this.projectWarmCredentials(session);
       return [];
     }
+    // The sidecar gets the renewed value before the file announces its
+    // expiry; if it cannot, the file keeps the old expiry and the next pass
+    // tries again while the old value is still valid.
+    if (renewed.size > 0 && egressBundle)
+      await this.renewEgressCredentials(session, egressBundle, renewed);
     const patched = await clients.coreApi
       .patchNamespacedSecret(
         {
@@ -2203,6 +2230,77 @@ class AgentRuntimeManager {
    * hands it the stored turn's bundle, as recoverRun did for the first Pod; a
    * turn released since stays refused by the sidecar.
    */
+  /** The egress bundle stored for a workspace, or null. */
+  private async readEgressBundle(
+    session: AgentRunRecord,
+  ): Promise<(AgentRuntimeEgressBundle & { resourceVersion?: string }) | null> {
+    const secret = await this.requireClients()
+      .coreApi.readNamespacedSecret({
+        namespace: session.runtimeScope,
+        name: agentRuntimeNames(session.workloadName).egressSecret,
+      })
+      .catch((error) => {
+        if (isK8sNotFoundError(error)) return null;
+        throw error;
+      });
+    const encoded = secret?.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+    if (!encoded) return null;
+    return {
+      ...(JSON.parse(
+        Buffer.from(encoded, "base64").toString("utf8"),
+      ) as AgentRuntimeEgressBundle),
+      resourceVersion: secret?.metadata?.resourceVersion,
+    };
+  }
+
+  /**
+   * Put renewed third-party credentials in the stored bundle, so a
+   * replacement Pod starts with them, and hand them to the running sidecar.
+   * Throws when either fails, so the caller keeps the old expiry.
+   */
+  private async renewEgressCredentials(
+    session: AgentRunRecord,
+    stored: AgentRuntimeEgressBundle & { resourceVersion?: string },
+    renewed: Map<string, string>,
+  ): Promise<void> {
+    const { resourceVersion, ...bundle } = stored;
+    const next: AgentRuntimeEgressBundle = {
+      ...bundle,
+      hosts: (bundle.hosts ?? []).map(
+        ([placeholder, value, hosts, headers]) => [
+          placeholder,
+          renewed.get(placeholder) ?? value,
+          hosts,
+          headers,
+        ],
+      ),
+    };
+    const text = JSON.stringify(next);
+    // Against the version read: a release or a new turn since then wins.
+    await this.requireClients().coreApi.patchNamespacedSecret(
+      {
+        namespace: session.runtimeScope,
+        name: agentRuntimeNames(session.workloadName).egressSecret,
+        body: {
+          metadata: { resourceVersion },
+          stringData: { [AGENT_RUNTIME_EGRESS_SECRET_KEY]: text },
+        },
+      },
+      setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+    );
+    const pod = await this.findPod(session);
+    if (
+      pod?.status?.phase === "Running" &&
+      pod.metadata?.name &&
+      podSpecHasEgressSidecar(pod.spec)
+    )
+      await this.deliverEgressBundle({
+        session,
+        podName: pod.metadata.name,
+        bundle: Buffer.from(text),
+      });
+  }
+
   private async projectWarmEgress(session: AgentRunRecord): Promise<void> {
     const pod = await this.findPod(session);
     if (

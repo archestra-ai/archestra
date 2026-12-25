@@ -44,6 +44,7 @@ const credentials: RuntimeCredentialDefinition[] = Array.from(
     id: `definition-${index}`,
     githubUrl: null,
     gitlabUrl: null,
+    allowedHosts: [],
     appId: null,
     installationId: null,
     githubClientId: null,

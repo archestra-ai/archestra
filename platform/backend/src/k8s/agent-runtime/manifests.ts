@@ -15,12 +15,17 @@ import {
   AGENT_RUNTIME_STEER_FIFO,
 } from "@/services/agent-runtime/runtime-contract";
 import type { AgentRuntimeResources } from "@/types";
+import type { RenewableCredential } from "@/types/renewable-credential";
 import {
+  AGENT_RUNTIME_EGRESS_CA_DIR,
+  AGENT_RUNTIME_EGRESS_CA_VOLUME,
   AGENT_RUNTIME_EGRESS_SECRET_KEY,
   type AgentRuntimeEgressBundle,
   applyEgressSidecar,
   buildEgressSidecar,
+  buildEgressTrustScript,
   buildEgressVolumes,
+  EGRESS_TRUST_EXPORTS,
 } from "./egress-sidecar";
 import { buildRuntimeFailureEnvelopeScript } from "./failure-envelope";
 import { usesFloatingAgentImageTag } from "./image-pull-policy";
@@ -82,15 +87,39 @@ export interface AgentSandbox {
  * sidecar, which holds the bundle.
  */
 export function agentEnvironment(
-  spec: Pick<AgentRunLaunchSpec, "taskId" | "env" | "secretEnv" | "egress">,
+  spec: Pick<
+    AgentRunLaunchSpec,
+    | "taskId"
+    | "env"
+    | "secretEnv"
+    | "egress"
+    | "hostCredentials"
+    | "renewableCredentials"
+  >,
 ): {
   env: Record<string, string>;
   secretEnv: Record<string, string>;
+  renewableCredentials: Record<string, RenewableCredential> | undefined;
   bundle: AgentRuntimeEgressBundle | null;
 } {
   if (!spec.egress)
-    return { env: spec.env, secretEnv: spec.secretEnv, bundle: null };
+    return {
+      env: spec.env,
+      secretEnv: spec.secretEnv,
+      renewableCredentials: spec.renewableCredentials,
+      bundle: null,
+    };
   return applyEgressSidecar(spec, spec.egress);
+}
+
+/** The renewable-credentials file the agent reads for one turn. */
+export function agentRenewableCredentialsFile(
+  spec: Parameters<typeof agentEnvironment>[0],
+): string {
+  return JSON.stringify({
+    taskId: spec.taskId,
+    credentials: agentEnvironment(spec).renewableCredentials ?? {},
+  });
 }
 
 /** Render a turn request without interpolating credentials into exec arguments. */
@@ -131,6 +160,9 @@ export function buildAgentRuntimeTurnScript(
         throw new Error("Invalid runtime environment variable name");
       return `export ${name}=${shellQuote(value)}`;
     }),
+    // After the exports: a CA variable the run's environment sets is already
+    // inside the bundle, and the bundle must win.
+    buildEgressTrustScript(),
     // Every turn has a bundle, and the image's credential readers reject one
     // that belongs to another turn, so static credentials wait for it too.
     waitForCredentialProjection(spec.taskId),
@@ -147,7 +179,7 @@ export function buildAgentRuntimeTerminalIntegrationScript(): string {
   return [
     `printf '%s\\n' '#!/bin/sh' 'tmux set-option -t ${AGENT_RUNTIME_TMUX_SESSION} mouse on' 'tmux set-option -s set-clipboard on' 'export TERM=xterm-256color COLORTERM=truecolor' 'exec tmux -T RGB,clipboard attach -t ${AGENT_RUNTIME_TMUX_SESSION}' > ${AGENT_RUNTIME_ATTACH_SCRIPT}`,
     `chmod 755 ${AGENT_RUNTIME_ATTACH_SCRIPT}`,
-    `printf '%s\\n' 'if [ -t 0 ] && [ -t 1 ]; then date +%s > /var/run/archestra/development-activity; fi' 'if [ "\${ARCHESTRA_AGENT_RUNTIME_AUTO_ATTACH:-1}" = "1" ] && [ -t 0 ] && [ -t 1 ] && [ -z "\${TMUX:-}" ] && tmux has-session -t ${AGENT_RUNTIME_TMUX_SESSION} 2>/dev/null; then exec ${AGENT_RUNTIME_ATTACH_SCRIPT}; fi' > ${AGENT_RUNTIME_SHELL_INIT_SCRIPT}`,
+    `printf '%s\\n' '${EGRESS_TRUST_EXPORTS}' 'if [ -t 0 ] && [ -t 1 ]; then date +%s > /var/run/archestra/development-activity; fi' 'if [ "\${ARCHESTRA_AGENT_RUNTIME_AUTO_ATTACH:-1}" = "1" ] && [ -t 0 ] && [ -t 1 ] && [ -z "\${TMUX:-}" ] && tmux has-session -t ${AGENT_RUNTIME_TMUX_SESSION} 2>/dev/null; then exec ${AGENT_RUNTIME_ATTACH_SCRIPT}; fi' > ${AGENT_RUNTIME_SHELL_INIT_SCRIPT}`,
     `chmod 644 ${AGENT_RUNTIME_SHELL_INIT_SCRIPT}`,
   ].join("\n");
 }
@@ -192,6 +224,8 @@ function buildAgentRuntimeBootstrapScript(): string {
     "set -eu",
     buildWorkspaceExitTrapScript(),
     `mkdir -p ${AGENT_RUNTIME_DIR}`,
+    // Before the supervisor, so every turn and the tmux session inherit it.
+    buildEgressTrustScript(),
     buildAgentRuntimeTerminalIntegrationScript(),
     `mkdir -p ${AGENT_RUNTIME_ATTACHMENTS_DIR}`,
     'if [ "$ARCHESTRA_AGENT_RUNTIME_INPUT_FILE_COUNT" -gt 0 ]; then',
@@ -408,6 +442,14 @@ export function buildAgentRuntimeSandbox(
                   mountPath: AGENT_RUNTIME_CREDENTIALS_DIR,
                   readOnly: true,
                 },
+                ...(spec.egress
+                  ? [
+                      {
+                        name: AGENT_RUNTIME_EGRESS_CA_VOLUME,
+                        mountPath: AGENT_RUNTIME_EGRESS_CA_DIR,
+                      },
+                    ]
+                  : []),
                 {
                   name: "workspace",
                   mountPath: AGENT_RUNTIME_DIR,
@@ -486,10 +528,8 @@ export function buildAgentRuntimeSecret(
     data: Object.fromEntries(
       Object.entries({
         ...agentEnvironment(spec).secretEnv,
-        [AGENT_RUNTIME_CREDENTIALS_SECRET_KEY]: JSON.stringify({
-          taskId: spec.taskId,
-          credentials: spec.renewableCredentials ?? {},
-        }),
+        [AGENT_RUNTIME_CREDENTIALS_SECRET_KEY]:
+          agentRenewableCredentialsFile(spec),
       }).map(([key, value]) => [
         key,
         Buffer.from(value, "utf8").toString("base64"),

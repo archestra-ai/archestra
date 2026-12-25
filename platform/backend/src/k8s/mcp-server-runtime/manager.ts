@@ -5,6 +5,12 @@ import {
 import type * as k8s from "@kubernetes/client-node";
 import { Watch } from "@kubernetes/client-node";
 import config from "@/config";
+// SPDX-SnippetEnd
+import { resolveAgentRunEgress } from "@/k8s/agent-runtime/egress-image";
+import {
+  type AgentRuntimeEgressBundle,
+  hostPlaceholder,
+} from "@/k8s/agent-runtime/egress-sidecar";
 import { getK8sCapabilitiesFromApi } from "@/k8s/capabilities";
 import { retiredWorkloadNamespaces } from "@/k8s/retired-namespaces";
 import {
@@ -86,11 +92,11 @@ import {
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { McpImagePrepuller } from "./image-prepuller.ee";
-// SPDX-SnippetEnd
 import K8sDeployment, {
   fetchPlatformPodNodeSelector,
   fetchPlatformPodTolerations,
   type RunningMcpImage,
+  type McpServerEgress,
 } from "./k8s-deployment";
 import { constructManagedNetworkPolicyName } from "./network-policy";
 import { resolveRuntimeOwnerReferences } from "./runtime-owner";
@@ -983,6 +989,7 @@ export class McpServerRuntimeManager {
         catalogItem?.localConfig?.environment ?? []
       ).filter((entry) => entry.credentialId);
       let credentialExpiresAt: number | null = null;
+      let egress: McpServerEgress | null = null;
       if (credentialBindings.length) {
         // Bound values come only from the selected credential owner, including
         // when an optional connection is missing. Discard inline/stale values.
@@ -1005,7 +1012,15 @@ export class McpServerRuntimeManager {
             installationScope: mcpServer.scope,
             environment: credentialBindings,
           }));
-        const credentials = resolvedCredentials.values;
+        const { credentials, egressBundle } = holdCredentialsInSidecar(
+          mcpServer.id,
+          resolvedCredentials,
+        );
+        if (egressBundle)
+          egress = {
+            image: resolveAgentRunEgress().image,
+            bundle: egressBundle,
+          };
         credentialExpiresAt = resolvedCredentials.expiresAt;
         secretData = { ...secretData, ...credentials };
         effectiveEnvironmentValues = {
@@ -1044,6 +1059,7 @@ export class McpServerRuntimeManager {
         userConfigValues,
         environmentValues: effectiveEnvironmentValues,
         credentialExpiresAt,
+        egress,
         effectiveNetworkPolicy: null,
         networkPolicyCapabilities,
         k8sExec: this.k8sExec,
@@ -5020,3 +5036,37 @@ const KUBECONFIG_WAIT_POLL_MS = 500;
 const CLIENTS_WAIT_TIMEOUT_MS = 2 * 60_000;
 
 export default new McpServerRuntimeManager();
+
+/**
+ * Credentials bound to hosts stay with the server's egress sidecar: the
+ * server's environment and Secret get placeholders, and the sidecar's bundle
+ * the real values, each for the hosts its credential allows.
+ */
+function holdCredentialsInSidecar(
+  mcpServerId: string,
+  resolved: Awaited<ReturnType<typeof resolveMcpCredentials>>,
+): {
+  credentials: Record<string, string>;
+  egressBundle: AgentRuntimeEgressBundle | null;
+} {
+  const credentials = { ...resolved.values };
+  const hosts: NonNullable<AgentRuntimeEgressBundle["hosts"]> = [];
+  for (const [key, binding] of Object.entries(resolved.hostBindings)) {
+    const value = credentials[key];
+    if (!value) continue;
+    const placeholder = hostPlaceholder(key, mcpServerId);
+    credentials[key] = placeholder;
+    hosts.push([placeholder, value, binding.hosts, binding.headers]);
+  }
+  if (hosts.length === 0) return { credentials, egressBundle: null };
+  return {
+    credentials,
+    egressBundle: {
+      taskId: mcpServerId,
+      upstream: resolveAgentRunEgress().upstream,
+      // An MCP server reaches the platform with its own credentials.
+      replacements: [],
+      hosts,
+    },
+  };
+}

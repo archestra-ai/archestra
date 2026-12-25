@@ -637,6 +637,9 @@ export async function buildAgentRunLaunchSpec(params: {
       ...(Object.keys(credentials.renewableCredentials).length
         ? { renewableCredentials: credentials.renewableCredentials }
         : {}),
+      ...(Object.keys(credentials.hostBindings).length
+        ? { hostCredentials: credentials.hostBindings }
+        : {}),
       activeDeadlineSeconds: params.limits.maxDurationHours * 60 * 60,
       workspaceStorageSize: resolveRunWorkspaceStorageSize(
         params.limits.tier,

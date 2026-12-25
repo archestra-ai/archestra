@@ -583965,6 +583965,12 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "allowedHosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
                       "appId": {
                         "nullable": true,
                         "type": "string"
@@ -584049,6 +584055,7 @@
                       "kind",
                       "githubUrl",
                       "gitlabUrl",
+                      "allowedHosts",
                       "appId",
                       "installationId",
                       "githubClientId",
@@ -584367,6 +584374,15 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "allowedHosts": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 253,
+                      "pattern": "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                    }
+                  },
                   "description": {
                     "type": "string",
                     "maxLength": 1000
@@ -584634,6 +584650,12 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "allowedHosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "description": {
                       "type": "string"
                     },
@@ -584709,6 +584731,7 @@
                     "githubClientId",
                     "githubAppCredentialKey",
                     "gitlabUrl",
+                    "allowedHosts",
                     "description",
                     "icon",
                     "allowPersonal",
@@ -585311,6 +585334,15 @@
                   "name": {
                     "type": "string"
                   },
+                  "allowedHosts": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 253,
+                      "pattern": "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                    }
+                  },
                   "githubUrl": {
                     "nullable": true,
                     "type": "string"
@@ -585446,6 +585478,12 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "allowedHosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "description": {
                       "type": "string"
                     },
@@ -585521,6 +585559,7 @@
                     "githubClientId",
                     "githubAppCredentialKey",
                     "gitlabUrl",
+                    "allowedHosts",
                     "description",
                     "icon",
                     "allowPersonal",

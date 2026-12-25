@@ -1015,6 +1015,8 @@ describe("buildAgentRunLaunchSpec", () => {
 
     expect(spec.secretEnv.GITHUB_TOKEN).toBe("github-token");
     expect(spec.secretEnv.GH_TOKEN).toBe("github-token");
+    // A value typed for the agent names no hosts, so the agent holds it.
+    expect(spec.hostCredentials).toBeUndefined();
   });
 
   test("keeps Archestra's own credentials over Agent credentials of the same name", async ({

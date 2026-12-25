@@ -149456,6 +149456,7 @@ export type ListRuntimeCredentialsResponses = {
         kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
         githubUrl: string | null;
         gitlabUrl: string | null;
+        allowedHosts: Array<string>;
         appId: string | null;
         installationId: string | null;
         githubClientId: string | null;
@@ -149491,6 +149492,7 @@ export type CreateRuntimeCredentialData = {
         githubClientId?: string | null;
         githubAppCredentialKey?: string | null;
         gitlabUrl?: string | null;
+        allowedHosts?: Array<string>;
         description?: string;
         icon?: string | null;
         allowPersonal?: boolean;
@@ -149613,6 +149615,7 @@ export type CreateRuntimeCredentialResponses = {
         githubClientId: string | null;
         githubAppCredentialKey: string | null;
         gitlabUrl: string | null;
+        allowedHosts: Array<string>;
         description: string;
         icon: string | null;
         allowPersonal: boolean;
@@ -149819,6 +149822,7 @@ export type DeleteRuntimeCredentialResponse = DeleteRuntimeCredentialResponses[k
 export type UpdateRuntimeCredentialData = {
     body: {
         name?: string;
+        allowedHosts?: Array<string>;
         githubUrl?: string | null;
         gitlabUrl?: string | null;
         appId?: string | null;
@@ -149925,6 +149929,7 @@ export type UpdateRuntimeCredentialResponses = {
         githubClientId: string | null;
         githubAppCredentialKey: string | null;
         gitlabUrl: string | null;
+        allowedHosts: Array<string>;
         description: string;
         icon: string | null;
         allowPersonal: boolean;

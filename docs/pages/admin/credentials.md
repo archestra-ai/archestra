@@ -39,6 +39,22 @@ A personal value cannot serve an organization MCP installation. Running a coding
 
 For a GitHub App, supply its API URL, app ID, installation ID, and private key. Personal GitHub authorization also requires its OAuth client ID and secret, the callback `<frontend URL>/settings/credentials/github/callback`, expiring user tokens, and writable secret storage. Use separate definitions for personal and organization identities.
 
+<span id="allowed-hosts"></span>
+
+## Limit Where a Credential Goes
+
+An agent or MCP server that holds a token can send it anywhere. A buggy library, a prompt-injected script, or a compromised package can copy it to another site. Give the credential **Allowed hosts**, and agents and MCP servers never see it:
+
+- Their environment holds a placeholder instead of the value.
+- Their HTTPS requests go through a sidecar in the same pod. It puts the real value in place of the placeholder only on requests to an allowed host, in `Authorization` or an API key header (`x-api-key`, `api-key`, `x-goog-api-key`, `private-token`).
+- A request to any other host carries only the placeholder.
+
+GitHub App, GitHub user, and GitLab credentials always include their own service's hosts, so they are protected without a setting. Enter hosts one per line, such as `api.openai.com`. `*.example.com` matches any name under `example.com`. Leave the field empty to give workloads the value itself. A change applies to the next agent run and the next MCP server start.
+
+This protects tokens sent over HTTPS on port 443 by clients that use `HTTPS_PROXY`, which Archestra sets for you. It cannot protect a database password, AWS keys (clients sign with them rather than send them), SSH keys, or values typed into an MCP installation instead of saved as a credential. A client that ignores the proxy, pins certificates, or brings its own CA store gets a refusal from the service, never the real value.
+
+Allowed hosts and [network egress policies](/docs/admin/environments#network-egress-policies) work together: the policy decides where a workload can connect, and allowed hosts decide where the credential can go.
+
 <span id="who-can-manage-a-credential"></span>
 
 ## Share a Credential

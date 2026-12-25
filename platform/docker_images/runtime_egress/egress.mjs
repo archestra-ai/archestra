@@ -1,39 +1,49 @@
 // The Agent Runtime egress sidecar.
 //
 // It runs next to the agent container in every Agent Runtime Pod and holds the
-// run's Archestra credentials (virtual key, MCP gateway token, runtime
-// binding), so the agent container never does. The agent's environment holds
-// placeholders instead, and its LLM proxy and MCP gateway URLs point here.
+// run's credentials, so the agent container never does: Archestra's own
+// (virtual key, MCP gateway token, runtime binding) and the third-party
+// credentials that belong to a known host (a GitHub or GitLab token). The
+// agent's environment holds placeholders instead.
 //
-// For each request it:
-// 1. accepts only an origin-form target (`/path`) on 127.0.0.1, so it can never
-//    be used as a proxy to another host;
-// 2. forwards only to the run's own platform endpoints: each credential names
-//    the paths it may be sent to (the virtual key the LLM proxy, the gateway
-//    token the MCP gateway), and other paths are refused;
-// 3. puts a real value in place of its placeholder only in an authentication
-//    header that holds exactly the placeholder (or `Bearer <placeholder>`),
-//    and refuses a request with a placeholder anywhere else, since the
-//    platform passes some other headers on to model providers and tool
-//    servers (bodies are never read or changed);
-// 4. forwards the request to the one upstream named in the bundle, the
-//    platform's API, and streams the response back unchanged.
+// It listens twice, on 127.0.0.1 only:
+//
+// - The platform port. The agent's LLM proxy and MCP gateway URLs point here.
+//   It forwards only to the run's own platform endpoints: each credential
+//   names the paths it may be sent to (the virtual key the LLM proxy, the
+//   gateway token the MCP gateway), and other paths are refused.
+// - The HTTPS proxy port, which the agent's HTTPS_PROXY names. A CONNECT to a
+//   host one of the run's third-party credentials belongs to, on port 443, is
+//   read: the sidecar answers TLS with a certificate from its own authority,
+//   which the agent container trusts, and forwards each request to that host
+//   over a TLS connection of its own, verified against the public roots. Any
+//   other CONNECT is a plain tunnel the sidecar does not read.
+//
+// On both, a real value replaces its placeholder only in an authentication
+// header that holds exactly the placeholder in a form that credential takes
+// (`Bearer <placeholder>`, or for a third-party credential also
+// `token <placeholder>` and HTTP Basic, which git sends), and a request with a
+// placeholder anywhere else is refused, since the platform passes some other
+// headers on to model providers and tool servers. Bodies are never read or
+// changed, and redirects are passed back to the client, never followed.
 //
 // A placeholder sent anywhere else, by any process, is worthless.
 //
 // The agent container shares this Pod's /etc/hosts and /etc/resolv.conf, and
-// one running as root could edit them to point the platform's name at a
-// listener of its own. So the sidecar copies both when it first starts,
-// before any agent container does, keeps the copy in its own volume across
-// restarts, and resolves the platform only from that copy.
+// one running as root could edit them to point a host's name at a listener of
+// its own. So the sidecar copies both when it first starts, before any agent
+// container does, keeps the copy in its own volume across restarts, and
+// resolves every name only from that copy.
 //
-// The bundle `{taskId, upstream, replacements: [[placeholder, value, paths, headers]]}`
-// arrives two ways:
+// The bundle `{taskId, upstream, replacements: [[placeholder, value, paths, headers]],
+// hosts?: [[placeholder, value, hostnames, headers]], proxy?}` arrives two ways:
 // - a Secret volume, present when a Pod is created for a run (its first turn);
-// - `write-bundle`, run by the platform over exec for every later turn and for
-//   warm Pods. That file wins whenever it exists, so no clock decides between
-//   them.
-// A bundle with no replacements releases its turn: from then on this Pod
+// - `write-bundle`, run by the platform over exec for every later turn, when a
+//   renewable credential changes, and for warm Pods. That file wins whenever
+//   it exists, so no clock decides between them.
+// `proxy` is the HTTP proxy the run's environment names, if any: the sidecar
+// connects through it, as the agent would have.
+// A bundle with no credentials releases its turn: from then on this Pod
 // refuses that turn's credentials, whichever write arrives last. Releasing an
 // earlier turn leaves a later turn's credentials in place.
 //
@@ -50,16 +60,25 @@ import {
 import { Resolver } from "node:dns/promises";
 import { Agent as HttpAgent, createServer, get, request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
-import { isIP } from "node:net";
+import { connect as netConnect, isIP } from "node:net";
 import { join } from "node:path";
+import { connect as tlsConnect, createSecureContext, rootCertificates, TLSSocket } from "node:tls";
 import { pathToFileURL } from "node:url";
+import { createAuthority, issueServerCertificate } from "./mint.mjs";
 
 const PORT = Number(process.env.ARCHESTRA_EGRESS_PORT ?? 39391);
+const PROXY_PORT = Number(process.env.ARCHESTRA_EGRESS_PROXY_PORT ?? 39392);
+// Shared with the agent container, which reads the authority's certificate
+// from it; never anything secret.
+const CA_DIR = process.env.ARCHESTRA_EGRESS_CA_DIR ?? "/var/run/archestra-egress/ca";
 const LIVE_DIR = process.env.ARCHESTRA_EGRESS_LIVE_DIR ?? "/var/run/archestra-egress/live";
 const SECRET_DIR =
   process.env.ARCHESTRA_EGRESS_SECRET_DIR ?? "/var/run/archestra-egress/secret";
 const BUNDLE_FILE = "bundle.json";
 const RESOLVER_FILE = "resolver.json";
+const AUTHORITY_CERT_FILE = "ca.pem";
+const AUTHORITY_KEY_FILE = "ca-key.pem";
+const PUBLIC_ROOTS_FILE = "roots.pem";
 const HEALTH_PATH = "/.archestra-egress/healthz";
 const MAX_BUNDLE_BYTES = 64 * 1024;
 
@@ -85,6 +104,19 @@ const CREDENTIAL_HEADERS = new Set([
   "x-archestra-virtual-key",
   "x-archestra-runtime-binding",
 ]);
+// The headers a third-party credential may be put into: Authorization in its
+// Bearer, token and Basic forms, and GitLab's own token header.
+// The headers APIs read a credential from: `authorization` after any scheme
+// (or inside Basic), the others as their whole value.
+const HOST_CREDENTIAL_HEADERS = new Set(["authorization", "x-api-key", "api-key", "x-goog-api-key", "private-token"]);
+const HOSTNAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+/** Whether `host` is one of `patterns`; `*.example.com` matches any name under it. */
+export function hostAllowed(patterns, host) {
+  return patterns.some((pattern) =>
+    pattern.startsWith("*.") ? host.endsWith(pattern.slice(1)) && host.length > pattern.length - 1 : pattern === host,
+  );
+}
 
 /** A request the sidecar refuses, with the status and message to answer. */
 class Refusal extends Error {
@@ -135,7 +167,33 @@ export function parseBundle(text) {
         "bundle.replacements must hold [placeholder, value, paths, headers] entries of visible ASCII, paths starting with /, headers among the authentication headers",
       );
   }
-  return { taskId: bundle.taskId, upstream, replacements: bundle.replacements };
+  const hosts = bundle.hosts ?? [];
+  if (!Array.isArray(hosts)) throw new Error("bundle.hosts must be an array");
+  for (const entry of hosts) {
+    if (
+      !Array.isArray(entry) ||
+      entry.length !== 4 ||
+      !entry
+        .slice(0, 2)
+        .every((part) => typeof part === "string" && /^[\x21-\x7e]+$/.test(part)) ||
+      !Array.isArray(entry[2]) ||
+      entry[2].length === 0 ||
+      !entry[2].every((host) => typeof host === "string" && HOSTNAME.test(host.replace(/^\*\./, ""))) ||
+      !Array.isArray(entry[3]) ||
+      !entry[3].every((header) => HOST_CREDENTIAL_HEADERS.has(header))
+    )
+      throw new Error(
+        "bundle.hosts must hold [placeholder, value, hostnames, headers] entries of visible ASCII, lowercase host names, headers among the authentication headers",
+      );
+  }
+  let proxy = null;
+  if (bundle.proxy !== undefined && bundle.proxy !== null) {
+    if (typeof bundle.proxy !== "string") throw new Error("bundle.proxy must be a string");
+    proxy = new URL(bundle.proxy);
+    if (proxy.protocol !== "http:" || proxy.pathname.replace(/\/+$/, "") || proxy.search || proxy.hash)
+      throw new Error("bundle.proxy must be an http://host:port URL");
+  }
+  return { taskId: bundle.taskId, upstream, replacements: bundle.replacements, hosts, proxy };
 }
 
 /**
@@ -172,7 +230,7 @@ export function writeBundle(text, { liveDir = LIVE_DIR } = {}) {
   const bundle = parseBundle(text);
   mkdirSync(liveDir, { recursive: true, mode: 0o700 });
   const released = releasedMarker(liveDir, bundle.taskId);
-  if (bundle.replacements.length === 0) {
+  if (bundle.replacements.length === 0 && bundle.hosts.length === 0) {
     writeFileSync(released, "", { mode: 0o600 });
     return;
   }
@@ -337,6 +395,370 @@ function snapshotLookup(snapshot) {
   };
 }
 
+
+// ---- Third-party credentials: the HTTPS proxy ----------------------------
+
+/**
+ * The authority the agent container trusts: made when this Pod's sidecar
+ * first starts and kept in its own memory volume across restarts, so the
+ * agent's trust, set up once, stays valid. Its certificate is written to the
+ * shared directory on every start, in case the agent replaced it.
+ */
+export function loadAuthority({ liveDir = LIVE_DIR, caDir = CA_DIR } = {}) {
+  const certFile = join(liveDir, AUTHORITY_CERT_FILE);
+  const keyFile = join(liveDir, AUTHORITY_KEY_FILE);
+  let authority;
+  if (existsSync(certFile) && existsSync(keyFile)) {
+    authority = { cert: readFileSync(certFile, "utf8"), key: readFileSync(keyFile, "utf8") };
+  } else {
+    authority = createAuthority();
+    mkdirSync(liveDir, { recursive: true, mode: 0o700 });
+    writeFileSync(keyFile, authority.key, { mode: 0o600 });
+    writeFileSync(certFile, authority.cert, { mode: 0o600 });
+  }
+  mkdirSync(caDir, { recursive: true });
+  const publish = (name, content) => {
+    const shared = join(caDir, name);
+    const temporary = `${shared}.${process.pid}.tmp`;
+    writeFileSync(temporary, content, { mode: 0o644 });
+    renameSync(temporary, shared);
+  };
+  publish(AUTHORITY_CERT_FILE, authority.cert);
+  // For a workload that cannot build its own bundle (no shell at start):
+  // the public roots Node ships, and the authority.
+  publish(PUBLIC_ROOTS_FILE, `${[...rootCertificates, authority.cert.trim()].join("\n")}\n`);
+  return authority;
+}
+
+/** `host:port` of a CONNECT request, or null for anything else. */
+export function parseAuthority(target) {
+  const match = /^(?:\[([0-9a-fA-F:.]+)\]|([^\s:/@[\]]+)):(\d{1,5})$/.exec(target ?? "");
+  if (!match) return null;
+  const host = (match[1] ?? match[2]).toLowerCase();
+  const port = Number(match[3]);
+  if (port < 1 || port > 65535) return null;
+  if (!match[1] && !isIP(host) && !HOSTNAME.test(host)) return null;
+  return { host, port };
+}
+
+/**
+ * What an HTTP Basic value decodes to, read leniently so a placeholder hidden
+ * in an odd encoding is still found, and whether it is the one canonical
+ * encoding the sidecar will put a credential into.
+ */
+function basicCredentials(value) {
+  const match = /^Basic +([A-Za-z0-9+/=_-]+)$/i.exec(value);
+  if (!match) return null;
+  const decoded = Buffer.from(match[1], "base64");
+  const text = decoded.toString("utf8");
+  const separator = text.indexOf(":");
+  return {
+    text,
+    canonical: /^Basic [A-Za-z0-9+/]+={0,2}$/i.test(value) && decoded.toString("base64") === match[1] && separator >= 0,
+    user: text.slice(0, Math.max(separator, 0)),
+    password: text.slice(separator + 1),
+  };
+}
+
+/**
+ * A header value bound for `host`, with a third-party credential in place:
+ * only a header the credential names, holding exactly its placeholder as a
+ * Bearer or token value, as the user or password of HTTP Basic (git sends
+ * `x-access-token:<token>`, some clients the token as the user), or, for a
+ * plain token header, alone. A placeholder anywhere else is refused, and one
+ * sent to a host it does not belong to.
+ */
+export function hostHeaderValue(lower, value, credentials, host) {
+  const basic = lower === "authorization" ? basicCredentials(value) : null;
+  const seen = basic ? basic.text : value;
+  const found = credentials.filter(([placeholder]) => value.includes(placeholder) || seen.includes(placeholder));
+  if (found.length === 0) return value;
+  if (found.length === 1 && found[0][3].includes(lower)) {
+    const [placeholder, real, hosts] = found[0];
+    let replaced = null;
+    if (lower === "authorization") {
+      const scheme = /^[A-Za-z][A-Za-z0-9!#$%&'*+.^_`|~-]* +/.exec(value)?.[0];
+      if (scheme && value === `${scheme}${placeholder}`) replaced = `${scheme}${real}`;
+      else if (basic?.canonical && (basic.password === placeholder) !== (basic.user === placeholder)) {
+        const user = basic.user === placeholder ? real : basic.user;
+        const password = basic.password === placeholder ? real : basic.password;
+        if (!user.includes(placeholder) && !password.includes(placeholder))
+          replaced = `Basic ${Buffer.from(`${user}:${password}`, "utf8").toString("base64")}`;
+      }
+    } else if (value === placeholder) {
+      replaced = real;
+    }
+    if (replaced !== null) {
+      if (!hostAllowed(hosts, host)) throw new Refusal(403, "This credential is not accepted at this host.");
+      return replaced;
+    }
+  }
+  throw new Refusal(400, "This run credential is not added to this header.");
+}
+
+/**
+ * Request headers for `host`, as a flat raw list, credentials in place.
+ * One Host, naming the host the client connected to, and at most one of each
+ * credential header: a proxy must never check one reading of a request and
+ * forward another.
+ */
+export function hostRequestHeaders(rawHeaders, host, credentials) {
+  const counts = new Map();
+  for (let index = 0; index < rawHeaders.length; index += 2) {
+    const lower = rawHeaders[index].toLowerCase();
+    counts.set(lower, (counts.get(lower) ?? 0) + 1);
+  }
+  if (counts.get("host") !== 1) throw new Refusal(400, "A request needs exactly one Host header.");
+  for (const header of HOST_CREDENTIAL_HEADERS)
+    if ((counts.get(header) ?? 0) > 1) throw new Refusal(400, `A request may carry only one ${header} header.`);
+  const connectionTokens = new Set();
+  let requestHost = null;
+  for (let index = 0; index < rawHeaders.length; index += 2) {
+    const lower = rawHeaders[index].toLowerCase();
+    if (lower === "connection")
+      for (const token of rawHeaders[index + 1].split(",")) connectionTokens.add(token.trim().toLowerCase());
+    if (lower === "host") requestHost = rawHeaders[index + 1].trim().toLowerCase();
+  }
+  if (requestHost !== host && requestHost !== `${host}:443`)
+    throw new Refusal(421, "This connection is for another host.");
+  const headers = [];
+  for (let index = 0; index < rawHeaders.length; index += 2) {
+    const name = rawHeaders[index];
+    const lower = name.toLowerCase();
+    if (HOP_BY_HOP.has(lower) || connectionTokens.has(lower)) continue;
+    headers.push(name, hostHeaderValue(lower, rawHeaders[index + 1], credentials, host));
+  }
+  headers.push("Host", host);
+  return headers;
+}
+
+/**
+ * A TCP connection to `host:port`, through the run's HTTP proxy when it names
+ * one (as the agent would have used it), else direct, resolving names only
+ * from the snapshot.
+ */
+function dial({ host, port, proxy, lookup }, callback) {
+  let done = false;
+  const finish = (error, socket) => {
+    if (done) return;
+    done = true;
+    callback(error, socket);
+  };
+  if (!proxy) {
+    const socket = netConnect({ host, port, lookup });
+    socket.once("connect", () => finish(null, socket));
+    socket.once("error", (error) => finish(error));
+    return;
+  }
+  const socket = netConnect({ host: proxy.hostname, port: Number(proxy.port || 80), lookup });
+  socket.once("error", (error) => finish(error));
+  socket.once("connect", () => {
+    const authority = isIP(host) === 6 ? `[${host}]:${port}` : `${host}:${port}`;
+    const credentials = proxy.username
+      ? `Proxy-Authorization: Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString("base64")}\r\n`
+      : "";
+    socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n${credentials}\r\n`);
+    let received = Buffer.alloc(0);
+    const onData = (chunk) => {
+      received = Buffer.concat([received, chunk]);
+      const end = received.indexOf("\r\n\r\n");
+      if (end < 0) {
+        if (received.length > 16 * 1024) {
+          socket.destroy();
+          finish(new Error("the run's proxy sent an oversized answer"));
+        }
+        return;
+      }
+      socket.off("data", onData);
+      const status = /^HTTP\/1\.[01] (\d{3})/.exec(received.subarray(0, end).toString("latin1"))?.[1];
+      if (status !== "200") {
+        socket.destroy();
+        return finish(new Error(`the run's proxy refused the connection (${status ?? "no status"})`));
+      }
+      const rest = received.subarray(end + 4);
+      if (rest.length > 0) socket.unshift(rest);
+      finish(null, socket);
+    };
+    socket.on("data", onData);
+  });
+}
+
+/** An HTTPS agent whose connections go through `dial` (so through the run's proxy). */
+class DialingAgent extends HttpsAgent {
+  constructor({ proxy, lookup, ca }) {
+    super({ keepAlive: true });
+    this.dialOptions = { proxy, lookup };
+    this.trust = ca;
+  }
+
+  createConnection(options, callback) {
+    dial({ host: options.host, port: Number(options.port), ...this.dialOptions }, (error, socket) => {
+      if (error) return callback(error);
+      const tls = tlsConnect({
+        socket,
+        servername: options.servername ?? options.host,
+        ALPNProtocols: ["http/1.1"],
+        ...(this.trust ? { ca: this.trust } : {}),
+      });
+      tls.once("secureConnect", () => callback(null, tls));
+      tls.once("error", (error) => callback(error));
+    });
+  }
+}
+
+/**
+ * The HTTPS proxy the agent's HTTPS_PROXY names. `upstreamCa` (the public
+ * roots in its place) and `upstreamPort` (443 in its place) are for tests.
+ */
+export function createProxyServer({
+  liveDir = LIVE_DIR,
+  secretDir = SECRET_DIR,
+  caDir = CA_DIR,
+  hostsFile,
+  resolvFile,
+  upstreamCa,
+  upstreamPort = 443,
+} = {}) {
+  const lookup = snapshotLookup(resolverSnapshot({ liveDir, hostsFile, resolvFile }));
+  const authority = loadAuthority({ liveDir, caDir });
+  const certificates = new Map();
+  const contextFor = (host) => {
+    const cached = certificates.get(host);
+    if (cached && cached.notAfter.getTime() - Date.now() > 60 * 60 * 1000) return cached.context;
+    const issued = issueServerCertificate(authority, host);
+    const context = createSecureContext({ cert: issued.cert, key: issued.key });
+    certificates.set(host, { context, notAfter: issued.notAfter });
+    return context;
+  };
+  const agents = new Map();
+  const agentFor = (proxy) => {
+    const key = proxy?.href ?? "";
+    let agent = agents.get(key);
+    if (!agent) {
+      agent = new DialingAgent({ proxy, lookup, ca: upstreamCa });
+      agents.set(key, agent);
+    }
+    return agent;
+  };
+
+  // Requests read from an intercepted connection; `socket.archestraHost` is
+  // the host its CONNECT named and its TLS client asked for.
+  const intercepted = createServer((request, response) => {
+    const host = request.socket.archestraHost;
+    if (!request.url?.startsWith("/"))
+      return sendJson(response, 400, { error: "Requests through this proxy must name a path." });
+    if (request.headers.upgrade)
+      return sendJson(response, 501, { error: "Protocol upgrades are not forwarded." });
+    let bundle;
+    try {
+      bundle = readBundle({ liveDir, secretDir });
+    } catch (error) {
+      logError("the credential bundle could not be read", error);
+      return sendJson(response, 500, { error: "This run's credentials could not be read." });
+    }
+    let headers;
+    try {
+      headers = hostRequestHeaders(request.rawHeaders, host, bundle?.hosts ?? []);
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      return sendJson(response, error.status, { error: error.message });
+    }
+    const upstreamRequest = httpsRequest({
+      host,
+      port: upstreamPort,
+      servername: host,
+      path: request.url,
+      method: request.method,
+      headers,
+      agent: agentFor(bundle?.proxy ?? null),
+    });
+    upstreamRequest.on("response", (upstreamResponse) => {
+      response.writeHead(
+        upstreamResponse.statusCode ?? 502,
+        upstreamResponse.statusMessage,
+        responseHeaders(upstreamResponse.rawHeaders),
+      );
+      response.flushHeaders();
+      upstreamResponse.pipe(response);
+      upstreamResponse.on("error", () => response.destroy());
+    });
+    upstreamRequest.on("error", (error) => {
+      if (response.headersSent) return response.destroy();
+      logError(`${host} could not be reached`, error);
+      sendJson(response, 502, { error: `${host} could not be reached.` });
+    });
+    response.on("close", () => {
+      if (!response.writableFinished) upstreamRequest.destroy();
+    });
+    request.pipe(upstreamRequest);
+  });
+  intercepted.requestTimeout = 0;
+  intercepted.timeout = 0;
+
+  const server = createServer((request, response) => {
+    if (request.method === "GET" && request.url === HEALTH_PATH) return sendJson(response, 200, { ok: true });
+    sendJson(response, 405, { error: "This address is an HTTPS proxy: it only answers CONNECT." });
+  });
+  server.on("connect", (request, client, head) => {
+    const refuse = (status, reason) => {
+      client.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    };
+    client.on("error", () => client.destroy());
+    const target = parseAuthority(request.url);
+    if (!target) return refuse(400, "Bad Request");
+    if ((target.port === PORT || target.port === PROXY_PORT) && (target.host === "localhost" || /^127\.|^::1$/.test(target.host)))
+      return refuse(403, "Forbidden");
+    let bundle;
+    try {
+      bundle = readBundle({ liveDir, secretDir });
+    } catch (error) {
+      logError("the credential bundle could not be read", error);
+      return refuse(500, "Internal Server Error");
+    }
+    const read =
+      target.port === 443 && (bundle?.hosts ?? []).some(([, , hosts]) => hostAllowed(hosts, target.host));
+    if (read) {
+      // A client waits for the answer before its TLS hello; bytes sent ahead
+      // of it would be lost under the TLS layer.
+      if (head.length > 0) return refuse(400, "Bad Request");
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      const tls = new TLSSocket(client, {
+        isServer: true,
+        ALPNProtocols: ["http/1.1"],
+        // No SNI, or another name, gets no certificate and fails the handshake.
+        SNICallback: (servername, done) =>
+          servername.toLowerCase() === target.host
+            ? done(null, contextFor(target.host))
+            : done(new Error("the TLS server name is not the host this connection is for")),
+      });
+      tls.archestraHost = target.host;
+      tls.on("error", () => tls.destroy());
+      intercepted.emit("connection", tls);
+      return;
+    }
+    dial({ host: target.host, port: target.port, proxy: bundle?.proxy ?? null, lookup }, (error, upstream) => {
+      if (error) {
+        logError(`${target.host}:${target.port} could not be reached`, error);
+        return refuse(502, "Bad Gateway");
+      }
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length > 0) upstream.write(head);
+      upstream.on("error", () => client.destroy());
+      client.on("close", () => upstream.destroy());
+      upstream.on("close", () => client.destroy());
+      upstream.pipe(client);
+      client.pipe(upstream);
+    });
+  });
+  server.requestTimeout = 0;
+  server.timeout = 0;
+  server.on("close", () => {
+    intercepted.closeAllConnections();
+    for (const agent of agents.values()) agent.destroy();
+  });
+  return server;
+}
+
 export function createEgressServer({
   liveDir = LIVE_DIR,
   secretDir = SECRET_DIR,
@@ -433,6 +855,9 @@ export function createEgressServer({
 }
 
 function serve() {
+  // The proxy first: it writes the authority's certificate, which the agent
+  // container reads once the platform port (the startup probe) answers.
+  createProxyServer().listen(PROXY_PORT, "127.0.0.1");
   const server = createEgressServer();
   server.listen(PORT, "127.0.0.1");
   // Kubernetes stops a sidecar only after the agent container has exited, so
@@ -441,12 +866,16 @@ function serve() {
   process.on("SIGINT", () => process.exit(0));
 }
 
-function healthcheck() {
+/** Healthy once both listeners answer. */
+function healthcheck(ports = [PORT, PROXY_PORT]) {
+  const [port, ...rest] = ports;
+  if (port === undefined) process.exit(0);
   const probe = get(
-    { host: "127.0.0.1", port: PORT, path: HEALTH_PATH, timeout: 2000 },
+    { host: "127.0.0.1", port, path: HEALTH_PATH, timeout: 2000 },
     (response) => {
       response.resume();
-      process.exit(response.statusCode === 200 ? 0 : 1);
+      if (response.statusCode !== 200) process.exit(1);
+      healthcheck(rest);
     },
   );
   probe.on("timeout", () => probe.destroy(new Error("timed out")));

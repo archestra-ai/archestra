@@ -99,6 +99,42 @@ describe("POST /api/credentials", () => {
     expect(await listedKeys(otherMember)).not.toContain("gitlab-test-token");
   });
 
+  test("allowed hosts survive create, list and update, normalized", async () => {
+    const created = await create({
+      ...personal,
+      allowedHosts: ["API.OpenAI.com", "*.openai.azure.com", "api.openai.com"],
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json().allowedHosts).toEqual([
+      "api.openai.com",
+      "*.openai.azure.com",
+    ]);
+    const listed = await app.inject({ url: "/api/credentials" });
+    expect(listed.json()[0].allowedHosts).toEqual([
+      "api.openai.com",
+      "*.openai.azure.com",
+    ]);
+
+    const updated = await app.inject({
+      method: "PATCH",
+      url: "/api/credentials/my-token",
+      payload: { allowedHosts: [] },
+    });
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect(updated.json().allowedHosts).toEqual([]);
+  });
+
+  test.for([
+    "https://api.openai.com",
+    "api.openai.com:443",
+    "api.openai.com/v1",
+    "*",
+    "*.com.",
+  ])("refuses %s as an allowed host", async (host) => {
+    const created = await create({ ...personal, allowedHosts: [host] });
+    expect(created.statusCode, created.body).toBe(400);
+  });
+
   test("a member adds a credential only they can reach", async () => {
     const created = await create(personal);
     expect(created.statusCode, created.body).toBe(200);

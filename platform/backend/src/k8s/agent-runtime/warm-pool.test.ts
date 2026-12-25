@@ -70,8 +70,12 @@ test("keeps the credential sidecar in a pool Pod without any run's Secret", () =
 
   expect(sidecar?.volumeMounts?.map(({ name }) => name)).toEqual([
     "runtime-egress-live",
+    "runtime-egress-ca",
   ]);
-  expect(pod.volumes?.map(({ name }) => name)).toEqual(["runtime-egress-live"]);
+  expect(pod.volumes?.map(({ name }) => name)).toEqual([
+    "runtime-egress-live",
+    "runtime-egress-ca",
+  ]);
   expect(JSON.stringify(template)).not.toMatch(
     /private-gateway-token|workspace-egress-credentials/,
   );

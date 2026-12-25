@@ -14,6 +14,16 @@ import type { Attach, Exec } from "@kubernetes/client-node";
 import { PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import type z from "zod";
 import config from "@/config";
+import {
+  AGENT_RUNTIME_EGRESS_CA_DIR,
+  AGENT_RUNTIME_EGRESS_CA_VOLUME,
+  AGENT_RUNTIME_EGRESS_SECRET_KEY,
+  type AgentRuntimeEgressBundle,
+  buildEgressSidecar,
+  buildEgressVolumes,
+  EGRESS_PUBLIC_TRUST_ENV,
+  egressProxyEnvironment,
+} from "@/k8s/agent-runtime/egress-sidecar";
 import { clusterDnsResolver } from "@/k8s/cluster-dns";
 import { clusterIpFamilyResolver } from "@/k8s/cluster-ip-families";
 import {
@@ -579,10 +589,20 @@ interface K8sDeploymentOptions {
   userConfigValues?: Record<string, string>;
   environmentValues?: Record<string, string>;
   credentialExpiresAt?: number | null;
+  /**
+   * The egress sidecar and what it holds, for a server bound to credentials
+   * with hosts: its environment and Secret then hold placeholders.
+   */
+  egress?: McpServerEgress | null;
   effectiveNetworkPolicy?: EffectiveNetworkPolicy | null;
   networkPolicyCapabilities?: K8sNetworkPolicyCapabilities | null;
   k8sExec: Exec;
 }
+
+export type McpServerEgress = {
+  image: string;
+  bundle: AgentRuntimeEgressBundle;
+};
 
 /**
  * K8sDeployment manages a single MCP server running as a Kubernetes Deployment.
@@ -629,6 +649,9 @@ export default class K8sDeployment {
   private userConfigValues?: Record<string, string>;
   private environmentValues?: Record<string, string>;
   private credentialExpiresAt?: number | null;
+  private egress: McpServerEgress | null;
+  /** The HTTP proxy the server's environment names, read with its spec. */
+  private egressProxy: string | null = null;
   private renewableBindingKnown?: boolean;
   private effectiveNetworkPolicy?: EffectiveNetworkPolicy | null;
   private networkPolicyCapabilities?: K8sNetworkPolicyCapabilities | null;
@@ -660,6 +683,7 @@ export default class K8sDeployment {
     this.userConfigValues = options.userConfigValues;
     this.environmentValues = options.environmentValues;
     this.credentialExpiresAt = options.credentialExpiresAt;
+    this.egress = options.egress ?? null;
     this.effectiveNetworkPolicy = options.effectiveNetworkPolicy;
     this.networkPolicyCapabilities = options.networkPolicyCapabilities;
     this.deploymentName = K8sDeployment.constructDeploymentName(
@@ -808,6 +832,11 @@ export default class K8sDeployment {
       this.catalogItem,
       this.mcpServer.catalogId,
     );
+  }
+
+  /** The Secret only the egress sidecar mounts: the real credential values. */
+  private getEgressSecretName(): string {
+    return `${this.getK8sSecretName()}-egress`;
   }
 
   /** Replace the policy snapshot immediately before a leased reconciliation. */
@@ -1713,8 +1742,6 @@ export default class K8sDeployment {
    * Create or update a Kubernetes Secret for environment variables marked as "secret" type
    */
   async createK8sSecret(secretData: Record<string, string>): Promise<void> {
-    const k8sSecretName = this.getK8sSecretName();
-
     if (Object.keys(secretData).length === 0) {
       logger.debug(
         { mcpServerId: this.mcpServer.id },
@@ -1722,7 +1749,26 @@ export default class K8sDeployment {
       );
       return;
     }
+    await this.upsertSecret(this.getK8sSecretName(), secretData);
+  }
 
+  /**
+   * Write the egress sidecar's bundle, with the proxy the server's own
+   * environment names; the Deployment must already be generated.
+   */
+  private async createEgressSecret(egress: McpServerEgress): Promise<void> {
+    await this.upsertSecret(this.getEgressSecretName(), {
+      [AGENT_RUNTIME_EGRESS_SECRET_KEY]: JSON.stringify({
+        ...egress.bundle,
+        ...(this.egressProxy ? { proxy: this.egressProxy } : {}),
+      }),
+    });
+  }
+
+  private async upsertSecret(
+    k8sSecretName: string,
+    secretData: Record<string, string>,
+  ): Promise<void> {
     try {
       // Convert secret data to base64 (K8s requires base64 encoding for secret values)
       const data: Record<string, string> = {};
@@ -1812,8 +1858,11 @@ export default class K8sDeployment {
    * Delete the Kubernetes Secret for this MCP server
    */
   async deleteK8sSecret(): Promise<void> {
-    const k8sSecretName = this.getK8sSecretName();
+    for (const name of [this.getK8sSecretName(), this.getEgressSecretName()])
+      await this.deleteSecret(name);
+  }
 
+  private async deleteSecret(k8sSecretName: string): Promise<void> {
     try {
       await this.k8sApi.deleteNamespacedSecret({
         name: k8sSecretName,
@@ -2197,6 +2246,59 @@ export default class K8sDeployment {
   }
 
   generateDeploymentSpec(
+    ...args: Parameters<K8sDeployment["buildDeploymentSpec"]>
+  ): k8s.V1Deployment {
+    return this.withEgressSidecar(this.buildDeploymentSpec(...args));
+  }
+
+  /**
+   * Add the egress sidecar to a Deployment, generated or written as YAML: the
+   * sidecar container and its volumes, and in the server's container the
+   * proxy variables and the roots that trust the sidecar's authority. Leaves
+   * a server without credentials bound to hosts alone.
+   */
+  private withEgressSidecar(deployment: k8s.V1Deployment): k8s.V1Deployment {
+    const pod = deployment.spec?.template.spec;
+    if (!this.egress || !pod) return deployment;
+    const container =
+      pod.containers.find(({ name }) => name === "mcp-server") ??
+      pod.containers[0];
+    if (!container) return deployment;
+    const plain = Object.fromEntries(
+      (container.env ?? []).flatMap(({ name, value }) =>
+        value === undefined ? [] : [[name, value]],
+      ),
+    );
+    const { env: proxyEnv, proxy } = egressProxyEnvironment(plain);
+    this.egressProxy = proxy;
+    const egressEnv = { ...proxyEnv, ...EGRESS_PUBLIC_TRUST_ENV };
+    container.env = [
+      ...(container.env ?? []).filter(({ name }) => !(name in egressEnv)),
+      ...Object.entries(egressEnv).map(([name, value]) => ({ name, value })),
+    ];
+    container.volumeMounts = [
+      ...(container.volumeMounts ?? []),
+      {
+        name: AGENT_RUNTIME_EGRESS_CA_VOLUME,
+        mountPath: AGENT_RUNTIME_EGRESS_CA_DIR,
+        readOnly: true,
+      },
+    ];
+    pod.initContainers = [
+      buildEgressSidecar({ image: this.egress.image, credentialsSecret: true }),
+      ...(pod.initContainers ?? []),
+    ];
+    pod.volumes = [
+      ...(pod.volumes ?? []),
+      ...buildEgressVolumes({
+        credentialsSecretName: this.getEgressSecretName(),
+        secretReadableByAll: true,
+      }),
+    ];
+    return deployment;
+  }
+
+  private buildDeploymentSpec(
     dockerImage: string,
     localConfig: z.infer<typeof LocalConfigSchema>,
     needsHttp: boolean,
@@ -3401,6 +3503,9 @@ export default class K8sDeployment {
             runtimeResources,
           ),
         );
+        await lifecycle?.assertOwned?.();
+        const egress = this.egress;
+        if (egress) await mutate(() => this.createEgressSecret(egress));
         await lifecycle?.assertOwned?.();
         if (this.hasCredentialBindings) {
           deploymentSpec.metadata ??= {};

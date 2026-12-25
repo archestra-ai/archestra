@@ -16,6 +16,7 @@ import {
 } from "@/services/agent-runtime/runtime-credentials";
 import { expect, test, vi } from "@/test";
 import { useMswServer as setupMswServer } from "@/test/msw";
+import { AGENT_RUNTIME_EGRESS_SECRET_KEY } from "./egress-sidecar";
 import manager from "./manager";
 import { agentSandboxApi } from "./sandbox-api";
 
@@ -311,12 +312,25 @@ test("asks once to reconnect a personal GitHub connection made with a replaced A
   }
 });
 
-test("picks up a personal GitHub token rotated elsewhere long before the run's copy expires", async ({
+/**
+ * A run holding a personal GitHub token that another run has since rotated:
+ * the stored connection has a newer token than the run's copy.
+ */
+async function runWithRotatedGitHubToken({
   makeAdmin,
   makeOrganization,
   makeMember,
   makeAgent,
-}) => {
+}: {
+  makeAdmin: () => Promise<{ id: string }>;
+  makeOrganization: () => Promise<{ id: string }>;
+  makeMember: (
+    userId: string,
+    organizationId: string,
+    options: { role: string },
+  ) => Promise<unknown>;
+  makeAgent: (options: { organizationId: string }) => Promise<{ id: string }>;
+}) {
   const user = await makeAdmin();
   const organization = await makeOrganization();
   await makeMember(user.id, organization.id, { role: "admin" });
@@ -399,6 +413,21 @@ test("picks up a personal GitHub token rotated elsewhere long before the run's c
     runtimeScope: "local",
     workloadName: "rotation-test",
   });
+  return { run, task, rotatedExpiresAt };
+}
+
+test("picks up a personal GitHub token rotated elsewhere long before the run's copy expires", async ({
+  makeAdmin,
+  makeOrganization,
+  makeMember,
+  makeAgent,
+}) => {
+  const { run, task, rotatedExpiresAt } = await runWithRotatedGitHubToken({
+    makeAdmin,
+    makeOrganization,
+    makeMember,
+    makeAgent,
+  });
   let stored: V1Secret = {
     metadata: { resourceVersion: "1" },
     data: {
@@ -465,6 +494,116 @@ test("picks up a personal GitHub token rotated elsewhere long before the run's c
     expect(await manager.refreshCredentials(run)).toEqual([]);
     expect(patches).toBe(1);
     expect(exchanges).toBe(0);
+  } finally {
+    internals.clients = original;
+    sandboxInstalled.mockRestore();
+  }
+});
+
+test("renews a sidecar-held GitHub token in the sidecar before the agent sees the new expiry", async ({
+  makeAdmin,
+  makeOrganization,
+  makeMember,
+  makeAgent,
+}) => {
+  const { run, task, rotatedExpiresAt } = await runWithRotatedGitHubToken({
+    makeAdmin,
+    makeOrganization,
+    makeMember,
+    makeAgent,
+  });
+  const placeholder = `archestra-egress-github_token-${task.id}`;
+  const encode = (value: unknown) =>
+    Buffer.from(JSON.stringify(value)).toString("base64");
+  const decode = (secret: V1Secret, key: string) =>
+    JSON.parse(Buffer.from(secret.data?.[key] ?? "", "base64").toString());
+  const hosts = ["api.github.com", "github.com"];
+  const secrets: Record<string, V1Secret> = {
+    "rotation-test-egress-credentials": {
+      metadata: { resourceVersion: "1" },
+      data: {
+        [AGENT_RUNTIME_EGRESS_SECRET_KEY]: encode({
+          taskId: task.id,
+          upstream: "http://platform:9000",
+          replacements: [],
+          hosts: [
+            [placeholder, "revoked-user-token", hosts, ["authorization"]],
+          ],
+        }),
+      },
+    },
+    "rotation-test-env": {
+      metadata: { resourceVersion: "1" },
+      data: {
+        [AGENT_RUNTIME_CREDENTIALS_SECRET_KEY]: encode({
+          taskId: task.id,
+          credentials: {
+            GITHUB_TOKEN: {
+              credentialId: "github-user",
+              scope: "personal",
+              value: placeholder,
+              expiresAt: Date.now() + 4 * 60 * 60_000,
+            },
+          },
+        }),
+      },
+    },
+  };
+  const order: string[] = [];
+  const internals = manager as unknown as { clients: unknown };
+  const original = internals.clients;
+  const sandboxInstalled = vi
+    .spyOn(agentSandboxApi, "isInstalled", "get")
+    .mockReturnValue(true);
+  internals.clients = {
+    coreApi: {
+      listNamespacedPod: async () => ({ items: [] }),
+      readNamespacedSecret: async ({ name }: { name: string }) =>
+        structuredClone(secrets[name]),
+      patchNamespacedSecret: async ({
+        name,
+        body,
+      }: {
+        name: string;
+        body: V1Secret;
+      }) => {
+        order.push(name);
+        secrets[name] = {
+          metadata: { resourceVersion: String(order.length + 1) },
+          data: Object.fromEntries(
+            Object.entries(body.stringData ?? {}).map(([key, value]) => [
+              key,
+              Buffer.from(value).toString("base64"),
+            ]),
+          ),
+        };
+      },
+    },
+  };
+  try {
+    expect(await manager.refreshCredentials(run)).toEqual([]);
+    expect(order).toEqual([
+      "rotation-test-egress-credentials",
+      "rotation-test-env",
+    ]);
+    expect(
+      decode(
+        secrets["rotation-test-egress-credentials"],
+        AGENT_RUNTIME_EGRESS_SECRET_KEY,
+      ).hosts,
+    ).toEqual([[placeholder, "rotated-user-token", hosts, ["authorization"]]]);
+    // The agent's file keeps the placeholder and learns the new expiry.
+    const file = decode(
+      secrets["rotation-test-env"],
+      AGENT_RUNTIME_CREDENTIALS_SECRET_KEY,
+    );
+    expect(file.credentials.GITHUB_TOKEN).toEqual({
+      credentialId: "github-user",
+      scope: "personal",
+      value: placeholder,
+      expiresAt: rotatedExpiresAt,
+    });
+    expect(JSON.stringify(file)).not.toContain("rotated-user-token");
   } finally {
     internals.clients = original;
     sandboxInstalled.mockRestore();

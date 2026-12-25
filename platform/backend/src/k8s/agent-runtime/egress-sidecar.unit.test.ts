@@ -1,8 +1,15 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  AGENT_RUNTIME_EGRESS_CA_DIR,
   applyEgressSidecar,
   buildEgressSidecar,
+  buildEgressTrustScript,
   buildEgressVolumes,
+  EGRESS_TRUST_EXPORTS,
   podSpecHasEgressSidecar,
   withoutEgressCredentialsSecret,
 } from "./egress-sidecar";
@@ -15,6 +22,22 @@ const taskId = "task-1";
 const virtualKey = "arch_0123456789abcdef";
 const gatewayToken = "archestra_gateway_token_value";
 const binding = "binding-token-value";
+const proxyEnv = {
+  HTTPS_PROXY: "http://127.0.0.1:39392",
+  https_proxy: "http://127.0.0.1:39392",
+  NO_PROXY: "127.0.0.1,localhost,::1",
+  no_proxy: "127.0.0.1,localhost,::1",
+  NODE_USE_ENV_PROXY: "1",
+};
+const githubCom = {
+  hosts: [
+    "api.github.com",
+    "github.com",
+    "uploads.github.com",
+    "raw.githubusercontent.com",
+  ],
+  headers: ["authorization" as const],
+};
 
 describe("applyEgressSidecar", () => {
   it("leaves the agent placeholders and routes its platform URLs through the sidecar", () => {
@@ -47,6 +70,8 @@ describe("applyEgressSidecar", () => {
       OPENAI_BASE_URL: "http://127.0.0.1:39391/v1/unified-model/agent-1",
       ARCHESTRA_MCP_GATEWAY_URL: "http://127.0.0.1:39391/v1/mcp/agent-1",
       ARCHESTRA_AGENT_RUNTIME_RUN_URL: "https://archestra.example/runs/1",
+      // Every HTTPS request the agent makes goes through the sidecar.
+      ...proxyEnv,
     });
     expect(result.secretEnv).toEqual({
       ARCHESTRA_VIRTUAL_KEY: "archestra-egress-virtual-key-task-1",
@@ -55,7 +80,7 @@ describe("applyEgressSidecar", () => {
       ARCHESTRA_MCP_GATEWAY_TOKEN: "archestra-egress-gateway-token-task-1",
       ARCHESTRA_AGENT_RUNTIME_BINDING:
         "archestra-egress-runtime-binding-task-1",
-      // Only Archestra credentials move; the rest is the agent's to use.
+      // A credential with no known host is the agent's to use.
       ARCHESTRA_AGENT_RUNTIME_TASK: "Fix the build",
       GITHUB_TOKEN: "ghs_third_party",
     });
@@ -154,6 +179,119 @@ describe("applyEgressSidecar", () => {
     expect(result.bundle.replacements).toEqual([]);
   });
 
+  it("hides a third-party credential from the agent and binds it to its hosts", () => {
+    const token = "ghs_installation_token";
+    const result = applyEgressSidecar(
+      {
+        taskId,
+        env: {},
+        secretEnv: {
+          GITHUB_TOKEN: token,
+          // The native-client alias is the same credential.
+          GH_TOKEN: token,
+          GITLAB_TOKEN: "glpat-value",
+          OTHER_API_KEY: "unbound-value",
+        },
+        hostCredentials: {
+          GITHUB_TOKEN: githubCom,
+          GH_TOKEN: githubCom,
+          GITLAB_TOKEN: {
+            hosts: ["gitlab.example.com"],
+            headers: ["authorization", "private-token"],
+          },
+        },
+        renewableCredentials: {
+          GITHUB_TOKEN: {
+            credentialId: "credential-1",
+            scope: "organization",
+            value: token,
+            expiresAt: 1_800_000_000,
+          },
+        },
+      },
+      egress,
+    );
+
+    expect(result.secretEnv).toEqual({
+      GITHUB_TOKEN: "archestra-egress-github_token-task-1",
+      GH_TOKEN: "archestra-egress-github_token-task-1",
+      GITLAB_TOKEN: "archestra-egress-gitlab_token-task-1",
+      OTHER_API_KEY: "unbound-value",
+    });
+    // The image's renewal readers see the expiry and the placeholder.
+    expect(result.renewableCredentials).toEqual({
+      GITHUB_TOKEN: {
+        credentialId: "credential-1",
+        scope: "organization",
+        value: "archestra-egress-github_token-task-1",
+        expiresAt: 1_800_000_000,
+      },
+    });
+    expect(result.bundle.hosts).toEqual([
+      [
+        "archestra-egress-github_token-task-1",
+        token,
+        githubCom.hosts,
+        ["authorization"],
+      ],
+      [
+        "archestra-egress-gitlab_token-task-1",
+        "glpat-value",
+        ["gitlab.example.com"],
+        ["authorization", "private-token"],
+      ],
+    ]);
+  });
+
+  it("chains through the run's own proxy and keeps its direct hosts", () => {
+    const result = applyEgressSidecar(
+      {
+        taskId,
+        env: { NO_PROXY: "internal.example.com, .corp" },
+        secretEnv: { HTTPS_PROXY: "http://user:pass@proxy.corp:3128" },
+      },
+      egress,
+    );
+
+    expect(result.bundle.proxy).toBe("http://user:pass@proxy.corp:3128");
+    expect(result.secretEnv).toEqual({});
+    expect(result.env).toEqual({
+      ...proxyEnv,
+      NO_PROXY: "internal.example.com,.corp,127.0.0.1,localhost,::1",
+      no_proxy: "internal.example.com,.corp,127.0.0.1,localhost,::1",
+    });
+  });
+
+  it("refuses a run proxy the sidecar cannot use", () => {
+    expect(() =>
+      applyEgressSidecar(
+        {
+          taskId,
+          env: { HTTPS_PROXY: "https://proxy.corp:3128" },
+          secretEnv: {},
+        },
+        egress,
+      ),
+    ).toThrow("must be an http:// proxy");
+  });
+
+  it("refuses to launch when a third-party credential would stay visible", () => {
+    expect(() =>
+      applyEgressSidecar(
+        {
+          taskId,
+          env: {},
+          secretEnv: {
+            GITHUB_TOKEN: "ghs_installation_token",
+            GIT_CONFIG: "url=https://x:ghs_installation_token@github.com",
+          },
+          hostCredentials: { GITHUB_TOKEN: githubCom },
+        },
+        egress,
+      ),
+    ).toThrow("would reach the agent outside the egress sidecar");
+  });
+
   it("refuses to launch when a credential would stay visible to the agent", () => {
     expect(() =>
       applyEgressSidecar(
@@ -210,6 +348,7 @@ describe("the sidecar container", () => {
     });
     expect(cold.volumeMounts?.map((mount) => mount.name)).toEqual([
       "runtime-egress-live",
+      "runtime-egress-ca",
       "runtime-egress-credentials",
     ]);
     expect(
@@ -217,7 +356,7 @@ describe("the sidecar container", () => {
         image: egress.image,
         credentialsSecret: false,
       }).volumeMounts?.map((mount) => mount.name),
-    ).toEqual(["runtime-egress-live"]);
+    ).toEqual(["runtime-egress-live", "runtime-egress-ca"]);
   });
 
   it("strips the run's Secret from a pool template and keeps the sidecar", () => {
@@ -239,11 +378,68 @@ describe("the sidecar container", () => {
     expect(pod.volumes.map((volume) => volume.name)).toEqual([
       "workspace",
       "runtime-egress-live",
+      "runtime-egress-ca",
     ]);
     expect(
       pod.initContainers[0].volumeMounts?.map((mount) => mount.name),
-    ).toEqual(["runtime-egress-live"]);
+    ).toEqual(["runtime-egress-live", "runtime-egress-ca"]);
     expect(podSpecHasEgressSidecar(pod)).toBe(true);
     expect(podSpecHasEgressSidecar({ containers: [] })).toBe(false);
+  });
+});
+
+describe("the agent's trust bundle", () => {
+  // The real script, run by a real shell against a directory standing in for
+  // the shared CA volume.
+  function run(dir: string, env: Record<string, string>): string {
+    const script = `${buildEgressTrustScript()}\nenv`.replaceAll(
+      AGENT_RUNTIME_EGRESS_CA_DIR,
+      dir,
+    );
+    return execFileSync("/bin/sh", ["-c", script], {
+      env: { PATH: process.env.PATH ?? "", ...env },
+      encoding: "utf8",
+    });
+  }
+
+  it("trusts the image's roots, the run's CA file and the sidecar's authority", () => {
+    const dir = mkdtempSync(join(tmpdir(), "egress-ca-"));
+    const imageRoots = join(dir, "..", `image-${Date.now()}.pem`);
+    const runRoots = join(dir, "..", `run-${Date.now()}.pem`);
+    writeFileSync(imageRoots, "IMAGE ROOT\n");
+    writeFileSync(runRoots, "RUN ROOT\n");
+    writeFileSync(join(dir, "ca.pem"), "POD AUTHORITY\n");
+
+    // The bootstrap: the image names its own roots.
+    const bootstrap = run(dir, { SSL_CERT_FILE: imageRoots });
+    const bundle = join(dir, "bundle.pem");
+    for (const name of [
+      "SSL_CERT_FILE",
+      "REQUESTS_CA_BUNDLE",
+      "CURL_CA_BUNDLE",
+      "GIT_SSL_CAINFO",
+      "NODE_EXTRA_CA_CERTS",
+    ])
+      expect(bootstrap).toContain(`${name}=${bundle}`);
+    expect(readFileSync(bundle, "utf8")).toContain("IMAGE ROOT");
+
+    // A turn: its environment already points at the bundle, and the run adds
+    // a CA file of its own. The image's roots stay.
+    run(dir, { SSL_CERT_FILE: bundle, NODE_EXTRA_CA_CERTS: runRoots });
+    const turn = readFileSync(bundle, "utf8");
+    expect(turn).toContain("IMAGE ROOT");
+    expect(turn).toContain("RUN ROOT");
+    expect(turn.match(/POD AUTHORITY/g)).toHaveLength(1);
+  });
+
+  it("changes nothing in a Pod without the sidecar", () => {
+    const dir = mkdtempSync(join(tmpdir(), "egress-ca-"));
+    const output = run(dir, { SSL_CERT_FILE: "/image/roots.pem" });
+    expect(output).toContain("SSL_CERT_FILE=/image/roots.pem");
+    expect(output).not.toContain("NODE_EXTRA_CA_CERTS");
+  });
+
+  it("gives interactive shells the same variables, in single quotes", () => {
+    expect(EGRESS_TRUST_EXPORTS).not.toContain("'");
   });
 });

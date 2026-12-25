@@ -33,6 +33,8 @@ Pull from a private registry, add memory, or mount a volume, from the server's E
 - **Who can change it:** the image, command, URL, and authentication take [`mcpRegistry:create`](/docs/reference/permissions#mcpRegistry:create) or **Full access + deploy**. Everyone else edits only the name, icon, description, and labels.
 - A credential on each call, such as the caller's [identity provider token](/docs/mcp/authentication/idp-token-exchange): set **Transport** to **streamable-http**. A **stdio** server gets credentials only at start.
 
+- **Credentials stay out of the server:** a saved credential with [allowed hosts](/docs/admin/credentials#allowed-hosts), and every GitHub and GitLab credential, reaches the server as a placeholder. A sidecar in the pod adds the real value only to HTTPS requests to those hosts, so **Shell** and the server's own Secret show only the placeholder. The server's image must use `HTTPS_PROXY` and the CA variables Archestra sets.
+
 Resource changes take effect on the next install or reinstall. For existing installs, follow the save confirmation to restart the shared server or mark individual installs for reinstallation.
 
 <span id="logs-and-recovery"></span>

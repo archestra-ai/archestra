@@ -477,11 +477,14 @@ describe("process", () => {
   const script = fileURLToPath(new URL("./egress.mjs", import.meta.url));
 
   test("passes its health check while serving and exits 0 on SIGTERM", async () => {
-    const port = String(40000 + Math.floor(Math.random() * 10000));
+    const port = 40000 + Math.floor(Math.random() * 10000);
+    const base = mkdtempSync(join(tmpdir(), "egress-"));
     const env = {
       ...process.env,
-      ARCHESTRA_EGRESS_PORT: port,
-      ARCHESTRA_EGRESS_LIVE_DIR: join(mkdtempSync(join(tmpdir(), "egress-")), "live"),
+      ARCHESTRA_EGRESS_PORT: String(port),
+      ARCHESTRA_EGRESS_PROXY_PORT: String(port + 1),
+      ARCHESTRA_EGRESS_LIVE_DIR: join(base, "live"),
+      ARCHESTRA_EGRESS_CA_DIR: join(base, "ca"),
     };
     const server = spawn(process.execPath, [script, "serve"], { env });
     let healthy = false;

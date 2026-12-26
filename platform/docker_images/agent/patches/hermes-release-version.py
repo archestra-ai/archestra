@@ -1,5 +1,7 @@
-"""Build release metadata from the verified source tag instead of its placeholder.
+"""Build release metadata from the verified source tag, not the version upstream committed.
 
+A release tag's committed version is a placeholder (0.0.0 up to 1.0.6) or an
+older release (1.0.7 is tagged with 1.0.6), so replace whatever it declares.
 Keep the root lock entry in sync without resolving any dependency versions.
 """
 
@@ -11,12 +13,11 @@ root = Path(sys.argv[1])
 version = sys.argv[2]
 project = root / "pyproject.toml"
 lock = root / "uv.lock"
-assert tomllib.loads(project.read_text())["project"]["version"] == "0.0.0"
-project.write_text(
-    project.read_text().replace('version = "0.0.0"', f'version = "{version}"', 1)
-)
-old = 'name = "hermes-agent"\nversion = "0.0.0"'
-assert lock.read_text().count(old) == 1
-lock.write_text(
-    lock.read_text().replace(old, f'name = "hermes-agent"\nversion = "{version}"', 1)
-)
+declared = tomllib.loads(project.read_text())["project"]["version"]
+old = f'name = "hermes-agent"\nversion = "{declared}"\n'
+if project.read_text().count(old) != 1 or lock.read_text().count(old) != 1:
+    sys.exit(f"Hermes version metadata changed; review {Path(__file__).name}")
+for path in (project, lock):
+    path.write_text(
+        path.read_text().replace(old, f'name = "hermes-agent"\nversion = "{version}"\n')
+    )

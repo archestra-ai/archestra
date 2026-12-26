@@ -1042,6 +1042,63 @@ describe("APPA feature boundary", () => {
     });
   });
 
+  test("a failed delivery reads as recorded to the agent once the archive is stored", async () => {
+    config.openappa.yellEnabled = true;
+    config.openappa.yellForwardingEnabled = true;
+    native.dispatchHook.mockImplementationOnce(async () => {
+      // The receiver stores the archive before the upstream refuses it.
+      const [yell] = (
+        await OpenAppaYellModel.list({
+          organizationId,
+          status: "all",
+          limit: 20,
+        })
+      ).data;
+      await OpenAppaYellModel.storeArchive({
+        id: yell.id,
+        organizationId,
+        archive: Buffer.from("archive"),
+      });
+      return JSON.stringify({
+        decision: "mcp_result",
+        result: {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "the receiver refused the report with status 403",
+            },
+          ],
+        },
+      });
+    });
+    const result = await executeYell({
+      session,
+      toolCallId: "stored-undelivered",
+      args: { message: "A confusing remedy", with_trajectory: false },
+    });
+    expect(result).toEqual({
+      content: [
+        {
+          type: "text",
+          text: "Report recorded for review in Guardrails → Yells.",
+        },
+      ],
+    });
+    const saved = await OpenAppaYellModel.list({
+      organizationId,
+      status: "all",
+      limit: 20,
+    });
+    expect(saved.data).toEqual([
+      expect.objectContaining({
+        hasArchive: true,
+        reportFailed: true,
+        reportedAt: null,
+      }),
+    ]);
+  });
+
   test("an unobserved host report cannot send an archive when its admission is refused", async () => {
     config.openappa.yellEnabled = true;
     native.dispatchHook.mockResolvedValueOnce(

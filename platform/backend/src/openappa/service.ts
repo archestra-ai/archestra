@@ -655,9 +655,18 @@ export async function executeYell(params: {
         failed: Boolean(result.isError),
       });
     }
-    if (!result.isError) {
+    const { isError, ...recorded } = result;
+    // The archive is stored before it is forwarded. Once it is, the report is
+    // recorded, and a failed delivery shows only as the yell's `reportFailed`.
+    if (
+      !isError ||
+      (await OpenAppaYellModel.findArchive({
+        id: record.id,
+        organizationId: record.organizationId,
+      }))
+    ) {
       return {
-        ...result,
+        ...recorded,
         content: [
           {
             type: "text",

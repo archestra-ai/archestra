@@ -31,6 +31,11 @@ import {
   describePdfEmptyText,
   describePdfExtractionWarning,
 } from "../pdf-utils";
+import {
+  compileGithubMetadataRules,
+  type ResolvedFileMetadata,
+  resolveGithubFileMetadata,
+} from "./github-metadata-rules";
 import { resolveGithubRepositorySettings } from "./github-repository-settings";
 
 const BATCH_SIZE = 50;
@@ -418,6 +423,10 @@ export class GithubConnector extends BaseConnector {
       config.excludePaths ?? [],
       true,
     );
+    const metadataRules = compileGithubMetadataRules(
+      config.metadataRules,
+      repo,
+    );
 
     this.log.info(
       {
@@ -597,7 +606,13 @@ export class GithubConnector extends BaseConnector {
           });
         } else {
           documents.push(
-            repositoryFileToDocument(file.path, content.text, repo, branch),
+            repositoryFileToDocument(
+              file.path,
+              content.text,
+              repo,
+              branch,
+              resolveGithubFileMetadata(metadataRules, file.path),
+            ),
           );
         }
       }
@@ -1575,6 +1590,7 @@ function repositoryFileToDocument(
   content: string,
   repo: { owner: string; name: string; htmlUrl: string },
   branch: string,
+  ruleMetadata: ResolvedFileMetadata = { metadata: {}, notes: [] },
 ): ConnectorDocument {
   const fileName = filePath.split("/").pop() ?? filePath;
   return {
@@ -1583,6 +1599,11 @@ function repositoryFileToDocument(
     content,
     sourceUrl: `${repo.htmlUrl}/blob/${branch}/${filePath}`,
     metadata: {
+      // Rule metadata first: the schema already rejects reserved keys, and the
+      // connector's own keys below must win regardless, since permission sync
+      // scopes documents by `repo`.
+      ...ruleMetadata.metadata,
+      ...(ruleMetadata.notes.length > 0 ? { notes: ruleMetadata.notes } : {}),
       repo: `${repo.owner}/${repo.name}`,
       filePath,
       kind: "repository_file",

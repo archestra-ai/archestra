@@ -209,6 +209,72 @@ const GroupedPassCheckpointFields = {
 
 // ===== GitHub Config & Checkpoint =====
 
+/**
+ * Metadata keys the GitHub connector writes itself. Permission sync scopes
+ * documents by `repo`, and `notes` carries the rules' notes, so a metadata
+ * rule may not set any of them.
+ */
+export const GITHUB_RESERVED_METADATA_KEYS = [
+  "repo",
+  "filePath",
+  "kind",
+  "fileKind",
+  "number",
+  "state",
+  "labels",
+  "author",
+  "notes",
+  "contentTruncation",
+] as const;
+
+const githubMetadataKeySchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/,
+    "Metadata keys start with a letter and use only letters, digits, '_', '.' or '-' (at most 64 characters)",
+  )
+  .refine(
+    (key) =>
+      !(GITHUB_RESERVED_METADATA_KEYS as readonly string[]).includes(key),
+    `Metadata keys cannot be one the connector sets itself: ${GITHUB_RESERVED_METADATA_KEYS.join(", ")}`,
+  );
+
+const githubMetadataValueSchema = z.union([
+  z.string().trim().min(1).max(256),
+  z.array(z.string().trim().min(1).max(256)).min(1).max(50),
+]);
+
+/**
+ * One metadata rule for repository files. A file matches when its repository
+ * is listed (or none are) and its path matches one of `paths`. Rules apply in
+ * order: a later match replaces an earlier value for the same key, and notes
+ * accumulate.
+ */
+export const GithubMetadataRuleSchema = z.object({
+  /** `owner/name` entries; absent or empty applies the rule to every repository. */
+  repositories: z
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(/^[^/\\\s]+\/[^/\\\s]+$/, "Use owner/name"),
+    )
+    .max(100)
+    .optional(),
+  /**
+   * Glob patterns relative to the repository root: `*` matches within one
+   * path segment, `**` across segments, `?` one character.
+   */
+  paths: z.array(z.string().trim().min(1).max(512)).min(1).max(50),
+  metadata: z
+    .record(githubMetadataKeySchema, githubMetadataValueSchema)
+    .refine((value) => Object.keys(value).length <= 50, "At most 50 keys")
+    .optional(),
+  notes: z.array(z.string().trim().min(1).max(1000)).max(20).optional(),
+});
+export type GithubMetadataRule = z.infer<typeof GithubMetadataRuleSchema>;
+
 export const GithubConfigSchema = z.object({
   type: GITHUB,
   githubUrl: connectorUrlSchema,
@@ -257,6 +323,12 @@ export const GithubConfigSchema = z.object({
     )
     .optional(),
   labelsToSkip: z.array(z.string()).optional(),
+  /**
+   * Metadata attached to indexed repository files by path. Returned with
+   * search results and usable in a query's document filter. A retrieval hint,
+   * never an access rule: who can read a document is decided separately.
+   */
+  metadataRules: z.array(GithubMetadataRuleSchema).max(100).optional(),
 });
 export type GithubConfig = z.infer<typeof GithubConfigSchema>;
 

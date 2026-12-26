@@ -541,13 +541,24 @@ describe("createFastifyInstance", () => {
     test.each([
       [
         "disk_full",
-        "No space left on device",
+        new Error("No space left on device"),
         "Database storage is full. Ask an administrator to free or expand it.",
         { internal_code: "database_storage_full" },
       ],
       [
+        "too_many_connections",
+        Object.assign(
+          new Error(
+            'remaining connection slots are reserved for roles with privileges of the "pg_use_reserved_connections" role',
+          ),
+          { code: "53300" },
+        ),
+        "Database connection limit reached. Ask an administrator to check database capacity.",
+        { internal_code: "database_connection_limit" },
+      ],
+      [
         "statement_timeout",
-        "canceling statement due to statement timeout",
+        new Error("canceling statement due to statement timeout"),
         "Database query timed out. Retry; if it continues, ask an administrator to check database load.",
         {},
       ],
@@ -557,7 +568,7 @@ describe("createFastifyInstance", () => {
         const app = createFastifyInstance();
         app.get("/test-db-capacity", async () => {
           throw new Error('Failed query: select "secret" from "secrets"', {
-            cause: new Error(cause),
+            cause,
           });
         });
 

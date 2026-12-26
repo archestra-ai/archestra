@@ -10,7 +10,7 @@
 # The official `p4` binary needs glibc, so this image uses Debian 13.
 # The published image needs only Node, glibc and tini. Keep apt and the shell
 # in a throwaway stage, then copy the process reaper into the runtime image.
-FROM dhi.io/debian-base:trixie-debian13-dev@sha256:c821d6a33d76d26c844209ba38b2e014b8a48224f1511d573639c48f47186d6e AS tini-build
+FROM dhi.io/debian-base:trixie-debian13-dev@sha256:6aef1f9cfb661b27c46fb0676e82ee544e47a921ca30278091a6c22ec61ed06a AS tini-build
 RUN apt-get update && apt-get install -y --no-install-recommends tini
 FROM dhi.io/node:24.24.0-1-debian13@sha256:1358b5eba9e6a28d22b27370b7c32ca2a8f5fe83879445978801405a5616d9dd
 COPY --from=tini-build /usr/bin/tini /usr/bin/tini

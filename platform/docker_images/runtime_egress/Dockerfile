@@ -6,7 +6,7 @@
 
 # The tests run in the build. The runtime stage copies the script from here, so
 # an image cannot be built from a script whose tests fail.
-FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:201852f59538a3eb2379227807499f74f03b28476292ef269f39ed8a29e23708 AS test
+FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:1d019043f67854b2ac882fe0a35ed4d4c78fe0649bdb3f48558f4af8848c618a AS test
 WORKDIR /app
 COPY egress.mjs mint.mjs ssh-agent.mjs egress.test.mjs proxy.test.mjs ssh-agent.test.mjs ./
 RUN node --test egress.test.mjs proxy.test.mjs ssh-agent.test.mjs

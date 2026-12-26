@@ -292,8 +292,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=1.0.6 \
- && hermes_commit=bfc3c81caa2837c53baa6930c3c9a458b1c0acc0 \
+    hermes_version=1.0.7 \
+ && hermes_commit=364f6582025d4c9c85690e1030924699f175b02d \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -333,7 +333,7 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  && rm /tmp/hermes-pnpm.tgz \
  && /opt/hermes-python/bin/python3 -c 'import sqlite3, sys; assert sys.version_info[:3] >= (3, 14, 11); assert sqlite3.sqlite_version_info >= (3, 51, 3), sqlite3.sqlite_version' \
  && cd /opt/hermes \
- # Upstream's source package uses 0.0.0; stamp the verified release into its metadata.
+ # Upstream's tag declares a placeholder or an older release; stamp the verified one into its metadata.
  && python3 /tmp/agent-image-patches/hermes-release-version.py /opt/hermes "${hermes_version}" \
  && UV_NO_CONFIG=1 UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy uv-hermes sync --quiet --frozen --no-default-groups --extra mcp \
       --python /opt/hermes-python/bin/python3 --compile-bytecode \
@@ -484,13 +484,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=8d070e81820f9e52950b503e4316c24e72635cda9e83b2c5b988567c2c7d3c22da24bb9a0ae5407c89a6544ce523c16a540526e7a968e74ff8785ec306323ecf ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=e5e86e46bc3781842a0db6ad4d8cce2b29558e5c1a513edb1f15393567fe3c183a6724e5b1f6eeb055a051d73b83b639ac13688ab67b8a5a5a9624ee1c0503f3 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=d4b70314bcdf91c2118462b89f268f2da0128dbdbc4c7c2577e43564b2e28552f5a24d408d1934cbb051cef56f69e7d09ddd670d30326c0baaffafd71aac3c47 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=e649309e7116c339f3682e8173fef9f9af4ae8a417b366cf9a2df481ae1c762ca9f400229e5ba1ddec2740babb42ceb9535302f11a3c1d0139ebe2f00ccbe664 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.128)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.129)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

@@ -145,15 +145,18 @@ const NON_REPORTABLE_API_ERROR_TYPES = new Set([
 ]);
 
 /**
- * Refusals the backend leaves out of its own exception reporting, so they are
- * not filed from this side either:
+ * Refusals the backend has already dealt with in its own exception reporting,
+ * so they are not filed again from this side:
  * - a replica that is shutting down refuses new requests on purpose; the next
  *   request reaches another replica;
- * - a full database disk is the operator's capacity to fix, not a defect.
+ * - a full database disk is the operator's capacity to fix, not a defect;
+ * - a database out of connections is one incident, which the backend reports
+ *   once. From here, every query on screen filed a report of its own.
  */
 const NON_REPORTABLE_API_ERROR_INTERNAL_CODES = new Set([
   "server_draining",
   "database_storage_full",
+  "database_connection_limit",
 ]);
 
 /**

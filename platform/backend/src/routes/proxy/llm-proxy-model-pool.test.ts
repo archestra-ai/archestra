@@ -17,7 +17,7 @@ import {
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
 import type OpenAI from "openai";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { internalCallHeader } from "@/clients/internal-call";
 import config from "@/config";
 import db, { schema } from "@/database";
@@ -62,6 +62,16 @@ describe("Model pools - LLM Proxy", () => {
           // Never answers: only the pool's timeout moves the request on.
           const silent = () => new Promise(() => {});
           return { chat: { completions: { create: silent } } } as never;
+        }
+        if (apiKey === "sk-depleted") {
+          const depleted = () => {
+            throw Object.assign(new Error("You exceeded your current quota"), {
+              status: 429,
+              code: "insufficient_quota",
+              headers: new Headers(),
+            });
+          };
+          return { chat: { completions: { create: depleted } } } as never;
         }
         if (apiKey !== "sk-limited") {
           return createOpenAiTestClient({}) as never;
@@ -1109,6 +1119,82 @@ describe("Model pools - LLM Proxy", () => {
       },
     ]);
   });
+
+  for (const stream of [false, true]) {
+    test(`tells clients when a pool out of credit comes back, instead of letting them retry (stream: ${stream})`, async ({
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const makeKey = async () =>
+        makeLlmProviderApiKey(
+          proxy.organizationId,
+          (await makeSecret({ secret: { apiKey: "sk-depleted" } })).id,
+          { provider: "openai" },
+        );
+      const keys = [await makeKey(), await makeKey()];
+      const { value: virtualKey, virtualKey: virtualKeyRow } =
+        await VirtualApiKeyModel.create({
+          name: "depleted",
+          providerApiKeys: [
+            { provider: "openai", providerApiKeyId: keys[0].id },
+          ],
+        });
+      const pool = await ModelPoolModel.create({
+        organizationId: proxy.organizationId,
+        input: {
+          name: "depleted-pool",
+          cooldownSeconds: 600,
+          members: keys.map((key, index) => ({
+            providerApiKeyId: key.id,
+            modelId: "gpt-4o-mini",
+            priority: index + 1,
+            weight: 1,
+            enabled: true,
+          })),
+        },
+      });
+      await ModelPoolModel.setPoolsForVirtualApiKey({
+        organizationId: proxy.organizationId,
+        virtualApiKeyId: virtualKeyRow.id,
+        poolIds: [pool.id],
+      });
+      // The app's error handler serializes the refusal.
+      const fastify = createFastifyInstance();
+      await fastify.register(openAiProxyRoutes);
+      onTestFinished(() => fastify.close());
+      const send = () =>
+        fastify.inject({
+          method: "POST",
+          url: `/v1/openai/${proxy.id}/chat/completions`,
+          remoteAddress: "203.0.113.5",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${virtualKey}`,
+          },
+          payload: {
+            model: "depleted-pool",
+            stream,
+            messages: [{ role: "user", content: "hello" }],
+          },
+        });
+
+      // The request that finds both accounts empty relays the provider's 429.
+      expect((await send()).statusCode).toBe(429);
+
+      const createClient = vi.mocked(openaiAdapterFactory.createClient);
+      createClient.mockClear();
+      const refused = await send();
+      expect(refused.statusCode, refused.body).toBe(503);
+      expect(refused.json().error.internal_code).toBe(
+        "provider_insufficient_balance",
+      );
+      expect(refused.headers["x-should-retry"]).toBe("false");
+      const retryAfter = Number(refused.headers["retry-after"]);
+      expect(retryAfter).toBeGreaterThan(500);
+      expect(retryAfter).toBeLessThanOrEqual(600);
+      expect(createClient).not.toHaveBeenCalled();
+    });
+  }
 
   test("pools a platform call only when it names the pool", async ({
     makeSecret,

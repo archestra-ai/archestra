@@ -605,6 +605,62 @@ describe("ConnectorSyncService", () => {
     );
   });
 
+  test.for([
+    { batches: "only", documents: [] },
+    {
+      batches: "one of several",
+      documents: [
+        {
+          id: "doc-1",
+          title: "Doc",
+          content: "Text",
+          metadata: {},
+          updatedAt: new Date(),
+        },
+      ],
+    },
+  ])(
+    "a failure's notice is shown on the run ($batches)",
+    async (
+      { documents },
+      { makeOrganization, makeKnowledgeBase, makeKnowledgeBaseConnector },
+    ) => {
+      const org = await makeOrganization();
+      const kb = await makeKnowledgeBase(org.id);
+      const secretId = await createSecret();
+      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
+      await KnowledgeBaseConnectorModel.update(connector.id, { secretId });
+      setupSecret();
+      mockGetConnector.mockReturnValue({
+        estimateTotalItems: vi.fn().mockResolvedValue(1),
+        sync: vi.fn().mockImplementation(() =>
+          (async function* () {
+            yield {
+              documents,
+              failures: [
+                {
+                  itemId: "docs/.archestra/knowledge.yaml",
+                  resource: "metadata_rules",
+                  error: "Rule 1, paths: Must be a list",
+                  itemUnavailable: true,
+                  notice: "Could not use docs/.archestra/knowledge.yaml.",
+                },
+              ],
+              checkpoint: { type: "jira" },
+              hasMore: false,
+            };
+          })(),
+        ),
+      });
+
+      const result = await connectorSyncService.executeSync(connector.id);
+
+      const run = await ConnectorRunModel.findById(result.runId);
+      expect(run?.itemErrors).toBe(1);
+      expect(run?.error).toBe("Could not use docs/.archestra/knowledge.yaml.");
+    },
+  );
+
   test("a later document resolves a provisional cross-identity fetch failure", async ({
     makeOrganization,
     makeKnowledgeBase,

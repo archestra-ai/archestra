@@ -39,6 +39,8 @@ import { knowledgeSourceAccessControlService } from "./source-access-control";
  * fencing epoch (not this string) is what enforces correctness; the owner is a
  * human-readable tie-breaker and heartbeat guard.
  */
+/** Enough to act on; the run log holds the rest. */
+const MAX_RUN_NOTICES = 5;
 const WORKER_ID = `${hostname()}#${process.pid}`;
 
 /**
@@ -288,6 +290,7 @@ class ConnectorSyncService {
     // a fallback that omits the top-level document increments itemErrors so a
     // modified source that was not refreshed cannot leave a green run.
     let itemFetchFailures = 0;
+    const notices = new Set<string>();
     // A domain-wide connector can fail to fetch a source through one identity
     // and then recover it through another. Defer those unavailable-item counts
     // until the generator closes, removing ids that later produce a document.
@@ -539,6 +542,9 @@ class ConnectorSyncService {
           let unavailableItems = 0;
           let provisionalUnavailableItems = 0;
           for (const failure of batch.failures) {
+            if (failure.notice && notices.size < MAX_RUN_NOTICES) {
+              notices.add(failure.notice);
+            }
             if (failure.itemUnavailable && failure.recoverySourceId) {
               if (
                 !recoveredUnavailableSourceIds?.has(failure.recoverySourceId)
@@ -790,7 +796,7 @@ class ConnectorSyncService {
               documentsWithoutText,
               unsupportedItemsSkipped,
             })
-          : null;
+          : [...notices].join("\n\n") || null;
 
         const updated = await ConnectorRunModel.updateIfOwned({
           runId: run.id,
@@ -844,6 +850,7 @@ class ConnectorSyncService {
             documentsProcessed,
             documentsIngested,
             documentsWithoutText,
+            ...(notices.size > 0 ? { error: [...notices].join("\n\n") } : {}),
             logs: options?.getLogOutput?.() ?? null,
           },
           increments: {

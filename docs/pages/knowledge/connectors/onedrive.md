@@ -28,6 +28,9 @@ Let agents answer from the OneDrive for Business drives of the people you pick. 
 Authentication uses an Azure AD app registration with client credentials (OAuth2). The app registration requires the `Files.Read.All` application permission on Microsoft Graph, and admin consent must be granted.
 
 Find **Tenant ID** and **Client ID** under **Microsoft Entra ID → App registrations → your app → Overview**. Copy the client secret **Value** under **Certificates & secrets**, not the secret ID. Enter user principal names or object IDs in **User IDs**.
+
+To tell agents what each file is for, [label files](/docs/knowledge/connectors#label-files) from each user's drive.
+
 ## OneDrive Auto-Sync Permissions
 
 Create one single-tenant application under **Microsoft Entra ID > App registrations**. Add a client secret and copy its **Value**. Add these Microsoft Graph application permissions, then grant tenant-wide admin consent:

@@ -45,7 +45,11 @@ function setupMockClient(connector: OneDriveConnector) {
     select: vi.fn().mockReturnThis(),
     responseType: vi.fn().mockReturnValue({ get: mockGet }),
   };
-  const mockApi = vi.fn().mockReturnValue(mockApiObj);
+  const mockApi = vi.fn((url: string) =>
+    url.includes("/.archestra:")
+      ? { get: vi.fn().mockRejectedValue({ statusCode: 404 }) }
+      : mockApiObj,
+  );
   const mockClient = { api: mockApi };
 
   vi.spyOn(
@@ -148,6 +152,7 @@ describe("OneDriveConnector", () => {
     }) {
       const connector = new OneDriveConnector(0);
       const respond = (url: string): unknown => {
+        if (url.includes("/.archestra:")) throw { statusCode: 404 };
         if (url.endsWith("/content")) return makeFileBuffer("Hello");
         const inSubfolder = url.includes("/items/folder-1/");
         const listsFolders = url.includes("select=id%2Cfolder%2Cfile");
@@ -158,11 +163,15 @@ describe("OneDriveConnector", () => {
           return { value: inSubfolder ? [] : [{ id: "folder-1", folder: {} }] };
         }
         return {
-          value: [
-            inSubfolder
-              ? makeDriveItem("nested", "nested.md")
-              : makeDriveItem("unchanged", "unchanged.md"),
-          ],
+          value: inSubfolder
+            ? [makeDriveItem("nested", "nested.md")]
+            : [
+                makeDriveItem("unchanged", "unchanged.md"),
+                {
+                  ...makeDriveItem("rules", "knowledge.yaml"),
+                  parentReference: { path: "/drives/d/root:/.archestra" },
+                },
+              ],
         };
       };
       vi.spyOn(
@@ -275,6 +284,110 @@ describe("OneDriveConnector", () => {
       });
 
       expect(count).toBe(3);
+    });
+  });
+
+  describe("sync — metadata rules", () => {
+    const rules =
+      'rules: [{ paths: ["Team Docs/"], metadata: { team: docs } }]';
+    const lastSyncedAt = "2030-01-01T00:00:00.000Z";
+
+    async function sync(params: {
+      rulesByUser: Record<string, string>;
+      checkpoint: Record<string, unknown>;
+    }) {
+      const connector = new OneDriveConnector(0);
+      const respond = (url: string): unknown => {
+        const user = url.match(/users\/([^/]+)/)?.[1] ?? "";
+        const userRules = params.rulesByUser[user];
+        if (url.includes("/.archestra:")) {
+          if (userRules === undefined) throw { statusCode: 404 };
+          return { value: [{ id: "rules", name: "knowledge.yaml" }] };
+        }
+        if (url.includes("/items/rules/")) {
+          return new TextEncoder().encode(userRules).buffer;
+        }
+        if (url.endsWith("/content")) return makeFileBuffer("Hello");
+        return {
+          value: [
+            {
+              ...makeDriveItem(`${user}-file`, "guide.md"),
+              parentReference: { path: "/drives/d/root:/Team%20Docs" },
+            },
+          ],
+        };
+      };
+      vi.spyOn(
+        connector as unknown as { getGraphClient: () => unknown },
+        "getGraphClient",
+      ).mockReturnValue({
+        api: (url: string) => {
+          const request = {
+            get: async () => respond(url),
+            responseType: () => request,
+            select: () => request,
+          };
+          return request;
+        },
+      });
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: {
+          ...baseConfig,
+          userIds: ["user-1", "user-2"],
+          recursive: false,
+        },
+        credentials,
+        checkpoint: params.checkpoint,
+      })) {
+        batches.push(batch);
+      }
+      return {
+        documents: batches.flatMap((batch) => batch.documents),
+        failures: batches.flatMap((batch) => batch.failures ?? []),
+        checkpoint: batches[batches.length - 1].checkpoint,
+      };
+    }
+
+    it("relabels only the drive whose rules changed, once", async () => {
+      const first = await sync({
+        rulesByUser: { "user-1": rules },
+        checkpoint: { type: "onedrive", lastSyncedAt },
+      });
+      expect(first.documents.map((doc) => [doc.id, doc.metadata])).toEqual([
+        [
+          "user-1-file",
+          expect.objectContaining({
+            team: "docs",
+            filePath: "Team Docs/guide.md",
+          }),
+        ],
+      ]);
+
+      const second = await sync({
+        rulesByUser: { "user-1": rules },
+        checkpoint: { ...first.checkpoint, lastSyncedAt },
+      });
+      expect(second.documents).toEqual([]);
+    });
+
+    it("an invalid file holds the cursor without blocking other drives", async () => {
+      const result = await sync({
+        rulesByUser: { "user-1": "rules: 1", "user-2": rules },
+        checkpoint: { type: "onedrive", lastSyncedAt },
+      });
+      expect(result.documents.map((doc) => doc.id)).toEqual(["user-2-file"]);
+      expect(result.failures).toEqual([
+        expect.objectContaining({
+          itemId: "user-1/.archestra/knowledge.yaml",
+          itemUnavailable: true,
+        }),
+      ]);
+      expect(result.checkpoint).toEqual({
+        type: "onedrive",
+        lastSyncedAt,
+        metadataRules: { "user-2": expect.any(String) },
+      });
     });
   });
 

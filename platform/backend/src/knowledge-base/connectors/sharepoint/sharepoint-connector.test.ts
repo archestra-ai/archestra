@@ -62,7 +62,11 @@ function setupMockClient(connector: SharePointConnector) {
     get: mockGet,
     responseType: vi.fn().mockReturnValue({ get: mockGet }),
   };
-  const mockApi = vi.fn().mockReturnValue(mockApiObj);
+  const mockApi = vi.fn((url: string) =>
+    url.includes("/.archestra:")
+      ? { get: vi.fn().mockRejectedValue({ statusCode: 404 }) }
+      : mockApiObj,
+  );
   const mockClient = { api: mockApi };
 
   vi.spyOn(
@@ -221,6 +225,7 @@ describe("SharePointConnector", () => {
       const connector = new SharePointConnector(0);
       const respond = (url: string): unknown => {
         if (url.includes("/sites/")) return { id: "site-1" };
+        if (url.includes("/.archestra:")) throw { statusCode: 404 };
         if (url.endsWith("/content")) return makeFileBuffer("Hello");
         const inSubfolder = url.includes("/items/folder-1/");
         const listsFolders = url.includes("select=id%2Cfolder%2Cfile");
@@ -726,6 +731,69 @@ describe("SharePointConnector", () => {
           sourceScope: { metadataField: "driveId", value: "drive-1" },
         },
       ]);
+    });
+  });
+
+  describe("sync — metadata rules", () => {
+    it("labels a library's files and records the rules version", async () => {
+      const connector = new SharePointConnector(0);
+      const respond = (url: string): unknown => {
+        if (url.includes("/.archestra:")) {
+          return { value: [{ id: "rules", name: "knowledge.yaml" }] };
+        }
+        if (url.includes("/items/rules/")) {
+          return new TextEncoder().encode(
+            'rules: [{ paths: ["**"], metadata: { team: docs } }]',
+          ).buffer;
+        }
+        if (url.endsWith("/content")) return makeFileBuffer("Hello");
+        if (url.includes("/drives/")) {
+          return { value: [makeDriveItem("item-1", "guide.md")] };
+        }
+        return { id: "site-1" };
+      };
+      vi.spyOn(
+        connector as unknown as { getGraphClient: () => unknown },
+        "getGraphClient",
+      ).mockReturnValue({
+        api: (url: string) => {
+          const request = {
+            get: async () => respond(url),
+            responseType: () => request,
+          };
+          return request;
+        },
+      });
+
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: {
+          tenantId: "test-tenant-id",
+          siteUrl: "https://tenant.sharepoint.com/sites/test",
+          driveIds: ["drive-1"],
+          recursive: false,
+          includePages: false,
+        },
+        credentials,
+        checkpoint: {
+          type: "sharepoint",
+          lastSyncedAt: "2030-01-01T00:00:00.000Z",
+        },
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches.flatMap((batch) => batch.documents)).toEqual([
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            team: "docs",
+            filePath: "guide.md",
+          }),
+        }),
+      ]);
+      expect(batches[batches.length - 1].checkpoint).toMatchObject({
+        metadataRules: { "drive-1": expect.any(String) },
+      });
     });
   });
 

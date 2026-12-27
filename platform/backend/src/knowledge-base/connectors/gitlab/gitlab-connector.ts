@@ -15,9 +15,20 @@ import { GitlabConfigSchema } from "@/types";
 import { BaseConnector, extractErrorMessage } from "../base-connector";
 import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 import { ConnectorIdentityCache } from "../identity-cache";
+import { MetadataRules } from "../metadata-rules";
 import { nextUpdatedSincePage } from "../overlapping-pages";
 
 const BATCH_SIZE = 50;
+/** Metadata keys this connector writes on files, issues or merge requests. */
+const RESERVED_METADATA_KEYS = [
+  "project",
+  "filePath",
+  "kind",
+  "iid",
+  "state",
+  "labels",
+  "author",
+];
 /** Cap for the per-pass user → profile cache: sized so a normal instance never evicts. */
 const USER_PROFILE_CACHE_MAX_SIZE = 10_000;
 const READBACK_PAGE_SIZE = 200;
@@ -742,6 +753,11 @@ export class GitlabConnector extends BaseConnector {
     const markdownFiles = treeItems.filter(
       (item) => item.type === "blob" && isMarkdownFile(String(item.path ?? "")),
     );
+    const rulesFile = MetadataRules.findRulesFile(
+      treeItems
+        .filter((item) => item.type === "blob")
+        .map((item) => ({ path: String(item.path ?? "") })),
+    );
 
     this.log.info(
       {
@@ -775,6 +791,20 @@ export class GitlabConnector extends BaseConnector {
       return;
     }
 
+    const metadataRules = await this.loadMetadataRules({
+      source: project.pathWithNamespace,
+      findFile: async () => rulesFile,
+      fetchText: (file) => getFileContent(client, project.id, file.path),
+      reservedKeys: RESERVED_METADATA_KEYS,
+    });
+    if (metadataRules === null) {
+      yield {
+        documents: [],
+        failures: this.flushFailures(),
+      };
+      return;
+    }
+
     for (let i = 0; i < markdownFiles.length; i += BATCH_SIZE) {
       const batch = markdownFiles.slice(i, i + BATCH_SIZE);
       const batchNumber = Math.floor(i / BATCH_SIZE) + 1;
@@ -804,7 +834,14 @@ export class GitlabConnector extends BaseConnector {
         });
 
         if (content !== null) {
-          documents.push(markdownFileToDocument(filePath, content, project));
+          documents.push(
+            markdownFileToDocument(
+              filePath,
+              content,
+              project,
+              metadataRules.resolve({ path: filePath, content }),
+            ),
+          );
         }
       }
 
@@ -1052,6 +1089,7 @@ function markdownFileToDocument(
   filePath: string,
   content: string,
   project: GitlabProject,
+  labels: ReturnType<MetadataRules["resolve"]>,
 ): ConnectorDocument {
   const fileName = filePath.split("/").pop() ?? filePath;
   return {
@@ -1060,6 +1098,9 @@ function markdownFileToDocument(
     content,
     sourceUrl: `${project.webUrl}/-/blob/HEAD/${filePath}`,
     metadata: {
+      // The connector's own keys must win: permission sync scopes documents by
+      // `project`.
+      ...labels,
       project: project.pathWithNamespace,
       filePath,
       kind: "markdown_file",

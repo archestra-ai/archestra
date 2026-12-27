@@ -1110,6 +1110,78 @@ describe("GitlabConnector", () => {
       ]);
     });
 
+    test("labels files from the project's metadata rules", async () => {
+      server.use(
+        issuesHandler([[]]),
+        mergeRequestsHandler([[]]),
+        treeHandler([
+          { type: "blob", path: ".archestra/knowledge.yaml" },
+          { type: "blob", path: "docs/guide.md" },
+        ]),
+        fileHandler({
+          contents: {
+            ".archestra/knowledge.yaml":
+              'rules: [{ paths: ["docs/"], metadata: { team: docs } }]',
+            "docs/guide.md": "# Guide",
+          },
+        }),
+      );
+
+      const documents = [];
+      for await (const batch of connector.sync({
+        config: { ...validConfig, includeMarkdownFiles: true },
+        credentials,
+        checkpoint: null,
+      })) {
+        documents.push(...batch.documents);
+      }
+
+      expect(documents.map((document) => document.metadata)).toEqual([
+        {
+          team: "docs",
+          project: "my-group/my-project",
+          filePath: "docs/guide.md",
+          kind: "markdown_file",
+        },
+      ]);
+    });
+
+    test("keeps the indexed copies when the metadata rules are invalid", async () => {
+      server.use(
+        issuesHandler([[]]),
+        mergeRequestsHandler([[]]),
+        treeHandler([
+          { type: "blob", path: ".archestra/knowledge.yaml" },
+          { type: "blob", path: "docs/guide.md" },
+        ]),
+        fileHandler({
+          contents: {
+            ".archestra/knowledge.yaml":
+              "rules: [{ paths: [docs/], metadata: { project: x } }]",
+            "docs/guide.md": "# Guide",
+          },
+        }),
+      );
+
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: { ...validConfig, includeMarkdownFiles: true },
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches.flatMap((batch) => batch.documents)).toEqual([]);
+      expect(batches.flatMap((batch) => batch.failures ?? [])).toEqual([
+        expect.objectContaining({
+          itemId: "my-group/my-project/.archestra/knowledge.yaml",
+          itemUnavailable: true,
+          error: expect.stringContaining("Rule 1, metadata.project"),
+        }),
+      ]);
+    });
+
     test("does not fetch markdown files when includeMarkdownFiles is not set", async () => {
       server.use(issuesHandler([[]]), mergeRequestsHandler([[]]));
 

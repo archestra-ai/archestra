@@ -53,6 +53,9 @@ describe("SharePoint page publication selection", () => {
       http.get(`${graph}/drives/drive-1/root/children`, () =>
         HttpResponse.json({ value: [] }),
       ),
+      http.get(`${graph}/drives/drive-1/:root/:folder/children`, () =>
+        HttpResponse.json({ error: { code: "itemNotFound" } }, { status: 404 }),
+      ),
       http.get(`${graph}/sites/site-1/pages`, ({ request }) => {
         const url = new URL(request.url);
         // Return only selected properties, like Graph: omitting publishingState

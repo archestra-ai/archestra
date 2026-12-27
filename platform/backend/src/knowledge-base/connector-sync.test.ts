@@ -1126,6 +1126,70 @@ describe("ConnectorSyncService", () => {
     expect(chunks.map((chunk) => chunk.content)).toEqual(["original chunk"]);
   });
 
+  test("an upstream listing removes missing documents even when a listed one fails to ingest", async ({
+    makeOrganization,
+    makeKnowledgeBase,
+    makeKnowledgeBaseConnector,
+  }) => {
+    const org = await makeOrganization();
+    const kb = await makeKnowledgeBase(org.id);
+    const secretId = await createSecret();
+    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
+    await KnowledgeBaseConnectorModel.update(connector.id, { secretId });
+    for (const sourceId of ["failing", "deleted"]) {
+      await KbDocumentModel.create({
+        organizationId: org.id,
+        connectorId: connector.id,
+        sourceId,
+        title: sourceId,
+        content: sourceId,
+        contentHash: sourceId,
+        metadata: { repo: "org/docs" },
+      });
+    }
+    setupSecret();
+    mockGetConnector.mockReturnValue({
+      estimateTotalItems: vi.fn().mockResolvedValue(1),
+      sync: vi.fn().mockImplementation(() =>
+        (async function* () {
+          yield {
+            // A null title cannot be stored.
+            documents: [
+              { id: "failing", title: null, content: "new", metadata: {} },
+            ],
+            reconcileScopes: [
+              {
+                metadataFilter: { repo: "org/docs" },
+                // More ids than a statement may have bind parameters.
+                seenSourceIds: [
+                  "failing",
+                  ...Array.from({ length: 70_000 }, (_, i) => `file-${i}`),
+                ],
+                listedUpstream: true,
+              },
+            ],
+            checkpoint: { cursor: "2" },
+            hasMore: false,
+          };
+        })(),
+      ),
+    });
+
+    const result = await connectorSyncService.executeSync(connector.id);
+
+    const run = await ConnectorRunModel.findById(result.runId);
+    expect(run?.status).toBe("completed_with_errors");
+    const remaining = await Promise.all(
+      ["failing", "deleted"].map((sourceId) =>
+        KbDocumentModel.findBySourceId({ connectorId: connector.id, sourceId }),
+      ),
+    );
+    expect(remaining.map((doc) => doc?.sourceId ?? null)).toEqual([
+      "failing",
+      null,
+    ]);
+  });
+
   test("authoritative source-scope reconciliation removes only missing documents in that scope", async ({
     makeOrganization,
     makeKnowledgeBase,

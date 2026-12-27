@@ -6,7 +6,6 @@ import {
   ilike,
   inArray,
   isNull,
-  notInArray,
   or,
   type SQL,
   sql,
@@ -619,7 +618,9 @@ class KbDocumentModel {
           params.seenSourceIds.length > 0
             ? or(
                 isNull(t.sourceId),
-                notInArray(t.sourceId, params.seenSourceIds),
+                // One array parameter: a listing can exceed the number of bind
+                // parameters a statement may have.
+                sql`${t.sourceId} <> ALL(${sql.param(params.seenSourceIds)}::text[])`,
               )
             : undefined,
         ),

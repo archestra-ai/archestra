@@ -753,10 +753,24 @@ export class GitlabConnector extends BaseConnector {
       "Found markdown files in project",
     );
 
+    const reconcileScopes: ConnectorSyncBatch["reconcileScopes"] = [
+      {
+        metadataFilter: {
+          project: project.pathWithNamespace,
+          kind: "markdown_file",
+        },
+        seenSourceIds: markdownFiles.map((file) =>
+          gitlabFileSourceId(project, String(file.path)),
+        ),
+        listedUpstream: true,
+      },
+    ];
+
     if (markdownFiles.length === 0) {
       yield {
         documents: [],
         failures: this.flushFailures(),
+        reconcileScopes,
       };
       return;
     }
@@ -813,6 +827,7 @@ export class GitlabConnector extends BaseConnector {
       yield {
         documents,
         failures,
+        ...(hasMoreFiles ? {} : { reconcileScopes }),
       };
     }
   }
@@ -1029,6 +1044,10 @@ async function getFileContent(
   return Buffer.from(String(file.content), "base64").toString("utf-8");
 }
 
+function gitlabFileSourceId(project: GitlabProject, path: string): string {
+  return `${project.pathWithNamespace}#file:${path}`;
+}
+
 function markdownFileToDocument(
   filePath: string,
   content: string,
@@ -1036,7 +1055,7 @@ function markdownFileToDocument(
 ): ConnectorDocument {
   const fileName = filePath.split("/").pop() ?? filePath;
   return {
-    id: `${project.pathWithNamespace}#file:${filePath}`,
+    id: gitlabFileSourceId(project, filePath),
     title: `${fileName} (${project.pathWithNamespace})`,
     content,
     sourceUrl: `${project.webUrl}/-/blob/HEAD/${filePath}`,

@@ -1078,6 +1078,38 @@ describe("GitlabConnector", () => {
       expect(mdDocs[1].content).toBe("# Guide\nSome guide content");
     });
 
+    test("hands over the file listing for cleanup", async () => {
+      server.use(
+        issuesHandler([[]]),
+        mergeRequestsHandler([[]]),
+        treeHandler([
+          { type: "blob", path: "README.md" },
+          { type: "blob", path: "src/index.ts" },
+        ]),
+        fileHandler({ contents: { "README.md": "# README" } }),
+      );
+
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: { ...validConfig, includeMarkdownFiles: true },
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual([
+        {
+          metadataFilter: {
+            project: "my-group/my-project",
+            kind: "markdown_file",
+          },
+          seenSourceIds: ["my-group/my-project#file:README.md"],
+          listedUpstream: true,
+        },
+      ]);
+    });
+
     test("does not fetch markdown files when includeMarkdownFiles is not set", async () => {
       server.use(issuesHandler([[]]), mergeRequestsHandler([[]]));
 

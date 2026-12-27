@@ -501,19 +501,27 @@ class ConnectorSyncService {
         // loss. Throw before reconciliation/checkpoint so the source page is
         // replayed at least once.
         for (const scope of batch.reconcileScopes ?? []) {
-          const failed = scope.seenSourceIds.find((sourceId) =>
-            failedSourceIds.has(sourceId),
-          );
+          const failed =
+            !scope.listedUpstream &&
+            scope.seenSourceIds.find((sourceId) =>
+              failedSourceIds.has(sourceId),
+            );
           if (failed) {
             throw new Error(
               `Cannot reconcile source scope after failed document ${failed}`,
             );
           }
-          await KbDocumentModel.deleteMissingFromMetadataScope({
+          const removed = await KbDocumentModel.deleteMissingFromMetadataScope({
             connectorId,
             metadataFilter: scope.metadataFilter,
             seenSourceIds: scope.seenSourceIds,
           });
+          if (removed > 0) {
+            runLog.info(
+              { removed, scope: scope.metadataFilter },
+              "Removed documents that no longer exist upstream",
+            );
+          }
         }
         if (batch.completionSweep) {
           await KbDocumentModel.deleteOutsideMetadataGeneration({

@@ -36,6 +36,7 @@ import {
 } from "../base-connector";
 import { extractTextFromDocx } from "../docx-text-extractor";
 import {
+  DriveListing,
   type FolderTraversalAdapter,
   traverseFolders,
 } from "../folder-traversal";
@@ -854,6 +855,7 @@ export class SharePointConnector extends BaseConnector {
       imageMimeTypes,
     } = params;
 
+    const listing = new DriveListing({ driveId });
     const adapter: FolderTraversalAdapter = {
       listDirectSubfolders: (parentId) =>
         this.listDirectSubfolders({
@@ -865,7 +867,7 @@ export class SharePointConnector extends BaseConnector {
     };
 
     const folderGen = traverseFolders(
-      adapter,
+      listing.watch(adapter),
       { rootFolderId: "root", recursive, maxDepth },
       this.log,
     );
@@ -884,6 +886,8 @@ export class SharePointConnector extends BaseConnector {
         progress,
         syncFrom,
         batchSize,
+        listing,
+        isLastFolder: !hasMoreFolders,
         hasMoreFolders: hasMoreFolders || hasMoreDrives,
         imageMimeTypes,
       });
@@ -901,6 +905,8 @@ export class SharePointConnector extends BaseConnector {
     };
     syncFrom: string | undefined;
     batchSize: number;
+    listing: DriveListing;
+    isLastFolder: boolean;
     hasMoreFolders: boolean;
     imageMimeTypes: ReadonlySet<string>;
   }): AsyncGenerator<ConnectorSyncBatch> {
@@ -912,6 +918,8 @@ export class SharePointConnector extends BaseConnector {
       progress,
       syncFrom,
       batchSize,
+      listing,
+      isLastFolder,
       hasMoreFolders,
       imageMimeTypes,
     } = params;
@@ -933,6 +941,16 @@ export class SharePointConnector extends BaseConnector {
         throw new Error(
           `Drive items query failed: ${extractErrorMessage(error)}`,
         );
+      }
+
+      for (const item of result.value) {
+        if (
+          item.file &&
+          !item.folder &&
+          isSupportedFile(item.name, imageMimeTypes)
+        ) {
+          listing.add(item.id);
+        }
       }
 
       const items = result.value.filter(
@@ -1025,6 +1043,9 @@ export class SharePointConnector extends BaseConnector {
           previousLastSyncedAt: checkpointAt,
         }),
         hasMore,
+        ...(isLastFolder && !hasMorePages
+          ? { reconcileScopes: listing.reconcileScopes() }
+          : {}),
       };
     }
   }

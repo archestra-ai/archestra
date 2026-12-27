@@ -28,6 +28,7 @@ import {
 } from "./p4-protections";
 import {
   isConnectionLevelError,
+  isDeletedAction,
   P4ApiError,
   type P4DepotFile,
   P4FileTooLargeError,
@@ -53,8 +54,9 @@ import { getP4ShimConnection } from "./p4-shim-service";
  *   checkpoint after every batch and resumes partial/time-boxed runs from it,
  *   so an interrupted sweep continues where it stopped instead of restarting.
  *
- * File deletions are not propagated on incremental syncs (the sync pipeline
- * has no delete channel); a force re-sync rebuilds the corpus from scratch.
+ * A file deleted since the last sweep is listed with its delete revision and
+ * its document is removed. Obliterated files leave no revision behind; a force
+ * re-sync rebuilds the corpus from scratch.
  *
  * `estimateTotalItems` deliberately stays at the inherited null: producing a
  * count would require the same `/v0/file/revisions` listing the sweep itself
@@ -570,9 +572,12 @@ export class PerforceConnector extends BaseConnector {
     const byDepotFile = new Map<string, P4DepotFile>();
     const skippedNonText = new Map<string, string>();
     for (const filespec of filespecs) {
-      for (const file of await client.files([filespec])) {
+      for (const file of await client.files([filespec], {
+        // A first sweep has nothing indexed to remove.
+        includeDeleted: checkpoint.lastChangelist !== undefined,
+      })) {
         if (isExcluded(file.depotFile, config.excludePaths)) continue;
-        if (!isTextFileType(file.type)) {
+        if (!isDeletedAction(file.action) && !isTextFileType(file.type)) {
           skippedNonText.set(file.depotFile, file.type);
           continue;
         }
@@ -582,6 +587,11 @@ export class PerforceConnector extends BaseConnector {
         }
       }
     }
+
+    const deletedFiles = [...byDepotFile.values()].filter((file) =>
+      isDeletedAction(file.action),
+    );
+    for (const { depotFile } of deletedFiles) byDepotFile.delete(depotFile);
 
     // Resumed continuations rebuild the same candidate list; only the fresh
     // sweep reports the skips so they are not double-counted. Deduped by
@@ -593,6 +603,14 @@ export class PerforceConnector extends BaseConnector {
           name: depotFile,
           reason: `unsupported Perforce filetype "${fileType}"`,
           category: "unsupported_type",
+        });
+      }
+      for (const { depotFile } of deletedFiles) {
+        this.trackSkipped({
+          itemId: depotFile,
+          name: depotFile,
+          reason: "Deleted from the depot",
+          category: "removed_upstream",
         });
       }
     }

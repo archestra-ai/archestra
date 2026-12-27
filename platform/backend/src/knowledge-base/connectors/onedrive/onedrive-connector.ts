@@ -31,6 +31,7 @@ import {
 } from "../base-connector";
 import { extractTextFromDocx } from "../docx-text-extractor";
 import {
+  DriveListing,
   type FolderTraversalAdapter,
   traverseFolders,
 } from "../folder-traversal";
@@ -608,13 +609,14 @@ export class OneDriveConnector extends BaseConnector {
 
     const rootItemId = config.folderId ?? "root";
 
+    const listing = new DriveListing({ userId });
     const adapter: FolderTraversalAdapter = {
       listDirectSubfolders: (folderId) =>
         this.listDirectSubfolders({ client, userId, folderId }),
     };
 
     const folderGen = traverseFolders(
-      adapter,
+      listing.watch(adapter),
       { rootFolderId: rootItemId, recursive, maxDepth },
       this.log,
     );
@@ -634,6 +636,8 @@ export class OneDriveConnector extends BaseConnector {
         batchSize,
         imageMimeTypes,
         fileTypes,
+        listing,
+        isLastFolder: !hasMoreFolders,
         hasMoreFolders: hasMoreFolders || hasMoreUsers,
       });
     }
@@ -651,6 +655,8 @@ export class OneDriveConnector extends BaseConnector {
     batchSize: number;
     imageMimeTypes: ReadonlySet<string>;
     fileTypes: string[] | undefined;
+    listing: DriveListing;
+    isLastFolder: boolean;
     hasMoreFolders: boolean;
   }): AsyncGenerator<ConnectorSyncBatch> {
     const {
@@ -662,6 +668,8 @@ export class OneDriveConnector extends BaseConnector {
       batchSize,
       imageMimeTypes,
       fileTypes,
+      listing,
+      isLastFolder,
       hasMoreFolders,
     } = params;
 
@@ -679,6 +687,16 @@ export class OneDriveConnector extends BaseConnector {
         throw new Error(
           `OneDrive items query failed for user ${userId}: ${extractErrorMessage(error)}`,
         );
+      }
+
+      for (const item of result.value) {
+        if (
+          item.file &&
+          !item.folder &&
+          isSupportedFile(item.name, imageMimeTypes, fileTypes)
+        ) {
+          listing.add(item.id);
+        }
       }
 
       const files = result.value.filter(
@@ -764,6 +782,9 @@ export class OneDriveConnector extends BaseConnector {
           previousLastSyncedAt: checkpointAt,
         }),
         hasMore,
+        ...(isLastFolder && !hasMorePages
+          ? { reconcileScopes: listing.reconcileScopes() }
+          : {}),
       };
     }
   }

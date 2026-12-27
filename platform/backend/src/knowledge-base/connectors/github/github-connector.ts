@@ -461,6 +461,7 @@ export class GithubConnector extends BaseConnector {
     );
 
     let treeItems: RepositoryFile[];
+    let reconcileScopes: ConnectorSyncBatch["reconcileScopes"];
     try {
       const treeResponse = await octokit.rest.git.getTree({
         owner: repo.owner,
@@ -504,6 +505,16 @@ export class GithubConnector extends BaseConnector {
           { repo: repoFullName, branch, treeSha },
           "Repository tree was truncated by GitHub, some files will not be indexed",
         );
+      } else {
+        reconcileScopes = [
+          {
+            metadataFilter: { repo: repoFullName, kind: "repository_file" },
+            seenSourceIds: treeItems.map((file) =>
+              githubFileSourceId(repo.name, file.path),
+            ),
+            listedUpstream: true,
+          },
+        ];
       }
 
       this.log.info(
@@ -536,6 +547,7 @@ export class GithubConnector extends BaseConnector {
       yield {
         documents: [],
         failures: this.flushFailures(),
+        reconcileScopes,
       };
       return;
     }
@@ -624,6 +636,7 @@ export class GithubConnector extends BaseConnector {
         documents,
         failures,
         skipped,
+        ...(hasMoreFiles ? {} : { reconcileScopes }),
       };
     }
   }

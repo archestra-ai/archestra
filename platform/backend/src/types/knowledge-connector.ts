@@ -1104,6 +1104,12 @@ export interface ConnectorSyncBatch {
   reconcileScopes?: Array<{
     metadataFilter: Record<string, string>;
     seenSourceIds: string[];
+    /**
+     * `seenSourceIds` is a complete upstream listing, not the documents this
+     * run produced. An item that failed to ingest is then still known to
+     * exist, so its failure does not stop the reconciliation.
+     */
+    listedUpstream?: boolean;
   }>;
   /** Completion-gated full-baseline sweep using a connector-owned metadata generation. */
   completionSweep?: {

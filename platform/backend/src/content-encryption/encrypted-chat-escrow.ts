@@ -10,6 +10,7 @@ import {
   randomBytes,
 } from "node:crypto";
 import config from "@/config";
+import logger from "@/logging";
 import type { EncryptedChatEscrowBlob } from "@/types";
 
 /**
@@ -61,7 +62,12 @@ export function verifyEncryptedChatConfig(): void {
   const pem = config.encryptedChat.escrowPublicKey;
   if (!pem) return;
   // Throws with the parse/size/type problem named.
-  loadEscrowKey(pem);
+  const key = loadEscrowKey(pem);
+  if (key.asymmetricKeyType === "rsa") {
+    logger.warn(
+      "ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY is an RSA key, which is not quantum-resistant. Use an ML-KEM-1024 key for new encrypted chats.",
+    );
+  }
 }
 
 /**

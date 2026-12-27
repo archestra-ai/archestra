@@ -7,9 +7,8 @@
 /// reqwest client in this addon draws on the default: external services,
 /// telemetry export and reporting. ring has no ML-KEM, so that traffic would be
 /// open to "harvest now, decrypt later". Installing aws-lc-rs first wins: the
-/// first install sticks and OpenAPPA's later install is a no-op. Archestra's
-/// Rust build already compiles aws-lc-rs for the sandbox addon, so this adds no
-/// toolchain.
+/// first install sticks and OpenAPPA's later install is a no-op. This workspace
+/// already compiles aws-lc-rs, so this adds no toolchain.
 ///
 /// Idempotent: a second call, or a race lost to another installer, leaves a
 /// provider in place either way.

@@ -23,6 +23,26 @@ Gateway OAuth discovery uses the configured public URLs. An unconfigured host fa
 
 If a reverse proxy requires sign-in, let `/connect.md`, `/llms.txt`, and setup endpoints under `/api/client-connections` and `/api/connection-setups/script` load without a browser session. Also allow `/v1/connection-instructions` through; it checks the installation credential and current access itself.
 
+## Post-Quantum TLS
+
+Traffic recorded today can be decrypted years later, once a quantum computer can break today's key exchange. The hybrid `X25519MLKEM768` key exchange in TLS 1.3 closes that gap.
+
+Archestra offers it first on the connections it opens: to model providers, MCP servers, identity providers, and PostgreSQL. So does the `archestra` program on users' computers. A server that lacks it gets the classical key exchange, so nothing breaks.
+
+Two parts are yours:
+
+- **Ingress:** Archestra does not terminate TLS, so your ingress or load balancer decides what browsers and clients get. Turn on TLS 1.3 with `X25519MLKEM768` there, then check it with OpenSSL 3.5 or later:
+
+  ```bash
+  openssl s_client -connect archestra.example.com:443 -tls1_3 -groups X25519MLKEM768 </dev/null
+  ```
+
+  A ready endpoint prints `Negotiated TLS1.3 group: X25519MLKEM768`.
+
+- **Encrypted chats:** use an ML-KEM-1024 [escrow key](/docs/admin/content-encryption#key-escrow).
+
+Sign-in tokens keep their classical signatures (RS256). A recorded token is no use once it expires, and identity providers cannot verify post-quantum signatures yet.
+
 ## Public Webhook Endpoints
 
 Archestra's web app and APIs can stay on your private network. A few integrations call Archestra from the internet, so expose their webhook paths and nothing else.

@@ -22,6 +22,7 @@ Test an exact release in staging before applying it to production.
 Configure [Networking](/docs/admin/deployment/networking#public-urls-and-ingress) before exposing the instance.
 
 - Use HTTPS and configure the public UI and API URLs to match your ingress.
+- Turn on [post-quantum key exchange](/docs/admin/deployment/networking#post-quantum-tls) at your ingress.
 - Test a streaming model request and an MCP tool call through the public endpoint. Set proxy timeouts for long responses.
 - For MCP Apps that need persistent browser storage, configure a [sandbox domain](/docs/admin/deployment/networking#mcp-apps-sandbox).
 

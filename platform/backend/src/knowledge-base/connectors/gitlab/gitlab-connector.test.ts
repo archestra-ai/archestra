@@ -1145,7 +1145,7 @@ describe("GitlabConnector", () => {
         expect.objectContaining({
           itemId: "my-group/my-project/.archestra/knowledge.yaml",
           itemUnavailable: true,
-          error: expect.stringContaining("rules.0.metadata.project"),
+          error: expect.stringContaining("Rule 1, metadata.project"),
         }),
       ]);
     });

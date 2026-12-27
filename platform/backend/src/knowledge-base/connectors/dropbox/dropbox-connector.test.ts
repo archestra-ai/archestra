@@ -5,6 +5,7 @@ import { DropboxConnector } from "./dropbox-connector";
 
 // ===== Mock dropbox SDK =====
 const mockFilesListFolder = vi.fn();
+const mockListRulesFolder = vi.fn();
 const mockFilesListFolderContinue = vi.fn();
 const mockFilesListFolderGetLatestCursor = vi.fn();
 const mockFilesDownload = vi.fn();
@@ -46,6 +47,10 @@ vi.mock("dropbox", () => {
     teamTokenGetAuthenticatedAdmin = (...args: unknown[]) =>
       mockTeamTokenGetAuthenticatedAdmin(...args);
     filesListFolder = (...args: unknown[]) => {
+      // No rules file unless a test provides one.
+      if ((args[0] as { path: string }).path === "/.archestra") {
+        return mockListRulesFolder();
+      }
       this.record("filesListFolder");
       return mockFilesListFolder(...args);
     };
@@ -173,6 +178,11 @@ const credentials = { apiToken: "test-dropbox-token" };
 describe("DropboxConnector", () => {
   beforeEach(() => {
     mockFilesListFolder.mockReset();
+    mockListRulesFolder.mockReset();
+    mockListRulesFolder.mockRejectedValue({
+      status: 409,
+      error: { error_summary: "path/not_found/..." },
+    });
     mockFilesListFolderContinue.mockReset();
     mockFilesListFolderGetLatestCursor.mockReset();
     mockFilesDownload.mockReset();
@@ -698,6 +708,71 @@ describe("DropboxConnector", () => {
       expect(new Date(String(cp.lastSyncedAt)).getTime()).toBeGreaterThan(
         new Date("2024-01-01T00:00:00Z").getTime(),
       );
+    });
+  });
+
+  describe("sync — metadata rules", () => {
+    async function syncWithRules(params: {
+      rules: string;
+      checkpoint: Record<string, unknown> | null;
+    }) {
+      const rulesFile = makeFile("id:rules", "knowledge.yaml", {
+        pathDisplay: "/.archestra/knowledge.yaml",
+      });
+      mockListRulesFolder.mockResolvedValue(makeListFolderResult([rulesFile]));
+      mockFilesListFolder.mockResolvedValue(
+        makeListFolderResult([makeFile("id:1", "guide.md")]),
+      );
+      mockFilesListFolderContinue.mockResolvedValue(makeContinueResult([]));
+      mockFilesDownload.mockImplementation(async ({ path }) =>
+        makeDownloadResult(path === "id:rules" ? params.rules : "# Guide"),
+      );
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of new DropboxConnector(0).sync({
+        config: { recursive: false },
+        credentials: { apiToken: "test-token" },
+        checkpoint: params.checkpoint,
+      })) {
+        batches.push(batch);
+      }
+      return batches;
+    }
+    const rules = 'rules: [{ paths: ["docs/"], metadata: { team: docs } }]';
+
+    it("relabels unchanged files once when the rules change", async () => {
+      const first = await syncWithRules({
+        rules,
+        checkpoint: {
+          type: "dropbox",
+          cursor: "cursor-old",
+          lastSyncedAt: "2030-01-01T00:00:00.000Z",
+        },
+      });
+      expect(
+        first.flatMap((batch) => batch.documents).map((doc) => doc.metadata),
+      ).toEqual([
+        expect.objectContaining({ team: "docs", filePath: "docs/guide.md" }),
+      ]);
+
+      mockFilesListFolder.mockClear();
+      const second = await syncWithRules({
+        rules,
+        checkpoint: first[first.length - 1].checkpoint,
+      });
+      expect(second.flatMap((batch) => batch.documents)).toEqual([]);
+      expect(mockFilesListFolder).not.toHaveBeenCalled();
+    });
+
+    it("keeps its place while the rules are invalid", async () => {
+      const checkpoint = { type: "dropbox", cursor: "cursor-old" };
+      const batches = await syncWithRules({ rules: "rules: 1", checkpoint });
+      expect(batches).toHaveLength(1);
+      expect(batches[0]).toMatchObject({
+        documents: [],
+        checkpoint,
+        hasMore: false,
+        failures: [{ itemUnavailable: true }],
+      });
     });
   });
 

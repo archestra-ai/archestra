@@ -207,6 +207,12 @@ const GroupedPassCheckpointFields = {
   passGroupUpdatedAfter: z.string().optional(),
 };
 
+/**
+ * Version of the metadata rules each drive, account or depot path was last read
+ * with. Files are read again in full when it changes.
+ */
+const MetadataRulesFingerprintsSchema = z.record(z.string(), z.string());
+
 // ===== GitHub Config & Checkpoint =====
 
 export const GithubConfigSchema = z.object({
@@ -369,6 +375,7 @@ export type SharePointConfig = z.infer<typeof SharePointConfigSchema>;
 export const SharePointCheckpointSchema = z.object({
   type: SHAREPOINT,
   lastSyncedAt: z.string().optional(),
+  metadataRules: MetadataRulesFingerprintsSchema.optional(),
 });
 export type SharePointCheckpoint = z.infer<typeof SharePointCheckpointSchema>;
 
@@ -648,6 +655,7 @@ export type DropboxConfig = z.infer<typeof DropboxConfigSchema>;
 export const DropboxCheckpointSchema = z.object({
   type: DROPBOX,
   lastSyncedAt: z.string().optional(),
+  metadataRules: MetadataRulesFingerprintsSchema.optional(),
   cursor: z.string().optional(),
   /** Root cursor of an unfinished full walk; becomes `cursor` once it finishes. */
   pendingCursor: z.string().optional(),
@@ -672,6 +680,7 @@ export type OneDriveConfig = z.infer<typeof OneDriveConfigSchema>;
 export const OneDriveCheckpointSchema = z.object({
   type: ONEDRIVE,
   lastSyncedAt: z.string().optional(),
+  metadataRules: MetadataRulesFingerprintsSchema.optional(),
 });
 export type OneDriveCheckpoint = z.infer<typeof OneDriveCheckpointSchema>;
 
@@ -773,6 +782,7 @@ export type PerforceConfig = z.infer<typeof PerforceConfigSchema>;
 export const PerforceCheckpointSchema = z.object({
   type: PERFORCE,
   lastSyncedAt: z.string().optional(),
+  metadataRules: MetadataRulesFingerprintsSchema.optional(),
   /** Committed cursor: every submitted changelist up to here is fully ingested. */
   lastChangelist: z.number().int().nonnegative().optional(),
   /**
@@ -1044,6 +1054,8 @@ export interface ConnectorItemFailure {
    * error instead of double-counting a source that was ultimately ingested.
    */
   recoverySourceId?: string;
+  /** Explains, to the person reading the run, a failure they can fix themselves. */
+  notice?: string;
 }
 
 /**

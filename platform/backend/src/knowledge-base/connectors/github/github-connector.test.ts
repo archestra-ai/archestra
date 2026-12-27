@@ -1757,7 +1757,7 @@ rules:
           expect.objectContaining({
             itemId: "test-org/my-repo/.archestra/knowledge.yaml",
             itemUnavailable: true,
-            error: expect.stringContaining("rules.0.paths"),
+            error: expect.stringContaining("Rule 1, paths"),
           }),
         ]);
       });

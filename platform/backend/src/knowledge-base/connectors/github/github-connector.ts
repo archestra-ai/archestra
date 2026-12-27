@@ -562,12 +562,10 @@ export class GithubConnector extends BaseConnector {
 
     const metadataRules = await this.loadMetadataRules({
       source: repoFullName,
-      file: rulesFile,
+      findFile: async () => rulesFile,
+      fetchText: async (file) =>
+        (await getFileContent(octokit, repo, file)).toString("utf-8"),
       reservedKeys: RESERVED_METADATA_KEYS,
-      fetchText: async () =>
-        rulesFile
-          ? (await getFileContent(octokit, repo, rulesFile)).toString("utf-8")
-          : "",
     });
     if (metadataRules === null) {
       yield {

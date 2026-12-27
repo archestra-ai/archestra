@@ -1,19 +1,24 @@
+import { createHash } from "node:crypto";
 import { FAILSAFE_SCHEMA, load } from "js-yaml";
 import { z } from "zod";
 
 /**
  * Labels for a source's files, read from a rules file kept at the root of the
- * source itself. For connectors that index files by path: parse the rules once
- * per repository, then resolve each file and spread the result into its
- * document metadata before the connector's own keys. Load them through
- * `BaseConnector.loadMetadataRules`.
+ * source itself. For connectors that index files by path: load the rules once
+ * per repository, drive or depot path with `BaseConnector.loadMetadataRules`,
+ * then resolve each file and spread the result into its document metadata
+ * before the connector's own keys.
+ *
+ * A connector that reads only changed files must also re-read everything when
+ * `fingerprint` differs from the one its checkpoint holds, or unchanged files
+ * would keep their old labels.
  */
 export class MetadataRules {
   static readonly MAX_BYTES = 64 * 1024;
-  static readonly NONE = new MetadataRules([], []);
+  static readonly NONE = new MetadataRules([], [], undefined);
 
   /** In order of preference. */
-  private static readonly PATHS = [
+  static readonly PATHS = [
     ".archestra/knowledge.yaml",
     ".archestra/knowledge.yml",
   ];
@@ -22,6 +27,8 @@ export class MetadataRules {
     private readonly rules: CompiledRule[],
     /** Front matter fields copied from Markdown files; empty reads none. */
     private readonly frontMatter: string[],
+    /** Identifies this version of the rules; undefined without a rules file. */
+    readonly fingerprint: string | undefined,
   ) {}
 
   static isRulesFile(path: string): boolean {
@@ -55,9 +62,7 @@ export class MetadataRules {
       "contentTruncation",
     ]).safeParse(load(text, { schema: FAILSAFE_SCHEMA }));
     if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      const path = issue.path.join(".");
-      throw new Error(path ? `${path}: ${issue.message}` : issue.message);
+      throw new Error(describeIssue(parsed.error.issues[0]));
     }
     return new MetadataRules(
       (parsed.data.rules ?? []).map((rule) => ({
@@ -66,6 +71,7 @@ export class MetadataRules {
         notes: rule.notes ?? [],
       })),
       parsed.data.frontMatter ?? [],
+      createHash("sha256").update(text).digest("base64url").slice(0, 22),
     );
   }
 
@@ -105,7 +111,12 @@ export class MetadataRules {
  * small file expand to millions of entries.
  */
 function boundedArray<T extends z.ZodType>(item: T, max: number, min = 1) {
-  return z.array(z.unknown()).min(min).max(max).pipe(z.array(item));
+  const message = `Must be a list of ${min}-${max} entries`;
+  return z
+    .array(z.unknown(), message)
+    .min(min, message)
+    .max(max, message)
+    .pipe(z.array(item));
 }
 
 const MetadataTextSchema = z.string().trim().min(1).max(256);
@@ -147,6 +158,18 @@ function makeRulesFileSchema(reservedKeys: string[]) {
       message,
     )
     .refine((file) => file.rules || file.frontMatter, message);
+}
+
+/** `rules.0.metadata.tier` reads as "Rule 1, metadata.tier" to its author. */
+function describeIssue(issue: z.core.$ZodIssue): string {
+  const [section, index, ...rest] = issue.path;
+  const where =
+    section === "rules" && typeof index === "number"
+      ? [`Rule ${index + 1}`, rest.join(".")].filter(Boolean).join(", ")
+      : issue.path.join(".");
+  const message =
+    issue.code === "invalid_key" ? issue.issues[0].message : issue.message;
+  return where ? `${where}: ${message}` : message;
 }
 
 type CompiledRule = {

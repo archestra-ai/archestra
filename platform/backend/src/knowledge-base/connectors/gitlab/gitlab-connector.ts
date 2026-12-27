@@ -753,9 +753,11 @@ export class GitlabConnector extends BaseConnector {
     const markdownFiles = treeItems.filter(
       (item) => item.type === "blob" && isMarkdownFile(String(item.path ?? "")),
     );
-    const rulesPath = MetadataRules.findRulesFile(
-      treeItems.filter((item) => item.type === "blob"),
-    )?.path;
+    const rulesFile = MetadataRules.findRulesFile(
+      treeItems
+        .filter((item) => item.type === "blob")
+        .map((item) => ({ path: String(item.path ?? "") })),
+    );
 
     this.log.info(
       {
@@ -777,9 +779,9 @@ export class GitlabConnector extends BaseConnector {
 
     const metadataRules = await this.loadMetadataRules({
       source: project.pathWithNamespace,
-      file: rulesPath ? { path: rulesPath } : undefined,
+      findFile: async () => rulesFile,
+      fetchText: (file) => getFileContent(client, project.id, file.path),
       reservedKeys: RESERVED_METADATA_KEYS,
-      fetchText: () => getFileContent(client, project.id, rulesPath),
     });
     if (metadataRules === null) {
       yield {

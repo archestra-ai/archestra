@@ -1425,8 +1425,34 @@ function stripDepotPathSuffix(path: string): string {
   return normalized.replace(/\/+$/, "");
 }
 
+/** What still exists in (part of) a source; see `Connector.listUpstream`. */
+export interface UpstreamListing {
+  /** The stored documents this listing speaks for; empty means all of them. */
+  metadataFilter: Record<string, string>;
+  /** Source id of every item that exists. Extra ids do no harm. */
+  sourceIds: string[];
+  /**
+   * For a listing that may leave out items that exist: which of the documents
+   * missing from it are really gone. Throw when that cannot be told.
+   */
+  confirmDeleted?: (
+    documents: { sourceId: string; metadata: Record<string, unknown> }[],
+  ) => Promise<string[]>;
+}
+
 export interface Connector {
   type: ConnectorType;
+
+  /**
+   * List the ids of everything that exists upstream, without content, so that
+   * documents of deleted items can be removed. For connectors whose sync does
+   * not already learn of deletions. Do not apply time limits: an old item still
+   * exists. Throw when a listing is incomplete.
+   */
+  listUpstream?(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing>;
 
   validateConfig(
     config: Record<string, unknown>,

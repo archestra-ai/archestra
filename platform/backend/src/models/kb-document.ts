@@ -629,6 +629,31 @@ class KbDocumentModel {
     return result.length;
   }
 
+  /** The documents of a scope that `seenSourceIds` does not account for. */
+  static async findMissingFromMetadataScope(params: {
+    connectorId: string;
+    metadataFilter: Record<string, string>;
+    seenSourceIds: string[];
+  }): Promise<{ sourceId: string; metadata: Record<string, unknown> }[]> {
+    const t = schema.kbDocumentsTable;
+    const rows = await db
+      .select({ sourceId: t.sourceId, metadata: t.metadata })
+      .from(t)
+      .where(
+        and(
+          eq(t.connectorId, params.connectorId),
+          ...Object.entries(params.metadataFilter).map(
+            ([key, value]) => sql`${t.metadata}->>${key} = ${value}`,
+          ),
+          // One array parameter; see deleteMissingFromMetadataScope.
+          sql`${t.sourceId} <> ALL(${sql.param(params.seenSourceIds)}::text[])`,
+        ),
+      );
+    return rows.flatMap(({ sourceId, metadata }) =>
+      sourceId ? [{ sourceId, metadata: metadata ?? {} }] : [],
+    );
+  }
+
   /** Completion-gated full-baseline sweep for connector-owned generations. */
   static async deleteOutsideMetadataGeneration(params: {
     connectorId: string;

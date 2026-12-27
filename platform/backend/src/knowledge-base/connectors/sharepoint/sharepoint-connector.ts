@@ -1214,6 +1214,7 @@ export class SharePointConnector extends BaseConnector {
       pagePublicationStatus,
     } = params;
 
+    const listing = new DriveListing({ siteId });
     let url = buildSitePagesUrl(siteId, batchSize);
     let hasMore = true;
     let batchIndex = 0;
@@ -1245,6 +1246,7 @@ export class SharePointConnector extends BaseConnector {
       };
 
       for (const page of result.value) {
+        listing.add(`page-${page.id}`);
         if (!matchesPagePublicationStatus(page, pagePublicationStatus)) {
           excludePage(page);
           continue;
@@ -1312,7 +1314,10 @@ export class SharePointConnector extends BaseConnector {
 
       yield {
         documents,
-        reconcileScopes,
+        reconcileScopes: [
+          ...reconcileScopes,
+          ...(hasMore ? [] : (listing.reconcileScopes() ?? [])),
+        ],
         failures: this.flushFailures(),
         skipped: this.flushSkipped(),
         checkpoint: { type: "sharepoint", ...progress.checkpoint(hasMore) },

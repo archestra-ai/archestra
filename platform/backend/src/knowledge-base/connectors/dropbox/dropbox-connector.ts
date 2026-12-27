@@ -18,6 +18,7 @@ import type {
   PermissionSyncParams,
   PermissionSyncState,
   ResolveMappedEmail,
+  UpstreamListing,
 } from "@/types";
 import { DropboxConfigSchema } from "@/types";
 import {
@@ -129,6 +130,36 @@ export class DropboxConnector extends BaseConnector {
         await this.resolveActingIdentity(params.credentials);
       },
     });
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseDropboxConfig(params.config);
+    if (!config) throw new Error("Invalid Dropbox configuration");
+    const dbx = await this.getNamespacedClient(params.credentials);
+    const sourceIds: string[] = [];
+    let cursor: string | undefined;
+    do {
+      await this.rateLimit();
+      const { result } = cursor
+        ? await dbx.filesListFolderContinue({ cursor })
+        : await dbx.filesListFolder({
+            path: normalizeRootPath(config.rootPath),
+            recursive: true,
+            limit: 2000,
+          });
+      for (const entry of result.entries) {
+        if (entry[".tag"] !== "file") continue;
+        const file = entry as DropboxFileMetadata;
+        if (!MetadataRules.isRulesFile(relativePath(file))) {
+          sourceIds.push(file.id);
+        }
+      }
+      cursor = result.has_more ? result.cursor : undefined;
+    } while (cursor);
+    yield { metadataFilter: {}, sourceIds };
   }
 
   async *sync(params: {

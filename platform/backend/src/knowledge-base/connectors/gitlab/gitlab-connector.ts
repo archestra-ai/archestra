@@ -10,6 +10,7 @@ import type {
   GroupMemberYield,
   PermissionSnapshotYield,
   PermissionSyncParams,
+  UpstreamListing,
 } from "@/types";
 import { GitlabConfigSchema } from "@/types";
 import { BaseConnector, extractErrorMessage } from "../base-connector";
@@ -164,6 +165,73 @@ export class GitlabConnector extends BaseConnector {
         "Failed to estimate total items",
       );
       return null;
+    }
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseGitlabConfig(params.config);
+    if (!config) throw new Error("Invalid GitLab configuration");
+    const client = createGitlabClient(config, params.credentials);
+    const kinds = [
+      ...(config.includeIssues !== false
+        ? [
+            {
+              kind: "issue",
+              api: client.Issues,
+              toSourceId: gitlabIssueSourceId,
+            },
+          ]
+        : []),
+      ...(config.includeMergeRequests !== false
+        ? [
+            {
+              kind: "merge_request",
+              api: client.MergeRequests,
+              toSourceId: gitlabMergeRequestSourceId,
+            },
+          ]
+        : []),
+    ];
+
+    for (const project of await getProjects(client, config)) {
+      for (const { kind, api, toSourceId } of kinds) {
+        const sourceIds: string[] = [];
+        for (let page = 1, hasMore = true; hasMore; page++) {
+          await this.rateLimit();
+          // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
+          const items = (await (api as any).all({
+            projectId: project.id,
+            perPage: 100,
+            page,
+            orderBy: "created_at",
+            sort: "asc",
+          })) as { iid: number }[];
+          sourceIds.push(...items.map((item) => toSourceId(project, item.iid)));
+          hasMore = items.length >= 100;
+        }
+        yield {
+          metadataFilter: { project: project.pathWithNamespace, kind },
+          sourceIds,
+          // Page numbers shift while the listing is read.
+          confirmDeleted: async (documents) => {
+            const deleted: string[] = [];
+            for (const { sourceId, metadata } of documents) {
+              await this.rateLimit();
+              const iid = Number(metadata.iid);
+              const exists = await itemExists(() =>
+                kind === "issue"
+                  ? client.Issues.show(iid, { projectId: project.id })
+                  : client.MergeRequests.show(project.id, iid),
+              );
+              if (!exists) deleted.push(sourceId);
+            }
+            return deleted;
+          },
+        };
+      }
     }
   }
 
@@ -1081,6 +1149,28 @@ async function getFileContent(
   return Buffer.from(String(file.content), "base64").toString("utf-8");
 }
 
+function gitlabIssueSourceId(project: GitlabProject, iid: number): string {
+  return `${project.pathWithNamespace}#issue-${iid}`;
+}
+
+function gitlabMergeRequestSourceId(
+  project: GitlabProject,
+  iid: number,
+): string {
+  return `${project.pathWithNamespace}#mr-${iid}`;
+}
+
+async function itemExists(show: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await show();
+    return true;
+  } catch (error) {
+    const { cause } = error as { cause?: { response?: Response } };
+    if (cause?.response?.status === 404) return false;
+    throw error;
+  }
+}
+
 function gitlabFileSourceId(project: GitlabProject, path: string): string {
   return `${project.pathWithNamespace}#file:${path}`;
 }
@@ -1125,7 +1215,7 @@ function issueToDocument(
   }
 
   return {
-    id: `${project.pathWithNamespace}#issue-${issue.iid}`,
+    id: gitlabIssueSourceId(project, issue.iid),
     title: `${issue.title} (${project.pathWithNamespace}#${issue.iid})`,
     content: contentParts.join("\n"),
     sourceUrl: issue.web_url,
@@ -1162,7 +1252,7 @@ function mergeRequestToDocument(
   }
 
   return {
-    id: `${project.pathWithNamespace}#mr-${mr.iid}`,
+    id: gitlabMergeRequestSourceId(project, mr.iid),
     title: `${mr.title} (${project.pathWithNamespace}!${mr.iid})`,
     content: contentParts.join("\n"),
     sourceUrl: mr.web_url,

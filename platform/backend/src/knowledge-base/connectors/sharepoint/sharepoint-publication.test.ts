@@ -153,6 +153,24 @@ describe("SharePoint page publication selection", () => {
     },
   );
 
+  it("lists every page of the site once, so deleted pages can be removed", async () => {
+    const batches = await collect({
+      connector: new SharePointConnector(0),
+      config,
+    });
+    expect(
+      batches
+        .flatMap((batch) => batch.reconcileScopes ?? [])
+        .filter((scope) => scope.metadataFilter.siteId),
+    ).toEqual([
+      {
+        metadataFilter: { siteId: "site-1" },
+        seenSourceIds: pages.map((page) => `page-${page.id}`),
+        listedUpstream: true,
+      },
+    ]);
+  });
+
   it("retires excluded pages even outside the incremental window", async () => {
     const batches = await collect({
       connector: new SharePointConnector(0),

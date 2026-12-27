@@ -550,6 +550,7 @@ const layerTable = [
     name: "kb",
     files: [
       "src/knowledge-base/connector-sync.ts",
+      "src/knowledge-base/deleted-documents.ts",
       "src/knowledge-base/index.ts",
       "src/knowledge-base/permission-sync-trigger.ts",
       "src/knowledge-base/permission-sync.ts",

@@ -39,7 +39,7 @@ The index follows Zendesk:
 - A ticket deleted in Zendesk is removed from the index on the next sync.
 - A ticket that changes and no longer matches **Ticket Statuses** or **Tags to Skip** is removed.
 - Saving new filters makes the next sync read every ticket again, and removes the tickets that no longer match. On a large account, that sync takes as long as the first one.
-- A Help Center article that goes back to draft is removed. Archived or deleted articles stay indexed, because Zendesk does not report them in the article feed.
+- A Help Center article that goes back to draft is removed. Archived or deleted articles are removed within about a day. See [Deleted Items](/docs/knowledge/connectors#deleted-items).
 
 Each changed ticket takes at least one request for its comments, which counts against your Zendesk API rate limit. When Zendesk rate-limits the connector, it waits as Zendesk asks, up to two minutes at a time, and tries again a few times. If Zendesk keeps refusing, that ticket keeps its last indexed copy, or the run stops and the next one picks up where it left off. A large first sync can take hours.
 

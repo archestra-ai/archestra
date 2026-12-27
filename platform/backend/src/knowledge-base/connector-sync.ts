@@ -27,6 +27,7 @@ import {
   extractErrorMessage,
 } from "./connectors/base-connector";
 import { getConnector } from "./connectors/registry";
+import { lastDeletionCheck, removeDeletedDocuments } from "./deleted-documents";
 import { toKnowledgeBaseUserMessage } from "./errors";
 import { resolveEmbeddingConfig, resolveOcrConfig } from "./kb-llm-client";
 import { OCR_RUN_PAGE_BUDGET } from "./pdf-ocr";
@@ -302,6 +303,13 @@ class ConnectorSyncService {
     let batchCount = 0;
     const startTime = Date.now();
     let stoppedEarly = false;
+    const startCheckpoint = connector.checkpoint as Record<
+      string,
+      unknown
+    > | null;
+    // Connectors write whole checkpoints; this field is ours to carry over.
+    let deletionsCheckedAt = lastDeletionCheck(startCheckpoint);
+    let checkpoint: Record<string, unknown> | undefined;
 
     // Resolve the embedding model's supported input modalities (and accepted
     // image formats) so connectors can conditionally ingest non-text content.
@@ -685,10 +693,11 @@ class ConnectorSyncService {
 
         // Advance the connector checkpoint, gated atomically on this run still
         // being active so a reclaimed zombie owner cannot regress it.
+        checkpoint = { ...batch.checkpoint, deletionsCheckedAt };
         await KnowledgeBaseConnectorModel.setCheckpointIfRunActive({
           connectorId,
           runId: run.id,
-          checkpoint: batch.checkpoint,
+          checkpoint,
         });
 
         // Yield so the heartbeat timer (and other tasks) get to run between
@@ -711,6 +720,32 @@ class ConnectorSyncService {
             break;
           }
         }
+      }
+
+      const withinBudget =
+        !options?.maxDurationMs ||
+        Date.now() - startTime < options.maxDurationMs * 0.9;
+      if (checkpoint && !stoppedEarly && withinBudget) {
+        deletionsCheckedAt = await removeDeletedDocuments({
+          connector: connectorImpl,
+          connectorId,
+          config: connector.config as Record<string, unknown>,
+          credentials,
+          checkpoint: startCheckpoint,
+          isRunActive: () =>
+            ConnectorRunModel.renewLease({
+              runId: run.id,
+              owner: WORKER_ID,
+              epoch,
+              leaseTtlSeconds: config.kb.connectorRunLeaseTtlSeconds,
+            }),
+          log: runLog,
+        });
+        await KnowledgeBaseConnectorModel.setCheckpointIfRunActive({
+          connectorId,
+          runId: run.id,
+          checkpoint: { ...checkpoint, deletionsCheckedAt },
+        });
       }
 
       // Count only provisional failures that no later identity recovered.

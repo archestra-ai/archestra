@@ -1,5 +1,49 @@
+import type { ConnectorSyncBatch } from "@/types";
+
 export interface FolderTraversalAdapter {
   listDirectSubfolders(parentId: string): Promise<string[]>;
+}
+
+/**
+ * Source ids found while walking one drive, for removing the documents of
+ * files that are gone. A folder that could not be listed is skipped by
+ * {@link traverseFolders}, so the walk then says nothing about what is missing.
+ */
+export class DriveListing {
+  private readonly seenSourceIds: string[] = [];
+  private complete = true;
+
+  constructor(private readonly metadataFilter: Record<string, string>) {}
+
+  /** The adapter, noting any folder whose children could not be listed. */
+  watch(adapter: FolderTraversalAdapter): FolderTraversalAdapter {
+    return {
+      listDirectSubfolders: async (parentId) => {
+        try {
+          return await adapter.listDirectSubfolders(parentId);
+        } catch (error) {
+          this.complete = false;
+          throw error;
+        }
+      },
+    };
+  }
+
+  add(sourceId: string): void {
+    this.seenSourceIds.push(sourceId);
+  }
+
+  /** Call once the last folder is listed; undefined after a partial walk. */
+  reconcileScopes(): ConnectorSyncBatch["reconcileScopes"] {
+    if (!this.complete) return undefined;
+    return [
+      {
+        metadataFilter: this.metadataFilter,
+        seenSourceIds: this.seenSourceIds,
+        listedUpstream: true,
+      },
+    ];
+  }
 }
 
 interface FolderTraversalOptions {

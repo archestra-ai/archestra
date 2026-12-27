@@ -56,6 +56,15 @@ First, an admin must set an [embedding model](/docs/knowledge/settings#embedding
 5. Check the first sync run for indexed documents or errors.
 6. Add the connector to a [Knowledge Base](/docs/knowledge#connectors-bases-and-files), or pick it in an agent's **Tools & Knowledge**.
 
+## Deleted Items
+
+A document leaves the index after its item is deleted in the source, or can no longer be read by the connector.
+
+- Files in GitHub, GitLab, OneDrive, and SharePoint, SharePoint pages, Perforce files, M-Files documents, and Zendesk tickets: on the next sync.
+- Everything else: checked at most once a day, at the end of a sync.
+
+If the source cannot be listed in full, its documents stay until a later sync can.
+
 ## Auto-Sync Permissions
 
 Permission sync copies each source's own access rules. A person then finds only the documents they can open in that source. Each search uses the latest copy of the rules.

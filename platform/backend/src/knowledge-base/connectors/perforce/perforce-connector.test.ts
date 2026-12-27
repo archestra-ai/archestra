@@ -379,6 +379,29 @@ describe("PerforceConnector", () => {
         expect(second.flatMap((batch) => batch.documents)).toEqual([]);
       });
 
+      test("a re-read removes files deleted since the last sync", async () => {
+        const deleted = (path: string, headChange: string) =>
+          revisionRecord(path, { headChange, headAction: "delete" });
+        fakeP4({
+          latestChange: 120,
+          files: [
+            revisionRecord(rulesFile),
+            deleted("//depot/docs/long-gone.md", "90"),
+            deleted("//depot/docs/just-gone.md", "110"),
+          ],
+          content: () => 'rules: [{ paths: ["**"], metadata: { team: ops } }]',
+        });
+
+        const batches = await sync({ type: "perforce", lastChangelist: 100 });
+
+        expect(batches.flatMap((batch) => batch.skipped ?? [])).toEqual([
+          expect.objectContaining({
+            itemId: "//depot/docs/just-gone.md",
+            category: "removed_upstream",
+          }),
+        ]);
+      });
+
       test("keeps its place while the rules are invalid", async () => {
         withRules("rules: 1");
         const checkpoint = { type: "perforce", lastChangelist: 100 };
@@ -417,6 +440,47 @@ describe("PerforceConnector", () => {
       ]);
       expect(batches[0].checkpoint).toMatchObject({ lastChangelist: 120 });
     });
+
+    test.each([
+      { sweep: "incremental", lastChangelist: 100, retired: true },
+      { sweep: "first", lastChangelist: undefined, retired: false },
+    ])(
+      "a file deleted from the depot on the $sweep sweep",
+      async ({ lastChangelist, retired }) => {
+        fakeP4({
+          latestChange: 120,
+          files: [
+            revisionRecord("//depot/docs/kept.md", { headChange: "115" }),
+            revisionRecord("//depot/docs/gone.md", {
+              headChange: "116",
+              headAction: "delete",
+            }),
+          ],
+        });
+
+        const batches = await collectBatches(
+          connector.sync({
+            config: validConfig,
+            credentials,
+            checkpoint: { type: "perforce", lastChangelist },
+          }),
+        );
+
+        expect(
+          batches.flatMap((batch) => batch.documents).map((doc) => doc.id),
+        ).toEqual(["//depot/docs/kept.md"]);
+        expect(batches.flatMap((batch) => batch.skipped ?? [])).toEqual(
+          retired
+            ? [
+                expect.objectContaining({
+                  itemId: "//depot/docs/gone.md",
+                  category: "removed_upstream",
+                }),
+              ]
+            : [],
+        );
+      },
+    );
 
     test("splits large sweeps into batches with a resumable in-flight cursor", async () => {
       const manyFiles = Array.from({ length: 51 }, (_, i) =>

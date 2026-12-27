@@ -4,6 +4,7 @@ import type {
   ConnectorSyncBatch,
   ZendeskCheckpoint,
   ZendeskConfig,
+  UpstreamListing,
 } from "@/types";
 import { ZendeskConfigSchema } from "@/types";
 import { stripHtmlTags } from "@/utils/strip-html";
@@ -97,6 +98,30 @@ export class ZendeskConnector extends BaseConnector {
         }
       },
     });
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseConfig(params.config);
+    if (!config) throw new Error("Invalid Zendesk configuration");
+    // Deleted tickets arrive in the ticket export; articles are never reported.
+    if (config.includeHelpCenterArticles !== true) return;
+    const auth = createAuth(config, params.credentials);
+    const sourceIds: string[] = [];
+    for await (const { articles } of this.articlePages({
+      config,
+      auth,
+      startTime: 0,
+    })) {
+      sourceIds.push(
+        ...articles
+          .filter((article) => !article.draft)
+          .map((article) => articleSourceId(article.id)),
+      );
+    }
+    yield { metadataFilter: { kind: "article" }, sourceIds };
   }
 
   async *sync(params: {
@@ -304,37 +329,15 @@ export class ZendeskConnector extends BaseConnector {
             SAFETY_BUFFER_SECONDS,
         )
       : 0;
-    const query = new URLSearchParams({
-      start_time: String(startTime),
-      per_page: String(ARTICLES_PAGE_SIZE),
-      sort_by: "updated_at",
-      sort_order: "asc",
-    });
-    let url: string | null = this.joinUrl(
-      config.zendeskUrl,
-      `/api/v2/help_center/incremental/articles.json?${query}`,
-    );
-    let pageNumber = 1;
     let highWater = checkpoint.articlesLastSyncedAt;
-    // Time-based exports can hand back a `next_page` on every page, repeating
-    // the boundary article; a URL already read, or a page with no article not
-    // already seen, ends the sweep.
-    const requested = new Set<string>();
-    const seenIds = new Set<number>();
 
-    while (url) {
-      requested.add(url);
-      const page: ZendeskArticlesPage = await this.getJson<ZendeskArticlesPage>(
-        url,
-        auth,
-      );
-      const fresh = (page.articles ?? []).filter(
-        (article) => !seenIds.has(article.id),
-      );
-
+    for await (const { articles: fresh, hasMore } of this.articlePages({
+      config,
+      auth,
+      startTime,
+    })) {
       const documents: ConnectorDocument[] = [];
       for (const article of fresh) {
-        seenIds.add(article.id);
         if (article.draft) {
           this.trackSkipped({
             itemId: article.id,
@@ -351,6 +354,68 @@ export class ZendeskConnector extends BaseConnector {
         highWater,
         latestIso(fresh.map((article) => article.updated_at)),
       );
+
+      this.log.debug(
+        {
+          articleCount: fresh.length,
+          documentCount: documents.length,
+          hasMore,
+        },
+        "Help Center article page processed",
+      );
+
+      yield {
+        documents,
+        failures: this.flushFailures(),
+        skipped: this.flushSkipped(),
+        checkpoint: hasMore
+          ? checkpoint
+          : zendeskCheckpoint({
+              lastSyncedAt: checkpoint.lastSyncedAt,
+              articlesLastSyncedAt: highWater,
+            }),
+        hasMore,
+      };
+    }
+  }
+
+  /** Pages of the article feed from `startTime`, each article once. */
+  private async *articlePages(params: {
+    config: ZendeskConfig;
+    auth: ZendeskAuth;
+    startTime: number;
+  }): AsyncGenerator<{
+    articles: NonNullable<ZendeskArticlesPage["articles"]>;
+    hasMore: boolean;
+  }> {
+    const { config, auth, startTime } = params;
+    const query = new URLSearchParams({
+      start_time: String(startTime),
+      per_page: String(ARTICLES_PAGE_SIZE),
+      sort_by: "updated_at",
+      sort_order: "asc",
+    });
+    let url: string | null = this.joinUrl(
+      config.zendeskUrl,
+      `/api/v2/help_center/incremental/articles.json?${query}`,
+    );
+    let pageNumber = 1;
+    // Time-based exports can hand back a `next_page` on every page, repeating
+    // the boundary article; a URL already read, or a page with no article not
+    // already seen, ends the sweep.
+    const requested = new Set<string>();
+    const seenIds = new Set<number>();
+
+    while (url) {
+      requested.add(url);
+      const page: ZendeskArticlesPage = await this.getJson<ZendeskArticlesPage>(
+        url,
+        auth,
+      );
+      const fresh = (page.articles ?? []).filter(
+        (article) => !seenIds.has(article.id),
+      );
+      for (const article of fresh) seenIds.add(article.id);
 
       // Follow `next_page` when Zendesk sends one; otherwise a full page
       // means there may be another.
@@ -372,27 +437,7 @@ export class ZendeskConnector extends BaseConnector {
       }
       url = nextUrl && !requested.has(nextUrl) ? nextUrl : null;
 
-      this.log.debug(
-        {
-          articleCount: fresh.length,
-          documentCount: documents.length,
-          hasMore: url !== null,
-        },
-        "Help Center article page processed",
-      );
-
-      yield {
-        documents,
-        failures: this.flushFailures(),
-        skipped: this.flushSkipped(),
-        checkpoint: url
-          ? checkpoint
-          : zendeskCheckpoint({
-              lastSyncedAt: checkpoint.lastSyncedAt,
-              articlesLastSyncedAt: highWater,
-            }),
-        hasMore: url !== null,
-      };
+      yield { articles: fresh, hasMore: url !== null };
     }
   }
 

@@ -15,9 +15,10 @@ import type {
   ConnectorDocument,
   ConnectorSyncBatch,
   WebCrawlerConfig,
+  UpstreamListing,
 } from "@/types";
 import { WebCrawlerConfigSchema } from "@/types";
-import { BaseConnector } from "../base-connector";
+import { BaseConnector, extractErrorMessage } from "../base-connector";
 
 const DEFAULT_BATCH_SIZE = 25;
 const DEFAULT_MAX_DEPTH = 3;
@@ -79,6 +80,9 @@ type CrawlerCheerioSelection = ReturnType<CrawlerCheerioApi>;
 
 export class WebCrawlerConnector extends BaseConnector {
   type = "web_crawler" as const;
+
+  /** Pages read by this instance's sync; see listUpstream. */
+  private readonly crawledPageIds = new Set<string>();
 
   async validateConfig(
     config: Record<string, unknown>,
@@ -146,6 +150,57 @@ export class WebCrawlerConnector extends BaseConnector {
     });
   }
 
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseWebCrawlerConfig(params.config);
+    if (!config) throw new Error("Invalid web crawler configuration");
+    const basicAuth = getBasicAuth(config, params.credentials);
+    const allowedOrigins = getAllowedOrigins(config);
+    yield {
+      metadataFilter: {},
+      sourceIds: [...this.crawledPageIds],
+      // A page can be left out of a crawl by its limits, or by a lost link.
+      confirmDeleted: async (documents) => {
+        const deleted: string[] = [];
+        for (const { sourceId, metadata } of documents) {
+          const url = String(metadata.fetchedUrl);
+          if (!URL.canParse(url) || !allowedOrigins.has(new URL(url).origin)) {
+            continue;
+          }
+          await sleep(config.requestDelayMs ?? 0);
+          try {
+            await assertPublicCrawlUrl({
+              url,
+              allowPrivateNetwork: config.allowPrivateNetwork ?? false,
+            });
+            const response = await this.fetchWithRetry(url, {
+              redirect: "manual",
+              headers: withBasicAuthHeader<Record<string, string>>({
+                headers: {
+                  "User-Agent": config.userAgent ?? getDefaultUserAgent(),
+                },
+                url,
+                basicAuth,
+              }),
+            });
+            void response.body?.cancel();
+            if (response.status === 404 || response.status === 410) {
+              deleted.push(sourceId);
+            }
+          } catch (error) {
+            this.log.debug(
+              { url, error: extractErrorMessage(error) },
+              "Could not check whether a page still exists; keeping it",
+            );
+          }
+        }
+        return deleted;
+      },
+    };
+  }
+
   async *sync(params: {
     config: Record<string, unknown>;
     credentials: ConnectorCredentials;
@@ -175,7 +230,10 @@ export class WebCrawlerConnector extends BaseConnector {
     const crawler = this.createCrawler({
       config: parsed,
       basicAuth: getBasicAuth(parsed, params.credentials),
-      onDocument: (document) => batcher.addDocument(document),
+      onDocument: (document) => {
+        this.crawledPageIds.add(document.id);
+        batcher.addDocument(document);
+      },
       onSkipped: (item) => batcher.addSkipped(item),
     });
 

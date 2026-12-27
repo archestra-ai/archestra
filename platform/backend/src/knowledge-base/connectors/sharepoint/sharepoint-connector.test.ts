@@ -218,6 +218,80 @@ describe("SharePointConnector", () => {
     });
   });
 
+  describe("sync — files deleted upstream", () => {
+    async function listedForCleanup(params: {
+      subfolderListingFails: boolean;
+    }) {
+      const connector = new SharePointConnector(0);
+      const respond = (url: string): unknown => {
+        if (url.includes("/sites/")) return { id: "site-1" };
+        if (url.includes("/.archestra:")) throw { statusCode: 404 };
+        if (url.endsWith("/content")) return makeFileBuffer("Hello");
+        const inSubfolder = url.includes("/items/folder-1/");
+        const listsFolders = url.includes("select=id%2Cfolder%2Cfile");
+        if (listsFolders) {
+          if (inSubfolder && params.subfolderListingFails) {
+            throw new Error("Service unavailable");
+          }
+          return { value: inSubfolder ? [] : [{ id: "folder-1", folder: {} }] };
+        }
+        return {
+          value: [
+            inSubfolder
+              ? makeDriveItem("nested", "nested.md")
+              : makeDriveItem("unchanged", "unchanged.md"),
+          ],
+        };
+      };
+      vi.spyOn(
+        connector as unknown as { getGraphClient: () => unknown },
+        "getGraphClient",
+      ).mockReturnValue({
+        api: (url: string) => {
+          const request = {
+            get: async () => respond(url),
+            responseType: () => request,
+            select: () => request,
+          };
+          return request;
+        },
+      });
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: {
+          tenantId: "test-tenant-id",
+          siteUrl: "https://tenant.sharepoint.com/sites/test",
+          driveIds: ["drive-1"],
+          includePages: false,
+        },
+        credentials,
+        checkpoint: {
+          type: "sharepoint",
+          lastSyncedAt: "2030-01-01T00:00:00.000Z",
+        },
+      })) {
+        batches.push(batch);
+      }
+      return batches.flatMap((batch) => batch.reconcileScopes ?? []);
+    }
+
+    it("hands over every listed file, including unchanged ones", async () => {
+      expect(await listedForCleanup({ subfolderListingFails: false })).toEqual([
+        {
+          metadataFilter: { driveId: "drive-1" },
+          seenSourceIds: ["unchanged", "nested"],
+          listedUpstream: true,
+        },
+      ]);
+    });
+
+    it("hands over nothing when part of the drive could not be listed", async () => {
+      expect(await listedForCleanup({ subfolderListingFails: true })).toEqual(
+        [],
+      );
+    });
+  });
+
   describe("estimateTotalItems", () => {
     it("estimates eligible drive items and site pages using the same sync filters", async () => {
       const connector = new SharePointConnector();

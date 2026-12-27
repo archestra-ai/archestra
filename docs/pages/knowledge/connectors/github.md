@@ -37,7 +37,7 @@ Sync issues from one repository and selected documentation from another, with se
 
 - Removing the last selected repository does not enable discovery; add a repository or choose **All accessible repositories** explicitly. Switching modes keeps each unsaved draft. Saving applies the active form. Switching to **All accessible repositories** or changing its shared settings replaces individual customizations when saved; an unchanged save preserves existing settings.
 - Blank **Folders** means the whole repository; blank **Exclude paths** or **Labels to Skip** means none. Blank **File Types** uses `.md`, `.mdx`, `.yaml` and `.yml`; `*` includes every text file. PDFs need their own `.pdf` entry, and scanned pages are read when [Document OCR](/docs/knowledge/settings#document-ocr) is on. Paths are repository-relative, not globs: `docs` includes `docs/guide.md`, not `docs-internal/guide.md`. Exclusions win and affect files only.
-- Existing populated repository lists open as cards with their previous effective settings; existing blank lists open the shared form. Saving either mode keeps one connector. Changing selection or filters affects later syncs; it does not automatically remove previously indexed documents.
+- Existing populated repository lists open as cards with their previous effective settings; existing blank lists open the shared form. Saving either mode keeps one connector. Changing selection or filters affects later syncs. The next sync removes files that were deleted or no longer match in a synced repository; indexed documents of a repository you deselect stay.
 
 To tell agents what each file is for, [label files](/docs/knowledge/connectors#label-files) from the repository.
 

@@ -35,6 +35,7 @@ import {
 } from "../base-connector";
 import { extractTextFromDocx } from "../docx-text-extractor";
 import {
+  DriveListing,
   type FolderTraversalAdapter,
   traverseFolders,
 } from "../folder-traversal";
@@ -890,6 +891,7 @@ export class SharePointConnector extends BaseConnector {
       ? undefined
       : syncFrom;
 
+    const listing = new DriveListing({ driveId });
     const adapter: FolderTraversalAdapter = {
       listDirectSubfolders: (parentId) =>
         this.listDirectSubfolders({
@@ -901,7 +903,7 @@ export class SharePointConnector extends BaseConnector {
     };
 
     const folderGen = traverseFolders(
-      adapter,
+      listing.watch(adapter),
       { rootFolderId: "root", recursive, maxDepth },
       this.log,
     );
@@ -921,6 +923,8 @@ export class SharePointConnector extends BaseConnector {
         syncFrom: readFrom,
         rules,
         batchSize,
+        listing,
+        isLastFolder: !hasMoreFolders,
         hasMoreFolders: hasMoreFolders || hasMoreDrives,
         imageMimeTypes,
       });
@@ -936,6 +940,8 @@ export class SharePointConnector extends BaseConnector {
     syncFrom: string | undefined;
     rules: MetadataRules;
     batchSize: number;
+    listing: DriveListing;
+    isLastFolder: boolean;
     hasMoreFolders: boolean;
     imageMimeTypes: ReadonlySet<string>;
   }): AsyncGenerator<ConnectorSyncBatch> {
@@ -948,6 +954,8 @@ export class SharePointConnector extends BaseConnector {
       syncFrom,
       rules,
       batchSize,
+      listing,
+      isLastFolder,
       hasMoreFolders,
       imageMimeTypes,
     } = params;
@@ -969,6 +977,17 @@ export class SharePointConnector extends BaseConnector {
         throw new Error(
           `Drive items query failed: ${extractErrorMessage(error)}`,
         );
+      }
+
+      for (const item of result.value) {
+        if (
+          item.file &&
+          !item.folder &&
+          isSupportedFile(item.name, imageMimeTypes) &&
+          !MetadataRules.isRulesFile(graphFilePath(item))
+        ) {
+          listing.add(item.id);
+        }
       }
 
       const items = result.value.filter(
@@ -1051,6 +1070,9 @@ export class SharePointConnector extends BaseConnector {
         skipped: this.flushSkipped(),
         checkpoint: { type: "sharepoint", ...progress.checkpoint(hasMore) },
         hasMore,
+        ...(isLastFolder && !hasMorePages
+          ? { reconcileScopes: listing.reconcileScopes() }
+          : {}),
       };
     }
   }
@@ -1192,6 +1214,7 @@ export class SharePointConnector extends BaseConnector {
       pagePublicationStatus,
     } = params;
 
+    const listing = new DriveListing({ siteId });
     let url = buildSitePagesUrl(siteId, batchSize);
     let hasMore = true;
     let batchIndex = 0;
@@ -1223,6 +1246,7 @@ export class SharePointConnector extends BaseConnector {
       };
 
       for (const page of result.value) {
+        listing.add(`page-${page.id}`);
         if (!matchesPagePublicationStatus(page, pagePublicationStatus)) {
           excludePage(page);
           continue;
@@ -1290,7 +1314,10 @@ export class SharePointConnector extends BaseConnector {
 
       yield {
         documents,
-        reconcileScopes,
+        reconcileScopes: [
+          ...reconcileScopes,
+          ...(hasMore ? [] : (listing.reconcileScopes() ?? [])),
+        ],
         failures: this.flushFailures(),
         skipped: this.flushSkipped(),
         checkpoint: { type: "sharepoint", ...progress.checkpoint(hasMore) },

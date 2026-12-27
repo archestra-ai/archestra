@@ -6162,7 +6162,7 @@ export const deleteEnvironment = <ThrowOnError extends boolean = false>(options:
 export const getEnvironment = <ThrowOnError extends boolean = false>(options: Options<GetEnvironmentData, ThrowOnError>) => (options.client ?? client).get<GetEnvironmentResponses, GetEnvironmentErrors, ThrowOnError>({ url: '/api/environments/{id}', ...options });
 
 /**
- * Update an environment's name, description, namespace, network policy, and restricted flag. When the namespace or network policy changes and the runtime is enabled, all MCP servers assigned to this environment are reconciled.
+ * Update an environment's name, description, namespace, node pool, network policy, and restricted flag. When the namespace, node pool or network policy changes and the runtime is enabled, all MCP servers assigned to this environment are reconciled.
  *
  * Authentication:
  *

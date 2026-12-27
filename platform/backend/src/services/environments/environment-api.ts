@@ -1,4 +1,5 @@
 import { assertNotManaged } from "@/auth/iac-managed-lock";
+import { assertNodePlacementDeclared } from "@/k8s/environment-node-placement";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import {
   EnvironmentLabelModel,
@@ -59,12 +60,16 @@ export async function getEnvironment(params: {
   };
 }
 
-/** Creates an environment for its creator, once its namespace is known to exist. */
+/**
+ * Creates an environment for its creator, once its namespace is known to
+ * exist and its node pool is one the deployment declares.
+ */
 export async function createEnvironmentForUser(params: {
   organizationId: string;
   userId: string;
   data: CreateEnvironment;
 }): Promise<Environment> {
+  assertNodePlacementDeclared(params.data.placement);
   if (params.data.namespace != null) {
     await assertNamespaceExists(params.data.namespace);
   }
@@ -119,9 +124,9 @@ export async function deleteEnvironmentAndReassign(params: {
 }
 
 /**
- * Updates an environment. When its namespace or network policy really
- * changes and the runtime is enabled, every MCP server assigned to it is
- * reconciled.
+ * Updates an environment. When its namespace, node pool or network policy
+ * really changes and the runtime is enabled, every MCP server assigned to it
+ * is reconciled.
  */
 export async function updateEnvironmentAndReconcile(params: {
   id: string;
@@ -131,6 +136,7 @@ export async function updateEnvironmentAndReconcile(params: {
   const { id, organizationId, data } = params;
   const namespaceChanging = data.namespace !== undefined;
   const networkPolicyChanging = data.networkPolicy !== undefined;
+  const placementChanging = data.placement !== undefined;
 
   if (namespaceChanging && data.namespace != null) {
     await assertNamespaceExists(data.namespace);
@@ -138,7 +144,7 @@ export async function updateEnvironmentAndReconcile(params: {
 
   // Capture old namespace before the update.
   const currentEnv =
-    namespaceChanging || networkPolicyChanging
+    namespaceChanging || networkPolicyChanging || placementChanging
       ? await EnvironmentModel.findByIdForOrganization(id, organizationId)
       : null;
 
@@ -150,6 +156,15 @@ export async function updateEnvironmentAndReconcile(params: {
     networkPolicyChanging &&
     currentEnv !== null &&
     !sameNetworkPolicy(data.networkPolicy ?? null, currentEnv.networkPolicy);
+  const placementActuallyChanging =
+    placementChanging &&
+    currentEnv !== null &&
+    data.placement !== currentEnv.placement;
+  // An unchanged name passes even when the deployment no longer declares it,
+  // so the environment's other settings can still be saved.
+  if (placementActuallyChanging) {
+    assertNodePlacementDeclared(data.placement);
+  }
 
   // Pre-load deployments while the OLD namespace is still in the DB.
   // getOrLoadDeployment reads environmentId → namespace from the DB;
@@ -166,7 +181,7 @@ export async function updateEnvironmentAndReconcile(params: {
     );
   }
   if (
-    networkPolicyActuallyChanging &&
+    (networkPolicyActuallyChanging || placementActuallyChanging) &&
     !namespaceActuallyChanging &&
     mcpServerRuntimeManager.isEnabled
   ) {
@@ -180,14 +195,18 @@ export async function updateEnvironmentAndReconcile(params: {
   });
 
   if (
-    (namespaceActuallyChanging || networkPolicyActuallyChanging) &&
+    (namespaceActuallyChanging ||
+      networkPolicyActuallyChanging ||
+      placementActuallyChanging) &&
     mcpServerRuntimeManager.isEnabled
   ) {
     await reconcileCatalogDeployments({
       catalogs: catalogsToRestart,
       reason: namespaceActuallyChanging
         ? "environment namespace change"
-        : "environment network policy change",
+        : placementActuallyChanging
+          ? "environment node pool change"
+          : "environment network policy change",
     });
   }
 

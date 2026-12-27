@@ -2,6 +2,7 @@ import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
 } from "@archestra/shared";
+import config from "@/config";
 import AuditLogModel from "@/models/audit-log";
 import EnvironmentModel from "@/models/environment";
 import { createEnvironment } from "@/services/environments/environment";
@@ -40,6 +41,39 @@ describe("environment tools", () => {
     args: Record<string, unknown>,
     context: ArchestraContext = adminContext,
   ) => executeArchestraTool(toolName(tool), args, context);
+
+  test("an environment's node pool is set and refused through the tools as the API does", async () => {
+    config.orchestrator.kubernetes.nodePlacements = [
+      {
+        name: "untrusted",
+        nodeSelector: { pool: "untrusted" },
+        allowPrivileged: false,
+      },
+    ];
+    const created = await call("create_environment", {
+      name: "Public",
+      placement: "untrusted",
+    });
+    expect(created.isError, text(created)).toBe(false);
+    const { id } = created.structuredContent as { id: string };
+    expect(
+      (await call("list_environments", {})).structuredContent,
+    ).toMatchObject({ environments: [{ id, placement: "untrusted" }] });
+
+    const refused = await call("update_environment", {
+      id,
+      placement: "elsewhere",
+    });
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toMatch(/"elsewhere".*untrusted/);
+    expect(
+      (await call("create_environment", { name: "Other", placement: "nope" }))
+        .isError,
+    ).toBe(true);
+
+    const cleared = await call("update_environment", { id, placement: null });
+    expect(cleared.structuredContent).toMatchObject({ placement: null });
+  });
 
   test("an admin creates, reads, changes and deletes an environment", async () => {
     const created = await call("create_environment", {

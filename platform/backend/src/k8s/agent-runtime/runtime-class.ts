@@ -4,7 +4,6 @@ import { describeK8sApiError, loadKubeConfig } from "@/k8s/shared";
 import logger from "@/logging";
 import { tagAgentRunFailure } from "@/services/agent-runtime/run-failure";
 import { ApiError } from "@/types";
-import { resolveAgentRuntimeClassName } from "./node-placement";
 
 /**
  * Whether the RuntimeClass named by ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME
@@ -36,11 +35,16 @@ class AgentRuntimeClassDetector {
 
   /**
    * Refuse a launch when the RuntimeClass it would use does not exist. A run
-   * that does not use it (a privileged run on gVisor) is not checked.
+   * that does not use the deployment-wide class is not checked: a privileged
+   * run on gVisor has none, and a run on a node placement has the
+   * placement's.
    */
-  async assertUsable(params: { privileged: boolean }): Promise<void> {
-    const name = resolveAgentRuntimeClassName(params);
-    if (!name) return;
+  async assertUsable(params: {
+    /** The RuntimeClass the run's pod names, if any. */
+    runtimeClassName: string | undefined;
+  }): Promise<void> {
+    const name = config.agentRuntime.runtimeClassName;
+    if (!name || params.runtimeClassName !== name) return;
     await this.refresh({ force: false });
     if (this.state === "missing") {
       throw tagAgentRunFailure(

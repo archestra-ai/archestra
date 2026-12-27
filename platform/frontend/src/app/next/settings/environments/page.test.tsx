@@ -52,6 +52,7 @@ function environment(
     name: "Production",
     description: null,
     namespace: "prod",
+    placement: null,
     networkPolicy: {
       egressMode: "restricted",
       domainPreset: "package_managers",

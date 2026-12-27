@@ -19,6 +19,7 @@ interface EnvironmentWithAssignedCount {
   name: string;
   description: string | null;
   namespace: string | null;
+  placement: string | null;
   networkPolicy: NetworkPolicy | null;
   validationRegex: string | null;
   trustedImageRegistries: TrustedImageRegistries | null;
@@ -84,6 +85,7 @@ class EnvironmentModel {
         name: schema.environmentsTable.name,
         description: schema.environmentsTable.description,
         namespace: schema.environmentsTable.namespace,
+        placement: schema.environmentsTable.placement,
         networkPolicy: schema.environmentsTable.networkPolicy,
         validationRegex: schema.environmentsTable.validationRegex,
         trustedImageRegistries: schema.environmentsTable.trustedImageRegistries,
@@ -181,6 +183,7 @@ class EnvironmentModel {
     name: string;
     description?: string | null;
     namespace?: string | null;
+    placement?: string | null;
     networkPolicy?: NetworkPolicy | null;
     validationRegex?: string | null;
     trustedImageRegistries?: TrustedImageRegistries | null;
@@ -194,6 +197,7 @@ class EnvironmentModel {
       name,
       description,
       namespace,
+      placement,
       networkPolicy,
       validationRegex,
       trustedImageRegistries,
@@ -208,6 +212,7 @@ class EnvironmentModel {
           name,
           description: description ?? null,
           namespace: namespace ?? null,
+          placement: placement ?? null,
           networkPolicy: networkPolicy ?? null,
           validationRegex: validationRegex ?? null,
           trustedImageRegistries: trustedImageRegistries ?? null,
@@ -239,6 +244,7 @@ class EnvironmentModel {
     name?: string;
     description?: string | null;
     namespace?: string | null;
+    placement?: string | null;
     networkPolicy?: NetworkPolicy | null;
     validationRegex?: string | null;
     trustedImageRegistries?: TrustedImageRegistries | null;
@@ -249,6 +255,7 @@ class EnvironmentModel {
       name,
       description,
       namespace,
+      placement,
       networkPolicy,
       validationRegex,
       trustedImageRegistries,
@@ -257,6 +264,7 @@ class EnvironmentModel {
     if (name !== undefined) patch.name = name;
     if (description !== undefined) patch.description = description;
     if (namespace !== undefined) patch.namespace = namespace;
+    if (placement !== undefined) patch.placement = placement;
     if (networkPolicy !== undefined) patch.networkPolicy = networkPolicy;
     if (validationRegex !== undefined) patch.validationRegex = validationRegex;
     if (trustedImageRegistries !== undefined)

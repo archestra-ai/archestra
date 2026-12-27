@@ -610,6 +610,7 @@
     "src/clients/models-dev-client.ts",
     "src/enterprise-tier.ts",
     "src/k8s/deployment-names.ts",
+    "src/k8s/environment-node-placement.ts",
     "src/k8s/retired-namespaces.ts",
     "src/knowledge-base/acl-tokens.ts",
     "src/openappa/actor.ts",

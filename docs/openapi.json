@@ -184469,6 +184469,25 @@
                                 "type": "string"
                               }
                             },
+                            "nodePlacements": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "allowPrivileged": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "allowPrivileged"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "isQuickstart": {
                               "type": "boolean"
                             },
@@ -184561,6 +184580,7 @@
                             "mcpServerBaseImage",
                             "orchestratorK8sNamespace",
                             "environmentNamespaces",
+                            "nodePlacements",
                             "isQuickstart",
                             "ngrokDomain",
                             "virtualKeyDefaultExpirationSeconds",
@@ -231379,6 +231399,25 @@
                             "type": "string"
                           }
                         },
+                        "nodePlacements": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "allowPrivileged": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "allowPrivileged"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "isQuickstart": {
                           "type": "boolean"
                         },
@@ -231471,6 +231510,7 @@
                         "mcpServerBaseImage",
                         "orchestratorK8sNamespace",
                         "environmentNamespaces",
+                        "nodePlacements",
                         "isQuickstart",
                         "ngrokDomain",
                         "virtualKeyDefaultExpirationSeconds",
@@ -246511,6 +246551,10 @@
                             "nullable": true,
                             "type": "string"
                           },
+                          "placement": {
+                            "nullable": true,
+                            "type": "string"
+                          },
                           "networkPolicy": {
                             "nullable": true,
                             "type": "object",
@@ -246644,6 +246688,7 @@
                           "name",
                           "description",
                           "namespace",
+                          "placement",
                           "networkPolicy",
                           "validationRegex",
                           "trustedImageRegistries",
@@ -246988,6 +247033,13 @@
                     "maxLength": 63,
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                   },
+                  "placement": {
+                    "description": "Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
+                  },
                   "networkPolicy": {
                     "nullable": true,
                     "type": "object",
@@ -247110,6 +247162,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "placement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "networkPolicy": {
                       "nullable": true,
                       "type": "object",
@@ -247186,6 +247242,7 @@
                     "name",
                     "description",
                     "namespace",
+                    "placement",
                     "networkPolicy",
                     "validationRegex",
                     "trustedImageRegistries",
@@ -247505,6 +247562,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "placement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "networkPolicy": {
                       "nullable": true,
                       "type": "object",
@@ -247671,6 +247732,7 @@
                     "name",
                     "description",
                     "namespace",
+                    "placement",
                     "networkPolicy",
                     "validationRegex",
                     "trustedImageRegistries",
@@ -247931,7 +247993,7 @@
         "tags": [
           "Organization"
         ],
-        "description": "Update an environment's name, description, namespace, network policy, and restricted flag. When the namespace or network policy changes and the runtime is enabled, all MCP servers assigned to this environment are reconciled.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:update`](/docs/reference/permissions#environment:update): Modify deployment environments, including the org default environment",
+        "description": "Update an environment's name, description, namespace, node pool, network policy, and restricted flag. When the namespace, node pool or network policy changes and the runtime is enabled, all MCP servers assigned to this environment are reconciled.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:update`](/docs/reference/permissions#environment:update): Modify deployment environments, including the org default environment",
         "requestBody": {
           "required": true,
           "content": {
@@ -247955,6 +248017,13 @@
                     "minLength": 1,
                     "maxLength": 63,
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                  },
+                  "placement": {
+                    "description": "Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
                   },
                   "networkPolicy": {
                     "nullable": true,
@@ -248087,6 +248156,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "placement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "networkPolicy": {
                       "nullable": true,
                       "type": "object",
@@ -248163,6 +248236,7 @@
                     "name",
                     "description",
                     "namespace",
+                    "placement",
                     "networkPolicy",
                     "validationRegex",
                     "trustedImageRegistries",

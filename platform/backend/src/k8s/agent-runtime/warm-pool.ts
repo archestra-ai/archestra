@@ -6,6 +6,7 @@ import {
 import type { CustomObjectsApi } from "@kubernetes/client-node";
 import { PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import config from "@/config";
+import { findNodePlacement } from "@/k8s/environment-node-placement";
 import { retiredWorkloadNamespaces } from "@/k8s/retired-namespaces";
 import {
   createK8sClients,
@@ -214,6 +215,19 @@ class AgentWarmPoolManager {
           (runtime.privileged && !config.agentRuntime.allowPrivileged)
         )
           continue;
+        // Spares go where a launch would: on the node placement of the
+        // Agent's Environment. A launch there is refused when the deployment
+        // no longer declares the placement, or when the run is privileged
+        // and the placement does not take privileged runs, so neither gets
+        // a pool.
+        const placement = agent.placement
+          ? findNodePlacement(agent.placement)
+          : null;
+        if (
+          placement === undefined ||
+          (placement && runtime.privileged && !placement.allowPrivileged)
+        )
+          continue;
         const namespace = resolveAgentRuntimeNamespace({
           environmentNamespace: agent.namespace,
           organizationNamespace: agent.defaultNamespace,
@@ -250,9 +264,11 @@ class AgentWarmPoolManager {
           workspaceStorageClass: config.agentRuntime.workspaceStorageClass,
           nodeSelector: resolveAgentRuntimeNodeSelector({
             privileged: runtime.privileged,
+            placement,
           }),
           runtimeClassName: resolveAgentRuntimeClassName({
             privileged: runtime.privileged,
+            placement,
           }),
           imagePullSecrets: [],
           effectiveNetworkPolicy,

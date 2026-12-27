@@ -56,6 +56,10 @@ import {
   type EmailProviderType,
   EmailProviderTypeSchema,
 } from "@/types/email-provider-type";
+import {
+  type NodePlacement,
+  NodePlacementSchema,
+} from "@/types/node-placement";
 import { isValidCidr } from "@/utils/network";
 import {
   type PrivateDestinationAllowlist,
@@ -1916,6 +1920,53 @@ export function parseServiceAccountBootstrap(
     );
   }
   return parsed.length > 0 ? parsed : null;
+}
+
+/**
+ * Parse `ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS`: a JSON array of the named
+ * node placements Environments may choose (the Helm chart renders it from
+ * `archestra.orchestrator.kubernetes.nodePlacements`). Unset or `[]` declares
+ * none. A malformed entry or a repeated name fails startup: a placement that
+ * was silently dropped would let its Environment's pods run on shared nodes.
+ * @public — exported for testability
+ */
+export function parseNodePlacements(
+  rawValue: string | undefined,
+): NodePlacement[] {
+  const raw = rawValue?.trim();
+  if (!raw) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS must be JSON");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error(
+      'ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS must be a JSON array of node placements, such as [{"name": "untrusted", "nodeSelector": {"pool": "untrusted"}}]',
+    );
+  }
+  const placements = parsed.map((entry, index) => {
+    const result = NodePlacementSchema.safeParse(entry);
+    if (!result.success) {
+      const [issue] = result.error.issues;
+      const field = issue.path.join(".");
+      throw new Error(
+        `ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS entry ${index + 1} is not a node placement: ${field ? `${field}: ` : ""}${issue.message}`,
+      );
+    }
+    return result.data;
+  });
+  const names = new Set<string>();
+  for (const { name } of placements) {
+    if (names.has(name)) {
+      throw new Error(
+        `ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS declares the node placement "${name}" more than once`,
+      );
+    }
+    names.add(name);
+  }
+  return placements;
 }
 
 const agentRuntimeImageRegistry =
@@ -3833,6 +3884,15 @@ const config = {
       // editor can offer a namespace dropdown instead of free text.
       environmentNamespaces: parseCommaSeparatedList(
         process.env.ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES ?? "",
+      ),
+      /**
+       * Named node placements an Environment may choose (Helm
+       * orchestrator.kubernetes.nodePlacements). An Environment that names
+       * one runs its Agent Runtime and MCP server pods on the nodes it
+       * selects. The names are surfaced to the UI for the environment editor.
+       */
+      nodePlacements: parseNodePlacements(
+        process.env.ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS,
       ),
       // Namespaces workloads ran in before a namespace change (Helm
       // rbac.retiredNamespaces). The platform removes what it left there and

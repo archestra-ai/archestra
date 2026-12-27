@@ -5069,6 +5069,13 @@
       "when": 1798209633544,
       "tag": "0723_material_skullbuster",
       "breakpoints": true
+    },
+    {
+      "idx": 724,
+      "version": "7",
+      "when": 1798379911978,
+      "tag": "0724_needy_leech",
+      "breakpoints": true
     }
   ]
 }

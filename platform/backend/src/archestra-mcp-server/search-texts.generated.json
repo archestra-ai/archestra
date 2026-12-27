@@ -72,8 +72,8 @@
     "searchText": "create new AI agent assistant, set name description system prompt, model API key, assign MCP tools, knowledge bases connectors, sub-agent delegation, progressive subagent loading, labels emoji icon, suggested prompts, container runtime Claude Code Codex custom image, network egress policy, sharing permissions grants users teams"
   },
   "create_environment": {
-    "definitionHash": "dd769b39d2f06517e4ce903ef27ffe9f75191136b5f91f71ccfb59b096eeaa5b",
-    "searchText": "create deployment environment for MCP servers, Kubernetes namespace, network policy, trusted image registries"
+    "definitionHash": "b39618f0477408aa97820d4536ee3b02f242de8e0f42f6e2bae8abad70323ab9",
+    "searchText": "create deployment environment for MCP servers and agents, Kubernetes namespace, node pool placement, dedicated nodes, network policy, trusted image registries"
   },
   "create_federated_credential": {
     "definitionHash": "66ff5e9660a4ad492ebec5f7c9a89380ebf3621fa526ad98888ea743ea450e39",
@@ -960,8 +960,8 @@
     "searchText": "change default environment for MCP deployments, name, description, Kubernetes namespace, network policy, image validation, trusted registries"
   },
   "update_environment": {
-    "definitionHash": "c20f0e5f043159b0ab8482f2d7d66f1b2ba65fe3d49b52128f53fa09a477d1d1",
-    "searchText": "edit deployment environment, rename, namespace, network policy, image validation, resource defaults"
+    "definitionHash": "7ff9bfad1f54b4ec20e800e8982ad96b616b15a942ad31edce003312e57512f1",
+    "searchText": "edit deployment environment, rename, namespace, node pool placement, dedicated nodes, network policy, image validation, resource defaults"
   },
   "update_federated_credential": {
     "definitionHash": "abf1d28fc2a9ff7e49f4bf379b03ab720ad348c1709a13e346ed513584778211",

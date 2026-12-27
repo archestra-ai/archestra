@@ -175,6 +175,10 @@ export const ConfigResponseSchema = z.strictObject({
     mcpServerBaseImage: z.string(),
     orchestratorK8sNamespace: z.string(),
     environmentNamespaces: z.array(z.string()),
+    /** Node placements an Environment may choose, without their selectors. */
+    nodePlacements: z.array(
+      z.object({ name: z.string(), allowPrivileged: z.boolean() }),
+    ),
     isQuickstart: z.boolean(),
     ngrokDomain: z.string(),
     virtualKeyDefaultExpirationSeconds: z.number(),
@@ -284,6 +288,9 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
       orchestratorK8sNamespace: config.orchestrator.kubernetes.namespace,
       environmentNamespaces:
         config.orchestrator.kubernetes.environmentNamespaces,
+      nodePlacements: config.orchestrator.kubernetes.nodePlacements.map(
+        ({ name, allowPrivileged }) => ({ name, allowPrivileged }),
+      ),
       isQuickstart: config.isQuickstart,
       ngrokDomain: ngrokTunnelManager.getPublicDomain(),
       virtualKeyDefaultExpirationSeconds:

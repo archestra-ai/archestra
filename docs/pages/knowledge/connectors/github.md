@@ -39,6 +39,8 @@ Sync issues from one repository and selected documentation from another, with se
 - Blank **Folders** means the whole repository; blank **Exclude paths** or **Labels to Skip** means none. Blank **File Types** uses `.md`, `.mdx`, `.yaml` and `.yml`; `*` includes every text file. PDFs need their own `.pdf` entry, and scanned pages are read when [Document OCR](/docs/knowledge/settings#document-ocr) is on. Paths are repository-relative, not globs: `docs` includes `docs/guide.md`, not `docs-internal/guide.md`. Exclusions win and affect files only.
 - Existing populated repository lists open as cards with their previous effective settings; existing blank lists open the shared form. Saving either mode keeps one connector. Changing selection or filters affects later syncs; it does not automatically remove previously indexed documents.
 
+To tell agents what each file is for, [label files](/docs/knowledge/connectors#label-files) from the repository.
+
 ## GitHub Auto-Sync Permissions
 
 A GitHub App is the preferred credential. Create one under **Settings > Developer settings > GitHub Apps** with these read-only permissions:

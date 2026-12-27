@@ -129,7 +129,8 @@ function requestsTo(pathname: string): URL[] {
 function listingFilespecs(): string[] {
   return requestsTo("/api/v0/file/revisions")
     .filter((url) => url.searchParams.get("sort") !== "date")
-    .flatMap((url) => url.searchParams.getAll("fileSpec"));
+    .flatMap((url) => url.searchParams.getAll("fileSpec"))
+    .filter((filespec) => !filespec.includes("/.archestra/"));
 }
 
 describe("PerforceConnector", () => {
@@ -341,6 +342,55 @@ describe("PerforceConnector", () => {
       expect(batches[0].hasMore).toBe(false);
       expect(batches[0].checkpoint).toMatchObject({ lastChangelist: 120 });
       expect(listingFilespecs()).toHaveLength(0);
+    });
+
+    describe("metadata rules", () => {
+      const rulesFile = "//depot/docs/.archestra/knowledge.yaml";
+      const withRules = (rules: string) =>
+        fakeP4({
+          latestChange: 120,
+          files: [
+            revisionRecord(rulesFile),
+            revisionRecord("//depot/docs/admin/guide.md"),
+          ],
+          content: (filespec) =>
+            filespec.startsWith(rulesFile) ? rules : "# Guide",
+        });
+      const sync = (checkpoint: Record<string, unknown>) =>
+        collectBatches(
+          connector.sync({ config: validConfig, credentials, checkpoint }),
+        );
+
+      test("relabels unchanged files once when the rules change", async () => {
+        withRules('rules: [{ paths: ["admin/"], metadata: { team: ops } }]');
+
+        const first = await sync({ type: "perforce", lastChangelist: 120 });
+        expect(first.flatMap((batch) => batch.documents)).toEqual([
+          expect.objectContaining({
+            id: "//depot/docs/admin/guide.md",
+            metadata: expect.objectContaining({
+              team: "ops",
+              filePath: "admin/guide.md",
+            }),
+          }),
+        ]);
+
+        const second = await sync(first[first.length - 1].checkpoint);
+        expect(second.flatMap((batch) => batch.documents)).toEqual([]);
+      });
+
+      test("keeps its place while the rules are invalid", async () => {
+        withRules("rules: 1");
+        const checkpoint = { type: "perforce", lastChangelist: 100 };
+        const batches = await sync(checkpoint);
+        expect(batches).toHaveLength(1);
+        expect(batches[0]).toMatchObject({
+          documents: [],
+          checkpoint,
+          hasMore: false,
+          failures: [{ itemUnavailable: true }],
+        });
+      });
     });
 
     test("incremental sweep restricts the listing to the changelist window", async () => {

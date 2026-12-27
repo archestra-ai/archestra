@@ -34,6 +34,8 @@ Each depot path and extension combination is listed in its own REST API request.
 | File Types    | Comma-separated file extensions to index (defaults to `.md`, `.yaml`, `.yml`)                           |
 | Exclude Paths | Optional comma-separated depot paths skipped within the synced paths (e.g., `//depot/docs/generated`)  |
 
+To tell agents what each file is for, [label files](/docs/knowledge/connectors#label-files) from the depot.
+
 ## Perforce Auto-Sync Permissions
 
 Use two dedicated Perforce identities:

@@ -26,6 +26,7 @@ import {
 } from "../base-connector";
 import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 import { ConnectorIdentityCache } from "../identity-cache";
+import { MetadataRules } from "../metadata-rules";
 import { nextUpdatedSincePage } from "../overlapping-pages";
 import {
   describePdfEmptyText,
@@ -45,6 +46,17 @@ const CONTENTS_API_MAX_FILE_BYTES = 1024 * 1024;
  * generated output or a data dump rather than knowledge worth indexing.
  */
 const MAX_REPOSITORY_FILE_BYTES = 10 * 1024 * 1024;
+/** Metadata keys this connector writes on repository files, issues or pull requests. */
+const RESERVED_METADATA_KEYS = [
+  "repo",
+  "filePath",
+  "kind",
+  "fileKind",
+  "number",
+  "state",
+  "labels",
+  "author",
+];
 /** Cap for the per-pass login → profile cache: sized so a normal org never evicts. */
 const USER_PROFILE_CACHE_MAX_SIZE = 10_000;
 /**
@@ -403,6 +415,7 @@ export class GithubConnector extends BaseConnector {
       };
     }
   }
+
   private async *syncRepoFiles(params: {
     octokit: Octokit;
     config: GithubConfig;
@@ -461,6 +474,7 @@ export class GithubConnector extends BaseConnector {
     );
 
     let treeItems: RepositoryFile[];
+    let rulesFile: RepositoryFile | undefined;
     try {
       const treeResponse = await octokit.rest.git.getTree({
         owner: repo.owner,
@@ -474,6 +488,7 @@ export class GithubConnector extends BaseConnector {
           (item) =>
             item.type === "blob" &&
             item.path &&
+            !MetadataRules.isRulesFile(item.path) &&
             isWithinIndexedPaths(item.path, indexedPathPrefixes) &&
             (excludedPathPrefixes.length === 0 ||
               !isWithinIndexedPaths(item.path, excludedPathPrefixes)) &&
@@ -485,6 +500,11 @@ export class GithubConnector extends BaseConnector {
           sha: item.sha as string,
           size: item.size,
         }));
+      const rulesItem = MetadataRules.findRulesFile(allItems);
+      rulesFile =
+        rulesItem?.path && rulesItem.sha
+          ? { path: rulesItem.path, sha: rulesItem.sha, size: rulesItem.size }
+          : undefined;
 
       if (
         treeItems.length === 0 &&
@@ -533,6 +553,21 @@ export class GithubConnector extends BaseConnector {
     }
 
     if (treeItems.length === 0) {
+      yield {
+        documents: [],
+        failures: this.flushFailures(),
+      };
+      return;
+    }
+
+    const metadataRules = await this.loadMetadataRules({
+      source: repoFullName,
+      findFile: async () => rulesFile,
+      fetchText: async (file) =>
+        (await getFileContent(octokit, repo, file)).toString("utf-8"),
+      reservedKeys: RESERVED_METADATA_KEYS,
+    });
+    if (metadataRules === null) {
       yield {
         documents: [],
         failures: this.flushFailures(),
@@ -597,7 +632,16 @@ export class GithubConnector extends BaseConnector {
           });
         } else {
           documents.push(
-            repositoryFileToDocument(file.path, content.text, repo, branch),
+            repositoryFileToDocument(
+              file.path,
+              content.text,
+              repo,
+              branch,
+              metadataRules.resolve({
+                path: file.path,
+                content: content.text,
+              }),
+            ),
           );
         }
       }
@@ -1575,6 +1619,7 @@ function repositoryFileToDocument(
   content: string,
   repo: { owner: string; name: string; htmlUrl: string },
   branch: string,
+  labels: ReturnType<MetadataRules["resolve"]>,
 ): ConnectorDocument {
   const fileName = filePath.split("/").pop() ?? filePath;
   return {
@@ -1583,6 +1628,9 @@ function repositoryFileToDocument(
     content,
     sourceUrl: `${repo.htmlUrl}/blob/${branch}/${filePath}`,
     metadata: {
+      // The connector's own keys must win: permission sync scopes documents by
+      // `repo`.
+      ...labels,
       repo: `${repo.owner}/${repo.name}`,
       filePath,
       kind: "repository_file",

@@ -162,9 +162,16 @@ export const PermissionSubjectSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("organization"), id: z.literal("*") }),
 ]);
 
-/** Resource types whose grants may name an `oauthClient` recipient. */
+/**
+ * Resource types whose grants may name an `oauthClient` recipient. On a
+ * knowledge resource the grant is what the client's tokens reach. On an agent
+ * it lets a client-credentials client bound to a service account run the agent
+ * on Agent Runtime; which agents the client's tokens reach stays the client's
+ * own list.
+ */
 export const OAUTH_CLIENT_SUBJECT_RESOURCES: ReadonlySet<ScopedResource> =
   new Set<ScopedResource>([
+    "agent",
     "knowledgeBase",
     "knowledgeConnector",
     "knowledgeFile",

@@ -314,6 +314,8 @@ async function startAgentRunSession(params: {
     actorKind: params.actor.kind,
     actorId: params.actor.id,
     actorUserId: params.actor.kind === "user" ? params.actor.id : null,
+    // Only an application's own token: a person's token keeps the run theirs.
+    oauthClientId: params.actor.oauthExecution?.clientId ?? null,
     title: placeholderTitle,
     projectId: params.projectId,
     workloadName: spec.frozenName,

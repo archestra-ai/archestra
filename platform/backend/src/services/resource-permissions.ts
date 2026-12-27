@@ -1032,7 +1032,7 @@ export class ResourcePermissions {
     )
       throw new ApiError(
         400,
-        "OAuth clients can only be granted access to knowledge bases, connectors, and files",
+        "OAuth clients can only be granted access to agents, knowledge bases, connectors, and files",
       );
     if (new Set(subjects.map(subjectKey)).size !== subjects.length)
       throw new ApiError(400, "Each recipient can have only one direct grant");

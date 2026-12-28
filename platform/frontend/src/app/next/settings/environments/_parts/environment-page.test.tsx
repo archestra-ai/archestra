@@ -227,6 +227,40 @@ describe("Environment page", () => {
     ).not.toBeInTheDocument();
   });
 
+  test("a node pool the deployment no longer declares is called out", () => {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "nodePlacements"
+        ? [{ name: "untrusted", allowPrivileged: false }]
+        : undefined) as never);
+    render(
+      <EnvironmentPage
+        environment={{ ...environment, placement: "sandbox-arm" }}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This deployment no longer has the node pool sandbox-arm",
+    );
+  });
+
+  test("a new node pool for an environment running servers says why they restart", async () => {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "nodePlacements"
+        ? [{ name: "untrusted", allowPrivileged: false }]
+        : undefined) as never);
+    const user = userEvent.setup();
+    render(
+      <EnvironmentPage
+        environment={{ ...environment, assignedCatalogCount: 2 }}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Node pool" }));
+    await user.click(screen.getByRole("option", { name: "untrusted" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByText(/They move to the new node pool/),
+    ).toBeInTheDocument();
+  });
+
   test("an invalid validation rule holds the save", async () => {
     const user = userEvent.setup();
     render(

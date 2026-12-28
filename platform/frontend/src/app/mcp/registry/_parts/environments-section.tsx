@@ -44,6 +44,7 @@ import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { FieldDescription } from "@/components/ui/field-description";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PermissionButton } from "@/components/ui/permission-button";
@@ -847,11 +848,15 @@ function EnvironmentEditorDialog({
   // Shown only where the deployment declares node pools, or the environment
   // still names one it no longer declares, which stays listed. The Default
   // environment has no node pool of its own.
-  const placementOptions = Array.from(
-    new Set(
-      [...nodePlacements.map(({ name }) => name), placement].filter(Boolean),
-    ),
-  );
+  const placementMissing =
+    placement !== "" && !nodePlacements.some(({ name }) => name === placement);
+  const placementOptions = [
+    ...nodePlacements.map(({ name, allowPrivileged }) => ({
+      name,
+      note: allowPrivileged ? "Allows privileged runs" : null,
+    })),
+    ...(placementMissing ? [{ name: placement, note: "Not available" }] : []),
+  ];
   const showPlacement = mode !== "default" && placementOptions.length > 0;
   const placementValue = placement === "" ? null : placement;
 
@@ -1080,13 +1085,30 @@ function EnvironmentEditorDialog({
                 <SelectItem value={PLACEMENT_DEFAULT_VALUE}>
                   Deployment default
                 </SelectItem>
-                {placementOptions.map((option) => (
-                  <SelectItem key={option} value={option}>
-                    {option}
+                {placementOptions.map(({ name, note }) => (
+                  <SelectItem key={name} value={name}>
+                    <span>{name}</span>
+                    {note && (
+                      <span className="ml-2 text-muted-foreground">{note}</span>
+                    )}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            <FieldDescription>
+              The nodes this environment's agent runs and MCP servers run on.
+            </FieldDescription>
+            {placementMissing && (
+              <InlineNotice>
+                <span className="font-medium">
+                  This deployment no longer has the node pool {placement}
+                </span>
+                <InlineNoticeText>
+                  Agent runs and MCP servers here are refused until you choose
+                  another.
+                </InlineNoticeText>
+              </InlineNotice>
+            )}
           </div>
         )}
         <Accordion type="single" collapsible className="border-t">

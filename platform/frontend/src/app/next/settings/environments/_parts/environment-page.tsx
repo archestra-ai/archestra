@@ -175,6 +175,13 @@ export function EnvironmentPage({
     (trimmedNamespace !== (environment.namespace ?? "") ||
       changed("placement"));
 
+  const restartCause = [
+    ...(trimmedNamespace !== (environment?.namespace ?? "")
+      ? ["namespace"]
+      : []),
+    ...(changed("placement") ? ["node pool"] : []),
+  ].join(" and ");
+
   // A link to the egress policy (`?section=egress`) lands on that section.
   const egressSection = useRef<HTMLDivElement>(null);
   const linkedSection = searchParams.get("section");
@@ -305,6 +312,9 @@ export function EnvironmentPage({
 
   // Shown only where the deployment declares node pools, or the environment
   // still names one it no longer declares, which stays listed.
+  const placementMissing =
+    !!draft.placement &&
+    !nodePlacements.some(({ name }) => name === draft.placement);
   const placementOptions = [
     { value: PLACEMENT_DEFAULT, label: "Deployment default" },
     ...nodePlacements.map(({ name, allowPrivileged }) => ({
@@ -312,8 +322,7 @@ export function EnvironmentPage({
       label: name,
       ...(allowPrivileged ? { description: "Allows privileged runs" } : {}),
     })),
-    ...(draft.placement &&
-    !nodePlacements.some(({ name }) => name === draft.placement)
+    ...(placementMissing
       ? [
           {
             value: draft.placement,
@@ -476,7 +485,19 @@ export function EnvironmentPage({
             </Section>
 
             {showPlacement && (
-              <Section title="Node pool">
+              <Section
+                title="Node pool"
+                description="The nodes this environment's agent runs and MCP servers run on."
+              >
+                {placementMissing && (
+                  <Notice
+                    tone="warning"
+                    title={`This deployment no longer has the node pool ${draft.placement}`}
+                  >
+                    Agent runs and MCP servers here are refused until you choose
+                    another.
+                  </Notice>
+                )}
                 <Card>
                   <Select
                     aria-label="Node pool"
@@ -671,7 +692,7 @@ export function EnvironmentPage({
           onOpenChange={setConfirmRestart}
           variant="primary"
           title={`Restart ${serverCount(environment.assignedCatalogCount)} now?`}
-          description="They move with the environment, so each one restarts as the change saves."
+          description={`They move to the new ${restartCause}, so each one restarts as the change saves.`}
           confirmLabel="Save and restart"
           pendingLabel="Saving…"
           isPending={saving}

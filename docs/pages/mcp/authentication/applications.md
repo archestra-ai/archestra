@@ -28,15 +28,15 @@ Each application owns its in-process A2A tasks. Use the same application's crede
 Select **Service account (optional)** under **Advanced** on the create dialog's **Access** step to give an automation one identity across OAuth and REST API keys. Its A2A tasks belong to that account: OAuth credentials and API keys for the same account can read, follow, or cancel those tasks. Other accounts cannot access them.
 
 <span id="agent-runtime-access"></span>
-A client-credentials client can start and continue dedicated [Agent Runtime](/docs/agents/runtime) runs only for agents that name it. A run can work for hours, long after the access token that started it expires, so the agent's own permissions decide which applications may start one:
+A client-credentials client can run a dedicated [Agent Runtime](/docs/agents/runtime) agent once three things are true:
 
-1. Bind the client to a service account that can use the agent. The run acts as that account.
-2. Add the agent to the client's allowed agents.
-3. Open the agent's **Permissions**, add the OAuth client as a recipient, and give it **Can use**. Access the agent gives to everyone, to a role, or to the service account does not count for the client.
+1. The client is bound to a service account that can use the agent. The run acts as that account.
+2. The agent is among the client's allowed agents.
+3. The agent's **Who can use it** list names the OAuth client with **Can use**. Access given to everyone, to a role, or to the service account does not count.
 
-All three keep applying while a run works. The run does not stop when its access token expires. Archestra checks the client, the service account, and the agent's permissions again about every 30 seconds. If any of them stops allowing the run, a working run is canceled and a kept session is suspended. That covers removing the client from the agent's permissions, deleting or unbinding the client, removing the agent from its allowed agents, disabling the service account, and taking the agent away from that account.
+A run keeps working after its access token expires. Archestra re-checks all three about every 30 seconds. When one stops holding, the run is canceled and a session kept for follow-ups is suspended.
 
-A client with no service account cannot use Agent Runtime. Client-credentials tokens also cannot use Agent Runtime tools, and an in-process agent they run cannot delegate to an Agent Runtime agent. None of this applies to authorization-code tokens acting for a signed-in person.
+Client-credentials tokens still cannot use Agent Runtime tools or delegate to an Agent Runtime agent. Authorization-code tokens acting for a signed-in person are not affected.
 
 The client's allowed agents and gateways still limit OAuth access, and the service account must also have permission to use each resource. Disabling the account stops its OAuth requests; changing the binding revokes issued OAuth tokens. In the edit dialog, the selector is under **Access**.
 

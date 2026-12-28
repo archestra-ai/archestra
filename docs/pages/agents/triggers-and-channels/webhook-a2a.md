@@ -305,7 +305,7 @@ Errors come back with HTTP status `200` and a JSON-RPC `error` object. Only Agen
 | `-32602` Context not found | A `contextId` that Archestra did not create, or that belongs to someone else |
 | `-32602` A message with the given ID already exists | The `messageId` was already used, and this request is not a retry Archestra can answer. See [Retrying a Submission](#retrying-a-submission) |
 | `-32004` the task is in a terminal state | A message sent to a finished task. Send `contextId` without `taskId` |
-| `-32004` This OAuth application has not been given this Agent Runtime agent | A client-credentials token targets a dedicated-runtime agent whose permissions do not name the client. Add the client under the agent's **Permissions** with **Can use**. |
+| `-32004` This OAuth application has not been given this Agent Runtime agent | A client-credentials token targets a dedicated-runtime agent whose permissions do not name the client. Add the client to the agent's **Who can use it** list with **Can use**. |
 | `-32004` This OAuth application acts as no service account | A client-credentials client needs a service account to use Agent Runtime. Bind it to one, or use an in-process agent. |
 | `-32004` This OAuth application can no longer use this agent | The client, its service account, or its allowed agents changed. See [Agent Runtime access](/docs/mcp/authentication/applications#agent-runtime-access). |
 | `-32009` Unsupported A2A-Version | An `A2A-Version` header other than `0.3` or `1.0` |

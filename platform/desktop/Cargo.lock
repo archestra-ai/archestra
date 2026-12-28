@@ -108,6 +108,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "rustix",
+ "rustls",
  "security-framework",
  "serde",
  "serde-saphyr",

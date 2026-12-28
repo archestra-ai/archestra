@@ -1,5 +1,5 @@
 {
-  "id": "cd4d12ed-529b-40b3-8962-a18b43008fab",
+  "id": "f301c89f-3a4a-462b-8d48-a105b35b887a",
   "prevId": "e95d2975-e182-4a30-9b44-4201c5eb9974",
   "version": "7",
   "dialect": "postgresql",
@@ -3865,6 +3865,12 @@
         "gateway_token_id": {
           "name": "gateway_token_id",
           "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "oauth_client_id": {
+          "name": "oauth_client_id",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -12521,12 +12527,6 @@
         },
         "namespace": {
           "name": "namespace",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "placement": {
-          "name": "placement",
           "type": "text",
           "primaryKey": false,
           "notNull": false

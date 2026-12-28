@@ -1095,6 +1095,66 @@ describe("KbChunkModel document metadata filtering", () => {
     );
   });
 
+  test("a filePath ending in a slash matches the files under that folder", async ({
+    makeOrganization,
+    makeKnowledgeBase,
+    makeKnowledgeBaseConnector,
+  }) => {
+    const org = await makeOrganization({ legacyPermissions: true });
+    const kb = await makeKnowledgeBase(org.id);
+    const connector = await makeKnowledgeBaseConnector(kb.id, org.id, {
+      syncPermissionsFromSource: true,
+    });
+    const pathById = new Map<string, string>();
+    for (const filePath of [
+      "docs/guide.md",
+      "docs/admin/helm.md",
+      "docs-internal/guide.md",
+      "a_b/x.md",
+      "acb/x.md",
+      "README.md",
+    ]) {
+      const document = await KbDocumentModel.create(
+        createDocumentData(connector.id, org.id, {
+          title: filePath,
+          metadata: { filePath },
+        }),
+      );
+      await KbChunkModel.insertMany([
+        {
+          documentId: document.id,
+          content: "deployment rollback procedure",
+          chunkIndex: 0,
+          acl: ["org:*"],
+        },
+      ]);
+      pathById.set(document.id, filePath);
+    }
+    const search = async (filePath: string | string[]) =>
+      (
+        await KbChunkModel.fullTextSearch({
+          connectorIds: [connector.id],
+          queryText: QUERY,
+          userAcl: ["org:*"],
+          metadataFilter: { filePath },
+        })
+      )
+        .map((result) => pathById.get(result.documentId))
+        .sort();
+
+    expect(await search("docs/")).toEqual([
+      "docs/admin/helm.md",
+      "docs/guide.md",
+    ]);
+    expect(await search("docs")).toEqual([]);
+    // `_` is a literal character, not a pattern.
+    expect(await search("a_b/")).toEqual(["a_b/x.md"]);
+    expect(await search(["docs/admin/", "README.md"])).toEqual([
+      "README.md",
+      "docs/admin/helm.md",
+    ]);
+  });
+
   test("several keys are ANDed together", async ({
     makeOrganization,
     makeKnowledgeBase,

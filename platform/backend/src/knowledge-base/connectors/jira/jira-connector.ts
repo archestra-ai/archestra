@@ -22,6 +22,7 @@ import type {
   PermissionSyncParams,
   PermissionSyncState,
   ResolveMappedEmail,
+  UpstreamListing,
 } from "@/types";
 import { JiraConfigSchema } from "@/types";
 import { AtlassianAdminEmailResolver } from "../atlassian-admin-email-resolver";
@@ -42,6 +43,9 @@ const SERVER_PAGE_OVERLAP = 10;
 // the Server path's startAt math would silently truncate if the server
 // clamped a page below the requested size.
 const PERMISSION_ENUM_PAGE_SIZE_CLOUD = 250;
+/** The most Jira Cloud returns per page, for requests of ids alone. */
+const ID_PAGE_SIZE_CLOUD = 5000;
+const ID_PAGE_SIZE_SERVER = 1000;
 // Caps for the per-pass audience-resolution caches: sized so a normal site
 // never evicts.
 const PER_PROJECT_CACHE_MAX_SIZE = 2_000;
@@ -218,6 +222,58 @@ export class JiraConnector extends BaseConnector {
       );
       return null;
     }
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseJiraConfig(params.config);
+    if (!config) throw new Error("Invalid Jira configuration");
+    const jql = buildJql(config, { type: "jira" });
+    const sourceIds: string[] = [];
+
+    if (config.isCloud) {
+      const client = createV3Client(config, params.credentials, this.log);
+      let nextPageToken: string | undefined;
+      do {
+        await this.rateLimit();
+        const page =
+          await client.issueSearch.searchForIssuesUsingJqlEnhancedSearchPost({
+            jql,
+            fields: ["id"],
+            nextPageToken,
+            maxResults: ID_PAGE_SIZE_CLOUD,
+          });
+        sourceIds.push(...(page.issues ?? []).map((issue) => issue.key));
+        nextPageToken = page.nextPageToken ?? undefined;
+      } while (nextPageToken);
+    } else {
+      const client = createV2Client(config, params.credentials, this.log);
+      for await (const { fresh } of readOverlappingPages({
+        overlap: SERVER_PAGE_OVERLAP,
+        keyOf: (issue: { key: string }) => issue.key,
+        fetchPage: async (startAt) => {
+          await this.rateLimit();
+          const page = await client.issueSearch.searchForIssuesUsingJqlPost({
+            jql,
+            fields: ["id"],
+            startAt,
+            maxResults: ID_PAGE_SIZE_SERVER,
+          });
+          const items = page.issues ?? [];
+          // The server may cap the page size below the one asked for.
+          return {
+            items,
+            hasMore:
+              items.length > 0 && startAt + items.length < (page.total ?? 0),
+          };
+        },
+      })) {
+        sourceIds.push(...fresh.map((issue) => issue.key));
+      }
+    }
+    yield { metadataFilter: {}, sourceIds };
   }
 
   async *sync(params: {

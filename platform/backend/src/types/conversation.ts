@@ -36,20 +36,39 @@ export type ConversationOrigin = z.infer<typeof ConversationOriginSchema>;
 /**
  * Versioned escrow record stored on encrypted chats (enterprise
  * break-glass recovery — see content-encryption/encrypted-chat-escrow.ts).
- * Union of the two escrow sinks:
- * The conversation key wrapped to the operator's RSA escrow public key, stored
+ * The conversation key wrapped to the operator's escrow public key, stored
  * inline on the row. Safe there: without the offline private half the blob is
  * useless, so the database holds ciphertext under two different keys and can
  * open neither.
  *
+ * The version follows the escrow key's type: v1 for an RSA key, v2 for an
+ * ML-KEM-1024 key (quantum-resistant, so a database copied today cannot be
+ * opened by a future quantum computer). Rows keep the version they were
+ * written with; rotating the key changes only new rows.
+ *
  * Null only on a row written before escrow became mandatory.
  */
-export const EncryptedChatEscrowBlobSchema = z.object({
-  v: z.literal(1),
-  alg: z.literal("RSA-OAEP-256"),
-  escrowKeyFingerprint: z.string(),
-  wrappedDek: z.string(),
-});
+export const EncryptedChatEscrowBlobSchema = z.discriminatedUnion("v", [
+  z.object({
+    v: z.literal(1),
+    alg: z.literal("RSA-OAEP-256"),
+    escrowKeyFingerprint: z.string(),
+    wrappedDek: z.string(),
+  }),
+  z.object({
+    v: z.literal(2),
+    alg: z.literal("ML-KEM-1024+HKDF-SHA384+A256GCM"),
+    escrowKeyFingerprint: z.string(),
+    /** ML-KEM-1024 encapsulation, base64. */
+    kemCiphertext: z.string(),
+    /** AES-256-GCM nonce (12 bytes), base64. */
+    iv: z.string(),
+    /** AES-256-GCM ciphertext of the DEK, base64. */
+    wrappedDek: z.string(),
+    /** AES-256-GCM tag (16 bytes), base64. */
+    tag: z.string(),
+  }),
+]);
 export type EncryptedChatEscrowBlob = z.infer<
   typeof EncryptedChatEscrowBlobSchema
 >;

@@ -38,6 +38,10 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 fastrand = "2"
 # rustls with the OS trust store (a company CA works), no native-tls/openssl.
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# Makes every reqwest client offer the hybrid X25519MLKEM768 key exchange first,
+# so recorded traffic stays closed to a later quantum computer. reqwest has this
+# crate already, without the feature.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # maintained YAML crate (serde_yaml is unmaintained).

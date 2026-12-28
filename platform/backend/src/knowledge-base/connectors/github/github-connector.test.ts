@@ -1654,6 +1654,169 @@ describe("GithubConnector", () => {
       expect(mdDocs[2].content).toBe("apiVersion: v1");
     });
 
+    test.each([
+      { tree: "complete", truncated: false },
+      { tree: "truncated", truncated: true },
+    ])("hands over a $tree file listing for cleanup", async ({ truncated }) => {
+      mockListForRepo.mockResolvedValue({ data: [] });
+      mockGetRef.mockResolvedValueOnce({
+        data: { object: { sha: "abc123" } },
+      });
+      mockGetTree.mockResolvedValueOnce({
+        data: {
+          truncated,
+          tree: [
+            { type: "blob", path: "README.md", sha: "sha1" },
+            { type: "blob", path: "broken.md", sha: "sha2" },
+            { type: "blob", path: "src/index.ts", sha: "sha3" },
+          ],
+        },
+      });
+      mockGetContent
+        .mockResolvedValueOnce({
+          data: { content: Buffer.from("# README").toString("base64") },
+        })
+        .mockRejectedValueOnce(new Error("Forbidden"));
+
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: { ...validConfig, includeRepositoryFiles: true },
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      // An unreadable file still exists, so it counts as seen. A truncated
+      // listing cannot say what is missing.
+      expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual(
+        truncated
+          ? []
+          : [
+              {
+                metadataFilter: {
+                  repo: "test-org/my-repo",
+                  kind: "repository_file",
+                },
+                seenSourceIds: [
+                  "my-repo#file:README.md",
+                  "my-repo#file:broken.md",
+                ],
+                listedUpstream: true,
+              },
+            ],
+      );
+    });
+
+    describe("repository metadata rules", () => {
+      async function syncFiles(
+        files: Record<string, string>,
+        config: Record<string, unknown> = {},
+      ) {
+        mockGetRef.mockResolvedValue({ data: { object: { sha: "abc123" } } });
+        mockGetTree.mockResolvedValue({
+          data: {
+            tree: Object.keys(files).map((path) => ({
+              type: "blob",
+              path,
+              sha: `sha-${path}`,
+            })),
+          },
+        });
+        mockGetContent.mockImplementation(async ({ path }) => ({
+          data: { content: Buffer.from(files[path]).toString("base64") },
+        }));
+
+        const batches: ConnectorSyncBatch[] = [];
+        for await (const batch of connector.sync({
+          config: {
+            ...validConfig,
+            includeIssues: false,
+            includePullRequests: false,
+            includeRepositoryFiles: true,
+            ...config,
+          },
+          credentials,
+          checkpoint: null,
+        })) {
+          batches.push(batch);
+        }
+        return {
+          metadataByPath: Object.fromEntries(
+            batches
+              .flatMap((batch) => batch.documents)
+              .map((doc) => [doc.metadata.filePath, doc.metadata]),
+          ),
+          failures: batches.flatMap((batch) => batch.failures ?? []),
+        };
+      }
+
+      test.each([".archestra/knowledge.yaml", ".archestra/knowledge.yml"])(
+        "labels files from %s without indexing it",
+        async (rulesPath) => {
+          const { metadataByPath, failures } = await syncFiles({
+            [rulesPath]: `
+frontMatter: [status]
+rules:
+  - paths: ["charts/app/**"]
+    metadata: { chartName: app }
+    notes: [Standard application chart.]
+`,
+            "README.md": "---\nstatus: draft\n---\n# Readme",
+            "charts/app/values.yaml": "replicas: 1",
+          });
+
+          expect(failures).toEqual([]);
+          expect(metadataByPath).toEqual({
+            "README.md": {
+              status: "draft",
+              repo: "test-org/my-repo",
+              filePath: "README.md",
+              kind: "repository_file",
+              fileKind: "repository_file",
+            },
+            "charts/app/values.yaml": {
+              chartName: "app",
+              notes: ["Standard application chart."],
+              repo: "test-org/my-repo",
+              filePath: "charts/app/values.yaml",
+              kind: "repository_file",
+              fileKind: "repository_file",
+            },
+          });
+        },
+      );
+
+      test("reads the rules when the folder filters leave them out", async () => {
+        const { metadataByPath } = await syncFiles(
+          {
+            ".archestra/knowledge.yaml":
+              'rules: [{ paths: ["**"], metadata: { team: docs } }]',
+            "docs/guide.md": "# Guide",
+          },
+          { includePaths: ["docs"] },
+        );
+
+        expect(metadataByPath["docs/guide.md"]).toMatchObject({ team: "docs" });
+      });
+
+      test("keeps the indexed copies when the rules file is invalid", async () => {
+        const { metadataByPath, failures } = await syncFiles({
+          ".archestra/knowledge.yaml": "rules: [{ metadata: { team: docs } }]",
+          "README.md": "# Readme",
+        });
+
+        expect(metadataByPath).toEqual({});
+        expect(failures).toEqual([
+          expect.objectContaining({
+            itemId: "test-org/my-repo/.archestra/knowledge.yaml",
+            itemUnavailable: true,
+            error: expect.stringContaining("Rule 1, paths"),
+          }),
+        ]);
+      });
+    });
+
     test("indexes only files under the configured folders", async () => {
       mockListForRepo.mockResolvedValueOnce({ data: [] });
       mockListForRepo.mockResolvedValueOnce({ data: [] });

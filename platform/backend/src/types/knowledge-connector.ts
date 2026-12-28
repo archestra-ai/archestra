@@ -207,6 +207,12 @@ const GroupedPassCheckpointFields = {
   passGroupUpdatedAfter: z.string().optional(),
 };
 
+/**
+ * Version of the metadata rules each drive, account or depot path was last read
+ * with. Files are read again in full when it changes.
+ */
+const MetadataRulesFingerprintsSchema = z.record(z.string(), z.string());
+
 // ===== GitHub Config & Checkpoint =====
 
 export const GithubConfigSchema = z.object({
@@ -369,6 +375,7 @@ export type SharePointConfig = z.infer<typeof SharePointConfigSchema>;
 export const SharePointCheckpointSchema = z.object({
   type: SHAREPOINT,
   lastSyncedAt: z.string().optional(),
+  metadataRules: MetadataRulesFingerprintsSchema.optional(),
 });
 export type SharePointCheckpoint = z.infer<typeof SharePointCheckpointSchema>;
 
@@ -648,6 +655,7 @@ export type DropboxConfig = z.infer<typeof DropboxConfigSchema>;
 export const DropboxCheckpointSchema = z.object({
   type: DROPBOX,
   lastSyncedAt: z.string().optional(),
+  metadataRules: MetadataRulesFingerprintsSchema.optional(),
   cursor: z.string().optional(),
   /** Root cursor of an unfinished full walk; becomes `cursor` once it finishes. */
   pendingCursor: z.string().optional(),
@@ -672,6 +680,7 @@ export type OneDriveConfig = z.infer<typeof OneDriveConfigSchema>;
 export const OneDriveCheckpointSchema = z.object({
   type: ONEDRIVE,
   lastSyncedAt: z.string().optional(),
+  metadataRules: MetadataRulesFingerprintsSchema.optional(),
 });
 export type OneDriveCheckpoint = z.infer<typeof OneDriveCheckpointSchema>;
 
@@ -773,6 +782,7 @@ export type PerforceConfig = z.infer<typeof PerforceConfigSchema>;
 export const PerforceCheckpointSchema = z.object({
   type: PERFORCE,
   lastSyncedAt: z.string().optional(),
+  metadataRules: MetadataRulesFingerprintsSchema.optional(),
   /** Committed cursor: every submitted changelist up to here is fully ingested. */
   lastChangelist: z.number().int().nonnegative().optional(),
   /**
@@ -1044,6 +1054,8 @@ export interface ConnectorItemFailure {
    * error instead of double-counting a source that was ultimately ingested.
    */
   recoverySourceId?: string;
+  /** Explains, to the person reading the run, a failure they can fix themselves. */
+  notice?: string;
 }
 
 /**
@@ -1104,6 +1116,12 @@ export interface ConnectorSyncBatch {
   reconcileScopes?: Array<{
     metadataFilter: Record<string, string>;
     seenSourceIds: string[];
+    /**
+     * `seenSourceIds` is a complete upstream listing, not the documents this
+     * run produced. An item that failed to ingest is then still known to
+     * exist, so its failure does not stop the reconciliation.
+     */
+    listedUpstream?: boolean;
   }>;
   /** Completion-gated full-baseline sweep using a connector-owned metadata generation. */
   completionSweep?: {
@@ -1407,8 +1425,34 @@ function stripDepotPathSuffix(path: string): string {
   return normalized.replace(/\/+$/, "");
 }
 
+/** What still exists in (part of) a source; see `Connector.listUpstream`. */
+export interface UpstreamListing {
+  /** The stored documents this listing speaks for; empty means all of them. */
+  metadataFilter: Record<string, string>;
+  /** Source id of every item that exists. Extra ids do no harm. */
+  sourceIds: string[];
+  /**
+   * For a listing that may leave out items that exist: which of the documents
+   * missing from it are really gone. Throw when that cannot be told.
+   */
+  confirmDeleted?: (
+    documents: { sourceId: string; metadata: Record<string, unknown> }[],
+  ) => Promise<string[]>;
+}
+
 export interface Connector {
   type: ConnectorType;
+
+  /**
+   * List the ids of everything that exists upstream, without content, so that
+   * documents of deleted items can be removed. For connectors whose sync does
+   * not already learn of deletions. Do not apply time limits: an old item still
+   * exists. Throw when a listing is incomplete.
+   */
+  listUpstream?(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing>;
 
   validateConfig(
     config: Record<string, unknown>,

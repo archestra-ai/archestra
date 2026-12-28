@@ -24,6 +24,8 @@ Let agents answer from the files in a Dropbox account or team folder. The connec
 | Folder Path  | Folder path to scope the sync (e.g., `/team-docs`). Leave blank to sync the entire account.              |
 | File Types | Comma-separated file extensions to include (e.g., `.md, .txt`). Leave blank to sync all supported types. |
 
+To tell agents what each file is for, [label files](/docs/knowledge/connectors#label-files) from the account.
+
 ## Dropbox Auto-Sync Permissions
 
 Create a scoped app with **Full Dropbox** access. Add `account_info.read`, `files.metadata.read`, `files.content.read`, and `sharing.read`. Generate a member token when direct user and shared-folder grants are enough.

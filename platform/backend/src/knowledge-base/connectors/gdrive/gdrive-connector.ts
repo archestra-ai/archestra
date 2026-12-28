@@ -14,6 +14,7 @@ import type {
   GroupMembershipYield,
   PermissionSnapshotYield,
   PermissionSyncParams,
+  UpstreamListing,
 } from "@/types";
 import { GoogleDriveConfigSchema } from "@/types";
 import {
@@ -25,6 +26,7 @@ import {
 } from "../base-connector";
 import { extractTextFromDocx } from "../docx-text-extractor";
 import {
+  DriveListing,
   type FolderTraversalAdapter,
   traverseFolders,
 } from "../folder-traversal";
@@ -513,6 +515,158 @@ export class GoogleDriveConnector extends BaseConnector {
       );
       return null;
     }
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseGDriveConfig(params.config);
+    if (!config) throw new Error("Invalid Google Drive configuration");
+    const { credentials } = params;
+    if (willEnumerateDomain(config)) {
+      yield* this.listDomainUpstream({ config, credentials });
+      return;
+    }
+    const drive = this.getDriveClient({ config, credentials });
+    yield {
+      metadataFilter: {},
+      sourceIds: await this.listFileIds(drive, config),
+    };
+  }
+
+  /**
+   * Some identities of a domain can never be read, so a file missing from the
+   * others proves nothing by itself. It is gone when whoever owns it was read.
+   */
+  private async *listDomainUpstream(params: {
+    config: GoogleDriveConfig;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const { config } = params;
+    const adminAuth = asDelegatedAuth(resolveGoogleDriveAuth(params));
+    const targets: DomainTarget[] = [
+      ...(await this.listDomainSharedDrives(adminAuth)).map((driveId) => ({
+        key: `drive:${driveId}`,
+        driveId,
+      })),
+      ...(await this.listDomainUsers(buildAdminDirectoryClient(adminAuth))).map(
+        (user) => ({ key: `user:${user}`, user }),
+      ),
+    ];
+
+    const sourceIds: string[] = [];
+    const readUsers = new Set<string>();
+    let allDrivesRead = true;
+    for (const target of targets) {
+      try {
+        const drive = await this.openDomainTarget({ adminAuth, target });
+        if (!drive) throw new Error("No identity can open it");
+        sourceIds.push(
+          ...(await this.listFileIds(drive, {
+            ...config,
+            driveId: target.driveId,
+            driveIds: undefined,
+          })),
+        );
+        if (target.user) readUsers.add(target.user.toLowerCase());
+      } catch (error) {
+        if (target.driveId) allDrivesRead = false;
+        this.log.debug(
+          { target: target.key, error: extractErrorMessage(error) },
+          "Could not list a domain target; keeping its documents",
+        );
+      }
+    }
+
+    yield {
+      metadataFilter: {},
+      sourceIds,
+      confirmDeleted: async (documents) =>
+        documents
+          .filter(({ metadata }) => {
+            const owners = Array.isArray(metadata.owners)
+              ? metadata.owners.map((owner) => String(owner).toLowerCase())
+              : [];
+            // Files in shared drives have no owner.
+            return owners.length > 0
+              ? owners.some((owner) => readUsers.has(owner))
+              : allDrivesRead;
+          })
+          .map(({ sourceId }) => sourceId),
+    };
+  }
+
+  private async listFileIds(
+    drive: drive_v3.Drive,
+    config: GoogleDriveConfig,
+  ): Promise<string[]> {
+    if (!config.folderId) {
+      const driveIds = config.driveIds?.length
+        ? config.driveIds
+        : [config.driveId];
+      const ids: string[] = [];
+      for (const driveId of driveIds) {
+        ids.push(
+          ...(await this.listMatchingFileIds(drive, { ...config, driveId })),
+        );
+      }
+      return ids;
+    }
+
+    const listing = new DriveListing({});
+    for await (const folderId of traverseFolders(
+      listing.watch({
+        listDirectSubfolders: (parentId) =>
+          this.listDirectSubfolders(drive, parentId, config),
+      }),
+      {
+        rootFolderId: config.folderId,
+        recursive: config.recursive ?? true,
+        maxDepth: config.maxDepth ?? DEFAULT_MAX_DEPTH,
+      },
+      this.log,
+    )) {
+      for (const id of await this.listMatchingFileIds(drive, {
+        ...config,
+        folderId,
+      })) {
+        listing.add(id);
+      }
+    }
+    const scopes = listing.reconcileScopes();
+    if (!scopes) throw new Error("A Google Drive folder could not be listed");
+    return scopes[0].seenSourceIds;
+  }
+
+  private async listMatchingFileIds(
+    drive: drive_v3.Drive,
+    config: GoogleDriveConfig,
+  ): Promise<string[]> {
+    const useSharedDriveApi = hasSharedDriveTarget(config);
+    const ids: string[] = [];
+    let pageToken: string | undefined;
+    do {
+      await this.rateLimit();
+      const { data }: { data: drive_v3.Schema$FileList } =
+        await drive.files.list({
+          q: buildFileQuery(config, undefined),
+          pageSize: 1000,
+          pageToken,
+          fields: "nextPageToken,incompleteSearch,files(id)",
+          includeItemsFromAllDrives: useSharedDriveApi,
+          supportsAllDrives: useSharedDriveApi,
+          ...(config.driveId && !config.folderId
+            ? { driveId: config.driveId, corpora: "drive" }
+            : {}),
+        });
+      if (data.incompleteSearch) {
+        throw new Error("Google Drive returned an incomplete listing");
+      }
+      ids.push(...(data.files ?? []).flatMap((file) => file.id ?? []));
+      pageToken = data.nextPageToken ?? undefined;
+    } while (pageToken);
+    return ids;
   }
 
   async *sync(params: {

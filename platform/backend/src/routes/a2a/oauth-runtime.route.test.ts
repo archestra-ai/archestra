@@ -21,6 +21,7 @@ import {
   OAuthAccessTokenModel,
   ToolModel,
 } from "@/models";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import {
   authorizeA2AOAuthExecution,
   validateMCPGatewayToken,
@@ -43,6 +44,41 @@ for (const bound of [false, true]) {
     };
     let contextsBefore: number;
     let messagesBefore: number;
+    /** The application's own id, which the agent's permissions name. */
+    let applicationId: string;
+    const refusal = bound
+      ? "has not been given this Agent Runtime agent"
+      : "acts as no service account";
+    const send = (app: ReturnType<typeof createFastifyInstance>) =>
+      app.inject({
+        method: "POST",
+        url: `/v2/a2a/${agent.id}`,
+        headers: { authorization: `Bearer ${bearer}` },
+        payload: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "SendMessage",
+          params: {
+            message: {
+              messageId: crypto.randomUUID(),
+              role: "ROLE_USER",
+              parts: [{ text: "Run the task." }],
+            },
+          },
+        },
+      });
+    const grantAgentTo = (
+      subject: Parameters<
+        typeof ResourcePermissionPolicyModel.addSubjectGrant
+      >[0]["subject"],
+    ) =>
+      ResourcePermissionPolicyModel.addSubjectGrant({
+        organizationId: agent.organizationId,
+        resource: "agent",
+        scope: agent.id,
+        subject,
+        actions: ["read", "use"],
+      });
 
     beforeEach(
       async ({
@@ -83,6 +119,7 @@ for (const bound of [false, true]) {
           serviceAccountId: account?.id,
           allowedGatewayIds: [agent.id],
         });
+        applicationId = oauthClient.id;
         bearer = crypto.randomUUID();
         const token = await OAuthAccessTokenModel.createClientCredentialsToken({
           tokenHash: OAuthAccessTokenModel.hashTokenForLookup(bearer),
@@ -141,9 +178,7 @@ for (const bound of [false, true]) {
           );
           expect(response.json().error, response.body).toMatchObject({
             code: -32004,
-            message: expect.stringContaining(
-              "OAuth applications cannot use Agent Runtime",
-            ),
+            message: expect.stringContaining(refusal),
           });
           expect(runtimeExecution.runTaskInAgentRuntime).not.toHaveBeenCalled();
           expect(
@@ -258,6 +293,98 @@ for (const bound of [false, true]) {
           await app.close();
         }
       });
+
+    test("a grant on the agent lets only a bound application run it, as its service account", async () => {
+      await grantAgentTo({ type: "oauthClient", id: applicationId });
+      vi.mocked(runtimeExecution.runTaskInAgentRuntime).mockResolvedValue({
+        messageId: crypto.randomUUID(),
+        text: "Application runtime completed",
+        finishReason: "stop",
+        responseUiMessage: {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          parts: [{ type: "text", text: "Application runtime completed" }],
+        },
+      });
+      const app = createFastifyInstance();
+      await app.register(a2aV2Routes);
+      try {
+        const response = await send(app);
+        if (!bound) {
+          // Nothing to run as: the grant alone is not an identity.
+          expect(response.json().error, response.body).toMatchObject({
+            code: -32004,
+            message: expect.stringContaining(refusal),
+          });
+          expect(runtimeExecution.runTaskInAgentRuntime).not.toHaveBeenCalled();
+          return;
+        }
+        expect(response.json().result?.task?.status?.state, response.body).toBe(
+          "TASK_STATE_COMPLETED",
+        );
+        expect(runtimeExecution.runTaskInAgentRuntime).toHaveBeenCalledWith(
+          expect.objectContaining({
+            actor: {
+              id: execution.serviceAccountId,
+              kind: "serviceAccount",
+              organizationId: agent.organizationId,
+              oauthExecution: execution,
+              oauthClientId: execution.clientId,
+            },
+          }),
+        );
+      } finally {
+        await app.close();
+      }
+    });
+
+    if (bound) {
+      test("a grant to everyone or to the service account does not stand in for naming the application", async () => {
+        await grantAgentTo({ type: "organization", id: "*" });
+        await grantAgentTo({
+          type: "serviceAccount",
+          id: execution.serviceAccountId as string,
+        });
+        const app = createFastifyInstance();
+        await app.register(a2aV2Routes);
+        try {
+          expect((await send(app)).json().error).toMatchObject({
+            code: -32004,
+            message: expect.stringContaining(refusal),
+          });
+          expect(runtimeExecution.runTaskInAgentRuntime).not.toHaveBeenCalled();
+        } finally {
+          await app.close();
+        }
+      });
+
+      test("a granted application is refused again once the grant is taken back", async () => {
+        await grantAgentTo({ type: "oauthClient", id: applicationId });
+        const policy = await ResourcePermissionPolicyModel.find({
+          organizationId: agent.organizationId,
+          resource: "agent",
+          scope: agent.id,
+        });
+        await ResourcePermissionPolicyModel.replace({
+          organizationId: agent.organizationId,
+          resource: "agent",
+          scope: agent.id,
+          revision: policy?.revision ?? 0,
+          grants: [],
+        });
+        const app = createFastifyInstance();
+        await app.register(a2aV2Routes);
+        try {
+          expect((await send(app)).json().error).toMatchObject({
+            code: -32004,
+            message: expect.stringContaining(refusal),
+          });
+          expect(runtimeExecution.runTaskInAgentRuntime).not.toHaveBeenCalled();
+        } finally {
+          await app.close();
+        }
+      });
+    }
 
     test("refuses an internal task resume before mutating task state or history", async () => {
       const manager = new A2AManager({ taskMode: "full" });

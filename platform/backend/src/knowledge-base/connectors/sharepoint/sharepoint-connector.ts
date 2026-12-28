@@ -29,16 +29,23 @@ import { SharePointConfigSchema } from "@/types";
 import { stripHtmlTags } from "@/utils/strip-html";
 import {
   BaseConnector,
-  buildCheckpoint,
   extractErrorMessage,
   resolveIngestibleImageMimeTypes,
   truncateConnectorContent,
 } from "../base-connector";
 import { extractTextFromDocx } from "../docx-text-extractor";
 import {
+  DriveListing,
   type FolderTraversalAdapter,
   traverseFolders,
 } from "../folder-traversal";
+import {
+  findGraphRulesFile,
+  GraphSyncProgress,
+  graphFilePath,
+  readGraphRulesFile,
+} from "../graph-metadata-rules";
+import { MetadataRules } from "../metadata-rules";
 import {
   describePdfEmptyText,
   describePdfExtractionWarning,
@@ -47,6 +54,18 @@ import { extractTextFromPptx } from "../pptx-text-extractor";
 import { extractTextFromXlsx } from "../xlsx-text-extractor";
 
 const GRAPH_API_BASE = "https://graph.microsoft.com/v1.0";
+/** Metadata keys this connector writes, which a rules file may not set. */
+const RESERVED_METADATA_KEYS = [
+  "filePath",
+  "driveId",
+  "driveItemId",
+  "fileName",
+  "mimeType",
+  "size",
+  "lastModifiedDateTime",
+  "createdDateTime",
+  "parentPath",
+];
 const DEFAULT_BATCH_SIZE = 50;
 const MAX_CONTENT_LENGTH = 500_000; // 500 KB text limit per document
 const MAX_IMAGE_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB image size limit
@@ -274,10 +293,10 @@ export class SharePointConnector extends BaseConnector {
     // edited mid-run after its folder was read, once a later file's newer time
     // moved the cursor past it. Intermediate batches keep the previous value,
     // so an interrupted run's continuation re-walks from it.
-    const progress = {
-      passStartedAt: new Date().toISOString(),
-      lastSyncedAt: checkpoint.lastSyncedAt as string | undefined,
-    };
+    const progress = new GraphSyncProgress(
+      checkpoint.lastSyncedAt,
+      checkpoint.metadataRules,
+    );
 
     const recursive = parsed.recursive ?? true;
     const maxDepth = parsed.maxDepth;
@@ -762,10 +781,7 @@ export class SharePointConnector extends BaseConnector {
     config: SharePointConfig;
     recursive: boolean;
     maxDepth: number | undefined;
-    progress: {
-      passStartedAt: string;
-      lastSyncedAt: string | undefined;
-    };
+    progress: GraphSyncProgress;
     syncFrom: string | undefined;
     batchSize: number;
     imageMimeTypes: ReadonlySet<string>;
@@ -832,10 +848,7 @@ export class SharePointConnector extends BaseConnector {
     folderPath: string | undefined;
     recursive: boolean;
     maxDepth: number | undefined;
-    progress: {
-      passStartedAt: string;
-      lastSyncedAt: string | undefined;
-    };
+    progress: GraphSyncProgress;
     syncFrom: string | undefined;
     batchSize: number;
     hasMoreDrives: boolean;
@@ -854,6 +867,31 @@ export class SharePointConnector extends BaseConnector {
       imageMimeTypes,
     } = params;
 
+    const driveUrl = `/drives/${driveId}`;
+    const rules = await this.loadMetadataRules({
+      source: driveId,
+      findFile: () => findGraphRulesFile(client, driveUrl),
+      fetchText: (file) => readGraphRulesFile(client, driveUrl, file.id),
+      reservedKeys: RESERVED_METADATA_KEYS,
+    });
+    if (!rules) {
+      progress.pause(driveId);
+      yield {
+        documents: [],
+        failures: this.flushFailures(),
+        checkpoint: {
+          type: "sharepoint",
+          ...progress.checkpoint(hasMoreDrives),
+        },
+        hasMore: hasMoreDrives,
+      };
+      return;
+    }
+    const readFrom = progress.rulesChanged(driveId, rules)
+      ? undefined
+      : syncFrom;
+
+    const listing = new DriveListing({ driveId });
     const adapter: FolderTraversalAdapter = {
       listDirectSubfolders: (parentId) =>
         this.listDirectSubfolders({
@@ -865,7 +903,7 @@ export class SharePointConnector extends BaseConnector {
     };
 
     const folderGen = traverseFolders(
-      adapter,
+      listing.watch(adapter),
       { rootFolderId: "root", recursive, maxDepth },
       this.log,
     );
@@ -882,8 +920,11 @@ export class SharePointConnector extends BaseConnector {
         folderId,
         rootFolderPath: folderId === "root" ? folderPath : undefined,
         progress,
-        syncFrom,
+        syncFrom: readFrom,
+        rules,
         batchSize,
+        listing,
+        isLastFolder: !hasMoreFolders,
         hasMoreFolders: hasMoreFolders || hasMoreDrives,
         imageMimeTypes,
       });
@@ -895,12 +936,12 @@ export class SharePointConnector extends BaseConnector {
     driveId: string;
     folderId: string;
     rootFolderPath: string | undefined;
-    progress: {
-      passStartedAt: string;
-      lastSyncedAt: string | undefined;
-    };
+    progress: GraphSyncProgress;
     syncFrom: string | undefined;
+    rules: MetadataRules;
     batchSize: number;
+    listing: DriveListing;
+    isLastFolder: boolean;
     hasMoreFolders: boolean;
     imageMimeTypes: ReadonlySet<string>;
   }): AsyncGenerator<ConnectorSyncBatch> {
@@ -911,7 +952,10 @@ export class SharePointConnector extends BaseConnector {
       rootFolderPath,
       progress,
       syncFrom,
+      rules,
       batchSize,
+      listing,
+      isLastFolder,
       hasMoreFolders,
       imageMimeTypes,
     } = params;
@@ -935,10 +979,22 @@ export class SharePointConnector extends BaseConnector {
         );
       }
 
+      for (const item of result.value) {
+        if (
+          item.file &&
+          !item.folder &&
+          isSupportedFile(item.name, imageMimeTypes) &&
+          !MetadataRules.isRulesFile(graphFilePath(item))
+        ) {
+          listing.add(item.id);
+        }
+      }
+
       const items = result.value.filter(
         (item) =>
           item.file &&
           !item.folder &&
+          !MetadataRules.isRulesFile(graphFilePath(item)) &&
           // Client-side incremental filter: Graph API does not support
           // $filter on lastModifiedDateTime for drive item children.
           isModifiedSince(item.lastModifiedDateTime, syncFrom),
@@ -979,7 +1035,7 @@ export class SharePointConnector extends BaseConnector {
               });
               return null;
             }
-            return driveItemToDocument({ item, driveId, ...result });
+            return driveItemToDocument({ item, driveId, rules, ...result });
           },
           fallback: null,
           itemId: item.id,
@@ -994,13 +1050,6 @@ export class SharePointConnector extends BaseConnector {
       if (nextLink) url = nextLink;
 
       const hasMore = hasMorePages || hasMoreFolders;
-
-      // Only advance the checkpoint on the final batch. Intermediate batches
-      // (hasMore=true) keep the original checkpoint so a resumed run re-visits
-      // not-yet-processed folders whose files may have older timestamps.
-      const checkpointAt = hasMore
-        ? progress.lastSyncedAt
-        : progress.passStartedAt;
 
       batchIndex++;
       this.log.debug(
@@ -1019,12 +1068,11 @@ export class SharePointConnector extends BaseConnector {
         documents,
         failures: this.flushFailures(),
         skipped: this.flushSkipped(),
-        checkpoint: buildCheckpoint({
-          type: "sharepoint",
-          itemUpdatedAt: checkpointAt ? new Date(checkpointAt) : undefined,
-          previousLastSyncedAt: checkpointAt,
-        }),
+        checkpoint: { type: "sharepoint", ...progress.checkpoint(hasMore) },
         hasMore,
+        ...(isLastFolder && !hasMorePages
+          ? { reconcileScopes: listing.reconcileScopes() }
+          : {}),
       };
     }
   }
@@ -1153,10 +1201,7 @@ export class SharePointConnector extends BaseConnector {
     pagePublicationStatus: SharePointConfig["pagePublicationStatus"];
     client: Client;
     siteId: string;
-    progress: {
-      passStartedAt: string;
-      lastSyncedAt: string | undefined;
-    };
+    progress: GraphSyncProgress;
     syncFrom: string | undefined;
     batchSize: number;
   }): AsyncGenerator<ConnectorSyncBatch> {
@@ -1169,6 +1214,7 @@ export class SharePointConnector extends BaseConnector {
       pagePublicationStatus,
     } = params;
 
+    const listing = new DriveListing({ siteId });
     let url = buildSitePagesUrl(siteId, batchSize);
     let hasMore = true;
     let batchIndex = 0;
@@ -1200,6 +1246,7 @@ export class SharePointConnector extends BaseConnector {
       };
 
       for (const page of result.value) {
+        listing.add(`page-${page.id}`);
         if (!matchesPagePublicationStatus(page, pagePublicationStatus)) {
           excludePage(page);
           continue;
@@ -1254,10 +1301,6 @@ export class SharePointConnector extends BaseConnector {
       hasMore = !!nextLink;
       if (nextLink) url = nextLink;
 
-      const checkpointAt = hasMore
-        ? progress.lastSyncedAt
-        : progress.passStartedAt;
-
       batchIndex++;
       this.log.debug(
         {
@@ -1271,14 +1314,13 @@ export class SharePointConnector extends BaseConnector {
 
       yield {
         documents,
-        reconcileScopes,
+        reconcileScopes: [
+          ...reconcileScopes,
+          ...(hasMore ? [] : (listing.reconcileScopes() ?? [])),
+        ],
         failures: this.flushFailures(),
         skipped: this.flushSkipped(),
-        checkpoint: buildCheckpoint({
-          type: "sharepoint",
-          itemUpdatedAt: checkpointAt ? new Date(checkpointAt) : undefined,
-          previousLastSyncedAt: checkpointAt,
-        }),
+        checkpoint: { type: "sharepoint", ...progress.checkpoint(hasMore) },
         hasMore,
       };
     }
@@ -2641,6 +2683,7 @@ async function extractTextFromBinary(params: {
 
 function driveItemToDocument(params: {
   item: DriveItem;
+  rules: MetadataRules;
   driveId: string;
   text: string;
   mediaContent?: { mimeType: string; data: string };
@@ -2648,12 +2691,14 @@ function driveItemToDocument(params: {
 }): ConnectorDocument {
   const {
     item,
+    rules,
     driveId,
     text: content,
     mediaContent,
     contentTruncation,
   } = params;
   const title = item.name;
+  const filePath = graphFilePath(item);
   const fullContent = content ? `# ${title}\n\n${content}` : `# ${title}`;
 
   return {
@@ -2664,6 +2709,8 @@ function driveItemToDocument(params: {
     content: mediaContent && !content.trim() ? `# ${title}` : fullContent,
     sourceUrl: item.webUrl,
     metadata: {
+      ...rules.resolve({ path: filePath, content }),
+      filePath,
       driveId,
       driveItemId: item.id,
       fileName: item.name,

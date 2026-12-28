@@ -1070,6 +1070,17 @@ function EnvironmentEditorDialog({
         {showPlacement && (
           <div className="space-y-2">
             <Label htmlFor="environment-placement">Node pool</Label>
+            {placementMissing && (
+              <InlineNotice>
+                <span className="font-medium">
+                  This deployment no longer has the node pool {placement}
+                </span>
+                <InlineNoticeText>
+                  Agent runs and MCP servers here are refused until you choose
+                  another.
+                </InlineNoticeText>
+              </InlineNotice>
+            )}
             <Select
               value={placement === "" ? PLACEMENT_DEFAULT_VALUE : placement}
               onValueChange={(value) => {
@@ -1098,17 +1109,6 @@ function EnvironmentEditorDialog({
             <FieldDescription>
               The nodes this environment's agent runs and MCP servers run on.
             </FieldDescription>
-            {placementMissing && (
-              <InlineNotice>
-                <span className="font-medium">
-                  This deployment no longer has the node pool {placement}
-                </span>
-                <InlineNoticeText>
-                  Agent runs and MCP servers here are refused until you choose
-                  another.
-                </InlineNoticeText>
-              </InlineNotice>
-            )}
           </div>
         )}
         <Accordion type="single" collapsible className="border-t">

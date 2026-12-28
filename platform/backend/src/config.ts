@@ -2040,13 +2040,25 @@ export const LEGACY_AGENT_RUNTIME_PRIVILEGED_PLACEMENT =
 const declaredNodePlacements = parseNodePlacements(
   process.env.ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS,
 );
-const legacyNodePlacements = legacyAgentRuntimePlacements({
+const legacyAgentRuntimeEnv = {
   nodeSelector: process.env.ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR,
   privilegedNodeSelector:
     process.env.ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR,
   runtimeClassName: process.env.ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME,
+};
+const legacyNodePlacements = legacyAgentRuntimePlacements({
+  ...legacyAgentRuntimeEnv,
   declared: declaredNodePlacements,
 });
+/**
+ * The names the deprecated variables stand for, including one the operator
+ * already declares with the same nodes: its organization default is still
+ * copied from the variables.
+ */
+const legacyNodePlacementNames = legacyAgentRuntimePlacements({
+  ...legacyAgentRuntimeEnv,
+  declared: [],
+}).map(({ name }) => name);
 
 const agentRuntimeImageRegistry =
   process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY?.trim() ||
@@ -3939,7 +3951,7 @@ const config = {
        * Names of the placements above that stand for the deprecated Agent
        * Runtime scheduling variables. Removed in 1.7.0.
        */
-      legacyNodePlacementNames: legacyNodePlacements.map(({ name }) => name),
+      legacyNodePlacementNames,
       // Namespaces workloads ran in before a namespace change (Helm
       // rbac.retiredNamespaces). The platform removes what it left there and
       // lets Agent Runtime sessions finish, then logs that it is done.

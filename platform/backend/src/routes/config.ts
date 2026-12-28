@@ -15,6 +15,7 @@ import config from "@/config";
 import { isEncryptedChatEnabled } from "@/content-encryption/encrypted-chat";
 import { enterpriseTier } from "@/enterprise-tier";
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
+import { workloadNamespaces } from "@/k8s/workload-namespaces";
 import {
   getGoogleDriveOAuthRedirectUri,
   isGoogleDriveOAuthConfigured,
@@ -175,6 +176,11 @@ export const ConfigResponseSchema = z.strictObject({
     mcpServerBaseImage: z.string(),
     orchestratorK8sNamespace: z.string(),
     environmentNamespaces: z.array(z.string()),
+    /**
+     * Every namespace the deployment lets the platform use: what an Agent's
+     * or the organization's namespace for agent runs may be.
+     */
+    workloadNamespaces: z.array(z.string()),
     /** Node placements an Environment may choose, without their selectors. */
     nodePlacements: z.array(
       z.object({ name: z.string(), allowPrivileged: z.boolean() }),
@@ -288,6 +294,7 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
       orchestratorK8sNamespace: config.orchestrator.kubernetes.namespace,
       environmentNamespaces:
         config.orchestrator.kubernetes.environmentNamespaces,
+      workloadNamespaces: workloadNamespaces(),
       nodePlacements: config.orchestrator.kubernetes.nodePlacements.map(
         ({ name, allowPrivileged }) => ({ name, allowPrivileged }),
       ),

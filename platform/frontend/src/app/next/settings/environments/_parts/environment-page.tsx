@@ -316,7 +316,7 @@ export function EnvironmentPage({
     !!draft.placement &&
     !nodePlacements.some(({ name }) => name === draft.placement);
   const placementOptions = [
-    { value: PLACEMENT_DEFAULT, label: "Deployment default" },
+    { value: PLACEMENT_DEFAULT, label: "Organization default" },
     ...nodePlacements.map(({ name, allowPrivileged }) => ({
       value: name,
       label: name,

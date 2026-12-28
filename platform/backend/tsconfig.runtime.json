@@ -71,6 +71,7 @@
     "src/k8s/p4-shim-runtime/manifests.ts",
     "src/k8s/environment-node-placement.ts",
     "src/k8s/retired-namespaces.ts",
+    "src/k8s/workload-namespaces.ts",
     "src/k8s/shared.ts",
     "src/sandbox-runtime/pod-backend.ts",
     "src/sandbox-runtime/pod-driver.ts",

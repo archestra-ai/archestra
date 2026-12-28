@@ -285,7 +285,9 @@ class ClaudeCodeAccountManager {
     const namespace = resolveAgentRuntimeBackendDriver(
       params.runtime.backend,
     ).resolveRuntimeScope({
+      agentScope: params.runtime.runtimeNamespace,
       environmentScope: environment?.namespace,
+      organizationRuntimeScope: organization?.agentRuntimeNamespace,
       organizationScope: organization?.defaultEnvironmentNamespace,
     });
     return {

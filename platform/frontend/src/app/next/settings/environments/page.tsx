@@ -6,6 +6,7 @@ import {
   Lock,
   MoreHorizontal,
   Plus,
+  Server,
   Settings2,
   Trash2,
   TriangleAlert,
@@ -84,6 +85,7 @@ import { useDefaultEnvironment } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 import { ENVIRONMENTS_HREF, environmentHref } from "./_parts/links";
 import { ResourceDefaultsDialog } from "./_parts/resource-defaults-dialog";
+import { WorkloadPlacementDialog } from "./_parts/workload-placement-dialog";
 
 /** Columns leave as the card narrows, least useful first. */
 const COLUMN = {
@@ -252,6 +254,12 @@ export default function NextEnvironmentsPage() {
     searchParams.has(ENVIRONMENT_DEFAULTS_PARAM);
   const setResourceDefaultsOpen = (open: boolean) =>
     updateQueryParams({ [ENVIRONMENT_DEFAULTS_PARAM]: open ? "1" : null });
+  // Shown when the deployment gives a choice: a node pool, or a second
+  // namespace besides the platform's own.
+  const workloadNamespaces = useFeature("workloadNamespaces") ?? [];
+  const offersWorkloadPlacement =
+    nodePlacements.length > 0 || workloadNamespaces.length > 1;
+  const [workloadPlacementOpen, setWorkloadPlacementOpen] = useState(false);
 
   const egressCategory: FilterCategory = {
     id: "egress",
@@ -304,6 +312,21 @@ export default function NextEnvironmentsPage() {
                   }}
                 >
                   <Settings2 />
+                </Button>
+              </Tooltip>
+            )}
+            {offersWorkloadPlacement && (
+              <Tooltip content="Where pods run">
+                <Button
+                  type="button"
+                  icon
+                  aria-label="Where pods run"
+                  aria-disabled={canEdit !== true || undefined}
+                  onClick={() => {
+                    if (canEdit === true) setWorkloadPlacementOpen(true);
+                  }}
+                >
+                  <Server />
                 </Button>
               </Tooltip>
             )}
@@ -477,6 +500,10 @@ export default function NextEnvironmentsPage() {
         )}
       </div>
 
+      <WorkloadPlacementDialog
+        open={workloadPlacementOpen}
+        onOpenChange={setWorkloadPlacementOpen}
+      />
       <ResourceDefaultsDialog
         open={resourceDefaultsOpen}
         onOpenChange={setResourceDefaultsOpen}
@@ -682,7 +709,7 @@ function NamespaceCell({ namespace }: { namespace: string | null }) {
 function PlacementCell({ placement }: { placement: string | null }) {
   const nodePlacements = useFeature("nodePlacements") ?? [];
   if (!placement)
-    return <span className="text-muted-foreground">Deployment default</span>;
+    return <span className="text-muted-foreground">Organization default</span>;
   const available = nodePlacements.some(({ name }) => name === placement);
   return (
     <div className="flex min-w-0 items-center gap-2">

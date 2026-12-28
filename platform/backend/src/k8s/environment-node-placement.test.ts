@@ -5,7 +5,9 @@ import type { NodePlacement } from "@/types/node-placement";
 import {
   applyNodePlacement,
   assertNodePlacementDeclared,
-  resolveEnvironmentNodePlacement,
+  chooseAgentRunNodePlacement,
+  chooseMcpServerNodePlacement,
+  resolveNodePlacement,
 } from "./environment-node-placement";
 
 const UNTRUSTED: NodePlacement = {
@@ -26,28 +28,117 @@ afterEach(() => {
   config.orchestrator.kubernetes.nodePlacements = previous;
 });
 
-test("an environment without a node pool keeps the deployment's scheduling", () => {
-  expect(resolveEnvironmentNodePlacement(null)).toBeNull();
+test("nothing chosen keeps the deployment's scheduling", () => {
+  expect(chooseAgentRunNodePlacement({ privileged: false })).toBeNull();
   expect(
-    resolveEnvironmentNodePlacement({ name: "Staging", placement: null }),
+    chooseMcpServerNodePlacement({
+      environment: { name: "Staging", placement: null },
+      organization: { mcpServerPlacement: null },
+    }),
   ).toBeNull();
+  expect(resolveNodePlacement(null)).toBeNull();
 });
 
-test("an environment's node pool resolves to the declared placement", () => {
+test("an agent run takes the agent's node pool, then its environment's, then the organization's", () => {
+  const organization = {
+    agentRuntimePlacement: "runs",
+    agentRuntimePrivilegedPlacement: "docker",
+  };
+  const environment = { name: "Public", placement: "untrusted" };
   expect(
-    resolveEnvironmentNodePlacement({ name: "Public", placement: "untrusted" }),
-  ).toEqual(UNTRUSTED);
+    chooseAgentRunNodePlacement({
+      privileged: false,
+      agentPlacement: "own",
+      environment,
+      organization,
+    }),
+  ).toEqual({ from: "agent", name: "own" });
+  expect(
+    chooseAgentRunNodePlacement({
+      privileged: true,
+      environment,
+      organization,
+    }),
+  ).toEqual({
+    from: "environment",
+    name: "untrusted",
+    environmentName: "Public",
+  });
+  expect(
+    chooseAgentRunNodePlacement({
+      privileged: false,
+      environment: { name: "Staging", placement: null },
+      organization,
+    }),
+  ).toEqual({ from: "organization", name: "runs" });
 });
 
-test("an environment whose node pool is no longer declared is refused, not run on the default nodes", () => {
+test("a privileged run takes the organization's node pool for privileged runs, or else the one for all runs", () => {
+  expect(
+    chooseAgentRunNodePlacement({
+      privileged: true,
+      organization: {
+        agentRuntimePlacement: "runs",
+        agentRuntimePrivilegedPlacement: "docker",
+      },
+    }),
+  ).toEqual({ from: "organization", name: "docker" });
+  expect(
+    chooseAgentRunNodePlacement({
+      privileged: true,
+      organization: {
+        agentRuntimePlacement: "runs",
+        agentRuntimePrivilegedPlacement: null,
+      },
+    }),
+  ).toEqual({ from: "organization", name: "runs" });
+});
+
+test("an MCP server takes its environment's node pool, then the organization's", () => {
+  const organization = { mcpServerPlacement: "servers" };
+  expect(
+    chooseMcpServerNodePlacement({
+      environment: { name: "Public", placement: "untrusted" },
+      organization,
+    }),
+  ).toEqual({
+    from: "environment",
+    name: "untrusted",
+    environmentName: "Public",
+  });
+  expect(chooseMcpServerNodePlacement({ organization })).toEqual({
+    from: "organization",
+    name: "servers",
+  });
+});
+
+test("a chosen node pool resolves to the declared placement", () => {
+  expect(resolveNodePlacement({ from: "agent", name: "untrusted" })).toEqual(
+    UNTRUSTED,
+  );
+});
+
+test("a node pool that is no longer declared is refused, not run on the default nodes", () => {
   expect(() =>
-    resolveEnvironmentNodePlacement({ name: "Public", placement: "retired" }),
+    resolveNodePlacement({
+      from: "environment",
+      name: "retired",
+      environmentName: "Public",
+    }),
   ).toThrow(
     expect.objectContaining({
       statusCode: 409,
       message: expect.stringMatching(/"Public".*"retired"/),
     }),
   );
+  for (const from of ["agent", "organization"] as const) {
+    expect(() => resolveNodePlacement({ from, name: "retired" })).toThrow(
+      expect.objectContaining({
+        statusCode: 409,
+        message: expect.stringContaining('"retired"'),
+      }),
+    );
+  }
 });
 
 test("only a declared node pool, or none, can be saved on an environment", () => {

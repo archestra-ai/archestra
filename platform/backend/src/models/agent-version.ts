@@ -243,6 +243,8 @@ class AgentVersionModel {
       identityProviderId: agent.identityProviderId ?? null,
       environmentId: agent.environmentId ?? null,
       networkPolicy: agent.networkPolicy ?? null,
+      runtimeNamespace: agent.runtimeNamespace ?? null,
+      runtimePlacement: agent.runtimePlacement ?? null,
       subagentLoadBalancing: agent.subagentLoadBalancing ?? null,
       // Names can collide, so every sort tie-breaks on the id — a name-only
       // sort would leave equal-name rows in unspecified DB order and hash the
@@ -526,6 +528,8 @@ function normalizeAgentVersion(row: AgentVersion): AgentVersion {
       networkPolicy: AgentConfigSnapshotSchema.shape.networkPolicy.parse(
         row.snapshot.networkPolicy,
       ),
+      runtimeNamespace: row.snapshot.runtimeNamespace ?? null,
+      runtimePlacement: row.snapshot.runtimePlacement ?? null,
       // Before the setting existed a gateway kept its agents behind
       // search_tools/run_tool whenever its tools were, and a chat agent
       // always listed them.

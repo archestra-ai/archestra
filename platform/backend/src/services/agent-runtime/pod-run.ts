@@ -164,7 +164,9 @@ async function startAgentRunSession(params: {
     : null;
   const organization = await OrganizationModel.getById(params.organizationId);
   const runtimeScope = backend.resolveRuntimeScope({
+    agentScope: params.runtime.runtimeNamespace,
     environmentScope: environment?.namespace,
+    organizationRuntimeScope: organization?.agentRuntimeNamespace,
     organizationScope: organization?.defaultEnvironmentNamespace,
   });
   const effectiveNetworkPolicy = await resolveEffectiveNetworkPolicy({
@@ -259,6 +261,7 @@ async function startAgentRunSession(params: {
     organizationId: params.organizationId,
     runtimeScope,
     environment,
+    organization,
     effectiveNetworkPolicy,
     appName: organization?.appName ?? DEFAULT_APP_NAME,
     task,
@@ -530,6 +533,8 @@ export function resolveAgentRuntime(
     | "runtime"
     | "runtimeSecretId"
     | "networkPolicy"
+    | "runtimeNamespace"
+    | "runtimePlacement"
   >,
 ): ResolvedAgentRuntime | null {
   if (!agent.runtime) {
@@ -555,6 +560,8 @@ export function resolveAgentRuntime(
     environmentId: agent.environmentId,
     secretId: agent.runtimeSecretId,
     agentNetworkPolicy: agent.networkPolicy ?? null,
+    runtimeNamespace: agent.runtimeNamespace ?? null,
+    runtimePlacement: agent.runtimePlacement ?? null,
   };
 }
 

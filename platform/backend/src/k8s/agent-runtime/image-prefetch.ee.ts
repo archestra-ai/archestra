@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { followAgentCatalogImage } from "@archestra/shared";
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
+import { findNodePlacement } from "@/k8s/environment-node-placement";
 import { buildPrepullDaemonSet } from "@/k8s/mcp-server-runtime/image-prepuller.ee";
 import { resolveRuntimeOwnerReferences } from "@/k8s/mcp-server-runtime/runtime-owner";
 import {
@@ -13,7 +14,7 @@ import {
   loadKubeConfig,
 } from "@/k8s/shared";
 import logger from "@/logging";
-import { AgentModel } from "@/models";
+import { AgentModel, OrganizationModel } from "@/models";
 import { resolveAgentRunEgress } from "./egress-image";
 import { usesFloatingAgentImageTag } from "./image-pull-policy";
 import { agentSandboxApi } from "./sandbox-api";
@@ -77,8 +78,15 @@ class AgentImagePrefetcher {
       // Disabled, nothing is desired, so the loop below removes the
       // DaemonSets an earlier run created.
       const images = await prefetchedImages();
-      for (const image of images) {
-        const name = `${release.slice(0, 30).replace(/-$/, "")}-agent-image-${hash(`${release}:${image}`).slice(0, 12)}`;
+      const nodeSelectors = images.size ? await prefetchNodeSelectors() : [];
+      const targets = [...images].flatMap((image) =>
+        nodeSelectors.map((nodeSelector) => ({ image, nodeSelector })),
+      );
+      for (const { image, nodeSelector } of targets) {
+        const selectorKey = Object.keys(nodeSelector).length
+          ? `:${JSON.stringify(Object.entries(nodeSelector).sort())}`
+          : "";
+        const name = `${release.slice(0, 30).replace(/-$/, "")}-agent-image-${hash(`${release}:${image}${selectorKey}`).slice(0, 12)}`;
         names.add(name);
         const desired = buildPrepullDaemonSet({
           name,
@@ -98,15 +106,13 @@ class AgentImagePrefetcher {
             : undefined,
           pullSecretNames,
           bootstrapImage: settings.bootstrapImage,
-          nodeSelector: config.agentRuntime.nodeSelector,
-          tolerations: Object.entries(config.agentRuntime.nodeSelector).map(
-            ([key, value]) => ({
-              key,
-              value,
-              operator: "Equal",
-              effect: "NoSchedule",
-            }),
-          ),
+          nodeSelector,
+          tolerations: Object.entries(nodeSelector).map(([key, value]) => ({
+            key,
+            value,
+            operator: "Equal",
+            effect: "NoSchedule",
+          })),
           ownerReferences,
           resources: settings.resources,
           priorityClassName: settings.priorityClassName,
@@ -201,6 +207,25 @@ async function prefetchedImages(): Promise<Set<string>> {
 }
 
 const FINGERPRINT = "archestra.io/agent-image-prefetch-hash";
+/**
+ * The nodes to fill: those of each organization's default node pool for
+ * agent runs, or every node for an organization that names none. A pool the
+ * deployment no longer declares takes no runs, so it is left out.
+ */
+async function prefetchNodeSelectors(): Promise<Record<string, string>[]> {
+  const selectors = new Map<string, Record<string, string>>();
+  for (const name of await OrganizationModel.listAgentRuntimePlacements()) {
+    const placement = name ? findNodePlacement(name) : null;
+    if (placement === undefined) continue;
+    const nodeSelector = placement?.nodeSelector ?? {};
+    selectors.set(
+      JSON.stringify(Object.entries(nodeSelector).sort()),
+      nodeSelector,
+    );
+  }
+  return [...selectors.values()];
+}
+
 function hash(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }

@@ -6,7 +6,7 @@ import { KubeConfig, type V1DaemonSet } from "@kubernetes/client-node";
 import { HttpResponse, http } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
 import config from "@/config";
-import { AgentModel } from "@/models";
+import { AgentModel, OrganizationModel } from "@/models";
 import { useMswServer } from "@/test/msw";
 import { agentImagePrefetcher } from "./image-prefetch.ee";
 import { agentSandboxApi } from "./sandbox-api";
@@ -36,7 +36,13 @@ beforeEach(() => {
     registry: "registry.example.test",
     tag: "v1",
   });
-  config.agentRuntime.nodeSelector = { runtime: "true" };
+  config.orchestrator.kubernetes.nodePlacements = [
+    { name: "runs", nodeSelector: { runtime: "true" }, allowPrivileged: false },
+    { name: "other", nodeSelector: { other: "true" }, allowPrivileged: false },
+  ];
+  vi.spyOn(OrganizationModel, "listAgentRuntimePlacements").mockResolvedValue([
+    "runs",
+  ]);
   config.agentRuntime.imagePrefetchEnabled = true;
   config.agentRuntime.imagePrefetchScope = "all";
   config.orchestrator.kubernetes.helmReleaseName = "test-release";
@@ -77,7 +83,7 @@ beforeEach(() => {
   );
 });
 
-test("warms the catalog and the credential sidecar on the runtime pool, skips unchanged writes, and removes obsolete versions", async () => {
+test("warms the catalog and the credential sidecar on the organization's node pool for agent runs, skips unchanged writes, and removes obsolete versions", async () => {
   await agentImagePrefetcher.reconcile();
   expect(fleet.size).toBe(
     Object.keys(config.agentRuntime.catalogImages).length + 1,
@@ -206,4 +212,26 @@ test("in-use scope pulls only the catalog images some Agent launches, and the cr
       .map((ds) => ds.spec?.template.spec?.initContainers?.[1].image)
       .sort(),
   ).toEqual([opencode, egressImage].sort());
+});
+
+test("warms each distinct node pool organizations run agents on, and every node for one without a pool", async () => {
+  vi.spyOn(OrganizationModel, "listAgentRuntimePlacements").mockResolvedValue([
+    "runs",
+    "other",
+    null,
+    // No longer declared: runs there are refused, so nothing is warmed.
+    "retired",
+  ]);
+  await agentImagePrefetcher.reconcile();
+  const images = Object.keys(config.agentRuntime.catalogImages).length + 1;
+  expect(fleet.size).toBe(3 * images);
+  expect(
+    [
+      ...new Set(
+        [...fleet.values()].map((ds) =>
+          JSON.stringify(ds.spec?.template.spec?.nodeSelector ?? {}),
+        ),
+      ),
+    ].sort(),
+  ).toEqual(['{"other":"true"}', '{"runtime":"true"}', "{}"]);
 });

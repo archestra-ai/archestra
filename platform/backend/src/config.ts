@@ -1969,6 +1969,85 @@ export function parseNodePlacements(
   return placements;
 }
 
+/**
+ * The node placements the deprecated Agent Runtime scheduling variables stand
+ * for, so a deployment that still sets them keeps its runs on the same nodes
+ * while those choices move to settings. Each is left out when the variables
+ * say nothing for it, or when the operator declares a placement of that name,
+ * which then takes its place. Removed in 1.7.0 together with the variables.
+ * @public — exported for testability
+ */
+export function legacyAgentRuntimePlacements(params: {
+  nodeSelector: string | undefined;
+  privilegedNodeSelector: string | undefined;
+  runtimeClassName: string | undefined;
+  declared: NodePlacement[];
+}): NodePlacement[] {
+  const nodeSelector = parseLabelSelector(
+    params.nodeSelector,
+    {},
+    "ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR",
+  );
+  const privilegedNodeSelector = parseLabelSelector(
+    params.privilegedNodeSelector,
+    {},
+    "ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR",
+  );
+  const runtimeClassName = params.runtimeClassName?.trim() || undefined;
+  const placements: NodePlacement[] = [];
+  if (Object.keys(nodeSelector).length > 0 || runtimeClassName) {
+    placements.push({
+      name: LEGACY_AGENT_RUNTIME_PLACEMENT,
+      nodeSelector,
+      runtimeClassName,
+      // Whether privileged runs start at all was, and still is, up to
+      // ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED alone.
+      allowPrivileged: true,
+    });
+  }
+  if (Object.keys(privilegedNodeSelector).length > 0) {
+    placements.push({
+      name: LEGACY_AGENT_RUNTIME_PRIVILEGED_PLACEMENT,
+      nodeSelector: privilegedNodeSelector,
+      runtimeClassName,
+      allowPrivileged: true,
+    });
+  }
+  return placements.filter((legacy) => {
+    const declared = params.declared.find(({ name }) => name === legacy.name);
+    if (!declared) return true;
+    // The operator took the name over. Only the same nodes and runtime may
+    // stand behind it while the variables are still set: a different pool
+    // would quietly move every run that follows the copied default.
+    if (
+      JSON.stringify(Object.entries(declared.nodeSelector).sort()) !==
+        JSON.stringify(Object.entries(legacy.nodeSelector).sort()) ||
+      declared.runtimeClassName !== legacy.runtimeClassName
+    ) {
+      throw new Error(
+        `ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS declares the node placement "${legacy.name}", the name that stands for the deprecated ARCHESTRA_AGENT_RUNTIME_* scheduling variables, with a different nodeSelector or runtimeClassName than those variables set. Make them the same, or remove the variables.`,
+      );
+    }
+    return false;
+  });
+}
+
+/** Names of the node placements made from the deprecated variables. */
+export const LEGACY_AGENT_RUNTIME_PLACEMENT = "agent-runtime";
+export const LEGACY_AGENT_RUNTIME_PRIVILEGED_PLACEMENT =
+  "agent-runtime-privileged";
+
+const declaredNodePlacements = parseNodePlacements(
+  process.env.ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS,
+);
+const legacyNodePlacements = legacyAgentRuntimePlacements({
+  nodeSelector: process.env.ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR,
+  privilegedNodeSelector:
+    process.env.ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR,
+  runtimeClassName: process.env.ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME,
+  declared: declaredNodePlacements,
+});
+
 const agentRuntimeImageRegistry =
   process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY?.trim() ||
   AGENT_CATALOG_IMAGE_REGISTRY;
@@ -2954,10 +3033,10 @@ const config = {
    */
   agentRuntime: {
     /**
-     * Namespace for Agent Runtime pods whose Agent's Environment sets none,
-     * so runs can live apart from MCP servers. An Environment's own namespace
-     * still wins; unset falls back to the organization's default Environment
-     * namespace, then ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE.
+     * Deprecated: the namespace for Agent Runtime pods is an organization
+     * setting now. At startup this value is copied into that setting once
+     * (services/agent-runtime-placement-env-migration.ts); it stays one of
+     * the namespaces the platform may use. Removed in 1.7.0.
      */
     namespace: parseOptionalNamespace(
       process.env.ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE,
@@ -3080,42 +3159,6 @@ const config = {
       process.env.ARCHESTRA_AGENT_RUNTIME_PLATFORM_POD_SELECTOR,
       { "archestra.io/platform-api": "true" },
     ),
-    /**
-     * Steers Agent Runtime pods onto a dedicated node pool: a key=value list that
-     * becomes each pod's nodeSelector, plus one matching NoSchedule
-     * toleration per entry so a pool tainted with the same pairs admits them.
-     * Empty (the default) schedules runs like any other pod. Heavy
-     * privileged runs sharing nodes with the platform can evict it under
-     * memory or disk pressure; a dedicated autoscaled pool contains that.
-     */
-    nodeSelector: parseLabelSelector(
-      process.env.ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR,
-      {},
-      "ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR",
-    ),
-    /**
-     * Node pool for privileged Agent Runtime pods only, in the same key=value
-     * form as `nodeSelector` (each pair also becomes a NoSchedule
-     * toleration). Docker-in-Docker runs have node-level access, so a
-     * dedicated tainted pool keeps them away from unprivileged runs and other
-     * workloads. Empty (the default) places privileged runs with `nodeSelector`.
-     */
-    privilegedNodeSelector: parseLabelSelector(
-      process.env.ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR,
-      {},
-      "ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR",
-    ),
-    /**
-     * RuntimeClass for Agent Runtime pods, such as `gvisor` on a GKE Sandbox
-     * node pool or a Kata Containers class, so a run's processes do not share
-     * the node's kernel. Privileged runs keep it too, except on gVisor, which
-     * cannot host the privileged container their nested Docker needs (see
-     * resolveAgentRuntimeClassName). Unset runs with the cluster's default
-     * runtime.
-     */
-    runtimeClassName:
-      process.env.ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME?.trim() ||
-      undefined,
     /**
      * How long a launched run may stay Pending before it is declared failed.
      * Covers node scale-up of a dedicated (scale-to-zero) Agent Runtime pool plus a
@@ -3891,9 +3934,12 @@ const config = {
        * one runs its Agent Runtime and MCP server pods on the nodes it
        * selects. The names are surfaced to the UI for the environment editor.
        */
-      nodePlacements: parseNodePlacements(
-        process.env.ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS,
-      ),
+      nodePlacements: [...declaredNodePlacements, ...legacyNodePlacements],
+      /**
+       * Names of the placements above that stand for the deprecated Agent
+       * Runtime scheduling variables. Removed in 1.7.0.
+       */
+      legacyNodePlacementNames: legacyNodePlacements.map(({ name }) => name),
       // Namespaces workloads ran in before a namespace change (Helm
       // rbac.retiredNamespaces). The platform removes what it left there and
       // lets Agent Runtime sessions finish, then logs that it is done.

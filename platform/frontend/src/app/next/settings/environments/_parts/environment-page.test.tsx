@@ -205,7 +205,7 @@ describe("Environment page", () => {
     );
     await user.click(screen.getByRole("combobox", { name: "Node pool" }));
     await user.click(
-      screen.getByRole("option", { name: "Deployment default" }),
+      screen.getByRole("option", { name: "Organization default" }),
     );
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>

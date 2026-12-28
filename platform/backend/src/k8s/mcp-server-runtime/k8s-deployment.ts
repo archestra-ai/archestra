@@ -36,7 +36,8 @@ import {
 } from "@/k8s/deployment-names";
 import {
   applyNodePlacement,
-  resolveEnvironmentNodePlacement,
+  chooseMcpServerNodePlacement,
+  resolveNodePlacement,
 } from "@/k8s/environment-node-placement";
 import {
   describeK8sApiError,
@@ -3715,13 +3716,26 @@ export default class K8sDeployment {
       // still creates it asleep.
       const recreateHibernated = this.recreateHibernated;
       // SPDX-SnippetEnd
-      // The node placement of the server's Environment, when it names one,
-      // replaces the scheduling inherited from the platform pod.
-      const nodePlacement = catalogItem.environmentId
-        ? resolveEnvironmentNodePlacement(
-            await EnvironmentModel.findById(catalogItem.environmentId),
-          )
+      // The node pool of the server's Environment, or else the
+      // organization's default for MCP servers, replaces the scheduling
+      // inherited from the platform pod.
+      const environment = catalogItem.environmentId
+        ? await EnvironmentModel.findById(catalogItem.environmentId)
         : null;
+      const nodePlacement = resolveNodePlacement(
+        chooseMcpServerNodePlacement({
+          environment,
+          organization:
+            environment?.placement || !catalogItem.organizationId
+              ? null
+              : {
+                  mcpServerPlacement:
+                    await OrganizationModel.getMcpServerPlacement(
+                      catalogItem.organizationId,
+                    ),
+                },
+        }),
+      );
       const platformNodeSelector = nodePlacement
         ? null
         : getCachedPlatformNodeSelector();

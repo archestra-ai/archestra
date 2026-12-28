@@ -1094,7 +1094,7 @@ function EnvironmentEditorDialog({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={PLACEMENT_DEFAULT_VALUE}>
-                  Deployment default
+                  Organization default
                 </SelectItem>
                 {placementOptions.map(({ name, note }) => (
                   <SelectItem key={name} value={name}>

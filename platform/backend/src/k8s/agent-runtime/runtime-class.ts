@@ -6,47 +6,47 @@ import { tagAgentRunFailure } from "@/services/agent-runtime/run-failure";
 import { ApiError } from "@/types";
 
 /**
- * Whether the RuntimeClass named by ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME
- * exists. Kubernetes rejects a pod that names a missing RuntimeClass, so a
- * typo, or a cluster without sandbox nodes, would otherwise leave every
- * run that uses it waiting for a pod that is never created until the startup
- * timeout. A missing class refuses the launch at once with a clear reason.
+ * Whether the RuntimeClass a run's node pool names exists. Kubernetes rejects
+ * a pod that names a missing RuntimeClass, so a typo, or a cluster without
+ * sandbox nodes, would otherwise leave every run that uses it waiting for a
+ * pod that is never created until the startup timeout. A missing class
+ * refuses the launch at once with a clear reason.
  *
  * The check asks the API server to admit, as a dry run, a pod that names the
- * class in the Agent Runtime namespace: Kubernetes' RuntimeClass admission
- * rejects it when the class does not exist, and nothing is ever created. This
- * needs only the `create pods` the platform already has there, not the
- * cluster-scoped read of RuntimeClasses. Any other rejection (RBAC, Pod
- * Security, a policy webhook) leaves the answer unknown: launches go ahead and
- * the platform logs once that it could not check.
+ * class in the run's namespace: Kubernetes' RuntimeClass admission rejects it
+ * when the class does not exist, and nothing is ever created. This needs only
+ * the `create pods` the platform already has there, not the cluster-scoped
+ * read of RuntimeClasses. Any other rejection (RBAC, Pod Security, a policy
+ * webhook) leaves the answer unknown: launches go ahead and the platform logs
+ * once that it could not check.
  */
 class AgentRuntimeClassDetector {
-  private state: "present" | "missing" | "unknown" | null = null;
-  private lastCheckedAt = 0;
-  private inFlight: Promise<void> | null = null;
+  private readonly checks = new Map<string, RuntimeClassCheck>();
   private api: k8s.CoreV1Api | null = null;
-  private warnedUnknown = false;
 
-  /** Check at startup and log a clear error when the class is missing. */
+  /** Check every declared node pool's class at startup and log the missing ones. */
   async checkAtStartup(): Promise<void> {
-    if (!config.agentRuntime.runtimeClassName) return;
-    await this.refresh({ force: true });
+    const names = new Set(
+      config.orchestrator.kubernetes.nodePlacements.flatMap(
+        ({ runtimeClassName }) => (runtimeClassName ? [runtimeClassName] : []),
+      ),
+    );
+    await Promise.all(
+      [...names].map((name) => this.refresh({ name, force: true })),
+    );
   }
 
-  /**
-   * Refuse a launch when the RuntimeClass it would use does not exist. A run
-   * that does not use the deployment-wide class is not checked: a privileged
-   * run on gVisor has none, and a run on a node placement has the
-   * placement's.
-   */
+  /** Refuse a launch when the RuntimeClass its pod names does not exist. */
   async assertUsable(params: {
     /** The RuntimeClass the run's pod names, if any. */
     runtimeClassName: string | undefined;
+    /** The namespace the run's pod is created in. */
+    namespace: string;
   }): Promise<void> {
-    const name = config.agentRuntime.runtimeClassName;
-    if (!name || params.runtimeClassName !== name) return;
-    await this.refresh({ force: false });
-    if (this.state === "missing") {
+    const name = params.runtimeClassName;
+    if (!name) return;
+    await this.refresh({ name, namespace: params.namespace, force: false });
+    if (this.checks.get(name)?.state === "missing") {
       throw tagAgentRunFailure(
         new ApiError(409, missingMessage(name)),
         "launch.misconfigured",
@@ -56,69 +56,75 @@ class AgentRuntimeClassDetector {
 
   /** @internal exported for tests */
   reset(api: k8s.CoreV1Api | null = null): void {
-    this.state = null;
-    this.lastCheckedAt = 0;
-    this.inFlight = null;
+    this.checks.clear();
     this.api = api;
-    this.warnedUnknown = false;
   }
 
-  private async refresh(params: { force: boolean }): Promise<void> {
+  private async refresh(params: {
+    name: string;
+    /** Where to try the pod; the platform's own namespace when left out. */
+    namespace?: string;
+    force: boolean;
+  }): Promise<void> {
+    const check = this.checks.get(params.name) ?? newCheck();
+    this.checks.set(params.name, check);
     const maxAge =
-      this.state === "present" ? PRESENT_RECHECK_MS : MISSING_RECHECK_MS;
+      check.state === "present" ? PRESENT_RECHECK_MS : MISSING_RECHECK_MS;
     if (
       !params.force &&
-      this.state !== null &&
-      Date.now() - this.lastCheckedAt < maxAge
+      check.state !== null &&
+      Date.now() - check.lastCheckedAt < maxAge
     ) {
       return;
     }
-    this.inFlight ??= this.detect().finally(() => {
-      this.inFlight = null;
+    check.inFlight ??= this.detect(check, params).finally(() => {
+      check.inFlight = null;
     });
-    await this.inFlight;
+    await check.inFlight;
   }
 
-  private async detect(): Promise<void> {
-    const name = config.agentRuntime.runtimeClassName;
-    if (!name) return;
-    this.lastCheckedAt = Date.now();
+  private async detect(
+    check: RuntimeClassCheck,
+    params: { name: string; namespace?: string },
+  ): Promise<void> {
+    const { name } = params;
+    check.lastCheckedAt = Date.now();
     try {
       const { kubeConfig, namespace } = loadKubeConfig();
       this.api ??= kubeConfig.makeApiClient(k8s.CoreV1Api);
       await this.api.createNamespacedPod({
-        namespace: config.agentRuntime.namespace ?? namespace,
+        namespace: params.namespace ?? namespace,
         body: probePod(name),
         dryRun: "All",
       });
-      if (this.state === "missing") {
+      if (check.state === "missing") {
         logger.info(
           { runtimeClassName: name },
           "Agent Runtime RuntimeClass is now available",
         );
       }
-      this.state = "present";
+      check.state = "present";
     } catch (error) {
       if (isMissingRuntimeClassRejection(error, name)) {
-        if (this.state !== "missing") {
+        if (check.state !== "missing") {
           logger.error({ runtimeClassName: name }, missingMessage(name));
         }
-        this.state = "missing";
+        check.state = "missing";
         return;
       }
       // Forbidden, unreachable or anything else: say so once and do not
       // block runs on a check that could not be made.
-      if (!this.warnedUnknown) {
-        this.warnedUnknown = true;
+      if (!check.warnedUnknown) {
+        check.warnedUnknown = true;
         logger.warn(
           {
             runtimeClassName: name,
             reason: describeK8sApiError(error) ?? String(error),
           },
-          "Could not verify that the Agent Runtime RuntimeClass exists; runs will start without the check. The check is a dry-run pod create in the Agent Runtime namespace.",
+          "Could not verify that the Agent Runtime RuntimeClass exists; runs will start without the check. The check is a dry-run pod create in the run's namespace.",
         );
       }
-      this.state = "unknown";
+      check.state = "unknown";
     }
   }
 }
@@ -126,6 +132,23 @@ class AgentRuntimeClassDetector {
 export const agentRuntimeClassDetector = new AgentRuntimeClassDetector();
 
 // === Internal helpers ===
+
+/** What is known about one RuntimeClass. */
+type RuntimeClassCheck = {
+  state: "present" | "missing" | "unknown" | null;
+  lastCheckedAt: number;
+  inFlight: Promise<void> | null;
+  warnedUnknown: boolean;
+};
+
+function newCheck(): RuntimeClassCheck {
+  return {
+    state: null,
+    lastCheckedAt: 0,
+    inFlight: null,
+    warnedUnknown: false,
+  };
+}
 
 /** A class that exists rarely disappears; a missing one is re-checked soon. */
 const PRESENT_RECHECK_MS = 5 * 60_000;
@@ -175,5 +198,5 @@ function isMissingRuntimeClassRejection(error: unknown, name: string): boolean {
 }
 
 function missingMessage(name: string): string {
-  return `The RuntimeClass "${name}" set in ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME does not exist in this cluster, so Kubernetes rejects the Agent Runtime pods that use it. Install the RuntimeClass (for example a gVisor or Kata Containers node pool) or correct the setting.`;
+  return `The RuntimeClass "${name}" a node pool of this deployment names does not exist in this cluster, so Kubernetes rejects the Agent Runtime pods that use it. Install the RuntimeClass (for example a gVisor or Kata Containers node pool) or correct the node pool.`;
 }

@@ -14,6 +14,7 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
+  useUpdateWorkloadPlacement,
 } from "@/lib/organization.query";
 import NextEnvironmentsPage from "./page";
 
@@ -119,6 +120,10 @@ beforeEach(() => {
   vi.mocked(useOrganization).mockReturnValue({
     data: undefined,
   } as unknown as ReturnType<typeof useOrganization>);
+  vi.mocked(useUpdateWorkloadPlacement).mockReturnValue({
+    mutate: vi.fn(),
+    isPending: false,
+  } as unknown as ReturnType<typeof useUpdateWorkloadPlacement>);
   vi.mocked(useDefaultEnvironment).mockReturnValue({
     name: "Default",
     namespace: null,
@@ -212,6 +217,25 @@ describe("Settings → Environments", () => {
     rerender(<NextEnvironmentsPage />);
     expect(
       await screen.findByRole("dialog", { name: "Where new resources land" }),
+    ).toBeVisible();
+  });
+
+  test("Where pods run appears once the deployment declares a node pool or a second namespace", async () => {
+    setEnvironments([]);
+    const { unmount } = render(<NextEnvironmentsPage />);
+    expect(screen.queryByRole("button", { name: "Where pods run" })).toBeNull();
+    unmount();
+
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "workloadNamespaces"
+        ? ["platform", "agent-runs"]
+        : undefined) as never);
+    render(<NextEnvironmentsPage />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Where pods run" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Where pods run" }),
     ).toBeVisible();
   });
 

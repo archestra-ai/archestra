@@ -29,7 +29,11 @@ import {
 } from "./agent-activation-skill-policy";
 import { AgentRuntimeSchema } from "./agent-runtime";
 import { SuggestedPromptInputSchema } from "./agent-suggested-prompt";
-import { NetworkPolicyInputSchema, NetworkPolicySchema } from "./environment";
+import {
+  KubernetesNamespaceSchema,
+  NetworkPolicyInputSchema,
+  NetworkPolicySchema,
+} from "./environment";
 import { LabelWithDetailsSchema } from "./label";
 import { SelectToolSchema } from "./tool";
 import {
@@ -217,6 +221,13 @@ const selectExtendedFields = {
    * without it still fit.
    */
   networkPolicy: NetworkPolicySchema.nullable().optional(),
+  /**
+   * Per-agent namespace and node pool for its Agent Runtime pods. Null
+   * follows the environment, then the organization default. Optional so
+   * agent objects built in code without them still fit.
+   */
+  runtimeNamespace: z.string().nullable().optional(),
+  runtimePlacement: z.string().nullable().optional(),
   activationSkillMode: AgentActivationSkillModeSchema,
   /**
    * When anything last ran through this agent: the later of its newest MCP
@@ -226,6 +237,27 @@ const selectExtendedFields = {
    */
   lastUsedAt: z.date().nullable().optional(),
 };
+
+/**
+ * Where an agent's own Agent Runtime pods run, when it should differ from
+ * its environment. Whether the deployment declares the value is checked on
+ * save.
+ */
+export const AgentRuntimeNamespaceSchema = KubernetesNamespaceSchema.nullable()
+  .optional()
+  .describe(
+    "Kubernetes namespace for this agent's Agent Runtime pods, one of the namespaces the deployment lists. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.",
+  );
+export const AgentRuntimePlacementSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(63)
+  .nullable()
+  .optional()
+  .describe(
+    "Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.",
+  );
 
 const insertExtendedFields = {
   incomingEmailSecurityMode: IncomingEmailSecurityModeSchema.optional(),
@@ -240,6 +272,8 @@ const insertExtendedFields = {
     SubagentLoadBalancingConfigSchema.nullable().optional(),
   runtime: AgentRuntimeSchema.nullable().optional(),
   networkPolicy: NetworkPolicyInputSchema.nullable().optional(),
+  runtimeNamespace: AgentRuntimeNamespaceSchema,
+  runtimePlacement: AgentRuntimePlacementSchema,
   activationSkillMode: AgentActivationSkillModeSchema.optional(),
 };
 

@@ -56,35 +56,31 @@ Restrict who can deploy into production through the environment's [permissions](
 
 ## Node Pools
 
-Agents that read public issues run code nobody on your team wrote. By default their pods share nodes with everything else Archestra runs. A node pool gives one environment's pods nodes of their own.
+Give an environment's pods nodes of their own, for example to keep agents that read public issues off the nodes everything else runs on.
 
-The person who runs the deployment declares the pools as named node placements in the Helm values. Each has a name, the node labels its pods require, and optionally a RuntimeClass:
+1. Declare the pools in the Helm values:
 
-```yaml
-archestra:
-  orchestrator:
-    kubernetes:
-      nodePlacements:
-        - name: untrusted
-          nodeSelector:
-            archestra.io/pool: untrusted
-          runtimeClassName: gvisor
-        - name: untrusted-docker
-          nodeSelector:
-            archestra.io/pool: untrusted-docker
-          allowPrivileged: true
-```
+   ```yaml
+   archestra:
+     orchestrator:
+       kubernetes:
+         nodePlacements:
+           - name: untrusted
+             nodeSelector:
+               archestra.io/pool: untrusted
+             runtimeClassName: gvisor # optional
+             allowPrivileged: false # default
+   ```
 
-Then edit an environment and pick one under **Node pool**. The field appears only when the deployment declares at least one placement, and the Default environment has none.
+2. Taint the pool's nodes with the same `key=value` and `NoSchedule` to keep other pods off them.
+3. Edit an environment and choose the pool under **Node pool**. Its MCP servers restart.
 
-- [Agent Runtime](/docs/agents/runtime) runs, their warm spares, and self-hosted MCP servers in the environment run on the nodes the placement selects, with its RuntimeClass. Each `nodeSelector` pair also becomes a `NoSchedule` toleration, so taint the pool with the same `key=value` to keep other pods off it.
-- The placement replaces the deployment-wide settings for that environment: [`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR), its privileged sibling and [`ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME) for runs, and the scheduling MCP servers inherit from the platform pod. A placement without a `runtimeClassName` runs on the default runtime.
-- **Deployment default** keeps those settings, as does every environment while no placement is declared.
-- Changing an environment's node pool restarts its MCP servers. Runs already in progress finish where they started.
+[Agent Runtime](/docs/agents/runtime) runs and self-hosted MCP servers in the environment then use the pool's nodes and RuntimeClass in place of the deployment-wide ones.
 
-A [privileged](/docs/agents/runtime/setup#privileged-containers) run starts in an environment with a node pool only when its placement sets `allowPrivileged: true`. Otherwise the run is refused at launch, with a message naming the environment and the pool. [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED) must still be on. As everywhere, a privileged run does not use a gVisor RuntimeClass.
-
-Archestra cannot list nodes, so it does not check that a pool or RuntimeClass exists: a placement that matches no node leaves its pods pending. If a placement is removed from the Helm values while an environment still names it, runs and MCP server deployments there are refused until the environment picks another.
+- [Privileged](/docs/agents/runtime/setup#privileged-containers) runs are refused unless the pool sets `allowPrivileged: true`.
+- Archestra does not check that matching nodes exist. A wrong selector leaves pods pending.
+- Removing a pool an environment still uses blocks its runs and MCP server deployments until you choose another.
+- Default has no node pool.
 
 ## Trusted Image Registries
 

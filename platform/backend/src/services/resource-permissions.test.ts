@@ -696,7 +696,7 @@ describe("resource permissions", () => {
     }
   });
 
-  test("OAuth clients can be granted access on knowledge bases, connectors, and files, and are rejected elsewhere or when disabled", async ({
+  test("OAuth clients can be granted access on agents, knowledge bases, connectors, and files, and are rejected elsewhere or when disabled", async ({
     makeOrganization,
     makeUser,
     makeMember,
@@ -715,6 +715,7 @@ describe("resource permissions", () => {
     const subject = { type: "oauthClient" as const, id: oauthClient.id };
 
     for (const resource of [
+      "agent",
       "knowledgeBase",
       "knowledgeConnector",
       "knowledgeFile",
@@ -741,21 +742,21 @@ describe("resource permissions", () => {
     await expect(
       ResourcePermissions.validateRecipients({
         organizationId: org.id,
-        resource: "agent",
+        resource: "mcpGateway",
         grants: [{ subject, actions: ["read", "use"] }],
       }),
     ).rejects.toThrow(
-      "OAuth clients can only be granted access to knowledge bases, connectors, and files",
+      "OAuth clients can only be granted access to agents, knowledge bases, connectors, and files",
     );
 
-    const agentRecipients = await ResourcePermissions.searchInitialSubjects({
+    const gatewayRecipients = await ResourcePermissions.searchInitialSubjects({
       organizationId: org.id,
       userId: admin.id,
-      resource: "agent",
+      resource: "mcpGateway",
       query: "Knowledge search",
     });
     expect(
-      agentRecipients.some(
+      gatewayRecipients.some(
         (recipient) => recipient.subject.type === "oauthClient",
       ),
     ).toBe(false);

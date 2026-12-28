@@ -27,7 +27,16 @@ Each application owns its in-process A2A tasks. Use the same application's crede
 
 Select **Service account (optional)** under **Advanced** on the create dialog's **Access** step to give an automation one identity across OAuth and REST API keys. Its A2A tasks belong to that account: OAuth credentials and API keys for the same account can read, follow, or cancel those tasks. Other accounts cannot access them.
 
-Client-credentials OAuth tokens cannot start or continue dedicated Agent Runtime runs or use Agent Runtime tools, including when the client is bound to a service account. Use an in-process agent, or authenticate with the service account's API key for runtime access, subject to its permissions. This restriction does not apply to authorization-code tokens acting for a signed-in person.
+<span id="agent-runtime-access"></span>
+A client-credentials client can run a dedicated [Agent Runtime](/docs/agents/runtime) agent once three things are true:
+
+1. The client is bound to a service account that can use the agent. The run acts as that account.
+2. The agent is among the client's allowed agents.
+3. The agent's **Who can use it** list names the OAuth client with **Can use**. Access given to everyone, to a role, or to the service account does not count.
+
+A run keeps working after its access token expires. Archestra re-checks all three about every 30 seconds. When one stops holding, the run is canceled and a session kept for follow-ups is suspended.
+
+Client-credentials tokens still cannot use Agent Runtime tools or delegate to an Agent Runtime agent. Authorization-code tokens acting for a signed-in person are not affected.
 
 The client's allowed agents and gateways still limit OAuth access, and the service account must also have permission to use each resource. Disabling the account stops its OAuth requests; changing the binding revokes issued OAuth tokens. In the edit dialog, the selector is under **Access**.
 

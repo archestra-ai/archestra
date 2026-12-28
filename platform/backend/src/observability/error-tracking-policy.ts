@@ -265,7 +265,11 @@ function isNonActionableError(error: unknown): boolean {
     // Handled transient upstream conditions.
     if (
       error.internalCode === ArchestraInternalErrorCode.UpstreamEmptyResponse ||
-      error.internalCode === ArchestraInternalErrorCode.ProviderOverloaded
+      error.internalCode === ArchestraInternalErrorCode.ProviderOverloaded ||
+      // The provider account is out of credit: a 4xx from the provider, a 503
+      // from a model pool whose members all are.
+      error.internalCode ===
+        ArchestraInternalErrorCode.ProviderInsufficientBalance
     ) {
       return true;
     }

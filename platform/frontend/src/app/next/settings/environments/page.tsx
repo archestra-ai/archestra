@@ -8,6 +8,7 @@ import {
   Plus,
   Settings2,
   Trash2,
+  TriangleAlert,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { DeleteEnvironmentDialog } from "@/app/mcp/registry/_parts/delete-environment-dialog";
@@ -86,6 +87,7 @@ import { ResourceDefaultsDialog } from "./_parts/resource-defaults-dialog";
 
 /** Columns leave as the card narrows, least useful first. */
 const COLUMN = {
+  placement: "hidden @[46rem]:table-cell w-[152px]",
   namespace: "hidden @[39rem]:table-cell w-[144px]",
   egress: "hidden @[30rem]:table-cell w-[176px]",
 };
@@ -116,6 +118,10 @@ export default function NextEnvironmentsPage() {
     [query.data?.environments],
   );
   const defaultEnvironment = useDefaultEnvironment();
+  const nodePlacements = useFeature("nodePlacements") ?? [];
+  const showPlacement =
+    nodePlacements.length > 0 ||
+    environments.some((environment) => environment.placement);
   const { data: capabilities } = useK8sCapabilities(canEdit === true);
   const iacManagedLabel = useIacManagedLabel();
 
@@ -404,6 +410,9 @@ export default function NextEnvironmentsPage() {
                       </div>
                     </Th>
                     <Th className={COLUMN.namespace}>Namespace</Th>
+                    {showPlacement && (
+                      <Th className={COLUMN.placement}>Node pool</Th>
+                    )}
                     <Th className={COLUMN.egress}>Network egress</Th>
                     <Th className="w-[56px]">
                       <span className="sr-only">Actions</span>
@@ -420,6 +429,9 @@ export default function NextEnvironmentsPage() {
                               </div>
                             </Td>
                             <Td className={COLUMN.namespace} />
+                            {showPlacement && (
+                              <Td className={COLUMN.placement} />
+                            )}
                             <Td className={COLUMN.egress} />
                             <Td />
                           </Tr>
@@ -428,6 +440,7 @@ export default function NextEnvironmentsPage() {
                           <EnvironmentTableRow
                             key={row.id}
                             row={row}
+                            showPlacement={showPlacement}
                             checked={!!selection.rowSelection[row.id]}
                             anySelected={anySelected}
                             onCheck={
@@ -523,6 +536,7 @@ type Row =
 
 function EnvironmentTableRow({
   row,
+  showPlacement,
   checked,
   anySelected,
   onCheck,
@@ -531,6 +545,8 @@ function EnvironmentTableRow({
   onDelete,
 }: {
   row: Row;
+  /** The Node pool column, shown once any pool is declared or in use. */
+  showPlacement: boolean;
   checked: boolean;
   anySelected: boolean;
   onCheck?: (on: boolean) => void;
@@ -599,6 +615,13 @@ function EnvironmentTableRow({
       <Td className={COLUMN.namespace}>
         <NamespaceCell namespace={row.namespace} />
       </Td>
+      {showPlacement && (
+        <Td className={COLUMN.placement}>
+          <PlacementCell
+            placement={row.kind === "environment" ? row.placement : null}
+          />
+        </Td>
+      )}
       <Td className={COLUMN.egress}>
         <EgressCell policy={row.networkPolicy} />
       </Td>
@@ -650,6 +673,30 @@ function NamespaceCell({ namespace }: { namespace: string | null }) {
       </Truncate>
     );
   return <span className="text-muted-foreground">None</span>;
+}
+
+/**
+ * The environment's node pool. One the deployment no longer declares is
+ * marked: runs and MCP servers there are refused until it is changed.
+ */
+function PlacementCell({ placement }: { placement: string | null }) {
+  const nodePlacements = useFeature("nodePlacements") ?? [];
+  if (!placement)
+    return <span className="text-muted-foreground">Deployment default</span>;
+  const available = nodePlacements.some(({ name }) => name === placement);
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <Truncate className="font-mono text-xs">{placement}</Truncate>
+      {!available && (
+        <Tooltip content="Not available: this deployment no longer has this node pool. Agent runs and MCP servers here are refused until you choose another.">
+          <TriangleAlert
+            aria-label="Not available"
+            className="size-3.5 shrink-0 text-warning-icon"
+          />
+        </Tooltip>
+      )}
+    </div>
+  );
 }
 
 function EgressCell({ policy }: { policy: NetworkPolicy | null }) {

@@ -35,6 +35,10 @@ import {
   ensureStringIsRfc1123Compliant,
 } from "@/k8s/deployment-names";
 import {
+  applyNodePlacement,
+  resolveEnvironmentNodePlacement,
+} from "@/k8s/environment-node-placement";
+import {
   describeK8sApiError,
   isK8sConflictError,
   isK8sNotFoundError,
@@ -45,6 +49,7 @@ import {
 } from "@/k8s/shared";
 import logger from "@/logging";
 import {
+  EnvironmentModel,
   InternalMcpCatalogModel,
   OrganizationModel,
   RuntimeCredentialDefinitionModel,
@@ -3710,8 +3715,19 @@ export default class K8sDeployment {
       // still creates it asleep.
       const recreateHibernated = this.recreateHibernated;
       // SPDX-SnippetEnd
-      const platformNodeSelector = getCachedPlatformNodeSelector();
-      const platformTolerations = getCachedPlatformTolerations();
+      // The node placement of the server's Environment, when it names one,
+      // replaces the scheduling inherited from the platform pod.
+      const nodePlacement = catalogItem.environmentId
+        ? resolveEnvironmentNodePlacement(
+            await EnvironmentModel.findById(catalogItem.environmentId),
+          )
+        : null;
+      const platformNodeSelector = nodePlacement
+        ? null
+        : getCachedPlatformNodeSelector();
+      const platformTolerations = nodePlacement
+        ? null
+        : getCachedPlatformTolerations();
       // Read once per process (startup normally already did): the deployment
       // spec is checked against the platform's own credentials.
       await fetchPlatformCredentials(
@@ -3741,6 +3757,10 @@ export default class K8sDeployment {
             runtimeResources,
           ),
         );
+        const podSpec = deploymentSpec.spec?.template.spec;
+        if (nodePlacement && podSpec) {
+          applyNodePlacement(podSpec, nodePlacement);
+        }
         await lifecycle?.assertOwned?.();
         const egress = this.egress;
         if (egress)

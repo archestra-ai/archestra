@@ -49558,6 +49558,10 @@ export type GetBootstrapResponses = {
                 mcpServerBaseImage: string;
                 orchestratorK8sNamespace: string;
                 environmentNamespaces: Array<string>;
+                nodePlacements: Array<{
+                    name: string;
+                    allowPrivileged: boolean;
+                }>;
                 isQuickstart: boolean;
                 ngrokDomain: string;
                 virtualKeyDefaultExpirationSeconds: number;
@@ -61096,6 +61100,10 @@ export type GetConfigResponses = {
             mcpServerBaseImage: string;
             orchestratorK8sNamespace: string;
             environmentNamespaces: Array<string>;
+            nodePlacements: Array<{
+                name: string;
+                allowPrivileged: boolean;
+            }>;
             isQuickstart: boolean;
             ngrokDomain: string;
             virtualKeyDefaultExpirationSeconds: number;
@@ -65603,6 +65611,7 @@ export type ListEnvironmentsResponses = {
             name: string;
             description: string | null;
             namespace: string | null;
+            placement: string | null;
             networkPolicy: {
                 egressMode: 'off' | 'restricted' | 'unrestricted';
                 domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -65646,6 +65655,10 @@ export type CreateEnvironmentData = {
         name: string;
         description?: string | null;
         namespace?: string | null;
+        /**
+         * Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.
+         */
+        placement?: string | null;
         networkPolicy?: {
             egressMode?: 'off' | 'restricted' | 'unrestricted';
             domainPreset?: 'none' | 'common_dependencies' | 'package_managers';
@@ -65745,6 +65758,7 @@ export type CreateEnvironmentResponses = {
         name: string;
         description: string | null;
         namespace: string | null;
+        placement: string | null;
         networkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
             domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -65940,6 +65954,7 @@ export type GetEnvironmentResponses = {
         name: string;
         description: string | null;
         namespace: string | null;
+        placement: string | null;
         networkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
             domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -65976,6 +65991,10 @@ export type UpdateEnvironmentData = {
         name?: string;
         description?: string | null;
         namespace?: string | null;
+        /**
+         * Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.
+         */
+        placement?: string | null;
         networkPolicy?: {
             egressMode?: 'off' | 'restricted' | 'unrestricted';
             domainPreset?: 'none' | 'common_dependencies' | 'package_managers';
@@ -66077,6 +66096,7 @@ export type UpdateEnvironmentResponses = {
         name: string;
         description: string | null;
         namespace: string | null;
+        placement: string | null;
         networkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
             domainPreset: 'none' | 'common_dependencies' | 'package_managers';

@@ -22,6 +22,7 @@ import {
   resolveAgentRuntimeClassName,
   resolveAgentRuntimeNodeSelector,
 } from "@/k8s/agent-runtime/node-placement";
+import { resolveEnvironmentNodePlacement } from "@/k8s/environment-node-placement";
 import {
   AgentModel,
   AgentWorkspaceModel,
@@ -46,6 +47,7 @@ import type {
   AgentRunUnavailableCredential,
   AgentRuntimeAccountLock,
   EffectiveNetworkPolicy,
+  Environment,
   ResolvedAgentRuntime,
 } from "@/types";
 import {
@@ -129,6 +131,11 @@ export async function buildAgentRunLaunchSpec(params: {
   actor: A2AActor;
   organizationId: string;
   runtimeScope: string;
+  /**
+   * The Agent's Environment, when it has one: its node placement decides
+   * which nodes the run lands on.
+   */
+  environment?: Pick<Environment, "name" | "placement"> | null;
   effectiveNetworkPolicy: EffectiveNetworkPolicy;
   /** White-label product name rendered by the built-in terminal UI. */
   appName: string;
@@ -181,6 +188,15 @@ export async function buildAgentRunLaunchSpec(params: {
     throw new ApiError(
       403,
       "This Agent's background deployment is privileged, and the deployment operator has disabled privileged background deployments. An Agent administrator must turn off privileged mode on the Agent before it can run.",
+    );
+  }
+  // The Environment's node pool decides the same thing for its own nodes,
+  // and an Agent can be moved into the Environment after it was saved.
+  const placement = resolveEnvironmentNodePlacement(params.environment);
+  if (params.runtime.privileged && placement && !placement.allowPrivileged) {
+    throw new ApiError(
+      403,
+      `This Agent's background deployment is privileged, and its environment "${params.environment?.name}" runs on the node pool "${placement.name}", which does not take privileged runs. Turn off privileged mode on the Agent, or move it to an environment whose node pool allows privileged runs.`,
     );
   }
 
@@ -649,9 +665,11 @@ export async function buildAgentRunLaunchSpec(params: {
       workspaceStorageClass: config.agentRuntime.workspaceStorageClass,
       nodeSelector: resolveAgentRuntimeNodeSelector({
         privileged: params.runtime.privileged,
+        placement,
       }),
       runtimeClassName: resolveAgentRuntimeClassName({
         privileged: params.runtime.privileged,
+        placement,
       }),
       imagePullSecrets: params.imagePullSecrets ?? [],
       effectiveNetworkPolicy: params.effectiveNetworkPolicy,

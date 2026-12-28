@@ -5076,6 +5076,13 @@
       "when": 1798401929865,
       "tag": "0724_needy_swordsman",
       "breakpoints": true
+    },
+    {
+      "idx": 725,
+      "version": "7",
+      "when": 1798463064656,
+      "tag": "0725_needy_leech",
+      "breakpoints": true
     }
   ]
 }

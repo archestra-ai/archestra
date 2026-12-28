@@ -918,6 +918,119 @@ describe("buildAgentRunLaunchSpec", () => {
     }
   });
 
+  test("a run in an Environment with a node pool lands on it, and a privileged run only where the pool allows", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "openai",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const launch = (params: {
+      privileged: boolean;
+      environment?: { name: string; placement: string | null } | null;
+    }) => {
+      const agentRuntime = {
+        ...runtime(setup.agent, "openai_chat"),
+        privileged: params.privileged,
+      };
+      return buildAgentRunLaunchSpec({
+        runtime: agentRuntime,
+        limits: resolveAgentRunLimits({ tiers: TIERS, runtime: agentRuntime }),
+        taskId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
+        agentId: setup.agent.id,
+        actor: {
+          id: setup.user.id,
+          kind: "user",
+          organizationId: setup.agent.organizationId,
+        },
+        organizationId: setup.agent.organizationId,
+        runtimeScope: "agent-tests",
+        environment: params.environment,
+        effectiveNetworkPolicy: { source: "built_in", policy: null },
+        appName: "Archestra",
+        runMode: "one_shot",
+      });
+    };
+    config.agentRuntime.allowPrivileged = true;
+    config.agentRuntime.nodeSelector = { pool: "runtime" };
+    config.agentRuntime.runtimeClassName = "kata-qemu";
+    config.orchestrator.kubernetes.nodePlacements = [
+      {
+        name: "untrusted",
+        nodeSelector: { pool: "untrusted" },
+        runtimeClassName: "gvisor",
+        allowPrivileged: false,
+      },
+      {
+        name: "untrusted-docker",
+        nodeSelector: { pool: "untrusted-docker" },
+        allowPrivileged: true,
+      },
+    ];
+
+    // No Environment, or one without a node pool: the deployment's own.
+    for (const environment of [null, { name: "Staging", placement: null }]) {
+      const { spec } = await launch({ privileged: false, environment });
+      expect(spec.nodeSelector).toEqual({ pool: "runtime" });
+      expect(spec.runtimeClassName).toBe("kata-qemu");
+    }
+
+    const onPool = await launch({
+      privileged: false,
+      environment: { name: "Public", placement: "untrusted" },
+    });
+    expect(onPool.spec.nodeSelector).toEqual({ pool: "untrusted" });
+    expect(onPool.spec.runtimeClassName).toBe("gvisor");
+
+    const privilegedAllowed = await launch({
+      privileged: true,
+      environment: { name: "Public Docker", placement: "untrusted-docker" },
+    });
+    expect(privilegedAllowed.spec.privileged).toBe(true);
+    expect(privilegedAllowed.spec.nodeSelector).toEqual({
+      pool: "untrusted-docker",
+    });
+    expect(privilegedAllowed.spec.runtimeClassName).toBeUndefined();
+
+    const providerKeyId = setup.agent.llmApiKeyId as string;
+    const keysBefore =
+      await VirtualApiKeyModel.countByProviderApiKeyId(providerKeyId);
+    await expect(
+      launch({
+        privileged: true,
+        environment: { name: "Public", placement: "untrusted" },
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      message: expect.stringMatching(/"Public".*"untrusted"/),
+    });
+    // A pool the deployment no longer declares refuses every run there.
+    await expect(
+      launch({
+        privileged: false,
+        environment: { name: "Public", placement: "retired" },
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringMatching(/"Public".*"retired"/),
+    });
+    // Both were refused before anything was minted for the run.
+    expect(
+      await VirtualApiKeyModel.countByProviderApiKeyId(providerKeyId),
+    ).toBe(keysBefore);
+  });
+
   test("rejects a Responses-only model for a Chat Completions image", async ({
     makeOrganization,
     makeAdmin,

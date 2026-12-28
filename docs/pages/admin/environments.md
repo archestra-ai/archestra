@@ -54,6 +54,34 @@ Restrict who can deploy into production through the environment's [permissions](
 - Default stays open to anyone who can create the resource.
 - Roles that could deploy only some kinds into restricted environments before the upgrade to 1.4 keep those limits.
 
+## Node Pools
+
+Give an environment's pods nodes of their own, for example to keep agents that read public issues off the nodes everything else runs on.
+
+1. Declare the pools in the Helm values:
+
+   ```yaml
+   archestra:
+     orchestrator:
+       kubernetes:
+         nodePlacements:
+           - name: untrusted
+             nodeSelector:
+               archestra.io/pool: untrusted
+             runtimeClassName: gvisor # optional
+             allowPrivileged: false # default
+   ```
+
+2. Taint the pool's nodes with the same `key=value` and `NoSchedule` to keep other pods off them.
+3. Edit an environment and choose the pool under **Node pool**. Its MCP servers restart.
+
+[Agent Runtime](/docs/agents/runtime) runs and self-hosted MCP servers in the environment then use the pool's nodes and RuntimeClass in place of the deployment-wide ones.
+
+- [Privileged](/docs/agents/runtime/setup#privileged-containers) runs are refused unless the pool sets `allowPrivileged: true`.
+- Archestra does not check that matching nodes exist. A wrong selector leaves pods pending.
+- Removing a pool an environment still uses blocks its runs and MCP server deployments until you choose another.
+- Default has no node pool.
+
 ## Trusted Image Registries
 
 List trusted registries on an environment to require approval for MCP server images from other sources. An empty list allows any image.

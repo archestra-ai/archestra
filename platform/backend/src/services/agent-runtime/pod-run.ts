@@ -258,6 +258,7 @@ async function startAgentRunSession(params: {
     actor: params.actor,
     organizationId: params.organizationId,
     runtimeScope,
+    environment,
     effectiveNetworkPolicy,
     appName: organization?.appName ?? DEFAULT_APP_NAME,
     task,

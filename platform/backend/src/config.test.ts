@@ -2176,6 +2176,101 @@ describe("parseServiceAccountBootstrap", () => {
   });
 });
 
+describe("parseNodePlacements", () => {
+  test("declares none when unset or empty", async () => {
+    const { parseNodePlacements } = await import("./config");
+    expect(parseNodePlacements(undefined)).toEqual([]);
+    expect(parseNodePlacements("  ")).toEqual([]);
+    expect(parseNodePlacements("[]")).toEqual([]);
+  });
+
+  test("returns the declared placements, privileged runs off unless allowed", async () => {
+    const { parseNodePlacements } = await import("./config");
+    expect(
+      parseNodePlacements(
+        JSON.stringify([
+          {
+            name: "untrusted",
+            nodeSelector: { "archestra.io/pool": "untrusted" },
+            runtimeClassName: "gvisor",
+          },
+          {
+            name: "untrusted-docker",
+            nodeSelector: { "archestra.io/pool": "untrusted-docker" },
+            allowPrivileged: true,
+          },
+        ]),
+      ),
+    ).toEqual([
+      {
+        name: "untrusted",
+        nodeSelector: { "archestra.io/pool": "untrusted" },
+        runtimeClassName: "gvisor",
+        allowPrivileged: false,
+      },
+      {
+        name: "untrusted-docker",
+        nodeSelector: { "archestra.io/pool": "untrusted-docker" },
+        allowPrivileged: true,
+      },
+    ]);
+  });
+
+  test("fails startup on a value that is not a JSON array", async () => {
+    const { parseNodePlacements } = await import("./config");
+    for (const raw of ["not json", '{"name":"untrusted"}']) {
+      expect(() => parseNodePlacements(raw)).toThrow(
+        /ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS must be/,
+      );
+    }
+  });
+
+  test.each([
+    ["a missing name", { nodeSelector: { pool: "a" } }, /entry 1.*name/],
+    [
+      "a name with a space",
+      { name: "my pool", nodeSelector: { pool: "a" } },
+      /entry 1.*name/,
+    ],
+    ["a missing nodeSelector", { name: "a" }, /entry 1.*nodeSelector/],
+    [
+      "an empty nodeSelector",
+      { name: "a", nodeSelector: {} },
+      /entry 1.*nodeSelector.*at least one label/,
+    ],
+    [
+      "a nodeSelector value that is not text",
+      { name: "a", nodeSelector: { pool: true } },
+      /entry 1.*nodeSelector/,
+    ],
+    [
+      "an allowPrivileged that is not a boolean",
+      { name: "a", nodeSelector: { pool: "a" }, allowPrivileged: "yes" },
+      /entry 1.*allowPrivileged/,
+    ],
+    [
+      "a misspelled field",
+      { name: "a", nodeSelector: { pool: "a" }, runtimeClass: "gvisor" },
+      /entry 1.*runtimeClass/,
+    ],
+  ])("fails startup on %s", async (_case, entry, message) => {
+    const { parseNodePlacements } = await import("./config");
+    expect(() => parseNodePlacements(JSON.stringify([entry]))).toThrow(message);
+  });
+
+  test("fails startup when two placements share a name", async () => {
+    const { parseNodePlacements } = await import("./config");
+    expect(() =>
+      parseNodePlacements(
+        JSON.stringify([
+          { name: "untrusted", nodeSelector: { pool: "a" } },
+          { name: "untrusted", nodeSelector: { pool: "b" } },
+        ]),
+      ),
+    ).toThrow(/"untrusted" more than once/);
+  });
+});
+
 describe("mcp gateway config", () => {
   const originalEnv = process.env;
 

@@ -901,6 +901,36 @@ archestra:
       # ServiceAccount the same permissions there.
       codeRuntimeNamespace: ""
 
+      # Named node placements an Environment may choose as its "Node pool".
+      # The Agent Runtime and MCP server pods of an Environment that names one
+      # run on the nodes it selects, in place of the deployment-wide
+      # scheduling (ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR and its privileged
+      # and RuntimeClass siblings for Agent Runtime; the platform pod's
+      # nodeSelector and tolerations for MCP servers). Environments that name
+      # none are unchanged. Each entry:
+      #   name:             shown in the environment editor; unique
+      #   nodeSelector:     node labels the pods require. Each pair also
+      #                     becomes a NoSchedule toleration, so taint the pool
+      #                     with the same key=value to keep other pods off it
+      #   runtimeClassName: optional RuntimeClass for the pods, such as gvisor
+      #   allowPrivileged:  whether privileged Agent Runtime runs may land
+      #                     there (default false: they are refused at launch)
+      # The node pool and RuntimeClass must already exist; the platform cannot
+      # read nodes to check. Surfaced to the app as
+      # ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS.
+      #
+      # Example:
+      #   nodePlacements:
+      #     - name: untrusted
+      #       nodeSelector:
+      #         archestra.io/pool: untrusted
+      #       runtimeClassName: gvisor
+      #     - name: untrusted-docker
+      #       nodeSelector:
+      #         archestra.io/pool: untrusted-docker
+      #       allowPrivileged: true
+      nodePlacements: []
+
       # Kubernetes cluster DNS domain for internal service URL construction (streamable-http MCP servers)
       # If not set, defaults to cluster.local
       clusterDomain: ""

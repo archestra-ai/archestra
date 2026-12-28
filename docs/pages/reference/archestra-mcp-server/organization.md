@@ -566,6 +566,7 @@ Required RBAC permission: [`environment:create`](/docs/reference/permissions#env
 | `name` | `string` | Yes |  |
 | `description` | `string \| null` | No |  |
 | `namespace` | `string \| null` | No |  |
+| `placement` | `string \| null` | No | Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default. |
 | `networkPolicy` | `object \| null` | No |  |
 | `networkPolicy.egressMode` | `"off" \| "restricted" \| "unrestricted"` | No |  |
 | `networkPolicy.domainPreset` | `"none" \| "common_dependencies" \| "package_managers"` | No |  |
@@ -591,6 +592,7 @@ Required RBAC permission: [`environment:update`](/docs/reference/permissions#env
 | `name` | `string` | No |  |
 | `description` | `string \| null` | No |  |
 | `namespace` | `string \| null` | No |  |
+| `placement` | `string \| null` | No | Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default. |
 | `networkPolicy` | `object \| null` | No |  |
 | `networkPolicy.egressMode` | `"off" \| "restricted" \| "unrestricted"` | No |  |
 | `networkPolicy.domainPreset` | `"none" \| "common_dependencies" \| "package_managers"` | No |  |

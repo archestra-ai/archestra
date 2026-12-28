@@ -865,6 +865,11 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
   - Default: unset (the editor takes free text)
   - Values: comma-separated namespaces, for example `staging,production`
 
+- **`ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS`** - Named node placements an [environment](/docs/admin/environments#node-pools) can choose as its node pool, so its Agent Runtime and MCP server pods run on their own nodes.
+  - Default: unset (environments cannot choose a node pool)
+  - Values: a JSON array. Each entry has a `name`, a `nodeSelector` map (each pair also adds a matching `NoSchedule` toleration), an optional `runtimeClassName`, and `allowPrivileged` (default `false`), for example `[{"name":"untrusted","nodeSelector":{"archestra.io/pool":"untrusted"},"runtimeClassName":"gvisor"}]`.
+  - The Helm chart sets it from `archestra.orchestrator.kubernetes.nodePlacements`. A malformed entry or a repeated name stops the platform at startup.
+
 - **`ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES`** - Namespaces workloads ran in before a namespace change. The platform cleans up what it left there.
   - Default: unset
   - Values: comma-separated namespaces, for example `archestra-mcp-old`. A namespace that is still in use is ignored.

@@ -33,6 +33,12 @@ const environmentsTable = pgTable(
      * into. NULL falls back to the orchestrator's own namespace.
      */
     namespace: text("namespace"),
+    /**
+     * Name of the operator-declared node placement this environment's Agent
+     * Runtime and MCP server pods run on. NULL keeps the deployment's default
+     * scheduling.
+     */
+    placement: text("placement"),
     networkPolicy: jsonb("network_policy").$type<NetworkPolicy>(),
     /**
      * ALLOWLIST regex (JS source, no delimiters/flags) applied to user-supplied

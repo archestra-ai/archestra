@@ -46,7 +46,7 @@ test("refuses an unprivileged launch at once when the RuntimeClass does not exis
   );
 
   const error = await agentRuntimeClassDetector
-    .assertUsable({ privileged: false })
+    .assertUsable({ runtimeClassName: "gvisor" })
     .catch((caught: unknown) => caught);
 
   expect(error).toMatchObject({
@@ -61,7 +61,11 @@ test("refuses an unprivileged launch at once when the RuntimeClass does not exis
   });
   // A privileged run on gVisor never uses the RuntimeClass.
   await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: true }),
+    agentRuntimeClassDetector.assertUsable({ runtimeClassName: undefined }),
+  ).resolves.toBeUndefined();
+  // Nor does a run on a node placement with a RuntimeClass of its own.
+  await expect(
+    agentRuntimeClassDetector.assertUsable({ runtimeClassName: "kata-qemu" }),
   ).resolves.toBeUndefined();
 });
 
@@ -84,7 +88,9 @@ test("refuses a privileged launch too when its Kata RuntimeClass does not exist"
   );
 
   await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: true }),
+    agentRuntimeClassDetector.assertUsable({
+      runtimeClassName: "kata-vm-isolation",
+    }),
   ).rejects.toMatchObject({ statusCode: 409 });
 });
 
@@ -109,7 +115,7 @@ test("checks with a dry-run pod in the Agent Runtime namespace, and launches whe
   );
 
   await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: false }),
+    agentRuntimeClassDetector.assertUsable({ runtimeClassName: "gvisor" }),
   ).resolves.toBeUndefined();
   expect(seen).toEqual([
     { namespace: "agent-runtimes", dryRun: "All", runtimeClassName: "gvisor" },
@@ -132,7 +138,7 @@ test("launches when the check is rejected for another reason", async () => {
     ),
   );
   await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: false }),
+    agentRuntimeClassDetector.assertUsable({ runtimeClassName: "gvisor" }),
   ).resolves.toBeUndefined();
 });
 
@@ -140,7 +146,7 @@ test("checks nothing when no RuntimeClass is configured", async () => {
   config.agentRuntime.runtimeClassName = undefined;
   // Any request would be unhandled by MSW and fail the test.
   await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: false }),
+    agentRuntimeClassDetector.assertUsable({ runtimeClassName: undefined }),
   ).resolves.toBeUndefined();
 });
 

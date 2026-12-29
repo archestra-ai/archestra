@@ -1719,6 +1719,21 @@ export function parseNocturneCuratorIsolation(
   );
 }
 
+/**
+ * What runs the local MCP servers. A typo must not start them somewhere the
+ * operator did not choose, so other values stop startup.
+ * @public — exported for testability
+ */
+export function parseOrchestratorBackend(
+  value: string | undefined,
+): "kubernetes" | "docker" {
+  const normalized = value?.trim().toLowerCase() || "kubernetes";
+  if (normalized === "kubernetes" || normalized === "docker") return normalized;
+  throw new Error(
+    `ARCHESTRA_ORCHESTRATOR_BACKEND must be "kubernetes" or "docker", got "${value}"`,
+  );
+}
+
 /** @public — exported for testability */
 export function parseProcessType(value: string | undefined): ProcessType {
   const normalized = value?.toLowerCase();
@@ -2474,13 +2489,16 @@ export const isCodeRuntimeEnabled = ({
   kubeconfig,
   loadKubeconfigFromCurrentCluster,
   orchestratorEnabledEnv,
+  orchestratorBackend = "kubernetes",
 }: {
   codeRuntimeEnabledEnv: string | undefined;
   kubeconfig: string | undefined;
   loadKubeconfigFromCurrentCluster: string | undefined;
   orchestratorEnabledEnv?: string | undefined;
+  orchestratorBackend?: "kubernetes" | "docker";
 }): boolean => {
   const k8sConfigured =
+    orchestratorBackend === "kubernetes" &&
     orchestratorEnabledEnv !== "false" &&
     (loadKubeconfigFromCurrentCluster === "true" ||
       (kubeconfig?.trim().length ?? 0) > 0);
@@ -2744,6 +2762,12 @@ function parseOpenAppaReviewSummary({
   return { provider: supportedProvider, model: trimmedModel };
 }
 
+const orchestratorBackend = parseOrchestratorBackend(
+  process.env.ARCHESTRA_ORCHESTRATOR_BACKEND,
+);
+const orchestratorEnabled =
+  process.env.ARCHESTRA_ORCHESTRATOR_ENABLED !== "false";
+
 // The code execution sandbox (run_command / upload_file / download_file, plus
 // skill activation-mounts) runs each sandbox as a pod. It is independent of the
 // skills *read* feature: skills can be listed/activated/read with it off.
@@ -2753,6 +2777,7 @@ const codeRuntimeEnabled = isCodeRuntimeEnabled({
   loadKubeconfigFromCurrentCluster:
     process.env.ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER,
   orchestratorEnabledEnv: process.env.ARCHESTRA_ORCHESTRATOR_ENABLED,
+  orchestratorBackend,
 });
 
 // Deprecated ARCHESTRA_FILE_STORAGE_* selection, read only to create a blob
@@ -3848,14 +3873,20 @@ const config = {
    */
   codegenMode: process.env.CODEGEN === "true",
   orchestrator: {
+    /** What runs the local MCP servers. */
+    backend: orchestratorBackend,
     /**
-     * `ARCHESTRA_ORCHESTRATOR_ENABLED=false` turns the Kubernetes orchestrator
-     * off: no kubeconfig is loaded (not even the in-cluster service account)
-     * and nothing in the cluster is created, changed or deleted. For an
+     * Whether this process may use Kubernetes at all. When false, no kubeconfig
+     * is loaded (not even the in-cluster service account) and nothing in the
+     * cluster is read, created, changed or deleted. False with the Docker
+     * backend, and with `ARCHESTRA_ORCHESTRATOR_ENABLED=false`: that is for an
      * install that shares its database with another install that owns the
      * workloads.
      */
-    enabled: process.env.ARCHESTRA_ORCHESTRATOR_ENABLED !== "false",
+    kubernetesEnabled:
+      orchestratorEnabled && orchestratorBackend === "kubernetes",
+    /** Whether this process may use Docker. */
+    dockerEnabled: orchestratorEnabled && orchestratorBackend === "docker",
     mcpServerBaseImage,
     mcpServerResources,
     /**

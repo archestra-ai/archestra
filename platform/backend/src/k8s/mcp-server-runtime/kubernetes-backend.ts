@@ -761,7 +761,7 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
       this.namespace = clients.namespace;
       return true;
     } catch (error) {
-      if (config.orchestrator.enabled !== false) {
+      if (config.orchestrator.kubernetesEnabled !== false) {
         logger.error({ err: error }, "Failed to load Kubernetes config");
       } else {
         logger.info(

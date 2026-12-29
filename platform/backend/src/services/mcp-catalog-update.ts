@@ -908,7 +908,7 @@ export async function updateMcpCatalogItem(params: {
     // availability). With the orchestrator turned off there is no adopt
     // pass to wait for, and the rename stays a pure DB change.
     const k8sRuntimeConfigured =
-      config.orchestrator.enabled !== false &&
+      config.orchestrator.kubernetesEnabled !== false &&
       (Boolean(config.orchestrator.kubernetes.kubeconfig) ||
         config.orchestrator.kubernetes.loadKubeconfigFromCurrentCluster);
     if (k8sRuntimeConfigured) {

@@ -840,6 +840,30 @@ describe("sreAgentService", () => {
     expect(await EnvironmentModel.findById(SRE_ENVIRONMENT_ID)).not.toBeNull();
   });
 
+  test("the Docker backend leaves what Kubernetes seeded as it is, even with the feature off", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    const { server } = await seedSreAgent({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    });
+
+    config.orchestrator.dockerEnabled = true;
+    config.sreAgent.enabled = false;
+    try {
+      await sreAgentService.seed();
+      await sreAgentService.finalize();
+    } finally {
+      config.orchestrator.dockerEnabled = false;
+    }
+
+    expect(await McpServerModel.findById(server.id)).not.toBeNull();
+    expect(await SreRuntimeModel.findAgent(SRE_AGENT_ID)).not.toBeNull();
+  });
+
   test("with OpenAPPA on, governs the SRE tools with the kubernetes battery when it is bundled", async ({
     makeOrganization,
     makeUser,

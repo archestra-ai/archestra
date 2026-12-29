@@ -49,7 +49,7 @@ describe("PUT /api/internal_mcp_catalog/:id — rename", () => {
     config.orchestrator.kubernetes.kubeconfig = undefined;
     config.orchestrator.kubernetes.loadKubeconfigFromCurrentCluster = false;
     managerMock.deploymentNamesAdopted = Promise.resolve();
-    config.orchestrator.enabled = true;
+    config.orchestrator.kubernetesEnabled = true;
 
     user = await makeUser();
     const organization = await makeOrganization();
@@ -470,7 +470,7 @@ spec:
   });
 
   test("with the orchestrator turned off, a rename does not wait on the adopt pass that never ran", async () => {
-    config.orchestrator.enabled = false;
+    config.orchestrator.kubernetesEnabled = false;
     config.orchestrator.kubernetes.loadKubeconfigFromCurrentCluster = true;
     const rejected = Promise.reject(new Error("runtime never initialized"));
     rejected.catch(() => {});

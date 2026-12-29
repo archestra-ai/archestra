@@ -17,7 +17,8 @@ import { createK8sClients, isK8sNotFoundError, loadKubeConfig } from "./shared";
 export async function getK8sCapabilities(): Promise<K8sCapabilities> {
   const cached = getValidCacheEntry(globalCapabilitiesCache);
   if (cached) return cached;
-  if (config.orchestrator.enabled === false) return unavailableCapabilities();
+  if (config.orchestrator.kubernetesEnabled === false)
+    return unavailableCapabilities();
 
   try {
     const { kubeConfig, namespace } = loadKubeConfig();

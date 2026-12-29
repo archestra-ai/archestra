@@ -186,13 +186,13 @@ export class DockerEngine {
     const { ApiVersion, Version } = await this.client.version();
     if (!isAtLeast(ApiVersion, MINIMUM_API_VERSION)) {
       throw new Error(
-        `Docker ${Version} at ${this.client.address} is too old. Archestra needs Docker 25 or newer.`,
+        `Docker ${Version} at ${this.client.address} is too old. Use Docker 25 or newer.`,
       );
     }
     const self = await this.findSelf();
     if (!self && !this.client.isLocal) {
       throw new Error(
-        `DOCKER_HOST=${this.client.address} is another machine. Archestra reaches servers on the engine's own host, so run it there.`,
+        `DOCKER_HOST=${this.client.address} is another machine. Servers can be reached only on the engine's own host, so run this app there.`,
       );
     }
     logger.info(
@@ -223,12 +223,12 @@ export class DockerEngine {
     const self = await this.client.inspectContainer(mounted ?? os.hostname());
     if (!self) {
       throw new Error(
-        `Archestra runs in a container that Docker at ${this.client.address} does not have. Mount the socket of the engine that runs Archestra.`,
+        `This app runs in a container that Docker at ${this.client.address} does not have. Mount the socket of the engine that runs it.`,
       );
     }
     if (self.HostConfig.NetworkMode === "host") {
       throw new Error(
-        "Archestra's container uses the host network, so it cannot join its servers' network. Start it without --network host.",
+        "This app's container uses the host network, so it cannot join its servers' network. Start it without --network host.",
       );
     }
     const own = new Set(
@@ -241,7 +241,7 @@ export class DockerEngine {
     );
     if (!matches) {
       throw new Error(
-        `Archestra could not confirm which container it runs in: ${self.Name} has other addresses.`,
+        `Could not confirm which container this app runs in: ${self.Name} has other addresses.`,
       );
     }
     return self;
@@ -277,7 +277,7 @@ export class DockerEngine {
     const created = await find();
     if (!created) {
       throw new Error(
-        `A Docker network named ${body.Name} exists, but this Archestra did not create it. Rename or remove it.`,
+        `A Docker network named ${body.Name} exists, but this app did not create it. Rename or remove it.`,
       );
     }
     return created;

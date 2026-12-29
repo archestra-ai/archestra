@@ -355,6 +355,6 @@ async function isInstalled(workloadId: string): Promise<boolean> {
 
 async function readInstallId(): Promise<string> {
   const id = await OrganizationModel.getOldestId();
-  if (!id) throw new Error("Archestra has no organization yet");
+  if (!id) throw new Error("There is no organization yet");
   return id;
 }

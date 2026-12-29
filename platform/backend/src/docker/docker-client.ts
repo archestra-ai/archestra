@@ -441,7 +441,7 @@ export class DockerClient {
     const { code } = error as NodeJS.ErrnoException;
     if (code === "EACCES" || code === "EPERM") {
       return new Error(
-        `Archestra may not open the Docker socket ${this.address}. Run it with the group that owns the socket.`,
+        `This app may not open the Docker socket ${this.address}. Run it with the group that owns the socket.`,
         { cause: error },
       );
     }

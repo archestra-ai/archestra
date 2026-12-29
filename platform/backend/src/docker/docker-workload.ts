@@ -161,7 +161,7 @@ export class DockerWorkload implements McpWorkload {
       const { selfId } = await this.engine.connect();
       if (this.egress === "closed" && this.servesHttp && !selfId) {
         throw new Error(
-          "Egress can't be turned off for an HTTP server while Archestra runs outside Docker, because Archestra could not reach the server. Run Archestra in a container, or use stdio.",
+          "Egress can't be turned off for an HTTP server while this app runs outside Docker, because it could not reach the server. Run the app in a container, or use stdio.",
         );
       }
 

@@ -281,7 +281,7 @@ describe.skipIf(!dockerHost)("DockerRuntimeBackend on a real engine", () => {
     const server = await install({ script: HTTP_HELLO, http: true });
 
     await expect(start(server, { egressMode: "off" })).rejects.toThrow(
-      /Run Archestra in a container, or use stdio/,
+      /Run the app in a container, or use stdio/,
     );
     expect(await containersOf(server.mcpServer.id)).toEqual([]);
   }, 60_000);

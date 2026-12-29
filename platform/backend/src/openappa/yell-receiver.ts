@@ -102,10 +102,8 @@ export async function captureYellReport<T>(params: {
  * `appa_yell_dsn` output of the infra repository's `sentry` root. A DSN only
  * lets a client send events and ships in open-source clients, so it is public.
  */
-// A placeholder until the project exists: yell-receiver.test.ts fails on it,
-// so it cannot merge.
 export const REPORT_DSN =
-  "https://00000000000000000000000000000000@openappa-yell.invalid/0";
+  "https://8b4249ca1a163707d2ba29c50a80c161@o4509825927479296.ingest.de.sentry.io/4512682279698512";
 
 /**
  * Where an envelope for `dsn` is posted, and the public key that names its project.

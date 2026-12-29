@@ -446,7 +446,7 @@ class PluginModel {
         resource: "plugin",
         scope: plugin.id,
         grants: params.initialPermissionGrants,
-        authorId: plugin.authorId,
+        authorId: CreatedByModel.id(plugin, plugin.authorId) ?? null,
         publishToOrganization: params.publishToOrganization,
       });
       // SPDX-SnippetEnd

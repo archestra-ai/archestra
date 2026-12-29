@@ -201,7 +201,7 @@ describe("Agent Runtime permissions", () => {
         ),
       );
     expect(audit).toMatchObject({
-      action: "organization.updated",
+      action: "organization.agent_runtime_settings_updated",
       before: {
         runtime: template.name,
         agentsOnOtherSettings: [follower.name],

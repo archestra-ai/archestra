@@ -59,7 +59,7 @@ describe("organization settings tools", () => {
       (
         await AuditLogModel.findPaginated({
           organizationId,
-          action: "organization.updated",
+          action: "organization.skills_settings_updated",
           limit: 10,
           offset: 0,
         })

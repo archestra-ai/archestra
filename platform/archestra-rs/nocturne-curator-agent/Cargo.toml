@@ -16,12 +16,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 ts-rs = { version = "12", optional = true, features = ["no-serde-warnings", "serde-json-impl"] }
-walkdir = "2"
+walkdir = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time"] }
 
 # The `claude` feature's: the tools over MCP on loopback HTTP, for Claude Code.
 axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "json", "tokio"] }
-getrandom = { version = "0.3", optional = true }
+getrandom = { version = "0.4", optional = true }
 
 [features]
 # TypeScript declarations of the wire types, for the `wire.ts` of `nocturne_rs`.

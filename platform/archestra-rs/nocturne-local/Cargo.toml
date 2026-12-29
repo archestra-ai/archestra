@@ -9,7 +9,7 @@ indexmap = { version = "2", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 nocturne_core = { path = "../nocturne-core", features = ["clap"] }
 nocturne-curator-agent = { path = "../nocturne-curator-agent", features = ["claude"] }
-getrandom = "0.3"
+getrandom = "0.4"
 nitpicker-agent = "0.8"
 reqwest = { version = "0.13", features = ["json"] }
 rig-core = "0.47"

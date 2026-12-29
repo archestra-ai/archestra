@@ -1249,6 +1249,21 @@ const parsePositiveInt = (
 };
 
 /**
+ * Minutes without model activity that stop a working Agent Runtime turn as
+ * stalled. 0 turns the check off; an unset or invalid value uses the default.
+ *
+ * @public — validated directly by configuration tests.
+ */
+export function parseStallTimeoutMinutes(envValue: string | undefined): number {
+  const DEFAULT_MINUTES = 120;
+  if (envValue === undefined || envValue.trim() === "") return DEFAULT_MINUTES;
+  const trimmed = envValue.trim();
+  if (!/^\d+$/.test(trimmed)) return DEFAULT_MINUTES;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) ? parsed : DEFAULT_MINUTES;
+}
+
+/**
  * A whole number of milliseconds that `setTimeout` can schedule, or 0 to
  * disable the timer. Delays above 2^31-1 collapse to 1ms, so invalid and
  * oversized values use the default instead.
@@ -3205,6 +3220,15 @@ const config = {
     podStartTimeoutSeconds: parsePositiveInt(
       process.env.ARCHESTRA_AGENT_RUNTIME_POD_START_TIMEOUT_SECONDS,
       600,
+    ),
+    /**
+     * Minutes a working turn may go without the agent reaching a model before
+     * the turn is stopped as stalled; 0 turns the check off. An agent that
+     * hangs keeps its pod healthy and writes no result, so without this the
+     * run holds its pod until its maximum duration. See `stall-watch.ts`.
+     */
+    stallTimeoutMinutes: parseStallTimeoutMinutes(
+      process.env.ARCHESTRA_AGENT_RUNTIME_STALL_TIMEOUT_MINUTES,
     ),
     /** How often the reconciler syncs run state and applies TTL/idle stops. */
     reconcileIntervalSeconds: parsePositiveInt(

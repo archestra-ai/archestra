@@ -171,7 +171,7 @@ describe("PATCH /api/organization/security-settings", () => {
       });
       expect(data).toHaveLength(1);
       expect(data[0]).toMatchObject({
-        action: "organization.updated",
+        action: "organization.security_settings_updated",
         outcome: "success",
         before: { allowUnauthenticatedLlmProxyRequests: false },
         after: { allowUnauthenticatedLlmProxyRequests: true },
@@ -199,7 +199,7 @@ describe("PATCH /api/organization/security-settings", () => {
         offset: 0,
       });
       expect(data[0]).toMatchObject({
-        action: "organization.updated",
+        action: "organization.security_settings_updated",
         before: { keepMediaInLogs: false },
         after: { keepMediaInLogs: true },
       });
@@ -223,7 +223,7 @@ describe("PATCH /api/organization/security-settings", () => {
         offset: 0,
       });
       expect(data[0]).toMatchObject({
-        action: "organization.updated",
+        action: "organization.security_settings_updated",
         before: { blockUnpricedModels: false },
         after: { blockUnpricedModels: true },
       });

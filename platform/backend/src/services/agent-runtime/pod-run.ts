@@ -87,6 +87,7 @@ import {
   resolveRunWorkspaceGiB,
   tierWorkspaceGiB,
 } from "./runtime-tiers";
+import { stalledTurnReason, watchForStalledTurn } from "./stall-watch";
 import { subagentLoadBalancer } from "./subagent-load-balancer";
 import { generateAgentRunTitle } from "./title";
 import { agentRunTranscriptStore } from "./transcript-store";
@@ -1128,10 +1129,38 @@ async function followAgentRun(params: {
         : stopStreaming.signal,
     );
 
-    const completion = await backend.waitForCompletion({
-      session,
-      abortSignal: params.abortSignal,
+    // An agent that hangs writes no result and keeps its pod healthy, so the
+    // wait below would last until the run's maximum duration.
+    const stallWatch = watchForStalledTurn({
+      taskId: session.taskId,
+      timeoutMinutes: config.agentRuntime.stallTimeoutMinutes,
+      lastModelActivityAt: () =>
+        AgentRunModel.findLastModelActivityAt(session.taskId),
+      lastTerminalActivityAt: () => backend.getLastWorkspaceActivity(session),
     });
+    const completion = await backend
+      .waitForCompletion({
+        session,
+        abortSignal: params.abortSignal
+          ? AbortSignal.any([params.abortSignal, stallWatch.signal])
+          : stallWatch.signal,
+      })
+      .finally(() => stallWatch.stop());
+    const stalledMinutes = stallWatch.stalledMinutes();
+    // A result that arrived as the watch fired stands; so does the caller's
+    // own stop. Thrown before the outcome is taken, so teardown below stops
+    // the pod and keeps its files as for any failed turn.
+    if (
+      stalledMinutes !== null &&
+      completion.outcome === "aborted" &&
+      !params.abortSignal?.aborted
+    ) {
+      stopStreaming.abort();
+      throw tagAgentRunFailure(
+        new ApiError(504, stalledTurnReason(stalledMinutes)),
+        agentRunFailure("turn.stalled"),
+      );
+    }
     outcome = completion.outcome;
 
     // Give the tail of the log a moment to arrive before settling: the last

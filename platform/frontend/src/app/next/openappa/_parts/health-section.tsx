@@ -4,6 +4,10 @@ import { ClipboardCheck, Github, MessageCircle } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { GithubSyncSetupDialog } from "@/app/openappa/_parts/github-sync-setup-dialog";
 import {
+  STOPPED_SYNC_AUDIT_HREF,
+  stoppedSyncText,
+} from "@/app/openappa/_parts/stopped-sync";
+import {
   type ValidationSuiteSummary,
   validationRunStatus,
   validationSuiteSummary,
@@ -99,6 +103,10 @@ function SyncRow() {
   const connected = Boolean(source?.interval);
   const failed = source?.lastSyncError;
   const awaitingMerge = connected && !!source?.setupPullRequestNumber;
+  // A repository that is saved but no longer pulled: someone stopped the sync.
+  const stopped =
+    !!sync.data?.enabled && !connected && !failed && !!source?.repo;
+  const { data: canReadAudit } = useHasPermissions({ auditLog: ["read"] });
   const status = !sync.data ? null : failed ? (
     <Chip tone="destructive">Sync failed</Chip>
   ) : awaitingMerge ? (
@@ -108,6 +116,10 @@ function SyncRow() {
   ) : connected ? (
     <Chip tone="success" dot>
       Connected
+    </Chip>
+  ) : stopped ? (
+    <Chip tone="warning" dot>
+      Sync stopped
     </Chip>
   ) : (
     <Chip tone="muted" dot="hollow">
@@ -133,11 +145,37 @@ function SyncRow() {
     </a>
   ) : sync.data && !sync.data.enabled ? (
     "GitHub sync is turned off on this server."
+  ) : stopped && source?.repo ? (
+    <span className="flex min-w-0 flex-col">
+      <a
+        href={`${sync.data?.githubWebUrl}/${source.repo}`}
+        target="_blank"
+        rel="noreferrer"
+        className="flex min-w-0 font-mono text-link hover:underline"
+      >
+        <Truncate>{source.repo}</Truncate>
+      </a>
+      <span>
+        <span>{stoppedSyncText(source.lastSyncedAt)}</span>
+        {canReadAudit && (
+          <>
+            {" "}
+            <Link
+              href={STOPPED_SYNC_AUDIT_HREF}
+              className="text-link hover:underline"
+            >
+              See who stopped it
+            </Link>
+          </>
+        )}
+      </span>
+    </span>
   ) : (
     `Keep your policy in a repository, so every change is a reviewed pull request ${appName} pulls.`
   );
   const actions = !sync.data?.enabled ? null : !canManage ? null : connected ||
-    failed ? (
+    failed ||
+    stopped ? (
     <Button asChild>
       <Link href="/settings/guardrails">Sync settings</Link>
     </Button>
@@ -155,7 +193,7 @@ function SyncRow() {
         status={status}
         actions={actions}
       >
-        {!canManage && sync.data?.enabled && !connected
+        {!canManage && sync.data?.enabled && !connected && !stopped
           ? "Ask an administrator to connect a repository."
           : line}
       </HealthRow>

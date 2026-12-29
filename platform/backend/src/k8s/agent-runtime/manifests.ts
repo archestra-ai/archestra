@@ -324,6 +324,12 @@ export function buildAgentRuntimeSandbox(
               image: spec.image,
               ...(imagePullPolicy ? { imagePullPolicy } : {}),
               command: ["/bin/sh", "-c", buildAgentRuntimeBootstrapScript()],
+              // PID 1 is a `set -e` shell: a failed command ends the Pod with
+              // "exit code 1" and nothing else. With no termination message
+              // written, Kubernetes reports the end of the container's log,
+              // which holds that command's error. The workspace exit trap's
+              // own message still wins when it writes one.
+              terminationMessagePolicy: "FallbackToLogsOnError",
               env: [
                 ...Object.entries({
                   // tmux decides whether a client supports Unicode from its

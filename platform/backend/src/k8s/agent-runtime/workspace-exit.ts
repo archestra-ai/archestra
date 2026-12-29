@@ -28,6 +28,12 @@ export const AGENT_RUNTIME_WORKSPACE_UNWRITABLE_EXIT_CODE = 77;
  * no inodes are left for the run's user, else to the unwritable status. The
  * reason goes to the container's termination message, which Kubernetes shows
  * with the Pod's failure. Any other exit keeps its status.
+ *
+ * When the volume takes the write, something else ended PID 1: a command of
+ * the startup or the supervisor failed under `set -e`. The trap then names the
+ * status on stderr and writes no termination message, so Kubernetes fills the
+ * message from the end of the container's log (the Pod asks for
+ * `FallbackToLogsOnError`): the failed command's own error, then this line.
  */
 export function buildWorkspaceExitTrapScript(): string {
   return String.raw`archestra_workspace_exit() {
@@ -35,6 +41,7 @@ export function buildWorkspaceExitTrapScript(): string {
   case "$status" in 1|2) ;; *) return ;; esac
   if { printf 'probe\n' > ${PROBE_FILE}; } 2>/dev/null; then
     rm -f ${PROBE_FILE} 2>/dev/null || true
+    echo "agent-runtime: ${UNEXPECTED_EXIT_REASON} (exit status $status)" >&2 || true
     return
   fi
   rm -f ${PROBE_FILE} 2>/dev/null || true
@@ -82,6 +89,15 @@ const PROBE_FILE = `${AGENT_RUNTIME_DIR}/.workspace-probe`;
 /** Below this much free space, a volume that refuses a write is full. */
 const LOW_SPACE_KIB = 64 * 1024;
 /** The full-volume reason; the trap puts the used space between the halves. */
+/**
+ * Said on stderr when PID 1 ends with a `set -e` status and the volume is
+ * fine. The line before it in the container's log is the failed command's own
+ * error.
+ *
+ * @public — tests assert it.
+ */
+export const UNEXPECTED_EXIT_REASON =
+  "the runtime's own startup or supervisor stopped on a failed command";
 const FULL_REASON_START = "The workspace volume is full";
 const FULL_REASON_END =
   ", so the run stopped. Ask an administrator for a larger workspace volume, then start a new run.";

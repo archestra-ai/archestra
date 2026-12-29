@@ -139,10 +139,10 @@ describe("saving settings Docker does not have", () => {
 
     expect(await save(envFrom)).toMatchObject({ status: 200 });
     expect(
-      await save([...envFrom, { type: "configMap", name: "added" }]),
+      await save([...envFrom, { type: "configMap", name: "saved" }]),
     ).toMatchObject({
       status: 400,
-      message: expect.stringContaining('"added"'),
+      message: expect.stringContaining('ConfigMap "saved"'),
     });
   });
 
@@ -248,6 +248,42 @@ describe("saving settings Docker does not have", () => {
       status: 400,
       message: expect.stringContaining("Limiting egress"),
     });
+  });
+
+  test("a refused edit leaves the saved secrets as they were", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const { id } = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "local",
+      localConfig: { command: "node" },
+    });
+    const save = (value: string, extra = {}) =>
+      send("PUT", `/api/internal_mcp_catalog/${id}`, {
+        localConfig: {
+          command: "node",
+          environment: [
+            {
+              key: "TOKEN",
+              type: "secret",
+              promptOnInstallation: false,
+              value,
+            },
+          ],
+          ...extra,
+        },
+      });
+    const saved = async () => {
+      const item = await InternalMcpCatalogModel.findById(id);
+      return item?.localConfig?.environment?.[0]?.value;
+    };
+
+    expect(await save("first")).toMatchObject({ status: 200 });
+    expect(await saved()).toBe("first");
+    expect(await save("second", { nodePort: 30_000 })).toMatchObject({
+      status: 400,
+    });
+    expect(await saved()).toBe("first");
   });
 
   test("idle hibernation cannot be turned on", async () => {

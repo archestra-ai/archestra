@@ -399,10 +399,14 @@ lite_docker_host() {
   case "$backend" in
     docker) ;;
     "") printf '%s' "$kept"; return ;;
-    *) return ;;
+    kubernetes) return ;;
+    *) log "ARCHESTRA_ORCHESTRATOR_BACKEND must be kubernetes or docker, got $backend" >&2; return 1 ;;
   esac
   local given
   given="$(effective_value DOCKER_HOST)"
+  if [ -n "$kept" ] && [ -n "$given" ] && [ "$given" != "$kept" ]; then
+    log "this stack stays on the Docker engine at $kept; run down first to move it to $given" >&2
+  fi
   printf '%s' "${kept:-${given:-unix:///var/run/docker.sock}}"
 }
 
@@ -794,7 +798,7 @@ start_backend() {
   # The same holds for Docker, which takes the place of Kubernetes.
   local kubeconfig switch kubernetes=off docker_host
   kubeconfig="$(lite_kubeconfig)"
-  docker_host="$(lite_docker_host)"
+  docker_host="$(lite_docker_host)" || return 1
   # The off switch of the checkout always holds. A start again of the stack
   # as it ran (a resume, a restore) reads it from .env alone: the
   # environment of whoever resumes it is not the stack's. A switch that

@@ -16,7 +16,10 @@ import {
   userHasPermission,
 } from "@/auth/utils";
 import config from "@/config";
-import { assertOrchestratorSupportsEnvironment } from "@/docker/settings-check";
+import {
+  assertOrchestratorHibernates,
+  assertOrchestratorSupportsEnvironment,
+} from "@/docker/settings-check";
 import {
   enterpriseTier,
   MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE,
@@ -407,12 +410,7 @@ export async function updateMcpSettings(params: {
   body: z.infer<typeof UpdateMcpSettingsSchema>;
 }) {
   const { organizationId, body } = params;
-  if (
-    body.mcpIdleHibernationEnabled &&
-    config.orchestrator.backend === "docker"
-  ) {
-    throw new ApiError(400, "Idle hibernation needs Kubernetes.");
-  }
+  if (body.mcpIdleHibernationEnabled) assertOrchestratorHibernates();
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -552,16 +550,17 @@ export async function updateDefaultEnvironment(params: {
     (namespaceActuallyChanging || networkPolicyActuallyChanging) &&
     mcpServerRuntimeManager.isEnabled
   ) {
-    const catalogs =
-      catalogsToReconcile.length > 0
+    // On Docker, environments without a policy of their own follow this one.
+    // They include the Default environment's catalogs.
+    const catalogs = config.orchestrator.dockerEnabled
+      ? await InternalMcpCatalogModel.findLocalCatalogsOnDefaultNetworkPolicy(
+          organizationId,
+        )
+      : catalogsToReconcile.length > 0
         ? catalogsToReconcile
-        : config.orchestrator.dockerEnabled
-          ? await InternalMcpCatalogModel.findLocalCatalogsOnDefaultNetworkPolicy(
-              organizationId,
-            )
-          : await InternalMcpCatalogModel.findDefaultEnvironmentLocalCatalogs(
-              organizationId,
-            );
+        : await InternalMcpCatalogModel.findDefaultEnvironmentLocalCatalogs(
+            organizationId,
+          );
     await reconcileCatalogDeployments({
       catalogs,
       reason: namespaceActuallyChanging

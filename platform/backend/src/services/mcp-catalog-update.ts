@@ -13,7 +13,10 @@ import {
   withCatalogTeamFkErrorMapped,
 } from "@/auth/mcp-catalog-permissions";
 import config from "@/config";
-import { assertOrchestratorSupportsServer } from "@/docker/settings-check";
+import {
+  assertOrchestratorHibernates,
+  assertOrchestratorSupportsServer,
+} from "@/docker/settings-check";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -443,6 +446,7 @@ export async function updateMcpCatalogItem(params: {
     throw new ApiError(403, MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE);
   }
   // SPDX-SnippetEnd
+  if (hibernationMode === "enabled") assertOrchestratorHibernates();
 
   // Secret FK columns are server-managed (see POST): a client-supplied id
   // would otherwise be persisted onto the row, repointing it at another
@@ -717,6 +721,24 @@ export async function updateMcpCatalogItem(params: {
       ? restBody.environmentId
       : originalCatalogItem.environmentId
   ) as string | null;
+
+  // Before anything is written, secrets included.
+  await assertOrchestratorSupportsServer({
+    next: {
+      ...originalCatalogItem,
+      environmentId: governingEnvironmentId,
+      ...(restBody.serverType !== undefined && {
+        serverType: restBody.serverType,
+      }),
+      ...(restBody.localConfig !== undefined && {
+        localConfig: restBody.localConfig,
+      }),
+      ...(restBody.deploymentSpecYaml !== undefined && {
+        deploymentSpecYaml: restBody.deploymentSpecYaml,
+      }),
+    },
+    previous: originalCatalogItem,
+  });
   // The environments the server is shared with once this request is stored:
   // the requested set, or the stored one less the environment the server
   // moves into (its home is never in its own shared set).
@@ -793,23 +815,6 @@ export async function updateMcpCatalogItem(params: {
         ],
       });
     }
-
-    await assertOrchestratorSupportsServer({
-      next: {
-        ...originalCatalogItem,
-        environmentId: governingEnvironmentId,
-        ...(restBody.serverType !== undefined && {
-          serverType: restBody.serverType,
-        }),
-        ...(restBody.localConfig !== undefined && {
-          localConfig: restBody.localConfig,
-        }),
-        ...(restBody.deploymentSpecYaml !== undefined && {
-          deploymentSpecYaml: restBody.deploymentSpecYaml,
-        }),
-      },
-      previous: originalCatalogItem,
-    });
 
     // Re-validate a remote server's URL against its environment's egress
     // policy when the URL, server type, or environment changes. Unchanged

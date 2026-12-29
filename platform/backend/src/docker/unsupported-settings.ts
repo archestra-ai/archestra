@@ -23,9 +23,9 @@ export function findUnsupportedServerSettings({
       `The service account "${localConfig?.serviceAccount}" needs Kubernetes. Remove it.`,
     ],
     // One message per entry, so that adding a second one is noticed.
-    ...(localConfig?.envFrom ?? []).map(({ name }): [boolean, string] => [
+    ...(localConfig?.envFrom ?? []).map(({ type, name }): [boolean, string] => [
       true,
-      `Environment variables from "${name}" need Kubernetes. Remove it and add the variables here.`,
+      `Environment variables from the ${type === "secret" ? "Secret" : "ConfigMap"} "${name}" need Kubernetes. Remove it and add the variables here.`,
     ]),
     ...(localConfig?.imagePullSecrets ?? []).map(
       (secret): [boolean, string] => [

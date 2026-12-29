@@ -1424,9 +1424,10 @@ export function McpCatalogForm({
                 )}
               </SettingsSection>
 
-              {currentServerType === "local" && isDocker && (
+              {currentServerType === "local" && isDocker && !detailsOnly && (
                 <SettingsThatNeedKubernetes
                   form={form}
+                  hasUnsavedEdits={isDirty}
                   catalogId={initialValues?.id}
                   hasDeploymentYaml={Boolean(initialValues?.deploymentSpecYaml)}
                 />

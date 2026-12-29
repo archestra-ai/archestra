@@ -11,10 +11,13 @@ import { NeedsKubernetesNotice } from "./needs-kubernetes-notice";
  */
 export function SettingsThatNeedKubernetes({
   form,
+  hasUnsavedEdits,
   catalogId,
   hasDeploymentYaml,
 }: {
   form: UseFormReturn<McpCatalogFormValues>;
+  /** Anywhere in the form, labels included. */
+  hasUnsavedEdits: boolean;
   /** Omitted while the server is created. */
   catalogId: string | undefined;
   hasDeploymentYaml: boolean;
@@ -25,20 +28,22 @@ export function SettingsThatNeedKubernetes({
     "localConfig.envFrom",
     "localConfig.imagePullSecrets",
   ]);
-  // Removing the YAML saves at once and reloads the form, so edits not saved
-  // yet would be lost.
-  const { isDirty } = form.formState;
   const edited = { shouldDirty: true };
   const isExisting = ({ source }: { source: string }) => source === "existing";
 
   return (
     <>
+      {/* Saves at once and reloads the form, which drops unsaved edits. */}
       {hasDeploymentYaml && catalogId && (
         <NeedsKubernetesNotice
           setting="Custom deployment YAML"
           onRemove={() => resetYaml.mutate(catalogId)}
-          disabled={resetYaml.isPending || isDirty}
-          hint={isDirty ? "Save your other changes to remove it." : undefined}
+          disabled={resetYaml.isPending || hasUnsavedEdits}
+          hint={
+            hasUnsavedEdits
+              ? "Save your other changes to remove it."
+              : undefined
+          }
         />
       )}
       {serviceAccount && serviceAccount !== "default" && (

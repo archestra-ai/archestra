@@ -26,6 +26,7 @@ function Harness({
     <>
       <SettingsThatNeedKubernetes
         form={form}
+        hasUnsavedEdits={form.formState.isDirty}
         catalogId="server"
         hasDeploymentYaml={hasDeploymentYaml}
       />

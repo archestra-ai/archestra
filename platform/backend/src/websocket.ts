@@ -649,21 +649,6 @@ export class WebSocketService {
       abortController,
     });
 
-    // Get the appropriate kubectl command based on pod status
-    const command = await McpServerRuntimeManager.getAppropriateCommand(
-      serverId,
-      lines,
-    );
-    // Send an initial message to confirm subscription and provide the command
-    this.sendToClient(ws, {
-      type: "mcp_logs",
-      payload: {
-        serverId,
-        logs: "",
-        command,
-      },
-    });
-
     // Set up stream data handler
     stream.on("data", (chunk: Buffer) => {
       if (ws.readyState === WS.OPEN) {
@@ -703,6 +688,20 @@ export class WebSocketService {
     });
 
     try {
+      // Get the appropriate kubectl command based on pod status
+      const command = await McpServerRuntimeManager.getAppropriateCommand(
+        serverId,
+        lines,
+      );
+      // Send an initial message to confirm subscription and provide the command
+      this.sendToClient(ws, {
+        type: "mcp_logs",
+        payload: {
+          serverId,
+          logs: "",
+          command,
+        },
+      });
       // Start streaming logs
       await McpServerRuntimeManager.streamMcpServerLogs(
         serverId,

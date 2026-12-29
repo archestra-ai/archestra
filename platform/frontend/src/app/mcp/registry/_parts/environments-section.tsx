@@ -81,6 +81,7 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
+  useUpdateWorkloadPlacement,
   useUpdateDefaultEnvironment,
 } from "@/lib/organization.query";
 import { DeleteEnvironmentDialog } from "./delete-environment-dialog";
@@ -243,6 +244,8 @@ export function EnvironmentsSection({
     [defaultAssignedCatalogCount, defaultEnvironment, environments],
   );
   const { isDocker } = useOrchestrator();
+  const { data: organization } = useOrganization();
+  const updatePlacement = useUpdateWorkloadPlacement();
   const selectedLabels = useSelectedLabels();
   const labelsFilter = searchParams.get("labels") ?? "";
   const normalizedSearch = search.trim().toLowerCase();
@@ -426,6 +429,13 @@ export function EnvironmentsSection({
       "verified-not-enforced" ? (
         <NetworkRulesIgnoredBanner />
       ) : null}
+      {isDocker && organization?.mcpServerPlacement && (
+        <NeedsKubernetesNotice
+          setting={`Default node pool ${organization.mcpServerPlacement}`}
+          onRemove={() => updatePlacement.mutate({ mcpServerPlacement: null })}
+          disabled={!canEdit || updatePlacement.isPending}
+        />
+      )}
       <CollectionFilters>
         <FilterBar
           leading

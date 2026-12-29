@@ -34,7 +34,7 @@ describe("findUnsupportedServerSettings", () => {
     [
       "envFrom",
       { localConfig: { envFrom: [{ type: "secret", name: "shared" }] } },
-      /variables from "shared" need Kubernetes/,
+      /variables from the Secret "shared" need Kubernetes/,
     ],
     [
       "an existing pull secret",

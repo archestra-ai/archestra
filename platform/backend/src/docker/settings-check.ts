@@ -61,6 +61,13 @@ export function assertOrchestratorSupportsEnvironment(params: {
   );
 }
 
+/** Docker has no way to scale a server to zero and wake it. */
+export function assertOrchestratorHibernates(): void {
+  if (savesForDocker()) {
+    throw new ApiError(400, "Idle hibernation needs Kubernetes.");
+  }
+}
+
 // =============================================================================
 // Internal helpers
 // =============================================================================

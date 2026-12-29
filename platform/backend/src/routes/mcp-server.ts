@@ -17,6 +17,7 @@ import mcpClient, {
   McpServerConnectionTimeoutError,
   McpServerNotReadyError,
 } from "@/clients/mcp-client";
+import { assertOrchestratorHibernates } from "@/docker/settings-check";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -2443,6 +2444,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(403, MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE);
       }
       // SPDX-SnippetEnd
+      if (hibernationMode === "enabled") assertOrchestratorHibernates();
 
       // Get the existing MCP server
       const mcpServer = await McpServerModel.findById(id);

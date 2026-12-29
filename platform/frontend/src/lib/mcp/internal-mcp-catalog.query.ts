@@ -310,10 +310,11 @@ export function useRefreshInternalMcpCatalogImage() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
-      const response = await refreshInternalMcpCatalogImage({
+      const { data, error } = await refreshInternalMcpCatalogImage({
         path: { id },
       });
-      return response.data;
+      throwOnApiError(error, { toastOnError: false });
+      return data;
     },
     onMutate: () => {
       toast.info(`Starting ${workload} restart`);
@@ -326,7 +327,9 @@ export function useRefreshInternalMcpCatalogImage() {
     },
     onError: (error) => {
       console.error("Pod restart error:", error);
-      toast.error(`Failed to start ${workload} restart`);
+      toast.error(`Failed to start ${workload} restart`, {
+        description: error.message,
+      });
     },
   });
 }

@@ -785,7 +785,9 @@ function failureSummary({
     const restarts = status.restartCount
       ? ` after ${status.restartCount} ${status.restartCount === 1 ? "restart" : "restarts"}`
       : "";
-    return `${workload === "pod" ? "Pod" : "Container"} is in ${status.message}${restarts}. Its logs are below.`;
+    return workload === "pod"
+      ? `Pod is in ${status.message}${restarts}. Its logs are below.`
+      : `The container failed${restarts}. Its logs are below.`;
   }
   return "The server's logs are below.";
 }

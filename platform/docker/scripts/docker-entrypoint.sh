@@ -24,6 +24,11 @@ if [ "$ARCHESTRA_QUICKSTART" = "true" ]; then
             echo "Remove one of the two settings."
             exit 1
             ;;
+        ""|kubernetes) ;;
+        *)
+            echo "ERROR: ARCHESTRA_ORCHESTRATOR_BACKEND must be kubernetes or docker, got \"$ARCHESTRA_ORCHESTRATOR_BACKEND\"."
+            exit 1
+            ;;
     esac
 fi
 

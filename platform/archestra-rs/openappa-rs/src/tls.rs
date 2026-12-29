@@ -15,22 +15,25 @@
 pub(crate) fn install_crypto_provider() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let _ = crypto_provider().install_default();
     });
+}
+
+/// The provider `install_crypto_provider` installs.
+fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
 }
 
 #[cfg(test)]
 mod tests {
     use rustls::NamedGroup;
 
+    // Checks the provider itself, not the process default: the default is
+    // whichever provider a test in this binary installs first, and tests that
+    // start OpenAPPA without this addon's entry point install ring.
     #[test]
-    fn the_installed_provider_offers_ml_kem_first() {
-        super::install_crypto_provider();
-        // OpenAPPA's own install runs after ours and must not replace it.
-        appa_runtime::tls::install_crypto_provider();
-        let provider =
-            rustls::crypto::CryptoProvider::get_default().expect("a provider is installed above");
-        let first = provider
+    fn the_provider_offers_ml_kem_first() {
+        let first = super::crypto_provider()
             .kx_groups
             .first()
             .map(|group| group.name())

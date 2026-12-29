@@ -65,12 +65,17 @@ export class DockerEngine {
     });
   }
 
-  /** Removes an environment's network, unless something still uses it. */
+  /** Removes an environment's network, unless a server still uses it. */
   async removeOpenNetwork(networkId: string): Promise<void> {
-    const { selfId } = await this.connect();
     const network = await this.client.inspectNetwork(networkId);
     const members = Object.keys(network?.Containers ?? {});
-    if (members.some((member) => member !== selfId)) return;
+    const servers = new Set(
+      (await this.client.listContainers(await this.ownLabels())).map(
+        ({ Id }) => Id,
+      ),
+    );
+    if (members.some((member) => servers.has(member))) return;
+    // Whoever is left is Archestra, once for each of its replicas.
     for (const member of members) {
       await this.client.disconnectNetwork(networkId, member);
     }

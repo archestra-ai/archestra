@@ -239,19 +239,31 @@ describe.skipIf(!dockerHost)("DockerRuntimeBackend on a real engine", () => {
     await db
       .delete(schema.environmentsTable)
       .where(eq(schema.environmentsTable.id, deleted));
+    // Archestra's own containers are on it too, without the servers' labels.
+    const [network] = await networksIn(deleted);
+    const replica = await client.createContainer(`replica-${randomUUID()}`, {
+      Image: IMAGE,
+      Cmd: ["sleep", "60"],
+      HostConfig: { NetworkMode: network.Id, Init: true },
+    });
+    await client.startContainer(replica.Id);
     const sweep = async () => {
       backend.startMaintenance();
       await sleep(2_000);
       backend.stopMaintenance();
     };
 
-    await sweep();
-    expect(await networksIn(deleted)).toHaveLength(1);
+    try {
+      await sweep();
+      expect(await networksIn(deleted)).toHaveLength(1);
 
-    await workload.stopDeployment();
-    await sweep();
-    expect(await networksIn(deleted)).toEqual([]);
-    expect(await networksIn(kept)).toHaveLength(1);
+      await workload.stopDeployment();
+      await sweep();
+      expect(await networksIn(deleted)).toEqual([]);
+      expect(await networksIn(kept)).toHaveLength(1);
+    } finally {
+      await client.removeContainer(replica.Id);
+    }
   }, 60_000);
 
   test("a server let out again gives its own network back", async () => {

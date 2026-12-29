@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import { isIP, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough, type Writable } from "node:stream";
@@ -359,12 +359,15 @@ export class DockerClient {
         reject(this.explain(error));
       });
       call.on("response", (response) => {
-        clearTimeout(timer);
         if (isSuccess(response.statusCode)) {
+          clearTimeout(timer);
           resolve(response);
           return;
         }
-        toApiError(response).then(reject, reject);
+        // The reason is part of the answer, so the timer covers it too.
+        toApiError(response)
+          .then(reject, (error) => reject(this.explain(error)))
+          .finally(() => clearTimeout(timer));
       });
     });
   }
@@ -385,8 +388,9 @@ export class DockerClient {
         reject(this.explain(error));
       });
       call.on("response", (response) => {
-        clearTimeout(timer);
-        toApiError(response).then(reject, reject);
+        toApiError(response)
+          .then(reject, (error) => reject(this.explain(error)))
+          .finally(() => clearTimeout(timer));
       });
       call.on("upgrade", (_response, socket, head) => {
         clearTimeout(timer);
@@ -416,7 +420,9 @@ export class DockerClient {
       // Streams live as long as their connection, and calls are rare.
       agent: false,
       headers: {
-        Host: "docker",
+        // A socket has no host name. Over TCP it is the engine's own, which
+        // Node also checks the certificate against.
+        ...("socketPath" in this.endpoint.connect && { Host: "docker" }),
         ...request.headers,
         ...(body && {
           "Content-Type": request.raw?.type ?? "application/json",
@@ -477,8 +483,6 @@ export function resolveDockerEndpoint(
     connect: {
       host: hostname,
       port: Number(url.port) || (tls ? 2376 : 2375),
-      // Otherwise Node checks the certificate against the Host header.
-      ...(tls && !isIP(hostname) && { servername: hostname }),
       ...(tls &&
         readCertificates(
           env.DOCKER_CERT_PATH || path.join(os.homedir(), ".docker"),

@@ -11,9 +11,13 @@ describe("buildContainerName", () => {
 
   test("stays a valid host name for any server name", () => {
     for (const name of ["GitHub", "a".repeat(200), "Ünï çødé / x", "--", ""]) {
-      const result = buildContainerName(name, id);
+      const result = buildContainerName({
+        serverName: name,
+        installId: "3fa885ea-1111-4222-8333-444455556666",
+        workloadId: id,
+      });
       expect(result).toMatch(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])$/);
-      expect(result.endsWith(id)).toBe(true);
+      expect(result.endsWith(`3fa885ea-${id}`)).toBe(true);
     }
   });
 });

@@ -112,11 +112,26 @@ export function buildContainerSpec(params: {
 
 export const STOP_GRACE_SECONDS = 5;
 
+/** A short form of the install's id, for names that two installs would share. */
+export function shortInstallId(installId: string): string {
+  return installId.slice(0, 8);
+}
+
 /**
- * A container name that is also a host name, so at most 63 characters. The id
- * makes it unique; the server's name makes it readable.
+ * A container name that is also a host name, so at most 63 characters. The
+ * server's name makes it readable. The install is in it because built-in
+ * servers have the same id in every install.
  */
-export function buildContainerName(serverName: string, id: string): string {
+export function buildContainerName(params: {
+  serverName: string;
+  /** Undefined until Docker was reached: nothing has a name there yet. */
+  installId: string | undefined;
+  workloadId: string;
+}): string {
+  const { serverName, installId, workloadId } = params;
+  const id = installId
+    ? `${shortInstallId(installId)}-${workloadId}`
+    : workloadId;
   const readable = serverName
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")

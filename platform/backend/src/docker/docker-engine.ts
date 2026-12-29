@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import logger from "@/logging";
-import { DOCKER_LABELS } from "./container-spec";
+import { DOCKER_LABELS, shortInstallId } from "./container-spec";
 import {
   DockerApiError,
   DockerClient,
@@ -18,6 +18,8 @@ import {
  */
 export class DockerEngine {
   readonly client: DockerClient;
+  /** Known once connected. */
+  installId?: string;
   private connection?: Promise<EngineConnection>;
   private readonly ports = new Map<string, number>();
 
@@ -50,7 +52,7 @@ export class DockerEngine {
   async openNetwork(): Promise<DockerNetwork> {
     const { installId } = await this.connect();
     return this.ensureNetwork({
-      Name: `archestra-mcp-${installId.slice(0, 8)}`,
+      Name: `archestra-mcp-${shortInstallId(installId)}`,
       Labels: {
         [DOCKER_LABELS.install]: installId,
         [DOCKER_LABELS.egress]: "open",
@@ -70,7 +72,7 @@ export class DockerEngine {
       );
     }
     const network = await this.ensureNetwork({
-      Name: `archestra-mcp-${workloadId}`,
+      Name: `archestra-mcp-${shortInstallId(installId)}-${workloadId}`,
       Labels: {
         [DOCKER_LABELS.install]: installId,
         [DOCKER_LABELS.egress]: "closed",
@@ -179,11 +181,9 @@ export class DockerEngine {
       },
       "Connected to Docker",
     );
-    return {
-      apiVersion: ApiVersion,
-      selfId: self?.Id,
-      installId: await this.readInstallId(),
-    };
+    const installId = await this.readInstallId();
+    this.installId = installId;
+    return { apiVersion: ApiVersion, selfId: self?.Id, installId };
   }
 
   /**

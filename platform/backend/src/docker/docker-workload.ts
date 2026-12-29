@@ -97,10 +97,11 @@ export class DockerWorkload implements McpWorkload {
   get containerName(): string {
     if (this.container) return this.container.Name.replace(/^\//, "");
     const { catalogItem, mcpServer } = this;
-    return buildContainerName(
-      catalogItem?.multitenant ? catalogItem.name : mcpServer.name,
-      this.id,
-    );
+    return buildContainerName({
+      serverName: catalogItem?.multitenant ? catalogItem.name : mcpServer.name,
+      installId: this.engine.installId,
+      workloadId: this.id,
+    });
   }
 
   get wasReplacedByAnotherProcess(): boolean {
@@ -184,11 +185,16 @@ export class DockerWorkload implements McpWorkload {
 
       await this.remove(lease.runFencedMutation);
       if (this.egress === "open") {
-        // Left from when it was off. Docker has few networks to give.
-        await this.engine.removeClosedNetworks(
-          this.id,
-          lease.runFencedMutation,
-        );
+        // Left from when it was off. Docker has few networks to give, but one
+        // that stays for now is no reason not to start.
+        await this.engine
+          .removeClosedNetworks(this.id, lease.runFencedMutation)
+          .catch((error) => {
+            logger.warn(
+              { err: error, workloadId: this.id },
+              "Failed to remove the closed network of an MCP server",
+            );
+          });
       }
       await this.create(params);
       return {};
@@ -280,7 +286,16 @@ export class DockerWorkload implements McpWorkload {
     const container = await this.find();
     if (!container) return;
     this.knownContainerId = container.Id;
-    await this.updateEndpoint(container);
+    try {
+      await this.updateEndpoint(container);
+    } catch (error) {
+      // The next look at the container tries again. Without this handle the
+      // server could not even be stopped or restarted.
+      logger.warn(
+        { err: error, container: this.containerName },
+        "Could not resolve the address of an MCP server container",
+      );
+    }
   }
 
   getHttpEndpointUrl(): string | undefined {

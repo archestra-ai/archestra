@@ -1,9 +1,12 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   DockerClient,
@@ -190,6 +193,26 @@ describe("DockerClient", () => {
     vi.restoreAllMocks();
   });
 
+  test("an error whose text never ends does not hang the caller", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let answered = () => {};
+    const partAnswered = new Promise<void>((resolve) => {
+      answered = resolve;
+    });
+    handle = (_request, response) => {
+      response.writeHead(500);
+      response.write('{"message":', () => answered());
+    };
+    const pull = client.pullImage({ reference: "ghcr.io/a/b:1" });
+    const settled = expect(pull).rejects.toThrow();
+    await partAnswered;
+    // Long enough for the client to have read the headers.
+    await sleep(50);
+    await vi.runAllTimersAsync();
+    await settled;
+    vi.useRealTimers();
+  });
+
   test("says what to check when nothing listens", async () => {
     const missing = new DockerClient(
       resolveDockerEndpoint({ DOCKER_HOST: `unix://${directory}/none.sock` }),
@@ -230,6 +253,47 @@ describe("resolveDockerEndpoint", () => {
 
     expect(version.ApiVersion).toBe("1.48");
     await new Promise((resolve) => engine.close(resolve));
+  });
+
+  test("checks a TLS engine's certificate against the address in DOCKER_HOST", async () => {
+    const certs = fs.mkdtempSync(path.join(os.tmpdir(), "docker-certs-"));
+    execFileSync(
+      "openssl",
+      [
+        ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1"],
+        ...["-subj", "/CN=engine", "-addext", "subjectAltName=IP:127.0.0.1"],
+        ...["-keyout", path.join(certs, "key.pem")],
+        ...["-out", path.join(certs, "cert.pem")],
+      ],
+      { stdio: "ignore" },
+    );
+    fs.copyFileSync(path.join(certs, "cert.pem"), path.join(certs, "ca.pem"));
+    const engine = https.createServer(
+      {
+        key: fs.readFileSync(path.join(certs, "key.pem")),
+        cert: fs.readFileSync(path.join(certs, "cert.pem")),
+      },
+      (_request, response) =>
+        response.end('{"Version":"28","ApiVersion":"1.48"}'),
+    );
+    await new Promise<void>((resolve) =>
+      engine.listen(0, "127.0.0.1", resolve),
+    );
+    const { port } = engine.address() as AddressInfo;
+    const version = (host: string) =>
+      new DockerClient(
+        resolveDockerEndpoint({
+          DOCKER_HOST: `tcp://${host}:${port}`,
+          DOCKER_CERT_PATH: certs,
+        }),
+      ).version();
+
+    await expect(version("127.0.0.1")).resolves.toMatchObject({
+      ApiVersion: "1.48",
+    });
+    await expect(version("localhost")).rejects.toThrow(/altnames/);
+    await new Promise((resolve) => engine.close(resolve));
+    fs.rmSync(certs, { recursive: true });
   });
 
   test("TLS needs its certificates and never becomes plain TCP", async () => {

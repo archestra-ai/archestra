@@ -1079,6 +1079,9 @@ export class McpServerRuntimeManager {
       // Resolve HTTP endpoint URL (for streamable-http servers started by another replica)
       await workload.resolveHttpEndpoint();
 
+      // An install that began meanwhile has a handle its start depends on.
+      const registered = this.mcpServerIdToDeploymentMap.get(mcpServerId);
+      if (registered) return registered;
       this.mcpServerIdToDeploymentMap.set(mcpServerId, workload);
       // A lazy load is how a deployment enters THIS process (the worker never
       // runs startServer), so its namespace joins the watch set here or not at

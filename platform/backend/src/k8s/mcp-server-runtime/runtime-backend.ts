@@ -47,6 +47,14 @@ export interface McpRuntimeBackend {
       catalogItem: CatalogItem;
       lease: WorkloadLease;
     },
+  ): Promise<StartedWorkload>;
+  /**
+   * Gets a server's image before the running workload is stopped for it.
+   * Missing where the platform pulls images on its own.
+   */
+  prepareImage?(
+    catalogItem: CatalogItem,
+    options: { fresh: boolean },
   ): Promise<void>;
   /** Re-applies the workload's network policy without restarting it. */
   applyNetworkPolicy(
@@ -143,6 +151,14 @@ export type CreateWorkloadParams = InstallValues & {
   effectiveNetworkPolicy: EffectiveNetworkPolicy | null;
   credentialExpiresAt?: number | null;
   egress?: McpServerEgress | null;
+};
+
+export type StartedWorkload = {
+  /**
+   * Set when the start cannot go on yet, such as for an image download. The
+   * caller waits without a lease, then starts the workload again.
+   */
+  waitingFor?: Promise<void>;
 };
 
 export type WorkloadInstance = {

@@ -2,6 +2,8 @@ import {
   type McpDeploymentState,
   PLAYWRIGHT_MCP_CATALOG_ID,
 } from "@archestra/shared";
+import config from "@/config";
+import { DockerRuntimeBackend } from "@/docker/docker-backend";
 import { resolveAgentRunEgress } from "@/k8s/agent-runtime/egress-image";
 import {
   type AgentRuntimeEgressBundle,
@@ -66,10 +68,13 @@ import {
 import K8sDeployment, { type McpServerEgress } from "./k8s-deployment";
 import { KubernetesRuntimeBackend } from "./kubernetes-backend";
 import type { PlatformCredentials } from "./platform-credential-guard";
+import { loadRegistryPasswords } from "./registry-passwords";
 import type {
   CatalogItem,
   McpRuntimeBackend,
+  McpRuntimeBackendHost,
   PlacementRows,
+  StartedWorkload,
   WorkloadTermination,
 } from "./runtime-backend";
 import type {
@@ -293,12 +298,15 @@ export class McpServerRuntimeManager {
     // surface as an unhandled rejection.
     this.deploymentNamesAdopted.catch(() => {});
 
-    this.backend = new KubernetesRuntimeBackend({
+    const host: McpRuntimeBackendHost = {
       onWorkloadsChanged: () => this.scheduleWatchTriggeredRefresh(),
       removeFromPlacement: async (mcpServerId, placement) => {
         await this.removeFromPlacement(mcpServerId, placement);
       },
-    });
+    };
+    this.backend = config.orchestrator.dockerEnabled
+      ? new DockerRuntimeBackend(host)
+      : new KubernetesRuntimeBackend(host);
     if (this.backend.load() === "failed") this.markBackendUnavailable();
   }
 
@@ -814,23 +822,11 @@ export class McpServerRuntimeManager {
       this.mcpServerIdToDeploymentMap.set(id, workload);
       logger.debug(`Registered MCP server deployment ${id} in map`);
 
-      const imagePullSecrets = catalogItem?.localConfig?.imagePullSecrets;
-      // Registry passwords live on the catalog secret, not the install.
-      const registryPasswords: Record<string, string> = {};
-      if (catalogItem?.localConfigSecretId && imagePullSecrets?.length) {
-        const catalogSecret = await secretManager().getSecret(
-          catalogItem.localConfigSecretId,
-        );
-        if (catalogSecret?.secret && typeof catalogSecret.secret === "object") {
-          for (const [key, value] of Object.entries(catalogSecret.secret)) {
-            if (key.startsWith("__regcred_password:")) {
-              registryPasswords[key] = String(value);
-            }
-          }
-        }
-      }
+      const registryPasswords = await loadRegistryPasswords(catalogItem);
 
-      const start = async (lease: ClusterLeaseGuard) => {
+      const start = async (
+        lease: ClusterLeaseGuard,
+      ): Promise<StartedWorkload> => {
         // Recheck inside the physical deployment lease. Disable cleanup takes
         // the same lease, so an in-flight start always precedes its teardown.
         if (
@@ -851,25 +847,42 @@ export class McpServerRuntimeManager {
           }),
         );
         await lease.assertOwned();
-        await this.backend.startWorkload(workload, {
+        const started = await this.backend.startWorkload(workload, {
           secretData,
           registryPasswords,
           catalogItem,
           lease,
         });
         await lease.assertOwned();
+        return started;
       };
       if (options?.transitionLease) {
-        await start(options.transitionLease);
+        // The caller holds the lease until the server runs, so nobody else
+        // could finish this start later.
+        const { waitingFor } = await start(options.transitionLease);
+        if (waitingFor) {
+          await waitingFor;
+          await start(options.transitionLease);
+        }
       } else {
-        await McpDeploymentLeaseModel.withLeaseWhenAvailable(
-          {
-            scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
-            key: this.backend.physicalKey(workload),
-            timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
-          },
-          start,
-        );
+        const startWithLease = () =>
+          McpDeploymentLeaseModel.withLeaseWhenAvailable(
+            {
+              scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
+              key: this.backend.physicalKey(workload),
+              timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
+            },
+            start,
+          );
+        const { waitingFor } = await startWithLease();
+        if (waitingFor) {
+          this.finishStartLater({
+            mcpServerId: id,
+            workload,
+            waitingFor,
+            start: startWithLease,
+          });
+        }
       }
       logger.debug(
         `Successfully started MCP server deployment ${id} (${name})`,
@@ -1243,6 +1256,13 @@ export class McpServerRuntimeManager {
       );
     }
 
+    await this.prepareImage({
+      mcpServer: representative,
+      workload,
+      fresh: options?.freshImagePull,
+      lease: options?.transitionLease,
+    });
+
     const reinstall = async (lease: ClusterLeaseGuard) => {
       await lease.assertOwned();
 
@@ -1434,6 +1454,11 @@ export class McpServerRuntimeManager {
           `MCP server ${mcpServerId} has no Kubernetes deployment to restart`,
         );
       }
+      await this.prepareImage({
+        mcpServer,
+        workload,
+        fresh: options?.freshImagePull,
+      });
       await McpDeploymentLeaseModel.withLeaseWhenAvailable(
         {
           scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
@@ -2321,6 +2346,7 @@ export class McpServerRuntimeManager {
             const after = deployment.statusSummary;
             if (
               (before.podName && before.podName !== after.podName) ||
+              deployment.wasReplacedByAnotherProcess ||
               (before.state === "running" && after.state !== "running")
             ) {
               replacedPhysicalDeployments.add(
@@ -3490,6 +3516,75 @@ export class McpServerRuntimeManager {
         "Kubernetes runtime failed to initialize; deployment names were not adopted",
       ),
     );
+  }
+
+  /**
+   * Finishes a start that had to wait, unless the server was uninstalled or
+   * restarted meanwhile. The workload keeps the error of a failed one.
+   */
+  private finishStartLater(params: {
+    mcpServerId: string;
+    workload: McpWorkload;
+    waitingFor: Promise<void>;
+    start: () => Promise<StartedWorkload>;
+  }): void {
+    const { mcpServerId, workload, waitingFor, start } = params;
+    const finish = async () => {
+      await waitingFor;
+      const isCurrent =
+        this.mcpServerIdToDeploymentMap.get(mcpServerId) === workload &&
+        (await McpServerModel.findById(mcpServerId));
+      if (isCurrent) await start();
+    };
+    trackBackgroundWork(
+      finish()
+        .catch((error) => {
+          logger.error({ err: error, mcpServerId }, "MCP server did not start");
+        })
+        .finally(() => this.scheduleWatchTriggeredRefresh()),
+    );
+  }
+
+  /**
+   * Gets the image for a rebuild while the old workload still serves. When
+   * that fails the old one stays, unless its network policy forbids it.
+   */
+  private async prepareImage(params: {
+    mcpServer: McpServer;
+    workload: McpWorkload;
+    fresh: boolean | undefined;
+    lease?: ClusterLeaseGuard;
+  }): Promise<void> {
+    if (!this.backend.prepareImage) return;
+    const { mcpServer, workload, fresh = false } = params;
+    const catalogItem = mcpServer.catalogId
+      ? await InternalMcpCatalogModel.findById(mcpServer.catalogId)
+      : null;
+    try {
+      await this.backend.prepareImage(catalogItem, { fresh });
+    } catch (error) {
+      const enforce = async (lease: ClusterLeaseGuard) => {
+        workload.setEffectiveNetworkPolicy(
+          await this.resolveNetworkPolicyForDeployment({
+            mcpServer,
+            catalogItem,
+          }),
+        );
+        await this.backend.applyNetworkPolicy(workload, lease);
+      };
+      if (params.lease) await enforce(params.lease);
+      else {
+        await McpDeploymentLeaseModel.withLeaseWhenAvailable(
+          {
+            scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
+            key: this.backend.physicalKey(workload),
+            timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
+          },
+          enforce,
+        );
+      }
+      throw error;
+    }
   }
 
   /** Hibernation and credential renewal exist only on Kubernetes. */

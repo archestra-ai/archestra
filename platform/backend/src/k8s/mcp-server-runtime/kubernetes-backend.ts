@@ -46,6 +46,7 @@ import type {
   McpRuntimeBackend,
   McpRuntimeBackendHost,
   PlacementRows,
+  StartedWorkload,
   WorkloadInstance,
   WorkloadLease,
   WorkloadTermination,
@@ -252,7 +253,7 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
       catalogItem,
       lease,
     }: Parameters<McpRuntimeBackend["startWorkload"]>[1],
-  ): Promise<void> {
+  ): Promise<StartedWorkload> {
     // Declarative prerequisites can span several API calls. Keep them out
     // of the DB row-lock transaction; ownership is rechecked between each
     // convergent phase, while destructive/final writes fence themselves.
@@ -284,6 +285,7 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
         runFencedMutation: lease.runFencedMutation,
       },
     );
+    return {};
   }
 
   async applyNetworkPolicy(

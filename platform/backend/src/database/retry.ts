@@ -130,6 +130,15 @@ const TRANSIENT_NETWORK_CODES = new Set<string>([
   ...CONNECT_SYSCALL_ERRNOS,
 ]);
 
+/**
+ * What node-postgres answers on a client whose connection already failed. It
+ * reaches a request when a connection drops inside a transaction: the ORM
+ * sends `rollback` on the dead client, and that failure replaces the one that
+ * broke the connection.
+ */
+const DEAD_CLIENT_MESSAGE =
+  "Client has encountered a connection error and is not queryable";
+
 /** Port PostgreSQL listens on when the connection URL names none. */
 const DEFAULT_POSTGRES_PORT = 5432;
 
@@ -347,8 +356,14 @@ export function getTransientDbErrorCode(
  * the error must come from the database client (see
  * {@link isDatabaseClientError}). Only a SQLSTATE connection code or the
  * PostgreSQL client's own wording names the database by itself.
+ *
+ * A connection lost inside a transaction (see {@link DEAD_CLIENT_MESSAGE}) is
+ * an outage too, but deliberately NOT part of {@link isTransientDbError}: the
+ * connection may have dropped while `commit` was answered, and replaying the
+ * transaction could then apply it twice.
  */
 export function getDatabaseOutageErrorCode(error: unknown): string | null {
+  if (isDeadClientError(error)) return "connection_terminated";
   const code = getTransientDbErrorCode(error);
   if (!code) return null;
   if (!PROVENANCE_REQUIRED_CODES.has(code)) return code;
@@ -403,6 +418,13 @@ const PROVENANCE_REQUIRED_CODES = new Set<string>([
   ...TRANSIENT_NETWORK_CODES,
   "timeout_expired",
 ]);
+
+function isDeadClientError(error: unknown, depth = 0): boolean {
+  if (!(error instanceof Error) || depth > MAX_CAUSE_DEPTH) return false;
+  // Compared whole: the ORM's wrapper message carries query parameters.
+  if (error.message === DEAD_CLIENT_MESSAGE) return true;
+  return isDeadClientError(error.cause, depth + 1);
+}
 
 /** Errors the database pool rejected with (see {@link wrapPoolWithRetry}). */
 const databaseClientErrors = new WeakSet<object>();

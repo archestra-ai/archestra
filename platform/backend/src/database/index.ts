@@ -5,6 +5,7 @@ import logger from "@/logging";
 import { buildPgConnectionConfig } from "./rds-iam";
 import {
   installDbErrorSafetyNet,
+  isTransientDbError,
   withTransactionRetry,
   wrapPoolWithRetry,
 } from "./retry";
@@ -208,11 +209,18 @@ async function doInitializeDatabase(): Promise<void> {
  * The pool awaits this before it hands a new client out. Sent from a "connect"
  * listener instead, the statement is still running when the first caller's
  * query arrives, and node-postgres warns about a query on a busy client.
+ *
+ * A server that refuses the setting still gives a usable connection. A
+ * connection lost here does not: failing the hook makes the pool drop the
+ * client and fail the checkout with the connection error, which is retried on
+ * a new connection. Swallowed, the caller would get a client that can only
+ * answer "Client has encountered a connection error and is not queryable".
  */
 async function turnOffJit(client: pg.ClientBase): Promise<void> {
   try {
     await client.query("SET jit = off");
   } catch (err) {
+    if (isTransientDbError(err)) throw err;
     logger.warn({ err }, "Could not turn off JIT for a database connection");
   }
 }
@@ -242,8 +250,9 @@ async function turnOffJit(client: pg.ClientBase): Promise<void> {
  * The keepalive settings help prevent load balancers and NAT gateways from
  * terminating idle connections, which is a common cause of the
  * "Connection terminated unexpectedly" error in cloud environments.
+ * @public — exported for testability
  */
-function createPool(connectionString: string): pg.Pool {
+export function createPool(connectionString: string): pg.Pool {
   const newPool = new pg.Pool(
     buildPgConnectionConfig(
       connectionString,

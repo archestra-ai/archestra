@@ -39,10 +39,10 @@ docker run -d --name archestra --restart unless-stopped \
   archestra/platform
 ```
 
-Open `http://localhost:3000` and [add a server](/docs/mcp/servers/adding#self-hosted-servers). Containers come back after a restart of Docker or Archestra.
+Open `http://localhost:3000` and [add a server](/docs/mcp/servers/adding#self-hosted-servers). Containers come back after a restart of Docker or Archestra. You need Docker 25 or newer.
 
 - **Leave out [`ARCHESTRA_QUICKSTART`](/docs/admin/deployment/configuration#ARCHESTRA_QUICKSTART).** It starts a Kubernetes cluster, so Archestra refuses to start with both.
-- **The `-slim` image** has no database and does not run as root. Set [`ARCHESTRA_DATABASE_URL`](/docs/admin/deployment/configuration#ARCHESTRA_DATABASE_URL), and add `--group-add` with the group that owns the socket.
+- **The `-slim` image** has no database and does not run as root. Set [`ARCHESTRA_DATABASE_URL`](/docs/admin/deployment/configuration#ARCHESTRA_DATABASE_URL), and give it the socket's group: `--group-add "$(stat -c %g /var/run/docker.sock)"`.
 - **Moving from Kubernetes:** Archestra does not move running servers. Reinstall them.
 
 ### What Docker Does Not Do

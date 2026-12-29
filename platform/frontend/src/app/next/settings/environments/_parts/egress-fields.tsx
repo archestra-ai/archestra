@@ -5,11 +5,15 @@ import { Field, Textarea } from "@/components/kit/field";
 import { Notice } from "@/components/kit/notice";
 import { Select } from "@/components/kit/select";
 import Link from "@/components/link";
-import { EGRESS_MODE_LABELS } from "@/components/network-policy-fields";
+import {
+  DOCKER_EGRESS_MODES,
+  EGRESS_MODE_LABELS,
+} from "@/components/network-policy-fields";
 import type {
   EnvironmentWithAssignedCount,
   K8sCapabilities,
 } from "@/lib/environment.query";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 
 type NetworkPolicy = NonNullable<EnvironmentWithAssignedCount["networkPolicy"]>;
 export type EgressMode = NetworkPolicy["egressMode"];
@@ -48,6 +52,38 @@ export function EgressFields({
   const supportsFqdn = capabilities?.networkPolicy.supportsFqdn === true;
   const locked = disabled || notEnforced || !baselineLoaded;
   const { egressMode } = value;
+  const { isDocker } = useOrchestrator();
+  if (isDocker) {
+    return (
+      <Field
+        label="Egress"
+        hint={
+          egressMode === "restricted"
+            ? "An allowlist needs Kubernetes. Servers here don't start until you choose another."
+            : undefined
+        }
+      >
+        <Select
+          aria-label="Egress"
+          options={[
+            ...DOCKER_EGRESS_MODES,
+            ...(egressMode === "restricted"
+              ? [
+                  {
+                    value: "restricted" as const,
+                    label: EGRESS_MODE_LABELS.restricted,
+                    badge: "Not available",
+                  },
+                ]
+              : []),
+          ]}
+          value={egressMode}
+          onValueChange={(mode) => onChange({ egressMode: mode as EgressMode })}
+          disabled={disabled || !baselineLoaded}
+        />
+      </Field>
+    );
+  }
   return (
     <div className="space-y-4">
       {notEnforced ? (

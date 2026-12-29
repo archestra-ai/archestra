@@ -66,6 +66,7 @@ import {
   useReloadMcpServerTools,
 } from "@/lib/mcp/mcp-server.query";
 import { buildRemoteInstallCredentialPayload } from "@/lib/mcp/remote-install-payload";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { batteryMatchesQueryKey } from "@/lib/openappa-batteries.query";
 import {
   type ToolWithAssignmentsData,
@@ -156,6 +157,7 @@ export function useTestConnectionTarget(item: CatalogItem) {
  * item prompts for them) and reports the connection status live.
  */
 export function TestConnectionStep({ item }: { item: CatalogItem }) {
+  const { workload } = useOrchestrator();
   const { statuses: deploymentStatuses } = useMcpDeploymentStatuses();
   useMcpInstallationStatusCacheSync();
   const installMutation = useInstallMcpServer();
@@ -434,6 +436,7 @@ export function TestConnectionStep({ item }: { item: CatalogItem }) {
             <span className="font-medium">Connection failed</span>
             <InlineNoticeText>
               {failureSummary({
+                workload,
                 hasLogs: showFailureLogs,
                 status: targetStatus,
               })}
@@ -769,9 +772,11 @@ function ToolReviewSection({
  * where to look next. The raw error stays behind the notice's details toggle.
  */
 function failureSummary({
+  workload,
   hasLogs,
   status,
 }: {
+  workload: "pod" | "container";
   hasLogs: boolean;
   status: McpDeploymentStatusEntry | undefined;
 }) {
@@ -780,7 +785,7 @@ function failureSummary({
     const restarts = status.restartCount
       ? ` after ${status.restartCount} ${status.restartCount === 1 ? "restart" : "restarts"}`
       : "";
-    return `Pod is in ${status.message}${restarts}. Its logs are below.`;
+    return `${workload === "pod" ? "Pod" : "Container"} is in ${status.message}${restarts}. Its logs are below.`;
   }
   return "The server's logs are below.";
 }

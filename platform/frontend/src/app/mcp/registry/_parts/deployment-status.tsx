@@ -10,6 +10,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 
 export type DeploymentState =
   | "running"
@@ -158,7 +159,10 @@ export function DeploymentStatusIconDot({
 }) {
   const state = summary.overallState;
   const idleCopy = getDeploymentStatusTooltipCopy(state);
-  const label = getDeploymentStatusIconTooltipLabel(summary);
+  const label = getDeploymentStatusIconTooltipLabel(
+    summary,
+    useOrchestrator().workload,
+  );
   const idleRelated = state === "hibernated" || state === "waking";
 
   return (
@@ -200,16 +204,17 @@ export function DeploymentStatusIconDot({
 
 function getDeploymentStatusIconTooltipLabel(
   summary: DeploymentStatusSummary,
+  workload: string,
 ): string {
   switch (summary.overallState) {
     case "running":
-      return `Running ${summary.running}/${summary.total} pods`;
+      return `Running ${summary.running}/${summary.total} ${workload}s`;
     case "pending":
-      return `Starting ${summary.pending}/${summary.total} pods`;
+      return `Starting ${summary.pending}/${summary.total} ${workload}s`;
     case "failed":
-      return `Failed ${summary.failed}/${summary.total} pods`;
+      return `Failed ${summary.failed}/${summary.total} ${workload}s`;
     case "degraded":
-      return `Running ${summary.running}/${summary.total} pods; ${summary.failed} failed`;
+      return `Running ${summary.running}/${summary.total} ${workload}s; ${summary.failed} failed`;
     case "hibernated":
       return "Hibernated";
     case "waking":

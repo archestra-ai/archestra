@@ -48,6 +48,7 @@ import {
   useUpdateEnvironment,
 } from "@/lib/environment.query";
 import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
@@ -87,7 +88,8 @@ export function EnvironmentPage({
   const lockedReason = useIacManagedLockReason(environment?.labels ?? []);
   const editable = mode === "create" || (canUpdate === true && !lockedReason);
   const { data: capabilities } = useK8sCapabilities(canUpdate === true);
-  const runtimeEnabled = useFeature("orchestratorK8sRuntime");
+  const { isDocker } = useOrchestrator();
+  const runtimeEnabled = useFeature("localMcpServers");
   const environmentNamespaces = useFeature("environmentNamespaces");
   const nodePlacements = useFeature("nodePlacements") ?? [];
 
@@ -100,6 +102,7 @@ export function EnvironmentPage({
   const saved = savedDraft({
     target,
     mode,
+    isDocker,
     orgDefaultPolicy: defaultEnvironment.networkPolicy,
     orgLoaded,
   });
@@ -204,6 +207,7 @@ export function EnvironmentPage({
       description: draft.description.trim() || null,
       ...resolveNetworkPolicyUpdate({
         mode,
+        isDocker,
         egressDirty,
         originalPolicy,
         orgLoaded,
@@ -333,7 +337,8 @@ export function EnvironmentPage({
         ]
       : []),
   ];
-  const showPlacement = mode !== "default" && placementOptions.length > 1;
+  const showPlacement =
+    mode !== "default" && !isDocker && placementOptions.length > 1;
 
   const refusal =
     mode === "create"
@@ -469,7 +474,26 @@ export function EnvironmentPage({
               </Card>
             </Section>
 
-            {mode !== "default" && (
+            {isDocker && (trimmedNamespace || draft.placement) && (
+              <Section title="Placement">
+                {trimmedNamespace && (
+                  <NeedsKubernetes
+                    setting={`Namespace ${trimmedNamespace}`}
+                    onRemove={() => patch({ namespace: "" })}
+                    disabled={!editable}
+                  />
+                )}
+                {draft.placement && (
+                  <NeedsKubernetes
+                    setting={`Node pool ${draft.placement}`}
+                    onRemove={() => patch({ placement: "" })}
+                    disabled={!editable}
+                  />
+                )}
+              </Section>
+            )}
+
+            {mode !== "default" && !isDocker && (
               <Section title="Namespace">
                 <Card>
                   <Select
@@ -717,6 +741,37 @@ export function EnvironmentPage({
 
 // === Internal helpers
 
+/** A saved setting Docker cannot apply; all there is to do is remove it. */
+function NeedsKubernetes({
+  setting,
+  onRemove,
+  disabled,
+}: {
+  setting: string;
+  onRemove: () => void;
+  disabled: boolean;
+}) {
+  return (
+    <Notice
+      tone="warning"
+      title={setting}
+      action={
+        <Button
+          type="button"
+          size="sm"
+          onClick={onRemove}
+          disabled={disabled}
+          aria-label={`Remove ${setting}`}
+        >
+          Remove
+        </Button>
+      }
+    >
+      This setting needs Kubernetes, so servers here don't start on Docker.
+    </Notice>
+  );
+}
+
 type Draft = EgressDraft & {
   name: string;
   description: string;
@@ -740,6 +795,7 @@ const PLACEMENT_DEFAULT = "\u0000default";
 function savedDraft({
   target,
   mode,
+  isDocker,
   orgDefaultPolicy,
   orgLoaded,
 }: {
@@ -757,11 +813,13 @@ function savedDraft({
       }
     | undefined;
   mode: Mode;
+  isDocker: boolean;
   orgDefaultPolicy: EnvironmentWithAssignedCount["networkPolicy"];
   orgLoaded: boolean;
 }): Draft {
   const policy = resolveEditorDraftPolicy({
     mode,
+    isDocker,
     policy: target?.networkPolicy ?? null,
     orgDefaultPolicy,
     policyLoaded: orgLoaded,

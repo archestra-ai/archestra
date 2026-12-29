@@ -47,6 +47,7 @@ import { UnsavedPageGuard } from "@/components/kit/unsaved-page-guard";
 import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { useParams, useRouter } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { useRegistryNeighbours } from "../_parts/list-order";
@@ -108,6 +109,7 @@ export default function NextMcpServerPage() {
 }
 
 function ServerFrame({ parts }: { parts: CatalogItemFrameParts }) {
+  const { workload } = useOrchestrator();
   const { item } = parts;
   const neighbours = useRegistryNeighbours(item.id);
   const overview = parts.activeTab === "overview";
@@ -206,7 +208,7 @@ function ServerFrame({ parts }: { parts: CatalogItemFrameParts }) {
                       reason={parts.restartPods.pending ? "Restarting…" : null}
                       onSelect={parts.restartPods.run}
                     >
-                      Restart pods with a fresh image
+                      Restart {workload}s with a fresh image
                     </MenuItem>
                   )}
                   {parts.clone && (

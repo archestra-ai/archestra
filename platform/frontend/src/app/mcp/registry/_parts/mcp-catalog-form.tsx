@@ -93,7 +93,6 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { LOCAL_MCP_DISABLED_MESSAGE } from "@/consts";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIdentityProviders } from "@/lib/auth/identity-provider-read.query";
 import { useEnterpriseFeature, useFeature } from "@/lib/config/config.query";
@@ -105,6 +104,7 @@ import { useDefaultEnvironmentSeed } from "@/lib/hooks/use-default-environment-s
 import { useK8sImagePullSecrets } from "@/lib/mcp/internal-mcp-catalog.query";
 import { MCP_CONFIG_AUTOCOMPLETE } from "@/lib/mcp/mcp-form-autocomplete";
 import { useMcpDeploymentPermission } from "@/lib/mcp/use-mcp-deployment-permission";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import {
   useDefaultEnvironment,
   useMcpRuntimeTiers,
@@ -119,6 +119,7 @@ import {
   compileValidationRegex,
   validateFieldAgainstRegex,
 } from "./environment-validation-helpers";
+import { LocalMcpDisabledMessage } from "./local-mcp-disabled-message";
 import {
   formSchema,
   type McpCatalogFormValues,
@@ -128,6 +129,7 @@ import {
   transformCatalogItemToFormValues,
   transformFormToApiData,
 } from "./mcp-catalog-form.utils";
+import { SettingsThatNeedKubernetes } from "./settings-that-need-kubernetes";
 
 const AwsIamAuthFields = dynamic(() =>
   // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
@@ -227,7 +229,7 @@ export function McpCatalogForm({
   // Get MCP server base image from backend features endpoint
   const mcpServerBaseImage = useFeature("mcpServerBaseImage") ?? "";
 
-  const isLocalMcpEnabled = useFeature("orchestratorK8sRuntime");
+  const isLocalMcpEnabled = useFeature("localMcpServers");
   const isEnterpriseCoreEnabled = useEnterpriseFeature("core");
   const appName = useAppName();
   const mcpAuthDocsUrl = getFrontendDocsUrl(
@@ -761,10 +763,17 @@ export function McpCatalogForm({
       onClick={() => setHeaderDialog({ mode: "add" })}
     />
   );
+  const { isDocker } = useOrchestrator();
   const addImagePullSecretButton = (
     <AddListItemButton
-      label="Add Secret"
-      onClick={() => appendImagePullSecret({ source: "existing", name: "" })}
+      label={isDocker ? "Add login" : "Add Secret"}
+      onClick={() =>
+        appendImagePullSecret(
+          isDocker
+            ? { source: "credentials", server: "", username: "", email: "" }
+            : { source: "existing", name: "" },
+        )
+      }
     />
   );
   const enterpriseAuthDisabledReason: ReactNode | null =
@@ -819,6 +828,10 @@ export function McpCatalogForm({
     control: form.control,
     name: "localConfig.imagePullSecrets",
   });
+
+  const existingSecretsOnDocker = isDocker
+    ? imagePullSecretFields.filter(({ source }) => source === "existing").length
+    : 0;
 
   const {
     fields: additionalHeaderFields,
@@ -1409,6 +1422,14 @@ export function McpCatalogForm({
                 )}
               </SettingsSection>
 
+              {currentServerType === "local" && isDocker && (
+                <SettingsThatNeedKubernetes
+                  form={form}
+                  catalogId={initialValues?.id}
+                  hasDeploymentYaml={Boolean(initialValues?.deploymentSpecYaml)}
+                />
+              )}
+
               {currentServerType === "local" && canUpdateAdvancedSettings && (
                 <SettingsSection
                   className={configurationSectionClass}
@@ -1420,7 +1441,9 @@ export function McpCatalogForm({
                   }
                   description={
                     initialValues?.deploymentSpecYaml
-                      ? "Resources are configured in the custom Kubernetes deployment YAML."
+                      ? isDocker
+                        ? "The custom deployment YAML sets the resources. Remove it to choose them here."
+                        : "Resources are configured in the custom Kubernetes deployment YAML."
                       : "Choose an MCP runtime tier managed in Settings > MCP. Changes apply when the server is installed or reinstalled."
                   }
                 >
@@ -1454,7 +1477,7 @@ export function McpCatalogForm({
                     disablePromptOnInstallation={isMultitenant}
                     disablePromptOnInstallationReason="Multi-tenant servers share one deployment, so env vars are set once at deploy time and cannot be prompted per install."
                     envFrom={
-                      canUpdateAdvancedSettings
+                      canUpdateAdvancedSettings && !isDocker
                         ? {
                             fields: envFromFields,
                             append: appendEnvFrom,
@@ -1473,24 +1496,30 @@ export function McpCatalogForm({
               {currentServerType === "local" && (
                 <SettingsSection
                   className={configurationSectionClass}
-                  title="Image pull secrets"
+                  title={isDocker ? "Registry logins" : "Image pull secrets"}
                   description={
                     <>
                       Credentials for private container registries.{" "}
-                      <ExternalDocsLink
-                        href="https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/"
-                        className="underline underline-offset-2"
-                        showIcon={false}
-                      >
-                        Learn more
-                      </ExternalDocsLink>
+                      {!isDocker && (
+                        <ExternalDocsLink
+                          href="https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/"
+                          className="underline underline-offset-2"
+                          showIcon={false}
+                        >
+                          Learn more
+                        </ExternalDocsLink>
+                      )}
                     </>
                   }
                 >
-                  {imagePullSecretFields.length === 0 ? (
+                  {imagePullSecretFields.length === existingSecretsOnDocker ? (
                     <EmptyState
                       variant="inline"
-                      title="No image pull secrets yet."
+                      title={
+                        isDocker
+                          ? "No registry logins yet."
+                          : "No image pull secrets yet."
+                      }
                       action={addImagePullSecretButton}
                     />
                   ) : (
@@ -1508,6 +1537,8 @@ export function McpCatalogForm({
                             value,
                           );
                         const source = watchField("source");
+                        // Listed above, with everything else to remove.
+                        if (isDocker && source === "existing") return null;
 
                         return (
                           <div
@@ -1515,42 +1546,50 @@ export function McpCatalogForm({
                             className="border rounded-lg p-3 space-y-3"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <Select
-                                value={source}
-                                onValueChange={(val) => {
-                                  if (val === "existing") {
-                                    updateImagePullSecret(index, {
-                                      source: "existing",
-                                      name: "",
-                                    });
-                                  } else {
-                                    updateImagePullSecret(index, {
-                                      source: "credentials",
-                                      server: "",
-                                      username: "",
-                                      email: "",
-                                    });
-                                  }
-                                }}
-                              >
-                                <SelectTrigger className="w-[200px]">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="existing">
-                                    Existing Secret
-                                  </SelectItem>
-                                  <SelectItem value="credentials">
-                                    Registry Credentials
-                                  </SelectItem>
-                                </SelectContent>
-                              </Select>
+                              {isDocker ? (
+                                <span className="text-sm">Registry login</span>
+                              ) : (
+                                <Select
+                                  value={source}
+                                  onValueChange={(val) => {
+                                    if (val === "existing") {
+                                      updateImagePullSecret(index, {
+                                        source: "existing",
+                                        name: "",
+                                      });
+                                    } else {
+                                      updateImagePullSecret(index, {
+                                        source: "credentials",
+                                        server: "",
+                                        username: "",
+                                        email: "",
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <SelectTrigger className="w-[200px]">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="existing">
+                                      Existing Secret
+                                    </SelectItem>
+                                    <SelectItem value="credentials">
+                                      Registry Credentials
+                                    </SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              )}
                               <Button
                                 type="button"
                                 variant="ghost"
                                 size="icon"
                                 onClick={() => removeImagePullSecret(index)}
-                                aria-label="Remove image pull secret"
+                                aria-label={
+                                  isDocker
+                                    ? "Remove registry login"
+                                    : "Remove image pull secret"
+                                }
                               >
                                 <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
                               </Button>
@@ -3132,6 +3171,7 @@ function HostingChoice({
   localEnabled: boolean;
   onChange: (value: McpCatalogFormValues["serverType"]) => void;
 }) {
+  const { isDocker } = useOrchestrator();
   const options = [
     {
       value: "remote" as const,
@@ -3144,9 +3184,15 @@ function HostingChoice({
     {
       value: "local" as const,
       title: "Self-hosted",
-      description: localEnabled
-        ? "Run it in your Kubernetes cluster."
-        : LOCAL_MCP_DISABLED_MESSAGE,
+      description: localEnabled ? (
+        isDocker ? (
+          "Run it in a Docker container."
+        ) : (
+          "Run it in your Kubernetes cluster."
+        )
+      ) : (
+        <LocalMcpDisabledMessage />
+      ),
       icon: Server,
       disabled: !localEnabled,
       beta: false,

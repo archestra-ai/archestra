@@ -16,6 +16,7 @@ import {
   type EnvironmentWithAssignedCount,
   useK8sCapabilities,
 } from "@/lib/environment.query";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 
 type NetworkPolicy = NonNullable<EnvironmentWithAssignedCount["networkPolicy"]>;
 
@@ -37,6 +38,7 @@ export function AgentNetworkPolicyField({
   label?: string;
   description?: string;
 }) {
+  const { isDocker } = useOrchestrator();
   const { data: canUpdateEnvironments } = useHasPermissions({
     environment: ["update"],
   });
@@ -73,6 +75,9 @@ export function AgentNetworkPolicyField({
     if (!value) return;
     emit({ ...value, ...patch });
   };
+
+  // It governs the Agent Runtime and code sandbox, which Docker does not have.
+  if (isDocker && !value) return null;
 
   return (
     <div className="space-y-4">

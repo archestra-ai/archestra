@@ -6,6 +6,7 @@ import { useK8sCapabilities } from "@/lib/environment.query";
 import { AgentNetworkPolicyField } from "./agent-network-policy-field";
 
 vi.mock("@/lib/auth/auth.query");
+vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/environment.query", () => ({ useK8sCapabilities: vi.fn() }));
 
 type Policy = Parameters<typeof AgentNetworkPolicyField>[0]["value"];

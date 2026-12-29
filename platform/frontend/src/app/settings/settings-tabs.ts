@@ -223,7 +223,7 @@ export const SETTINGS_SIDEBAR_GROUPS: SettingsSidebarGroup[] = [
         "Environments",
         "/settings/environments",
         Boxes,
-        "Namespaces, network egress and access",
+        "Network egress, access and placement",
       ),
       row(
         "Blob providers",

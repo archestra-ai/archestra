@@ -32,6 +32,8 @@ export function makeConfig(
       ...overrides.smallTeamTier,
     },
     features: {
+      localMcpServers: false,
+      orchestratorBackend: "kubernetes",
       orchestratorK8sRuntime: false,
       agentIdentitySpiffe: {
         trustDomain: "localhost",

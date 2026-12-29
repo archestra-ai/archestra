@@ -154,6 +154,8 @@ describe("config routes", () => {
     });
 
     expect(payload.features).toMatchObject({
+      localMcpServers: expect.any(Boolean),
+      orchestratorBackend: "kubernetes",
       orchestratorK8sRuntime: expect.any(Boolean),
 
       azureOpenAiEntraIdEnabled: expect.any(Boolean),

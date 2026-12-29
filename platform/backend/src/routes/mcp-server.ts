@@ -2864,7 +2864,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (mcpServer.serverType !== "local") {
         throw new ApiError(
           400,
-          "This MCP server does not run in a Kubernetes deployment; there is nothing to reset.",
+          "This MCP server does not run on this platform; there is nothing to reset.",
         );
       }
 
@@ -2888,7 +2888,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (!McpServerRuntimeManager.isEnabled) {
         throw new ApiError(
           503,
-          "The Kubernetes runtime is not available on this instance; this MCP server cannot be reset.",
+          "The MCP server runtime is not available on this instance; this MCP server cannot be reset.",
         );
       }
       if (!(await McpServerRuntimeManager.hasResolvableDeployment(id))) {

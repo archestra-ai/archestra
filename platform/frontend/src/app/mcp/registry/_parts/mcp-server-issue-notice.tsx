@@ -42,6 +42,7 @@ import {
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
 import { useRestoreMcpServerAlerts } from "@/lib/mcp/mcp-server.query";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { useRouter } from "@/lib/navigation";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
@@ -119,6 +120,7 @@ export function McpServerIssueNotice({
   className?: string;
   onTargetsCompleted?: (targets: readonly DismissAlertTarget[]) => void;
 }) {
+  const { isDocker, workload } = useOrchestrator();
   const router = useRouter();
   const [dismissOpen, setDismissOpen] = useState(false);
   const [uninstallOpen, setUninstallOpen] = useState(false);
@@ -263,7 +265,7 @@ export function McpServerIssueNotice({
               ? {
                   actionId: "restart-pods",
                   icon: <RefreshCw className="h-4 w-4" />,
-                  label: "Restart pods",
+                  label: isDocker ? "Restart server" : "Restart pods",
                   disabled: restartPodsMutation.isPending,
                   onClick: () => restartPodsMutation.mutate(item.id),
                 }
@@ -422,7 +424,7 @@ export function McpServerIssueNotice({
     return (
       <div className="space-y-3 bg-muted/20 px-4 py-3">
         {explained.map((issue) => {
-          const guidance = describeMcpServerIssue(issue);
+          const guidance = describeMcpServerIssue(issue, workload);
           const kindIssues = relevant.filter(
             (candidate) => candidate.kind === issue.kind,
           );
@@ -662,7 +664,7 @@ export function McpServerIssueNotice({
             </Link>
           )}
           {explained.map((issue) => {
-            const guidance = describeMcpServerIssue(issue);
+            const guidance = describeMcpServerIssue(issue, workload);
             const kindIssues = relevant.filter(
               (candidate) => candidate.kind === issue.kind,
             );

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { cn } from "@/lib/utils/tailwind";
 import {
   type DeploymentState,
@@ -213,6 +214,7 @@ export function StatusItem({
 }
 
 export function CommandChip({ command }: { command: string }) {
+  const { isDocker } = useOrchestrator();
   const [copied, setCopied] = useState(false);
   return (
     <>
@@ -238,7 +240,9 @@ export function CommandChip({ command }: { command: string }) {
             )}
           </UnstyledButton>
         </TooltipTrigger>
-        <TooltipContent>Copy the equivalent kubectl command</TooltipContent>
+        <TooltipContent>
+          Copy the equivalent {isDocker ? "docker" : "kubectl"} command
+        </TooltipContent>
       </Tooltip>
     </>
   );

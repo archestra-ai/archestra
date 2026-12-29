@@ -71,7 +71,7 @@ const PAGE_CONFIG: Record<
   "/settings/environments": {
     title: "Environments",
     description:
-      "Manage deployment environments — namespaces, network egress, and access. Environments also isolate which tools and knowledge agents and gateways can use, and scope cost limits.",
+      "Manage deployment environments — where servers run, network egress, and access. Environments also isolate which tools and knowledge agents and gateways can use, and scope cost limits.",
   },
   "/settings/identity-providers": {
     title: "Single Sign-On",

@@ -11,6 +11,7 @@ import {
   catalogItemQueryOptions,
   mcpRegistryQueryKey,
 } from "@/lib/mcp/mcp-registry.query";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { externalMcpSkillsQueryKey } from "@/lib/skills/skill.query";
 import { throwOnApiError } from "@/lib/utils/api";
 
@@ -305,6 +306,7 @@ export function useReinstallInternalMcpCatalogItem() {
 }
 
 export function useRefreshInternalMcpCatalogImage() {
+  const { workload } = useOrchestrator();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
@@ -314,7 +316,7 @@ export function useRefreshInternalMcpCatalogImage() {
       return response.data;
     },
     onMutate: () => {
-      toast.info("Starting pod restart");
+      toast.info(`Starting ${workload} restart`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
@@ -324,7 +326,7 @@ export function useRefreshInternalMcpCatalogImage() {
     },
     onError: (error) => {
       console.error("Pod restart error:", error);
-      toast.error("Failed to start pod restart");
+      toast.error(`Failed to start ${workload} restart`);
     },
   });
 }

@@ -49557,6 +49557,8 @@ export type GetBootstrapResponses = {
                 communicate: boolean;
             };
             features: {
+                localMcpServers: boolean;
+                orchestratorBackend: 'kubernetes' | 'docker';
                 orchestratorK8sRuntime: boolean;
                 agentIdentitySpiffe: {
                     trustDomain: string;
@@ -61104,6 +61106,8 @@ export type GetConfigResponses = {
             communicate: boolean;
         };
         features: {
+            localMcpServers: boolean;
+            orchestratorBackend: 'kubernetes' | 'docker';
             orchestratorK8sRuntime: boolean;
             agentIdentitySpiffe: {
                 trustDomain: string;

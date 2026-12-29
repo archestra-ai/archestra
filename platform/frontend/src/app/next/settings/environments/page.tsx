@@ -35,7 +35,7 @@ import { Skeleton } from "@/components/kit/skeleton";
 import { Tooltip } from "@/components/kit/tooltip";
 import { Truncate } from "@/components/kit/truncate";
 import Link from "@/components/link";
-import { EGRESS_MODE_LABELS } from "@/components/network-policy-fields";
+import { useEgressModeLabel } from "@/components/network-policy-fields";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import {
@@ -48,6 +48,7 @@ import {
   useIacManagedLabel,
 } from "@/lib/hooks/use-iac-managed-lock";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useDefaultEnvironment } from "@/lib/organization.query";
 import { DocsButton, SettingsFrame } from "../_parts/settings-frame";
@@ -77,6 +78,7 @@ export default function NextEnvironmentsPage() {
     [query.data?.environments],
   );
   const defaultEnvironment = useDefaultEnvironment();
+  const { isDocker } = useOrchestrator();
   const nodePlacements = useFeature("nodePlacements") || [];
   const workloadNamespaces = useFeature("workloadNamespaces") || [];
   const { data: capabilities } = useK8sCapabilities(canEdit === true);
@@ -220,9 +222,10 @@ export default function NextEnvironmentsPage() {
         )}
         {/* Shown when the deployment gives a choice: a node pool, or a
             second namespace besides the platform's own. */}
-        {(nodePlacements.length > 0 || workloadNamespaces.length > 1) && (
-          <WorkloadPlacementSection canEdit={canEdit === true} />
-        )}
+        {!isDocker &&
+          (nodePlacements.length > 0 || workloadNamespaces.length > 1) && (
+            <WorkloadPlacementSection canEdit={canEdit === true} />
+          )}
       </SectionStack>
       {deleting && (
         <DeleteEnvironmentDialog
@@ -269,6 +272,8 @@ function EnvironmentListRow({
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const { isDocker } = useOrchestrator();
+  const egressModeLabel = useEgressModeLabel();
   const runtimeEnabled = useFeature("orchestratorK8sRuntime");
   const orchestratorNamespace = useFeature("orchestratorK8sNamespace");
   const nodePlacements = useFeature("nodePlacements") || [];
@@ -317,8 +322,10 @@ function EnvironmentListRow({
           )}
           <span>
             {row.networkPolicy
-              ? EGRESS_MODE_LABELS[row.networkPolicy.egressMode]
-              : "Built-in egress policy"}
+              ? egressModeLabel(row.networkPolicy.egressMode)
+              : isDocker
+                ? egressModeLabel("unrestricted")
+                : "Built-in egress policy"}
           </span>
         </Truncate>
       }

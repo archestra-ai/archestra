@@ -13,6 +13,7 @@ import {
   getMcpServerIssueKindMeta,
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { cn } from "@/lib/utils/tailwind";
 
 const ISSUE_TONE: Record<McpServerIssue["kind"], string> = {
@@ -111,7 +112,8 @@ export function McpServerIssueStatusCell({
   issue: McpServerIssue;
   className?: string;
 }) {
-  const { what } = describeMcpServerIssue(issue);
+  const { workload } = useOrchestrator();
+  const { what } = describeMcpServerIssue(issue, workload);
   // The plain-English condition rather than the raw provider message: that
   // message is an OAuth error code or a kubelet line, and the badge's tooltip
   // already carries it verbatim for anyone who wants the exact text. A

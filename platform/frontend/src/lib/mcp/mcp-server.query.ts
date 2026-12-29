@@ -1292,17 +1292,17 @@ const noCachedMcpServersSignature = () => null;
  *
  * The underlying subscription is shared and reference counted, so several
  * components can read the feed at once and it outlives any one of them
- * unmounting. Only subscribes when the K8s runtime feature flag is enabled;
+ * unmounting. Only subscribes when local MCP servers can run here;
  * everywhere else the returned state is "disabled" and never "loading".
  */
 export function useMcpDeploymentStatuses(): McpDeploymentStatusFeed {
-  const isK8sEnabled = useFeature("orchestratorK8sRuntime");
+  const isRuntimeEnabled = useFeature("localMcpServers");
   const { data: session } = useSession();
   const sessionUserId = session?.user?.id ?? null;
   const [feed, setFeed] = useState(deploymentFeed);
 
   useEffect(() => {
-    if (isK8sEnabled !== true) return;
+    if (isRuntimeEnabled !== true) return;
 
     const listener = () => setFeed(deploymentFeed);
     deploymentFeedListeners.add(listener);
@@ -1315,15 +1315,15 @@ export function useMcpDeploymentStatuses(): McpDeploymentStatusFeed {
       deploymentFeedListeners.delete(listener);
       releaseDeploymentFeed();
     };
-  }, [isK8sEnabled]);
+  }, [isRuntimeEnabled]);
 
   useEffect(() => {
-    if (isK8sEnabled !== true || sessionUserId === null) return;
+    if (isRuntimeEnabled !== true || sessionUserId === null) return;
     resetDeploymentFeedForUser(sessionUserId);
-  }, [isK8sEnabled, sessionUserId]);
+  }, [isRuntimeEnabled, sessionUserId]);
 
-  if (isK8sEnabled === undefined) return CONFIG_PENDING_DEPLOYMENT_FEED;
-  if (!isK8sEnabled) return DISABLED_DEPLOYMENT_FEED;
+  if (isRuntimeEnabled === undefined) return CONFIG_PENDING_DEPLOYMENT_FEED;
+  if (!isRuntimeEnabled) return DISABLED_DEPLOYMENT_FEED;
   return feed;
 }
 
@@ -1339,7 +1339,7 @@ export function useMcpDeploymentStatuses(): McpDeploymentStatusFeed {
  * snapshot.
  */
 export function useMcpDeploymentFeedDriver(): void {
-  const isK8sEnabled = useFeature("orchestratorK8sRuntime");
+  const isRuntimeEnabled = useFeature("localMcpServers");
   const queryClient = useQueryClient();
   const subscribeToQueryCache = useCallback(
     (onCacheChange: () => void) => {
@@ -1371,9 +1371,9 @@ export function useMcpDeploymentFeedDriver(): void {
   );
 
   useEffect(() => {
-    if (isK8sEnabled !== true || serversSignature === null) return;
+    if (isRuntimeEnabled !== true || serversSignature === null) return;
     refreshDeploymentFeedForServers(serversSignature);
-  }, [isK8sEnabled, serversSignature]);
+  }, [isRuntimeEnabled, serversSignature]);
 }
 
 // Server ids whose async ("runtime") install failure was already sent to

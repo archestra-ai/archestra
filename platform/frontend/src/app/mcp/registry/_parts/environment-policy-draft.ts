@@ -40,11 +40,15 @@ const BUILT_IN_NETWORK_POLICY: NetworkPolicy = {
  */
 export function resolveEditorDraftPolicy(params: {
   mode: "create" | "edit" | "default";
+  /** Docker has no "restricted" egress, so a new environment starts open. */
+  isDocker?: boolean;
   policy: NetworkPolicy | null;
   orgDefaultPolicy: NetworkPolicy | null;
   policyLoaded: boolean;
 }): NetworkPolicy {
   if (params.policy) return params.policy;
+  if (params.isDocker)
+    return params.orgDefaultPolicy ?? BUILT_IN_NETWORK_POLICY;
   if (params.mode === "create" || !params.policyLoaded) {
     return NEW_ENVIRONMENT_DEFAULT_POLICY;
   }
@@ -69,12 +73,15 @@ export function resolveEditorDraftPolicy(params: {
  */
 export function resolveNetworkPolicyUpdate(params: {
   mode: "create" | "edit" | "default";
+  /** A new environment then inherits until its egress is chosen. */
+  isDocker?: boolean;
   egressDirty: boolean;
   originalPolicy: NetworkPolicy | null;
   orgLoaded: boolean;
   networkPolicy: NetworkPolicy;
 }): { networkPolicy?: NetworkPolicy } {
   if (params.mode === "create") {
+    if (params.isDocker && !params.egressDirty) return {};
     return { networkPolicy: params.networkPolicy };
   }
   const baselineLoaded = params.originalPolicy !== null || params.orgLoaded;

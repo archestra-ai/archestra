@@ -494,6 +494,7 @@
     "src/k8s/code-sandbox/network-policy.ts",
     "src/k8s/code-sandbox/scheduling.ts",
     "src/k8s/dns-egress.ts",
+    "src/k8s/mcp-server-runtime/container-environment.ts",
     "src/k8s/mcp-server-runtime/deployment-transition.ts",
     "src/k8s/mcp-server-runtime/egress-baseline.ts",
     "src/k8s/mcp-server-runtime/hard-reset-status.ts",

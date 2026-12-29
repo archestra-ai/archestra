@@ -126,7 +126,7 @@ describe("PATCH /api/organization/integration-settings", () => {
       });
       expect(data).toHaveLength(1);
       expect(data[0]).toMatchObject({
-        action: "organization.updated",
+        action: "organization.integration_settings_updated",
         outcome: "success",
         before: { popularAgentOverrides: null },
         after: { popularAgentOverrides: overrides },
@@ -208,7 +208,7 @@ describe("PATCH /api/organization/integration-settings", () => {
       });
       expect(data).toHaveLength(1);
       expect(data[0]).toMatchObject({
-        action: "organization.updated",
+        action: "organization.integration_settings_updated",
         outcome: "success",
         before: { modelProviderOverrides: null },
         after: { modelProviderOverrides: { "github-copilot": { plans } } },

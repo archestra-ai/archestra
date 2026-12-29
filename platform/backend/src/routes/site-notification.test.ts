@@ -118,7 +118,7 @@ describe("site notification routes", () => {
       expect(audit.data).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            action: "organization.updated",
+            action: "organization.site_notification_updated",
             before: expect.objectContaining({
               content: "Previous announcement",
               isActive: true,

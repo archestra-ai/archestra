@@ -864,7 +864,12 @@ describe("organization routes", () => {
         const [audit] = await db
           .select()
           .from(schema.auditLogsTable)
-          .where(eq(schema.auditLogsTable.action, "organization.updated"));
+          .where(
+            eq(
+              schema.auditLogsTable.action,
+              "organization.agent_settings_updated",
+            ),
+          );
         expect(audit?.before).toMatchObject({ defaultFastModelId: null });
         expect(audit?.after).toMatchObject({
           defaultFastModelId: fast.id,
@@ -966,7 +971,12 @@ describe("organization routes", () => {
         const [audit] = await db
           .select()
           .from(schema.auditLogsTable)
-          .where(eq(schema.auditLogsTable.action, "organization.updated"));
+          .where(
+            eq(
+              schema.auditLogsTable.action,
+              "organization.auth_settings_updated",
+            ),
+          );
         expect(audit?.before).toMatchObject({ defaultMemberRole: null });
         expect(audit?.after).toMatchObject({
           defaultMemberRole: `member,${role.role}`,
@@ -1266,7 +1276,12 @@ describe("organization routes", () => {
       const [audit] = await db
         .select()
         .from(schema.auditLogsTable)
-        .where(eq(schema.auditLogsTable.action, "organization.updated"));
+        .where(
+          eq(
+            schema.auditLogsTable.action,
+            "organization.connection_settings_updated",
+          ),
+        );
       expect(audit?.before).toMatchObject({
         connectionRuntimeHandoffEnabled: false,
         connectionRuntimeHandoffInstructions: null,
@@ -1708,7 +1723,12 @@ describe("organization routes", () => {
       const [audit] = await db
         .select()
         .from(schema.auditLogsTable)
-        .where(eq(schema.auditLogsTable.action, "organization.updated"));
+        .where(
+          eq(
+            schema.auditLogsTable.action,
+            "organization.security_settings_updated",
+          ),
+        );
       expect(audit?.before).toMatchObject({ allowChatFileUploads: true });
       expect(audit?.after).toMatchObject({ allowChatFileUploads: false });
       expect(audit?.after).not.toHaveProperty("appsHackathonRecorderEnabled");
@@ -2215,7 +2235,12 @@ describe("organization routes", () => {
         const [audit] = await db
           .select()
           .from(schema.auditLogsTable)
-          .where(eq(schema.auditLogsTable.action, "organization.updated"));
+          .where(
+            eq(
+              schema.auditLogsTable.action,
+              "organization.knowledge_settings_updated",
+            ),
+          );
         expect(audit?.before).toMatchObject({
           kbContextualRetrievalMode: null,
         });
@@ -2543,7 +2568,12 @@ describe("organization routes", () => {
         const [audit] = await db
           .select()
           .from(schema.auditLogsTable)
-          .where(eq(schema.auditLogsTable.action, "organization.updated"));
+          .where(
+            eq(
+              schema.auditLogsTable.action,
+              "organization.knowledge_settings_updated",
+            ),
+          );
         expect(audit).toBeDefined();
         expect(audit.before).toMatchObject({ ocrModel: null });
         expect(audit.after).toMatchObject({ ocrModel: "claude-sonnet-5" });

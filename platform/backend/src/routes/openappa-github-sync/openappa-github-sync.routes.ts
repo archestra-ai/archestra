@@ -397,6 +397,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         request.auditBefore = { syncRequested: false };
         request.auditAfter = { syncRequested: true };
       }
+      // A stop is what an operator looks for when a sync has gone quiet, so
+      // it is an event of its own beside the other changes to the sync.
+      if (request.body.action === "disconnect")
+        request.auditAction = "organization.guardrails_git_sync_stopped";
       if (request.body.action === "include_servers") {
         await ensureSelfServiceInclude({
           organizationId: request.organizationId,

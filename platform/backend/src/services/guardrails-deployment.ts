@@ -490,7 +490,7 @@ export async function turnOnForFirstPolicy(params: {
     actorType: "user",
     actorName: actor?.name ?? null,
     actorEmail: actor?.email ?? null,
-    action: "organization.updated",
+    action: "organization.guardrails_settings_updated",
     outcome: "success",
     resourceType: "organization",
     resourceId: organizationId,

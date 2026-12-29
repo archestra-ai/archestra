@@ -499,7 +499,10 @@ describe("APPA GitHub sync", () => {
         .where(
           and(
             eq(schema.auditLogsTable.organizationId, organizationId),
-            eq(schema.auditLogsTable.action, "organization.updated"),
+            eq(
+              schema.auditLogsTable.action,
+              "organization.guardrails_git_sync_updated",
+            ),
           ),
         );
       expect(records.length).toBe(1);
@@ -746,7 +749,10 @@ describe("APPA GitHub sync", () => {
         .where(
           and(
             eq(schema.auditLogsTable.organizationId, organizationId),
-            eq(schema.auditLogsTable.action, "organization.updated"),
+            eq(
+              schema.auditLogsTable.action,
+              "organization.guardrails_git_sync_updated",
+            ),
           ),
         );
       expect(
@@ -1100,7 +1106,10 @@ describe("APPA GitHub sync", () => {
         .where(
           and(
             eq(schema.auditLogsTable.organizationId, organizationId),
-            eq(schema.auditLogsTable.action, "organization.updated"),
+            eq(
+              schema.auditLogsTable.action,
+              "organization.guardrails_git_sync_updated",
+            ),
           ),
         );
       const switched = records.find(
@@ -2451,7 +2460,10 @@ describe("APPA GitHub sync", () => {
         .where(
           and(
             eq(schema.auditLogsTable.organizationId, organizationId),
-            eq(schema.auditLogsTable.action, "organization.updated"),
+            eq(
+              schema.auditLogsTable.action,
+              "organization.guardrails_git_sync_stopped",
+            ),
           ),
         );
       expect(

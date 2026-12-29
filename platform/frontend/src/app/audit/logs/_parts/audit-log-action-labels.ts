@@ -190,6 +190,25 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   // written before its removal still render with a readable label.
   // Organization
   "organization.updated": "Organization updated",
+  // One event per settings group, so the log says which settings changed.
+  "organization.agent_settings_updated": "Agent settings updated",
+  "organization.agent_runtime_settings_updated":
+    "Agent Runtime settings updated",
+  "organization.site_notification_updated": "Site notification updated",
+  "organization.appearance_settings_updated": "Appearance settings updated",
+  "organization.auth_settings_updated": "Authentication settings updated",
+  "organization.connection_settings_updated": "Connection settings updated",
+  "organization.environment_settings_updated": "Environment settings updated",
+  "organization.guardrails_settings_updated": "Guardrails settings updated",
+  "organization.guardrails_git_sync_updated": "Guardrails Git sync updated",
+  "organization.guardrails_git_sync_stopped": "Guardrails Git sync stopped",
+  "organization.integration_settings_updated": "Integration settings updated",
+  "organization.knowledge_settings_updated": "Knowledge settings updated",
+  "organization.log_archive_settings_updated": "Log archive settings updated",
+  "organization.mcp_settings_updated": "MCP settings updated",
+  "organization.onboarding_completed": "Onboarding completed",
+  "organization.security_settings_updated": "Security settings updated",
+  "organization.skills_settings_updated": "Skills settings updated",
   // Project
   "project.created": "Project created",
   "project.updated": "Project updated",

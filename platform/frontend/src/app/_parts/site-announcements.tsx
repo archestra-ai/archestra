@@ -150,7 +150,7 @@ function releaseCandidateAnnouncement(
   const hideReleaseLink = config.enterpriseFeatures.fullWhiteLabeling;
   // SPDX-SnippetEnd
   return {
-    content: `**${version} is an unstable release candidate**, a playground for rough tests of upcoming features. Features may change or disappear, and the risk of data loss is high. We strongly advise using the latest stable version.`,
+    content: `**${version} is an unstable release candidate**, a playground for rough tests of upcoming features. Features may change or disappear, and the risk of data loss is high. We strongly advise using the latest stable version. If you do try release candidates, please share your feedback!`,
     tone: "warning",
     link: hideReleaseLink
       ? null

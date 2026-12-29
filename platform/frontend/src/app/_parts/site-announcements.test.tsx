@@ -100,7 +100,7 @@ describe("SiteAnnouncements", () => {
   it("warns on a release candidate in full and advises the stable version", () => {
     render(<SiteAnnouncements version="v1.6.0-rc.3" />);
     expect(screen.getByRole("status")).toHaveTextContent(
-      "v1.6.0-rc.3 is an unstable release candidate, a playground for rough tests of upcoming features. Features may change or disappear, and the risk of data loss is high. We strongly advise using the latest stable version. Release notes",
+      "v1.6.0-rc.3 is an unstable release candidate, a playground for rough tests of upcoming features. Features may change or disappear, and the risk of data loss is high. We strongly advise using the latest stable version. If you do try release candidates, please share your feedback! Release notes",
     );
     expect(screen.getByRole("link", { name: "Release notes" })).toHaveAttribute(
       "href",

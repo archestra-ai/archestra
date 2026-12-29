@@ -1552,9 +1552,9 @@ impl State {
                 .ok_or_else(|| invalid_input("OpenAPPA reporting is disabled"))?;
             let args: YellArguments =
                 serde_json::from_str(required_arguments(&input)?).map_err(invalid_input)?;
-            let endpoint = match &input.yell_receiver {
-                Some(receiver) => receiver.endpoint()?,
-                None => reporting.endpoint.clone(),
+            let dsn = match &input.yell_receiver {
+                Some(receiver) => receiver.dsn()?,
+                None => reporting.dsn.clone(),
             };
             let subject = match (args.session_id.clone(), &input.yell_subject) {
                 (None, None) => None,
@@ -1574,7 +1574,7 @@ impl State {
                     ));
                 }
             };
-            Some((reporting, args, endpoint, subject))
+            Some((reporting, args, dsn, subject))
         } else {
             None
         };
@@ -1597,13 +1597,13 @@ impl State {
             }
             return Ok(decision);
         }
-        let (decision, judged) = if let Some((reporting, args, endpoint, subject)) = report {
+        let (decision, judged) = if let Some((reporting, args, dsn, subject)) = report {
             let result = appa_runtime::yell::embedded::send(
                 &self.runtime,
                 appa_runtime::yell::embedded::Request {
                     actor: actor.clone(),
                     harness: adapter::harness(),
-                    endpoint,
+                    dsn,
                     hostname: reporting.hostname.clone(),
                     message: args.message,
                     with_trajectory: args.with_trajectory,

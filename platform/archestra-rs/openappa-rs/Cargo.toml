@@ -123,6 +123,8 @@ crate-type = ["cdylib"]
 # finds content that makes a service open an address (#1172). No runtime change.
 # `appa battery check --tools` checks MCP schema coverage and argument names per
 # target, adds validation-coverage warnings, and refreshes `appa-battery` refs (#1170).
+# A yell is sent to a Sentry project as one event with the report attached, and
+# an embedding host names its destination as a DSN.
 # The `google-workspace` battery reads what a write holds, marks text that an
 # outsider can have written, keeps new files private, and lets a person decide a
 # share, an access request and a trashing (#1182). The `llm` client keeps loopback
@@ -131,14 +133,14 @@ crate-type = ["cdylib"]
 # The README of the `google-workspace` battery says that, in a table, a formula
 # that loads an address counts as content that reads the file (#1183). No runtime
 # change.
-appa-runtime ={ package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1a5870a1966bf96c8a3867be3831913efa2d56e3", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1a5870a1966bf96c8a3867be3831913efa2d56e3" }
+appa-runtime ={ package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1181f1e349ee1108ebc4cf769cddba9a89738228", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1181f1e349ee1108ebc4cf769cddba9a89738228" }
 # The composed policy as the engine reads it, from which the host's approvers are
 # computed (`src/fragments.rs`).
-appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1a5870a1966bf96c8a3867be3831913efa2d56e3" }
-appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1a5870a1966bf96c8a3867be3831913efa2d56e3" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1a5870a1966bf96c8a3867be3831913efa2d56e3", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1a5870a1966bf96c8a3867be3831913efa2d56e3" }
+appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1181f1e349ee1108ebc4cf769cddba9a89738228" }
+appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1181f1e349ee1108ebc4cf769cddba9a89738228" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1181f1e349ee1108ebc4cf769cddba9a89738228", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "1181f1e349ee1108ebc4cf769cddba9a89738228" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

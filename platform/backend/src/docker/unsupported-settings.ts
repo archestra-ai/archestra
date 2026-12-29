@@ -22,18 +22,17 @@ export function findUnsupportedServerSettings({
       hasServiceAccount(localConfig?.serviceAccount),
       `The service account "${localConfig?.serviceAccount}" needs Kubernetes. Remove it.`,
     ],
-    [
-      Boolean(localConfig?.envFrom?.length),
-      "Environment variables from existing Secrets and ConfigMaps need Kubernetes. Remove them and add the variables here.",
-    ],
-    [
-      Boolean(
-        localConfig?.imagePullSecrets?.some(
-          ({ source }) => source === "existing",
-        ),
-      ),
-      "Existing image pull secrets need Kubernetes. Enter the registry's username and password instead.",
-    ],
+    // One message per entry, so that adding a second one is noticed.
+    ...(localConfig?.envFrom ?? []).map(({ name }): [boolean, string] => [
+      true,
+      `Environment variables from "${name}" need Kubernetes. Remove it and add the variables here.`,
+    ]),
+    ...(localConfig?.imagePullSecrets ?? []).map(
+      (secret): [boolean, string] => [
+        secret.source === "existing",
+        `The image pull secret "${secret.source === "existing" ? secret.name : ""}" needs Kubernetes. Enter the registry's username and password instead.`,
+      ],
+    ),
     [localConfig?.nodePort != null, "A node port needs Kubernetes. Remove it."],
     [
       hasHostBoundCredentials,

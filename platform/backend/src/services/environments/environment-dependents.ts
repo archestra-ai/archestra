@@ -412,6 +412,7 @@ async function checkDestination(params: {
       const refusal = await catalogRefusal({
         catalog: entry.catalog,
         organizationId: params.organizationId,
+        currentEnvironmentId: params.id,
         environmentId: to,
         destination,
       });
@@ -429,6 +430,7 @@ async function checkDestination(params: {
 async function catalogRefusal(params: {
   catalog: CatalogRow;
   organizationId: string;
+  currentEnvironmentId: string;
   environmentId: string | null;
   destination: { name: string; egressMode: string };
 }): Promise<{ code: EnvironmentDependentBlockedCode; reason: string } | null> {
@@ -451,13 +453,13 @@ async function catalogRefusal(params: {
     };
   }
   try {
+    // Its own settings stay as they are. Only the destination's are new.
+    const movable = { ...catalog, localConfig: null, deploymentSpecYaml: null };
     await assertOrchestratorSupportsServer({
-      // Its own settings stay as they are. Only the destination's are new.
-      next: {
-        ...catalog,
-        localConfig: null,
-        deploymentSpecYaml: null,
-        environmentId,
+      next: { ...movable, environmentId },
+      previous: {
+        ...movable,
+        environmentId: params.currentEnvironmentId,
       },
     });
     await assertValuesMatchEnvironmentRegex({

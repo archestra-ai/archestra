@@ -13,10 +13,13 @@ export function NeedsKubernetesNotice({
   setting,
   onRemove,
   disabled,
+  hint,
 }: {
   setting: string;
   onRemove: () => void;
   disabled?: boolean;
+  /** Why it cannot be removed right now. */
+  hint?: string;
 }) {
   return (
     <InlineNotice
@@ -37,7 +40,7 @@ export function NeedsKubernetesNotice({
       <span className="font-medium">{setting}</span>
       <InlineNoticeText>
         This setting needs Kubernetes, so servers that use it don't start on
-        Docker.
+        Docker.{hint && ` ${hint}`}
       </InlineNoticeText>
     </InlineNotice>
   );

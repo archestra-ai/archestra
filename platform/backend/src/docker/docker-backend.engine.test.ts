@@ -181,11 +181,18 @@ describe.skipIf(!dockerHost)("DockerRuntimeBackend on a real engine", () => {
     expect(await ask(closed, "http://host.docker.internal:1")).toBe("blocked");
 
     await closed.removeDeployment();
-    expect(
-      await client.listNetworks([
-        `${DOCKER_LABELS.workload}=${server.mcpServer.id}`,
-      ]),
-    ).toEqual([]);
+    expect(await networksOf(server.mcpServer.id)).toEqual([]);
+  }, 60_000);
+
+  test("a server let out again gives its own network back", async () => {
+    const server = await install({ script: ECHO });
+    await start(server, { egressMode: "off" });
+    expect(await networksOf(server.mcpServer.id)).toHaveLength(1);
+
+    const open = await start(server);
+
+    await open.waitForDeploymentReady(20, 500);
+    expect(await networksOf(server.mcpServer.id)).toEqual([]);
   }, 60_000);
 
   test("egress off is refused for an HTTP server Archestra could not reach", async () => {
@@ -307,6 +314,10 @@ describe.skipIf(!dockerHost)("DockerRuntimeBackend on a real engine", () => {
       await client.removeContainer(foreign.Id);
     }
   }, 60_000);
+
+  function networksOf(workloadId: string) {
+    return client.listNetworks([`${DOCKER_LABELS.workload}=${workloadId}`]);
+  }
 
   function containersOf(workloadId: string) {
     return client.listContainers([`${DOCKER_LABELS.workload}=${workloadId}`]);

@@ -50,9 +50,14 @@ import {
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { useRouter, useSearchParams } from "@/lib/navigation";
-import { useDefaultEnvironment } from "@/lib/organization.query";
+import {
+  useDefaultEnvironment,
+  useOrganization,
+  useUpdateWorkloadPlacement,
+} from "@/lib/organization.query";
 import { DocsButton, SettingsFrame } from "../_parts/settings-frame";
 import { ENVIRONMENTS_HREF, environmentHref } from "./_parts/links";
+import { NeedsKubernetes } from "./_parts/needs-kubernetes";
 import { ResourceDefaultsSection } from "./_parts/resource-defaults-section";
 import { WorkloadPlacementSection } from "./_parts/workload-placement-section";
 
@@ -79,6 +84,8 @@ export default function NextEnvironmentsPage() {
   );
   const defaultEnvironment = useDefaultEnvironment();
   const { isDocker } = useOrchestrator();
+  const { data: organization } = useOrganization();
+  const updatePlacement = useUpdateWorkloadPlacement();
   const nodePlacements = useFeature("nodePlacements") || [];
   const workloadNamespaces = useFeature("workloadNamespaces") || [];
   const { data: capabilities } = useK8sCapabilities(canEdit === true);
@@ -120,10 +127,10 @@ export default function NextEnvironmentsPage() {
       ? all.filter(
           (row) =>
             row.name.toLowerCase().includes(term) ||
-            row.namespace?.toLowerCase().includes(term),
+            (!isDocker && row.namespace?.toLowerCase().includes(term)),
         )
       : all;
-  }, [defaultEnvironment, environments, search]);
+  }, [defaultEnvironment, environments, search, isDocker]);
   const [deleting, setDeleting] = useState<EnvironmentRow | null>(null);
   const loading = query.isPending && query.fetchStatus !== "idle";
 
@@ -168,7 +175,9 @@ export default function NextEnvironmentsPage() {
                 <Input
                   type="search"
                   aria-label="Search environments"
-                  placeholder="Search by name or namespace"
+                  placeholder={
+                    isDocker ? "Search by name" : "Search by name or namespace"
+                  }
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                 />
@@ -226,6 +235,17 @@ export default function NextEnvironmentsPage() {
           (nodePlacements.length > 0 || workloadNamespaces.length > 1) && (
             <WorkloadPlacementSection canEdit={canEdit === true} />
           )}
+        {isDocker && organization?.mcpServerPlacement && (
+          <Section title="Placement">
+            <NeedsKubernetes
+              setting={`Default node pool ${organization.mcpServerPlacement}`}
+              onRemove={() =>
+                updatePlacement.mutate({ mcpServerPlacement: null })
+              }
+              disabled={canEdit !== true || updatePlacement.isPending}
+            />
+          </Section>
+        )}
       </SectionStack>
       {deleting && (
         <DeleteEnvironmentDialog
@@ -323,10 +343,14 @@ function EnvironmentListRow({
             </>
           )}
           <span>
-            {row.networkPolicy
-              ? egressModeLabel(row.networkPolicy.egressMode)
-              : isDocker
-                ? egressModeLabel("unrestricted")
+            {isDocker
+              ? egressModeLabel(
+                  // Without its own, the organization's; without that, open.
+                  (row.networkPolicy ?? defaultEnvironment.networkPolicy)
+                    ?.egressMode ?? "unrestricted",
+                )
+              : row.networkPolicy
+                ? egressModeLabel(row.networkPolicy.egressMode)
                 : "Built-in egress policy"}
           </span>
         </Truncate>

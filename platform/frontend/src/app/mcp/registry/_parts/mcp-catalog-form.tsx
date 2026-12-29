@@ -1865,8 +1865,8 @@ export function McpCatalogForm({
                                             Base URL used for OAuth discovery.
                                             Use the issuer or auth server base
                                             URL here, not the token endpoint.
-                                            This is separate from the
-                                            K8s-deployed server.
+                                            This is separate from the MCP server
+                                            itself.
                                           </FormDescription>
                                           <FormControl>
                                             <Input

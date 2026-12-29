@@ -851,13 +851,13 @@ describe("sreAgentService", () => {
       makeMember,
     });
 
-    config.orchestrator.dockerEnabled = true;
+    config.orchestrator.backend = "docker";
     config.sreAgent.enabled = false;
     try {
       await sreAgentService.seed();
       await sreAgentService.finalize();
     } finally {
-      config.orchestrator.dockerEnabled = false;
+      config.orchestrator.backend = "kubernetes";
     }
 
     expect(await McpServerModel.findById(server.id)).not.toBeNull();

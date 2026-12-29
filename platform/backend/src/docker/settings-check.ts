@@ -42,7 +42,7 @@ export async function assertOrchestratorSupportsServer(params: {
   next: ServerSettings;
   previous?: ServerSettings;
 }): Promise<void> {
-  if (!config.orchestrator.dockerEnabled) return;
+  if (!savesForDocker()) return;
   refuseAdded(
     await findUnsupported(params.next),
     params.previous ? await findUnsupported(params.previous) : [],
@@ -54,7 +54,7 @@ export function assertOrchestratorSupportsEnvironment(params: {
   next: EnvironmentSettings;
   previous?: EnvironmentSettings;
 }): void {
-  if (!config.orchestrator.dockerEnabled) return;
+  if (!savesForDocker()) return;
   refuseAdded(
     findUnsupportedEnvironmentSettings(params.next),
     findUnsupportedEnvironmentSettings(params.previous ?? {}),
@@ -64,6 +64,11 @@ export function assertOrchestratorSupportsEnvironment(params: {
 // =============================================================================
 // Internal helpers
 // =============================================================================
+
+/** Also in a process that runs no servers itself but shares the database. */
+function savesForDocker(): boolean {
+  return config.orchestrator.backend === "docker";
+}
 
 function refuseAdded(next: string[], previous: string[]): void {
   const added = next.filter((message) => !previous.includes(message));

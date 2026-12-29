@@ -88,17 +88,26 @@ export class DockerEngine {
     return network;
   }
 
-  async removeClosedNetworks(workloadId: string): Promise<void> {
+  async removeClosedNetworks(
+    workloadId: string,
+    runFenced: <T>(mutation: () => Promise<T>) => Promise<T> = (mutation) =>
+      mutation(),
+  ): Promise<void> {
     const networks = await this.client.listNetworks(
       await this.ownLabels({
         [DOCKER_LABELS.egress]: "closed",
         [DOCKER_LABELS.workload]: workloadId,
       }),
     );
-    const { selfId } = await this.connect();
     for (const { Id } of networks) {
-      if (selfId) await this.client.disconnectNetwork(Id, selfId);
-      await this.client.removeNetwork(Id);
+      await runFenced(async () => {
+        // The server is gone, so whoever is left is Archestra itself.
+        const network = await this.client.inspectNetwork(Id);
+        for (const member of Object.keys(network?.Containers ?? {})) {
+          await this.client.disconnectNetwork(Id, member);
+        }
+        await this.client.removeNetwork(Id);
+      });
     }
   }
 

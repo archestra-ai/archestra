@@ -3,9 +3,14 @@ import * as k8s from "@kubernetes/client-node";
 import { vi } from "vitest";
 import config from "@/config";
 import { DOCKER_LABELS } from "@/docker/container-spec";
-import { InternalMcpCatalogModel, McpServerModel } from "@/models";
+import {
+  InternalMcpCatalogModel,
+  McpDeploymentLeaseModel,
+  McpServerModel,
+} from "@/models";
 import { beforeEach, describe, expect, test } from "@/test";
 import type { InternalMcpCatalog, McpServer } from "@/types";
+import { MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE } from "./deployment-transition";
 import { McpServerRuntimeManager } from "./manager";
 
 /**
@@ -165,6 +170,51 @@ describe("McpServerRuntimeManager with the Docker backend", () => {
 
     await settle();
     expect(engine.containers.size).toBe(0);
+  });
+
+  test("a server uninstalled while its start waits for its turn never starts", async () => {
+    const download = holdPull();
+    await manager.startServer(server);
+
+    await McpDeploymentLeaseModel.withLeaseWhenAvailable(
+      {
+        scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
+        key: `docker/${server.id}`,
+        timeoutMs: 1_000,
+      },
+      async () => {
+        download.finish();
+        await settle();
+        await McpServerModel.delete(server.id);
+      },
+    );
+
+    await settle();
+    await settle();
+    expect(engine.containers.size).toBe(0);
+  });
+
+  test("an image removed again before the start is downloaded again", async () => {
+    let downloads = 0;
+    engine.pull = async () => {
+      downloads++;
+      // The first one is gone by the time the server starts.
+      if (downloads === 1) setTimeout(() => engine.images.clear(), 0);
+    };
+    await manager.startServer(server);
+
+    await vi.waitFor(() => expect(engine.containers.size).toBe(1));
+  });
+
+  test("starting up leaves deployment names for Kubernetes to choose", async () => {
+    engine.images.add(IMAGE);
+    await manager.start();
+    await manager.deploymentNamesAdopted;
+
+    expect(
+      (await McpServerModel.findById(server.id))?.deploymentName,
+    ).toBeNull();
+    await manager.shutdown();
   });
 
   test("a failed download is the server's error", async () => {

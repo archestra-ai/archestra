@@ -29,6 +29,7 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 // SPDX-SnippetEnd
 import { usePageTitle } from "@/lib/hooks/use-page-title";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import {
   useOrganization,
   useUpdateMcpSettings,
@@ -43,6 +44,7 @@ import { RuntimeTiersSection } from "./_parts/runtime-tiers-section";
 export default function NextMcpSettingsPage() {
   usePageTitle("MCP");
   const organization = useOrganization();
+  const { isDocker } = useOrchestrator();
   const { data: canEdit } = useHasPermissions(UPDATE);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -53,7 +55,9 @@ export default function NextMcpSettingsPage() {
             {/* SPDX-SnippetBegin */}
             {/* SPDX-SnippetCopyrightText: 2026 Archestra Inc. */}
             {/* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
-            <SmallTeamTierBanner featureName="Idle hibernation" />
+            {!isDocker && (
+              <SmallTeamTierBanner featureName="Idle hibernation" />
+            )}
             {/* SPDX-SnippetEnd */}
             {canEdit === false && (
               <Notice tone="info">
@@ -138,6 +142,7 @@ function McpSettingsForm({
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   const enterpriseCoreActive = useEnterpriseFeature("core");
   // SPDX-SnippetEnd
+  const { isDocker } = useOrchestrator();
   // Only what was changed: a refetch updates the rest.
   const [edits, setEdits] = useState<Partial<McpSettings>>({});
   const draft: McpSettings = { ...saved, ...edits };
@@ -222,20 +227,22 @@ function McpSettingsForm({
         {/* SPDX-SnippetBegin */}
         {/* SPDX-SnippetCopyrightText: 2026 Archestra Inc. */}
         {/* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
-        <DisabledEnterpriseSection disabled={!enterpriseCoreActive}>
-          <RowListItem
-            title="Idle hibernation"
-            description="Scales self-hosted MCP servers nobody is using down to zero until their next tool call."
-            trailing={
-              <Switch
-                aria-label="Idle hibernation"
-                checked={draft.hibernation}
-                disabled={locked || !enterpriseCoreActive}
-                onCheckedChange={(on) => set("hibernation", on)}
-              />
-            }
-          />
-        </DisabledEnterpriseSection>
+        {!isDocker && (
+          <DisabledEnterpriseSection disabled={!enterpriseCoreActive}>
+            <RowListItem
+              title="Idle hibernation"
+              description="Scales self-hosted MCP servers nobody is using down to zero until their next tool call."
+              trailing={
+                <Switch
+                  aria-label="Idle hibernation"
+                  checked={draft.hibernation}
+                  disabled={locked || !enterpriseCoreActive}
+                  onCheckedChange={(on) => set("hibernation", on)}
+                />
+              }
+            />
+          </DisabledEnterpriseSection>
+        )}
         {/* SPDX-SnippetEnd */}
       </RowList>
       {children}

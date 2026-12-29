@@ -407,6 +407,12 @@ export async function updateMcpSettings(params: {
   body: z.infer<typeof UpdateMcpSettingsSchema>;
 }) {
   const { organizationId, body } = params;
+  if (
+    body.mcpIdleHibernationEnabled &&
+    config.orchestrator.backend === "docker"
+  ) {
+    throw new ApiError(400, "Idle hibernation needs Kubernetes.");
+  }
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

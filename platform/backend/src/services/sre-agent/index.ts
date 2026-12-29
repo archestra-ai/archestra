@@ -61,7 +61,7 @@ class SreAgentService {
   async seed(): Promise<void> {
     // The agent reads a Kubernetes cluster. What an earlier run on Kubernetes
     // seeded stays as it is.
-    if (config.orchestrator.dockerEnabled) return;
+    if (config.orchestrator.backend === "docker") return;
     try {
       if (!config.sreAgent.enabled) {
         await this.teardown();

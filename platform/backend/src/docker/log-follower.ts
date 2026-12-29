@@ -1,7 +1,11 @@
 import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import logger from "@/logging";
-import type { DockerClient, DockerContainer } from "./docker-client";
+import {
+  type DockerClient,
+  type DockerContainer,
+  isDockerNotFoundError,
+} from "./docker-client";
 
 /**
  * Sends a server's logs to `output` until the reader leaves. A crashed or
@@ -73,17 +77,27 @@ async function follow({
     }
     isWaiting = false;
     const { Id: id } = container;
-    await client.streamLogs(id, {
-      ...(isNew ? { lines } : { since: seen?.endedAt }),
-      follow: true,
-      output: sink,
-      signal,
-    });
+    const { StartedAt: startedAt } = container.State;
+    try {
+      await client.streamLogs(id, {
+        ...(isNew ? { lines } : { since: seen?.endedAt }),
+        follow: true,
+        output: sink,
+        signal,
+      });
+    } catch (error) {
+      // Replaced between the two calls: the next round finds the new one.
+      if (!isDockerNotFoundError(error)) throw error;
+    }
     const ended = await client.inspectContainer(id);
     seen = {
       id,
-      startedAt: container.State.StartedAt,
-      endedAt: ended?.State.FinishedAt,
+      startedAt,
+      // When it ran again meanwhile, rather repeat lines than lose that run's.
+      endedAt:
+        ended?.State.StartedAt === startedAt
+          ? ended.State.FinishedAt
+          : startedAt,
     };
   }
 }

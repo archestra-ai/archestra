@@ -162,6 +162,32 @@ describe("Environment page", () => {
     expect(update.mock.calls[0][0].body).not.toHaveProperty("networkPolicy");
   });
 
+  test("on Docker, a namespace left on Default can be removed", async () => {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "orchestratorBackend" ? "docker" : undefined) as never);
+    vi.mocked(useDefaultEnvironment).mockReturnValue({
+      name: "Default",
+      namespace: "team",
+      description: null,
+      networkPolicy: null,
+      validationRegex: null,
+      trustedImageRegistries: null,
+    });
+    const user = userEvent.setup();
+    render(<EnvironmentPage defaultAssignedCount={0} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove Namespace team" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(updateDefault).toHaveBeenCalledWith(
+        expect.objectContaining({ namespace: null }),
+      ),
+    );
+  });
+
   test("no node pool is offered unless the deployment declares some", () => {
     render(<EnvironmentPage environment={environment} />);
     expect(

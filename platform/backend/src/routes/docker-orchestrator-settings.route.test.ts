@@ -31,7 +31,7 @@ describe("saving settings Docker does not have", () => {
   let organizationId: string;
 
   beforeEach(async ({ makeMember, makeOrganization, makeUser }) => {
-    config.orchestrator.dockerEnabled = true;
+    config.orchestrator.backend = "docker";
     // The singleton was built for Kubernetes when this file was loaded.
     vi.spyOn(mcpServerRuntimeManager, "isEnabled", "get").mockReturnValue(
       false,
@@ -62,7 +62,7 @@ describe("saving settings Docker does not have", () => {
   });
 
   afterEach(async () => {
-    config.orchestrator.dockerEnabled = false;
+    config.orchestrator.backend = "kubernetes";
     vi.restoreAllMocks();
     await app.close();
   });
@@ -123,6 +123,29 @@ describe("saving settings Docker does not have", () => {
     });
   });
 
+  test("one more unsupported entry in a saved list is refused", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const envFrom = [{ type: "secret" as const, name: "saved" }];
+    const { id } = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "local",
+      localConfig: { command: "node", envFrom },
+    });
+    const save = (entries: object[]) =>
+      send("PUT", `/api/internal_mcp_catalog/${id}`, {
+        localConfig: { command: "node", envFrom: entries },
+      });
+
+    expect(await save(envFrom)).toMatchObject({ status: 200 });
+    expect(
+      await save([...envFrom, { type: "configMap", name: "added" }]),
+    ).toMatchObject({
+      status: 400,
+      message: expect.stringContaining('"added"'),
+    });
+  });
+
   test("a server cannot move into an environment that needs Kubernetes", async ({
     makeInternalMcpCatalog,
   }) => {
@@ -140,6 +163,26 @@ describe("saving settings Docker does not have", () => {
     expect(
       await send("PUT", `/api/internal_mcp_catalog/${id}`, {
         environmentId: environment.id,
+      }),
+    ).toMatchObject({
+      status: 400,
+      message: expect.stringContaining("Limiting egress"),
+    });
+  });
+
+  test("a server cannot be shared with an environment that needs Kubernetes", async () => {
+    const { id } = await EnvironmentModel.create({
+      organizationId,
+      name: "restricted",
+      networkPolicy: RESTRICTED,
+    });
+
+    expect(
+      await send("POST", "/api/internal_mcp_catalog", {
+        name: "shared",
+        serverType: "local",
+        localConfig: { command: "node" },
+        sharedEnvironmentIds: [id],
       }),
     ).toMatchObject({
       status: 400,
@@ -187,6 +230,35 @@ describe("saving settings Docker does not have", () => {
         networkPolicy: RESTRICTED,
       }),
     ).toMatchObject({ status: 400 });
+  });
+
+  test("an environment cannot drop its own policy for a default that needs Kubernetes", async () => {
+    await OrganizationModel.patch(organizationId, {
+      defaultNetworkPolicy: RESTRICTED,
+    });
+    const { id } = await EnvironmentModel.create({
+      organizationId,
+      name: "open",
+      networkPolicy: { ...RESTRICTED, egressMode: "unrestricted" },
+    });
+
+    expect(
+      await send("PATCH", `/api/environments/${id}`, { networkPolicy: null }),
+    ).toMatchObject({
+      status: 400,
+      message: expect.stringContaining("Limiting egress"),
+    });
+  });
+
+  test("idle hibernation cannot be turned on", async () => {
+    expect(
+      await send("PATCH", "/api/organization/mcp-settings", {
+        mcpIdleHibernationEnabled: true,
+      }),
+    ).toEqual({
+      status: 400,
+      message: "Idle hibernation needs Kubernetes.",
+    });
   });
 
   test("the organization's default policy is held to the same rule", async () => {

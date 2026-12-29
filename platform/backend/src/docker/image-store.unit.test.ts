@@ -41,9 +41,29 @@ describe("ImageStore", () => {
   test("the start right after a pull uses the pulled image", async () => {
     const { client } = fakeEngine({});
     const images = new ImageStore(client);
-    await images.pull("ghcr.io/a/b:latest", []);
+    await images.pull("ghcr.io/a/b:latest", [], "a");
 
-    expect(await images.needsPull("ghcr.io/a/b:latest", "Always")).toBe(false);
+    expect(await images.needsPull("ghcr.io/a/b:latest", "Always", "a")).toBe(
+      false,
+    );
+    // Another catalog item's login has not been tried yet.
+    expect(await images.needsPull("ghcr.io/a/b:latest", "Always", "b")).toBe(
+      true,
+    );
+  });
+
+  test("starts that need the same image at once pull it once", async () => {
+    const { client, attempts } = fakeEngine({});
+    const images = new ImageStore(client);
+
+    await Promise.all([
+      images.pull("ghcr.io/a/b:1", [], "a"),
+      images.pull("ghcr.io/a/b:1", [], "a"),
+    ]);
+    expect(attempts).toHaveLength(1);
+
+    await images.pull("ghcr.io/a/b:1", [], "a");
+    expect(attempts).toHaveLength(2);
   });
 
   test("says so when an image that is never pulled is missing", async () => {
@@ -62,11 +82,15 @@ describe("ImageStore", () => {
       password: "x",
     });
 
-    await new ImageStore(client).pull("registry.example.com:5000/a:1", [
-      login("ghcr.io", "other"),
-      login("registry.example.com:5000", "first"),
-      login("https://registry.example.com:5000/v2/", "second"),
-    ]);
+    await new ImageStore(client).pull(
+      "registry.example.com:5000/a:1",
+      [
+        login("ghcr.io", "other"),
+        login("registry.example.com:5000", "first"),
+        login("https://registry.example.com:5000/v2/", "second"),
+      ],
+      "a",
+    );
 
     expect(attempts).toEqual(["first", "second"]);
   });
@@ -74,13 +98,17 @@ describe("ImageStore", () => {
   test("a login for Docker Hub applies to an image without a registry", async () => {
     const { client, attempts } = fakeEngine({});
 
-    await new ImageStore(client).pull("team/server:1", [
-      {
-        serveraddress: "https://index.docker.io/v1/",
-        username: "hub",
-        password: "x",
-      },
-    ]);
+    await new ImageStore(client).pull(
+      "team/server:1",
+      [
+        {
+          serveraddress: "https://index.docker.io/v1/",
+          username: "hub",
+          password: "x",
+        },
+      ],
+      "a",
+    );
 
     expect(attempts).toEqual(["hub"]);
   });
@@ -89,7 +117,7 @@ describe("ImageStore", () => {
     const { client } = fakeEngine({ accepts: "somebody" });
 
     await expect(
-      new ImageStore(client).pull("ghcr.io/a/b:1", []),
+      new ImageStore(client).pull("ghcr.io/a/b:1", [], "a"),
     ).rejects.toThrow("Could not pull the image ghcr.io/a/b:1: unauthorized");
   });
 });

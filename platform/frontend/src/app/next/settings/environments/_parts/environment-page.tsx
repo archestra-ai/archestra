@@ -58,6 +58,7 @@ import {
 import { cn } from "@/lib/utils/tailwind";
 import { type EgressDraft, EgressFields } from "./egress-fields";
 import { ENVIRONMENTS_HREF, environmentHref } from "./links";
+import { NeedsKubernetes } from "./needs-kubernetes";
 
 type Mode = "create" | "edit" | "default";
 
@@ -197,9 +198,12 @@ export function EnvironmentPage({
     return {
       name: trimmedName,
       // The Default environment has no namespace or node pool of its own:
-      // it uses the organization's Kubernetes defaults.
+      // it uses the organization's Kubernetes defaults. On Docker, where
+      // those are not shown, a namespace left there is removed here.
       ...(mode === "default"
-        ? {}
+        ? changed("namespace")
+          ? { namespace: trimmedNamespace || null }
+          : {}
         : {
             namespace: trimmedNamespace === "" ? null : trimmedNamespace,
             placement: draft.placement || null,
@@ -740,37 +744,6 @@ export function EnvironmentPage({
 }
 
 // === Internal helpers
-
-/** A saved setting Docker cannot apply; all there is to do is remove it. */
-function NeedsKubernetes({
-  setting,
-  onRemove,
-  disabled,
-}: {
-  setting: string;
-  onRemove: () => void;
-  disabled: boolean;
-}) {
-  return (
-    <Notice
-      tone="warning"
-      title={setting}
-      action={
-        <Button
-          type="button"
-          size="sm"
-          onClick={onRemove}
-          disabled={disabled}
-          aria-label={`Remove ${setting}`}
-        >
-          Remove
-        </Button>
-      }
-    >
-      This setting needs Kubernetes, so servers here don't start on Docker.
-    </Notice>
-  );
-}
 
 type Draft = EgressDraft & {
   name: string;

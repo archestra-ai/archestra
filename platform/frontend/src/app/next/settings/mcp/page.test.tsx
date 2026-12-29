@@ -24,6 +24,7 @@ import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import {
   useEnterpriseFeature,
+  useFeature,
   useSmallTeamTier,
 } from "@/lib/config/config.query";
 // SPDX-SnippetEnd
@@ -85,6 +86,7 @@ beforeEach(() => {
     undefined as ReturnType<typeof useSmallTeamTier>,
   );
   // SPDX-SnippetEnd
+  vi.mocked(useFeature).mockReturnValue(undefined as never);
   server.use(
     http.get(`${API}/api/organization`, () => HttpResponse.json(organization)),
     http.patch(`${API}/api/organization/mcp-settings`, async ({ request }) => {
@@ -179,6 +181,16 @@ describe("Settings → MCP", () => {
     await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(hibernation).not.toBeChecked();
     expect(patches).toEqual([]);
+  });
+
+  it("does not offer idle hibernation on Docker", async () => {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "orchestratorBackend" ? "docker" : undefined) as never);
+    renderPage();
+    await screen.findByRole("switch", { name: "Online catalog" });
+    expect(
+      screen.queryByRole("switch", { name: "Idle hibernation" }),
+    ).not.toBeInTheDocument();
   });
 
   it("makes idle hibernation inert without an enterprise licence, leaving the rest editable", async () => {

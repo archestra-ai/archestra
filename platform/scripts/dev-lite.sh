@@ -386,8 +386,8 @@ lite_kubeconfig() {
 }
 
 # The Docker engine this stack runs MCP servers on, or nothing when it does
-# not use Docker. Kept like the kubeconfig, so a reload or a resume from
-# another shell never moves to another engine, where its containers are not.
+# not use Docker. Kept until `down`, so a reload or a resume from another
+# shell never moves to another engine, where its containers are not.
 lite_docker_host() {
   local kept="" backend
   if [ -f "$STATE_DIR/docker-host" ]; then kept="$(cat "$STATE_DIR/docker-host")"; fi
@@ -403,7 +403,7 @@ lite_docker_host() {
   esac
   local given
   given="$(effective_value DOCKER_HOST)"
-  printf '%s' "${given:-${kept:-unix:///var/run/docker.sock}}"
+  printf '%s' "${kept:-${given:-unix:///var/run/docker.sock}}"
 }
 
 set_env_kv() {

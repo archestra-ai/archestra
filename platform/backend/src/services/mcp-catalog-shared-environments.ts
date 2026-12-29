@@ -1,3 +1,4 @@
+import { assertOrchestratorSupportsServer } from "@/docker/settings-check";
 import {
   assertCanAssignEnvironment,
   assertRemoteServerUrlAllowedByNetworkPolicy,
@@ -72,6 +73,16 @@ export async function assertSharedEnvironmentsAcceptable(params: {
         organizationId: params.organizationId,
         userId: params.userId,
         resource: "mcpRegistry",
+      });
+      await assertOrchestratorSupportsServer({
+        // Its own settings were checked with the server itself.
+        next: {
+          serverType: params.server.serverType,
+          localConfig: null,
+          deploymentSpecYaml: null,
+          organizationId: params.organizationId,
+          environmentId,
+        },
       });
     }
     if (added || params.urlChanged) {

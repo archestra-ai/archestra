@@ -613,10 +613,13 @@ export function NetworkPolicyCell({
 }) {
   const { isDocker } = useOrchestrator();
   const egressModeLabel = useEgressModeLabel();
+  const defaultEnvironment = useDefaultEnvironment();
   if (!policy && isDocker) {
     return (
       <span className="text-muted-foreground">
-        {egressModeLabel("unrestricted")}
+        {egressModeLabel(
+          defaultEnvironment.networkPolicy?.egressMode ?? "unrestricted",
+        )}
       </span>
     );
   }

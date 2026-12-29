@@ -7,6 +7,7 @@ import {
   EnvironmentModel,
   InternalMcpCatalogModel,
   McpServerModel,
+  OrganizationModel,
 } from "@/models";
 import { port } from "@/models/ports";
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
@@ -152,16 +153,20 @@ export async function updateEnvironmentAndReconcile(params: {
       ? await EnvironmentModel.findByIdForOrganization(id, organizationId)
       : null;
 
+  // Without a policy of its own it follows the organization's.
+  const inheritedPolicy = networkPolicyChanging
+    ? (await OrganizationModel.getById(organizationId))?.defaultNetworkPolicy
+    : undefined;
   assertOrchestratorSupportsEnvironment({
     next: {
       namespace: data.namespace,
       nodePool: data.placement,
-      networkPolicy: data.networkPolicy,
+      networkPolicy: data.networkPolicy ?? inheritedPolicy,
     },
     previous: {
       namespace: currentEnv?.namespace,
       nodePool: currentEnv?.placement,
-      networkPolicy: currentEnv?.networkPolicy,
+      networkPolicy: currentEnv?.networkPolicy ?? inheritedPolicy,
     },
   });
   if (namespaceChanging && data.namespace != null) {

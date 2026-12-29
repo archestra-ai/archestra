@@ -178,11 +178,18 @@ export class DockerWorkload implements McpWorkload {
         configured: catalogItem.localConfig.imagePullPolicy,
         forceFreshPull: this.freshImage,
       });
-      if (await this.images.needsPull(this.image, policy)) {
+      if (await this.images.needsPull(this.image, policy, catalogItem.id)) {
         return { waitingFor: this.pullImage(params.registryPasswords) };
       }
 
       await this.remove(lease.runFencedMutation);
+      if (this.egress === "open") {
+        // Left from when it was off. Docker has few networks to give.
+        await this.engine.removeClosedNetworks(
+          this.id,
+          lease.runFencedMutation,
+        );
+      }
       await this.create(params);
       return {};
     } catch (error) {
@@ -216,7 +223,7 @@ export class DockerWorkload implements McpWorkload {
     runFencedMutation?: WorkloadLease["runFencedMutation"];
   }): Promise<void> {
     await this.stopDeployment(options);
-    await this.engine.removeClosedNetworks(this.id);
+    await this.engine.removeClosedNetworks(this.id, options?.runFencedMutation);
   }
 
   async waitForDeploymentReady(
@@ -374,10 +381,7 @@ export class DockerWorkload implements McpWorkload {
   }
 
   private get image(): string {
-    return (
-      this.catalogItem?.localConfig?.dockerImage ||
-      config.orchestrator.mcpServerBaseImage
-    );
+    return imageOf(this.catalogItem);
   }
 
   /** What the container runs, or what the next one will. */
@@ -453,6 +457,7 @@ export class DockerWorkload implements McpWorkload {
           this.catalogItem?.localConfig?.imagePullSecrets,
           registryPasswords,
         ),
+        this.catalogItem?.id ?? this.id,
       )
       .catch((error) => {
         this.fail(error);
@@ -548,10 +553,15 @@ export class DockerWorkload implements McpWorkload {
     runFenced?: WorkloadLease["runFencedMutation"],
   ): Promise<void> {
     const { client } = this.engine;
-    for (const { Id } of await this.list()) {
+    const fenced = <T>(mutation: () => Promise<T>) =>
+      runFenced ? runFenced(mutation) : mutation();
+    const containers = await this.list();
+    // Still the owner after listing, so none of these is a successor's. Not
+    // around the stop: that takes seconds and would hold up the renewal.
+    await fenced(async () => {});
+    for (const { Id } of containers) {
       await client.stopContainer(Id, STOP_GRACE_SECONDS);
-      const removal = () => client.removeContainer(Id);
-      await (runFenced ? runFenced(removal) : removal());
+      await fenced(() => client.removeContainer(Id));
     }
     this.container = undefined;
     this.endpointUrl = undefined;
@@ -650,6 +660,14 @@ function withoutRepeats(logs: string): string {
   return logs;
 }
 
+/** What a catalog item's server runs. */
+export function imageOf(catalogItem: InternalMcpCatalog | null): string {
+  return (
+    catalogItem?.localConfig?.dockerImage ||
+    config.orchestrator.mcpServerBaseImage
+  );
+}
+
 const DEFAULT_HTTP_PORT = 8080;
 /** Stands for the logins saved in the catalog item: Docker has no named ones. */
 const CATALOG_LOGINS = "catalog";
@@ -678,6 +696,8 @@ function isUp({ State }: DockerContainer): boolean {
 async function answersHttp(url: string): Promise<boolean> {
   try {
     const response = await fetch(url, {
+      // The server must not send Archestra somewhere else.
+      redirect: "manual",
       signal: AbortSignal.timeout(HTTP_PROBE_TIMEOUT_MS),
     });
     await response.body?.cancel();

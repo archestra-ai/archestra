@@ -483,8 +483,12 @@ export function useResetDeploymentYaml() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (catalogId: string) => {
-      const response = await resetDeploymentYaml({ path: { id: catalogId } });
-      return response.data;
+      const { data, error } = await resetDeploymentYaml({
+        path: { id: catalogId },
+      });
+      // onError below shows the toast.
+      throwOnApiError(error, { toastOnError: false });
+      return data;
     },
     onSuccess: (_data, catalogId) => {
       // Invalidate the main catalog query to refresh the form data

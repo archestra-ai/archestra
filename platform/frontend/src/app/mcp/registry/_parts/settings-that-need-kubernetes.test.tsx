@@ -93,3 +93,17 @@ it("removes a custom deployment YAML from the saved server", async () => {
 
   expect(resetYaml).toHaveBeenCalledWith("server");
 });
+
+it("keeps the YAML while other edits are unsaved, which removing it would lose", async () => {
+  render(
+    <Harness localConfig={{ serviceAccount: "operator" }} hasDeploymentYaml />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Remove Service account operator" }),
+  );
+
+  expect(
+    screen.getByRole("button", { name: "Remove Custom deployment YAML" }),
+  ).toBeDisabled();
+});

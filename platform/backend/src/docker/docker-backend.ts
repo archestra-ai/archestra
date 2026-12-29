@@ -26,7 +26,7 @@ import {
 } from "@/models";
 import { DOCKER_LABELS } from "./container-spec";
 import { DockerEngine } from "./docker-engine";
-import { DockerWorkload } from "./docker-workload";
+import { DockerWorkload, imageOf } from "./docker-workload";
 import { ImageStore, registryLogins } from "./image-store";
 
 /**
@@ -110,19 +110,20 @@ export class DockerRuntimeBackend implements McpRuntimeBackend {
     { fresh }: { fresh: boolean },
   ): Promise<void> {
     const { images } = this;
-    const image = catalogItem?.localConfig?.dockerImage;
-    if (!images || !image) return;
+    if (!images || !catalogItem?.localConfig) return;
+    const image = imageOf(catalogItem);
     const policy = getMcpImagePullPolicy(image, {
-      configured: catalogItem.localConfig?.imagePullPolicy,
+      configured: catalogItem.localConfig.imagePullPolicy,
       forceFreshPull: fresh,
     });
-    if (!(await images.needsPull(image, policy))) return;
+    if (policy !== "Always" && !(await images.needsPull(image, policy))) return;
     await images.pull(
       image,
       registryLogins(
-        catalogItem.localConfig?.imagePullSecrets,
+        catalogItem.localConfig.imagePullSecrets,
         await loadRegistryPasswords(catalogItem),
       ),
+      catalogItem.id,
     );
   }
 
@@ -236,30 +237,43 @@ export class DockerRuntimeBackend implements McpRuntimeBackend {
         .filter((id): id is string => Boolean(id)),
     );
     for (const id of ids) {
-      if (await isInstalled(id)) continue;
-      await McpDeploymentLeaseModel.withLeaseWhenAvailable(
-        {
-          scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
-          key: physicalKeyOf(id),
-          timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
-        },
-        async (lease) => {
-          // An install may have finished while this waited for the lease.
-          if (await isInstalled(id)) return;
-          const containers = await client.listContainers(
-            await engine.ownLabels({ [DOCKER_LABELS.workload]: id }),
-          );
-          for (const { Id, Names } of containers) {
-            logger.info(
-              { container: Names[0], workloadId: id },
-              "Removing the container of an MCP server that is not installed",
-            );
-            await lease.runFencedMutation(() => client.removeContainer(Id));
-          }
-          await engine.removeClosedNetworks(id);
-        },
-      );
+      // One that cannot be removed now must not keep the others.
+      await this.removeOrphan(id).catch((error) => {
+        logger.warn(
+          { err: error, workloadId: id },
+          "Failed to remove what an uninstalled MCP server left in Docker",
+        );
+      });
     }
+  }
+
+  private async removeOrphan(id: string): Promise<void> {
+    if (await isInstalled(id)) return;
+    const engine = this.requireEngine();
+    await McpDeploymentLeaseModel.withLeaseWhenAvailable(
+      {
+        scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
+        key: physicalKeyOf(id),
+        timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
+      },
+      async (lease) => {
+        // An install may have finished while this waited for the lease.
+        if (await isInstalled(id)) return;
+        const containers = await engine.client.listContainers(
+          await engine.ownLabels({ [DOCKER_LABELS.workload]: id }),
+        );
+        for (const { Id, Names } of containers) {
+          logger.info(
+            { container: Names[0], workloadId: id },
+            "Removing the container of an MCP server that is not installed",
+          );
+          await lease.runFencedMutation(() =>
+            engine.client.removeContainer(Id),
+          );
+        }
+        await engine.removeClosedNetworks(id, lease.runFencedMutation);
+      },
+    );
   }
 
   private async watchEvents(signal: AbortSignal): Promise<void> {

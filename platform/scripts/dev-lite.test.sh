@@ -315,6 +315,7 @@ docker_start() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/docker-$1"; mkdir -p 
 out="$(docker_start given export ARCHESTRA_ORCHESTRATOR_BACKEND=docker DOCKER_HOST=unix:///mine.sock ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig")"
 check "on Docker the backend gets the engine and no kubeconfig" grep -qx "ARCHESTRA_ORCHESTRATOR_BACKEND=docker ARCHESTRA_ORCHESTRATOR_ENABLED=true DOCKER_HOST=unix:///mine.sock off" <<<"$out"
 check "a reload without the variables keeps the engine" grep -q "BACKEND=docker .*DOCKER_HOST=unix:///mine.sock" <<<"$(docker_start given true)"
+check "a reload from a shell with another DOCKER_HOST keeps it too" grep -q "BACKEND=docker .*DOCKER_HOST=unix:///mine.sock" <<<"$(docker_start given export DOCKER_HOST=unix:///other.sock ARCHESTRA_ORCHESTRATOR_BACKEND=docker)"
 check "a resume keeps it whatever its caller's environment says" grep -q "BACKEND=docker .*DOCKER_HOST=unix:///mine.sock" <<<"$(docker_start given export STACK_AS_KEPT=1 DOCKER_HOST=unix:///other.sock ARCHESTRA_ORCHESTRATOR_BACKEND=kubernetes)"
 check "choosing Kubernetes again leaves Docker" grep -q "BACKEND=kubernetes" <<<"$(docker_start given export ARCHESTRA_ORCHESTRATOR_BACKEND=kubernetes)"
 check "and forgets the engine" grep -q "BACKEND=kubernetes" <<<"$(docker_start given true)"

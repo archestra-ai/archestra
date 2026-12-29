@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import type { Socket } from "node:net";
+import { isIP, type Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough, type Writable } from "node:stream";
@@ -104,7 +104,12 @@ export class DockerClient {
     const output = new PassThrough();
     const chunks: Buffer[] = [];
     output.on("data", (chunk: Buffer) => chunks.push(chunk));
-    await this.streamLogs(id, { lines, follow: false, output });
+    await this.streamLogs(id, {
+      lines,
+      follow: false,
+      output,
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+    });
     return Buffer.concat(chunks).toString("utf8");
   }
 
@@ -472,6 +477,8 @@ export function resolveDockerEndpoint(
     connect: {
       host: hostname,
       port: Number(url.port) || (tls ? 2376 : 2375),
+      // Otherwise Node checks the certificate against the Host header.
+      ...(tls && !isIP(hostname) && { servername: hostname }),
       ...(tls &&
         readCertificates(
           env.DOCKER_CERT_PATH || path.join(os.homedir(), ".docker"),
@@ -490,7 +497,7 @@ export class DockerApiError extends Error {
   }
 }
 
-function isDockerNotFoundError(error: unknown): boolean {
+export function isDockerNotFoundError(error: unknown): boolean {
   return error instanceof DockerApiError && error.status === 404;
 }
 

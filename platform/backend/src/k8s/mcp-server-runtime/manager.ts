@@ -396,7 +396,11 @@ export class McpServerRuntimeManager {
       // Errors are fatal by design — churn-prevention outranks runtime
       // availability.
       try {
-        await this.adoptDeploymentNames({ localServers, localCatalogItems });
+        // Names are frozen from live Deployments. Docker finds containers by
+        // label, and a name guessed there would misname a real Deployment.
+        if (this.kubernetes) {
+          await this.adoptDeploymentNames({ localServers, localCatalogItems });
+        }
         this.resolveDeploymentNamesAdopted();
       } catch (error) {
         this.rejectDeploymentNamesAdopted(
@@ -857,20 +861,19 @@ export class McpServerRuntimeManager {
       if (options?.transitionLease) {
         // The caller holds the lease until the server runs, so nobody else
         // could finish this start later.
-        const { waitingFor } = await start(options.transitionLease);
-        if (waitingFor) {
-          await waitingFor;
-          await start(options.transitionLease);
-        }
+        const lease = options.transitionLease;
+        const { waitingFor } = await start(lease);
+        if (waitingFor) await startAfter(waitingFor, () => start(lease));
       } else {
-        const startWithLease = () =>
+        const startWithLease = (isWanted = async () => true) =>
           McpDeploymentLeaseModel.withLeaseWhenAvailable(
             {
               scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
               key: this.backend.physicalKey(workload),
               timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
             },
-            start,
+            async (lease): Promise<StartedWorkload> =>
+              (await isWanted()) ? start(lease) : {},
           );
         const { waitingFor } = await startWithLease();
         if (waitingFor) {
@@ -2921,7 +2924,7 @@ export class McpServerRuntimeManager {
       teardown.outcome === "unverified"
         ? {
             outcome: "not-ready",
-            reason: `the old deployment teardown could not be verified; rebuild was skipped to avoid serving old and new pods together (${teardown.reason})`,
+            reason: `the old deployment teardown could not be verified; rebuild was skipped to avoid running the old and the new server together (${teardown.reason})`,
           }
         : await this.rebuildAfterHardReset({
             mcpServer,
@@ -3346,6 +3349,7 @@ export class McpServerRuntimeManager {
    * mid-reset would scale a Deployment the reset is in the middle of rebuilding.
    */
   private get hibernatableDeployments(): ReadonlyMap<string, K8sDeployment> {
+    if (!this.kubernetes) return new Map();
     if (this.hardResetInFlightByPhysicalKey.size === 0) {
       return this.mcpServerIdToDeploymentMap as Map<string, K8sDeployment>;
     }
@@ -3524,18 +3528,16 @@ export class McpServerRuntimeManager {
     mcpServerId: string;
     workload: McpWorkload;
     waitingFor: Promise<void>;
-    start: () => Promise<StartedWorkload>;
+    /** Asks `isWanted` once it holds the lease. */
+    start: (isWanted: () => Promise<boolean>) => Promise<StartedWorkload>;
   }): void {
     const { mcpServerId, workload, waitingFor, start } = params;
-    const finish = async () => {
-      await waitingFor;
-      const isCurrent =
-        this.mcpServerIdToDeploymentMap.get(mcpServerId) === workload &&
-        (await McpServerModel.findById(mcpServerId));
-      if (isCurrent) await start();
-    };
+    // An uninstall drops the workload under the same lease, before its row.
+    const isWanted = async () =>
+      this.mcpServerIdToDeploymentMap.get(mcpServerId) === workload &&
+      Boolean(await McpServerModel.findById(mcpServerId));
     trackBackgroundWork(
-      finish()
+      startAfter(waitingFor, () => start(isWanted))
         .catch((error) => {
           logger.error({ err: error, mcpServerId }, "MCP server did not start");
         })
@@ -3653,6 +3655,25 @@ export class McpServerRuntimeManager {
     this.watchRefreshDebounceTimer.unref?.();
   }
 }
+
+/** Runs a start again once what it had to wait for is there. */
+async function startAfter(
+  waitingFor: Promise<void>,
+  start: () => Promise<StartedWorkload>,
+): Promise<StartedWorkload> {
+  let missing: Promise<void> | undefined = waitingFor;
+  for (let attempt = 0; missing; attempt++) {
+    // Something keeps removing what was just fetched, such as an image prune.
+    if (attempt === MAX_WAITS_PER_START) {
+      throw new Error("The server's image keeps disappearing before it starts");
+    }
+    await missing;
+    ({ waitingFor: missing } = await start());
+  }
+  return {};
+}
+
+const MAX_WAITS_PER_START = 3;
 
 function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values));

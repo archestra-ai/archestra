@@ -5,13 +5,20 @@ import type { DockerClient, DockerRegistryAuth } from "./docker-client";
 
 /** Brings the images servers need onto the Docker host. */
 export class ImageStore {
+  /** By catalog item too: one item's login says nothing about another's. */
   private readonly pulledAt = new Map<string, number>();
+  private readonly pulls = new Map<string, Promise<void>>();
 
   constructor(private readonly client: DockerClient) {}
 
   /** Whether a server cannot start before `pull` has run. */
-  async needsPull(image: string, policy: ImagePullPolicy): Promise<boolean> {
-    const age = Date.now() - (this.pulledAt.get(image) ?? 0);
+  async needsPull(
+    image: string,
+    policy: ImagePullPolicy,
+    catalogId?: string,
+  ): Promise<boolean> {
+    const key = `${catalogId} ${image}`;
+    const age = Date.now() - (this.pulledAt.get(key) ?? 0);
     const present = Boolean(await this.client.inspectImage(image));
     if (present) return policy === "Always" && age > PULLED_JUST_NOW_MS;
     if (policy === "Never") {
@@ -22,7 +29,28 @@ export class ImageStore {
     return true;
   }
 
-  async pull(image: string, logins: DockerRegistryAuth[]): Promise<void> {
+  /** Installs that share a catalog item share a pull that is under way. */
+  pull(
+    image: string,
+    logins: DockerRegistryAuth[],
+    catalogId: string,
+  ): Promise<void> {
+    const key = `${catalogId} ${image}`;
+    const running = this.pulls.get(key);
+    if (running) return running;
+    const pull = this.pullNow(image, logins)
+      .then(() => {
+        this.pulledAt.set(key, Date.now());
+      })
+      .finally(() => this.pulls.delete(key));
+    this.pulls.set(key, pull);
+    return pull;
+  }
+
+  private async pullNow(
+    image: string,
+    logins: DockerRegistryAuth[],
+  ): Promise<void> {
     const matching = logins.filter(
       ({ serveraddress }) => registryHost(serveraddress) === registryOf(image),
     );
@@ -32,7 +60,6 @@ export class ImageStore {
     for (const auth of matching.length > 0 ? matching : [undefined]) {
       try {
         await this.client.pullImage({ reference: image, auth });
-        this.pulledAt.set(image, Date.now());
         logger.info(
           { image, durationMs: Date.now() - startedAt },
           "Pulled MCP server image",

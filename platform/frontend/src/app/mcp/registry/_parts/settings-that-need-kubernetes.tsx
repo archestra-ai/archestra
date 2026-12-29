@@ -25,6 +25,9 @@ export function SettingsThatNeedKubernetes({
     "localConfig.envFrom",
     "localConfig.imagePullSecrets",
   ]);
+  // Removing the YAML saves at once and reloads the form, so edits not saved
+  // yet would be lost.
+  const { isDirty } = form.formState;
   const edited = { shouldDirty: true };
   const isExisting = ({ source }: { source: string }) => source === "existing";
 
@@ -34,7 +37,8 @@ export function SettingsThatNeedKubernetes({
         <NeedsKubernetesNotice
           setting="Custom deployment YAML"
           onRemove={() => resetYaml.mutate(catalogId)}
-          disabled={resetYaml.isPending}
+          disabled={resetYaml.isPending || isDirty}
+          hint={isDirty ? "Save your other changes to remove it." : undefined}
         />
       )}
       {serviceAccount && serviceAccount !== "default" && (

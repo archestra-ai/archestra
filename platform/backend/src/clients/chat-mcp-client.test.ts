@@ -83,6 +83,9 @@ vi.mock("@/services/identity-providers/session-token", () => ({
 }));
 
 beforeEach(() => {
+  // Tests run in random order, and some leave the gateway connect succeeding.
+  mockConnect.mockReset();
+  mockConnect.mockRejectedValue(new Error("Connection closed"));
   vi.mocked(mcpClient.executeToolCallForOwner).mockReset();
   vi.mocked(mcpClient.resolveUiAppInstallIdForCaller).mockReset();
   vi.mocked(mcpClient.resolveUiAppInstallIdForCaller).mockResolvedValue(null);

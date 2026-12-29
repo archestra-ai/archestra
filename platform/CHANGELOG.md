@@ -1,5 +1,88 @@
 # Changelog
 
+## [1.6.0-rc.10](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.9...platform-v1.6.0-rc.10) (2026-12-25)
+
+
+### Features
+
+* **credentials:** keep SSH keys in the egress sidecar ([#13038](https://github.com/archestra-ai/archestra/issues/13038)) ([52641a1](https://github.com/archestra-ai/archestra/commit/52641a181d5e19cb1944687ca9029df47d5a1dac))
+* **helm:** keep everyone but the platform out of the credential sidecar ([#13029](https://github.com/archestra-ai/archestra/issues/13029)) ([ec9d9ad](https://github.com/archestra-ai/archestra/commit/ec9d9adccece8d79ced1a7668b90de53ab67effe))
+* keep credentials out of agent runs and MCP servers with an egress sidecar ([#13003](https://github.com/archestra-ai/archestra/issues/13003)) ([4866f58](https://github.com/archestra-ai/archestra/commit/4866f58630e5d6bc62ea004d17306acb55e4ded2))
+* model pools for the organization default model and Guardrails models ([#13035](https://github.com/archestra-ai/archestra/issues/13035)) ([36adeae](https://github.com/archestra-ai/archestra/commit/36adeaec89416a8953617dc42d5fc15178df851e))
+
+
+### Bug Fixes
+
+* **backend:** retry a briefly refused chat MCP Gateway connect, and keep its cause ([#13024](https://github.com/archestra-ai/archestra/issues/13024)) ([658dbc6](https://github.com/archestra-ai/archestra/commit/658dbc64fdfccfbca78c8bb3374cb0109178e005))
+* **chatops:** stop showing every Slack runtime run as an answer in progress once it starts ([#13037](https://github.com/archestra-ai/archestra/issues/13037)) ([96bfcf5](https://github.com/archestra-ai/archestra/commit/96bfcf55189953c5185427c103c3f7d16a3b061a))
+* **chat:** send MCP tool images over 24 KB to the model as images ([#13026](https://github.com/archestra-ai/archestra/issues/13026)) ([c0d2a91](https://github.com/archestra-ai/archestra/commit/c0d2a911f5150d55e13fc00ccc99a6fd11b194a5))
+* **credentials:** keep a host pattern OpenAI refuses out of the credential tools ([#13042](https://github.com/archestra-ai/archestra/issues/13042)) ([54d042b](https://github.com/archestra-ai/archestra/commit/54d042bd7bd1923419c95015c60b26fb3066fbeb))
+* **frontend:** don't report the backend still starting as an API failure ([#13018](https://github.com/archestra-ai/archestra/issues/13018)) ([a27df63](https://github.com/archestra-ai/archestra/commit/a27df6358568522d1a65eac92b73bfc30d7d9932))
+* **grafana:** lay out the collapsed PostgreSQL row in Platform Health ([#13019](https://github.com/archestra-ai/archestra/issues/13019)) ([1c3585a](https://github.com/archestra-ai/archestra/commit/1c3585a48b4e97242d0aaee1e2fdd393c50fb524))
+* **grafana:** prefer exporter-provided storage capacity for PostgreSQL size ([#13022](https://github.com/archestra-ai/archestra/issues/13022)) ([376a39a](https://github.com/archestra-ai/archestra/commit/376a39aabe5e5aee0c5d71d2045248c062ea23fe))
+* **guardrails:** the Google Workspace battery checks what a write holds and whose text it reads ([#13015](https://github.com/archestra-ai/archestra/issues/13015)) ([1ddb63a](https://github.com/archestra-ai/archestra/commit/1ddb63a6e82f242b553685b03c0a30d8565c6d91))
+* **nocturne:** tell the Curator why an earlier run hid a proposal ([#13011](https://github.com/archestra-ai/archestra/issues/13011)) ([2922477](https://github.com/archestra-ai/archestra/commit/2922477e0591b9994ae85b17bbd242bbc2e2fadd))
+* **security:** drop the hardcoded product name from MCP credential guard errors ([#13039](https://github.com/archestra-ai/archestra/issues/13039)) ([ad11829](https://github.com/archestra-ai/archestra/commit/ad11829a28bcc32a21e67221605a4af298a3f583))
+* **security:** keep platform credentials out of MCP server deployment settings ([#10483](https://github.com/archestra-ai/archestra/issues/10483)) ([f67e7a8](https://github.com/archestra-ai/archestra/commit/f67e7a85005c7959794da598f54ec6c7b53a7804))
+
+
+### Miscellaneous Chores
+
+* **guardrails:** pin OpenAPPA 32889e80 with battery check --tools and skill refs ([#13013](https://github.com/archestra-ai/archestra/issues/13013)) ([eeb7075](https://github.com/archestra-ai/archestra/commit/eeb7075abb667056238760045ec414679e469273))
+* update agent runtime CLIs ([#13009](https://github.com/archestra-ai/archestra/issues/13009)) ([2b5d274](https://github.com/archestra-ai/archestra/commit/2b5d2742742a8a8c0626b0836977b15cdecd1d1c))
+* update upstream Playwright MCP ([#13010](https://github.com/archestra-ai/archestra/issues/13010)) ([2c912db](https://github.com/archestra-ai/archestra/commit/2c912db367dd4ea91dc889ee7a071415387e2887))
+
+## [1.6.0-rc.9](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.8...platform-v1.6.0-rc.9) (2026-12-25)
+
+
+### Features
+
+* **connect:** connect Antigravity with the archestra program on macOS, Linux and Windows ([#12935](https://github.com/archestra-ai/archestra/issues/12935)) ([9cf03ad](https://github.com/archestra-ai/archestra/commit/9cf03ad25e9ccce403d382663fa878b6106a11b4))
+* **mcp:** sign in from a private network with a public client metadata document URL ([#12964](https://github.com/archestra-ai/archestra/issues/12964)) ([1dced7b](https://github.com/archestra-ai/archestra/commit/1dced7be8115b7d19a7f42b12bfa3863e3bc2e00))
+* **nocturne:** keep an open proposal only when the problem is still there ([#13004](https://github.com/archestra-ai/archestra/issues/13004)) ([287a8f7](https://github.com/archestra-ai/archestra/commit/287a8f7c89f52a20c19d7a88a0051e8bb231f8ba))
+* **nocturne:** replace an open proposal only when the new one gives people more ([#12982](https://github.com/archestra-ai/archestra/issues/12982)) ([6c8b5d8](https://github.com/archestra-ai/archestra/commit/6c8b5d8ef80270a368b322fba3aaaeec62677f05))
+* **slack:** attach files the agent saves to the thread, and support rich replies ([#12966](https://github.com/archestra-ai/archestra/issues/12966)) ([d64d59d](https://github.com/archestra-ai/archestra/commit/d64d59d5550ca77ecb2068f4af20c80f53601bd2))
+
+
+### Bug Fixes
+
+* **agent-runtime:** approve a run's guardrail reviews on its run page, not from inside the run ([#12888](https://github.com/archestra-ai/archestra/issues/12888)) ([6bab559](https://github.com/archestra-ai/archestra/commit/6bab559ff180437538f70dfaa81eb36f99a7035a))
+* **auth:** refresh the linked IdP token after a re-login without a refresh token expiry ([#12942](https://github.com/archestra-ai/archestra/issues/12942)) ([6762e67](https://github.com/archestra-ai/archestra/commit/6762e6778873afe41f79b6af180dd293db7f4483))
+* **auth:** sync SSO role and teams when a sign-in accepts an invitation ([#12915](https://github.com/archestra-ai/archestra/issues/12915)) ([3d1f959](https://github.com/archestra-ai/archestra/commit/3d1f959335dc356020fe41767b578a8aeca08302))
+* **backend:** explain refused attachment downloads, stop reporting deliberate 501s ([#12981](https://github.com/archestra-ai/archestra/issues/12981)) ([bf7e941](https://github.com/archestra-ai/archestra/commit/bf7e941d43a9d01806e44b3c672b5cdab8e867e7))
+* **backend:** give exhausted accounts, missing keys and unreachable GitHub their own errors ([#12938](https://github.com/archestra-ai/archestra/issues/12938)) ([b8c24b1](https://github.com/archestra-ai/archestra/commit/b8c24b14a9a6f2db3ddef54e63a586edd783ca1b))
+* **backend:** say why run files, Teams activities, page documents and resumes failed ([#12971](https://github.com/archestra-ai/archestra/issues/12971)) ([5ed14d1](https://github.com/archestra-ai/archestra/commit/5ed14d1932aa2855d6529696396fe52ba0bc3b26))
+* **backend:** vacuum interactions and mcp_tool_calls often enough for index-only Last active reads ([#12972](https://github.com/archestra-ai/archestra/issues/12972)) ([6f178ba](https://github.com/archestra-ai/archestra/commit/6f178baa2249514505066ba09403d6d6a89e0138))
+* **chat:** name built-in tools in full in messages to the model ([#12927](https://github.com/archestra-ai/archestra/issues/12927)) ([ddb3412](https://github.com/archestra-ai/archestra/commit/ddb3412650228a1eb7e687f9286f7db0ac2ca72b))
+* **chatops:** reject Slack tokens of two different apps on save ([#12919](https://github.com/archestra-ai/archestra/issues/12919)) ([fb423e7](https://github.com/archestra-ai/archestra/commit/fb423e73497f74454a6313962d7a3fda13a5fa7b))
+* **ci:** update the nocturne addon smoke and refresh the release images' OS packages ([#13007](https://github.com/archestra-ai/archestra/issues/13007)) ([0cfd03a](https://github.com/archestra-ai/archestra/commit/0cfd03a85facb82b814623385336d72e7e5975e2))
+* **connect:** set an app up again when its setup ended with a deleted provider key ([#12932](https://github.com/archestra-ai/archestra/issues/12932)) ([ec7efbe](https://github.com/archestra-ai/archestra/commit/ec7efbe0ee6d4a85e7d12adb23bb84d9bc0b39e1))
+* **connect:** stop showing an app as connected when its setup no longer works ([#12946](https://github.com/archestra-ai/archestra/issues/12946)) ([32653c8](https://github.com/archestra-ai/archestra/commit/32653c8643ee89b367498bd12f7f04b388de826a))
+* **credentials:** connect GitHub accounts whose login has an underscore ([#12954](https://github.com/archestra-ai/archestra/issues/12954)) ([4bf6453](https://github.com/archestra-ai/archestra/commit/4bf645319621cddcf7543f74fb99b058caa29904))
+* **docker:** bound the quickstart's wait for the KinD network agent ([#12882](https://github.com/archestra-ai/archestra/issues/12882)) ([eb5142c](https://github.com/archestra-ai/archestra/commit/eb5142c94938cffbbe2c05ba358e14be549800e0))
+* **guardrails:** a battery on several servers says which shared key it lacks ([#12978](https://github.com/archestra-ai/archestra/issues/12978)) ([0128fd2](https://github.com/archestra-ai/archestra/commit/0128fd2b5baecb3482e329f6917fff27562c6ff0))
+* **guardrails:** simplify Credentials section in battery dialog ([#12926](https://github.com/archestra-ai/archestra/issues/12926)) ([580bc6c](https://github.com/archestra-ai/archestra/commit/580bc6c9e3e41daf49db38d1f21afffc0d933dd3))
+* **guardrails:** the Google Workspace service account key checks everyone's files where it is set ([#12931](https://github.com/archestra-ai/archestra/issues/12931)) ([a51cb48](https://github.com/archestra-ai/archestra/commit/a51cb488712fc6ba1718b555f6b7e52321cf02da))
+* **helm:** warn when the connection budget leaves a backend pod under 5 query connections ([#12980](https://github.com/archestra-ai/archestra/issues/12980)) ([921910a](https://github.com/archestra-ai/archestra/commit/921910a5edb593eab63886682e045b8de50c23a5))
+* **knowledge:** fit search results to the chat size limit by leaving out whole hits ([#12917](https://github.com/archestra-ai/archestra/issues/12917)) ([f5944e0](https://github.com/archestra-ai/archestra/commit/f5944e0031b6ab11a610dbcdee95b16dc332ac76))
+* **knowledge:** index Notion tables, links, media, database properties and deep blocks ([#12953](https://github.com/archestra-ai/archestra/issues/12953)) ([2486b6c](https://github.com/archestra-ai/archestra/commit/2486b6ca35c67059e075bcea33e3088c67e20c47))
+* **llm-costs:** price Bedrock models at the configured region's AWS rate ([#12916](https://github.com/archestra-ai/archestra/issues/12916)) ([8d2c595](https://github.com/archestra-ai/archestra/commit/8d2c595d55d9cb83065373f61c960d2997d83cac))
+* **mcp:** discover OAuth metadata for server URLs with a query string ([#12913](https://github.com/archestra-ai/archestra/issues/12913)) ([4952d15](https://github.com/archestra-ai/archestra/commit/4952d15225def478c965108ee50af538828683a4))
+* **nocturne:** decide on an insight before seeing its open proposal ([#12937](https://github.com/archestra-ai/archestra/issues/12937)) ([ab53b75](https://github.com/archestra-ai/archestra/commit/ab53b756ef61a7b8fbad2a77e7d078db1ba89e4a))
+* **nocturne:** hide an open proposal only when none of its insights needs it ([#12949](https://github.com/archestra-ai/archestra/issues/12949)) ([7b2dd8e](https://github.com/archestra-ai/archestra/commit/7b2dd8e6a927ada15d28db9e6404e1412c7633bd))
+
+
+### Performance Improvements
+
+* **mcp-gateway:** copy each built-in tool schema once ([#12936](https://github.com/archestra-ai/archestra/issues/12936)) ([ab061cc](https://github.com/archestra-ai/archestra/commit/ab061cc9d8a03c8bf0efe596dc1f45324193d8f5))
+
+
+### Miscellaneous Chores
+
+* **deps:** remove expired release-age exceptions ([#12873](https://github.com/archestra-ai/archestra/issues/12873)) ([e7e4163](https://github.com/archestra-ai/archestra/commit/e7e4163730c0ecb82481fbe3335a084a87765c2d))
+* **guardrails:** pin OpenAPPA with the updated appa-battery skill ([#13005](https://github.com/archestra-ai/archestra/issues/13005)) ([eb9973e](https://github.com/archestra-ai/archestra/commit/eb9973e6107c3aeff75f8389959ac04430113cfc))
+* update agent runtime CLIs ([#12939](https://github.com/archestra-ai/archestra/issues/12939)) ([54b3935](https://github.com/archestra-ai/archestra/commit/54b39352ad2b6e92053b036e19f7d72d47f0d98e))
+
 ## [1.6.0-rc.8](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.7...platform-v1.6.0-rc.8) (2026-12-23)
 
 

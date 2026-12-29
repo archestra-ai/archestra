@@ -500,8 +500,16 @@ describe("battery helper bridge", () => {
        * that is sent one argument of the call and not its name.
        */
       namesNoTool: "nothing" | "audience" | "check" = "nothing",
+      /** A sanitizer of a result reads each person's own key too. */
+      cleansResults = false,
     ) => {
       const listsAudience = namesNoTool === "audience";
+      const cleaner = cleansResults
+        ? `[[policy.sanitizer]]\nname = "acme.clean"\non = ["tool_output"]\n[policy.sanitizer.permits]\ntrust = { from = "suspicious", to = "trusted" }\n[policy.deployment]\nconfined_results = ["mcp/acme/own"]\n`
+        : "";
+      const cleanerBinding = cleansResults
+        ? `[externals.sanitizers."acme.clean"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n`
+        : "";
       const annotators = ["acme.own", "acme.address", "acme.everyone"];
       const declared = annotators
         .map(
@@ -524,7 +532,7 @@ describe("battery helper bridge", () => {
           { path: "look.py", text: "print('{}')\n" },
           {
             path: "multi-user.toml",
-            text: `${base}${declared}[externals.annotators."acme.own"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}[externals.annotators."acme.address"]\ncommand = ["python3", "look.py"]\nprincipal = true\n[externals.annotators."acme.everyone"]\ncommand = ["python3", "look.py"]\ntoken_env = "${URL_VARIABLE}"\n${listsAudience ? `[externals.audience.acme]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}selectors = [{ template = "members" }]\n` : ""}`,
+            text: `${base}${declared}${cleaner}${cleanerBinding}[externals.annotators."acme.own"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}[externals.annotators."acme.address"]\ncommand = ["python3", "look.py"]\nprincipal = true\n[externals.annotators."acme.everyone"]\ncommand = ["python3", "look.py"]\ntoken_env = "${URL_VARIABLE}"\n${listsAudience ? `[externals.audience.acme]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}selectors = [{ template = "members" }]\n` : ""}`,
           },
         ],
       });
@@ -941,6 +949,48 @@ describe("battery helper bridge", () => {
         expect(await ask(call("other"))).toMatchObject({ statusCode: 409 });
       });
 
+      test("a check of a result uses the connection to the server whose tool returned it", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+        makeSecret,
+        makeMcpServer,
+      }) => {
+        const ask = await installOnTwo(
+          { makeInternalMcpCatalog, makeTool, makeSecret, makeMcpServer },
+          true,
+        );
+        // A sanitizer is sent the name of the tool beside the result.
+        const result = (prefix: string) => ({
+          version: 1,
+          kind: "sanitizer",
+          artifact: { tool: `mcp/${prefix}/own`, arguments: {}, body: "" },
+        });
+        for (const prefix of ["docs", "sheets"])
+          expect(await ask(result(prefix))).toMatchObject({
+            statusCode: 200,
+            own: `key-for-${prefix}`,
+          });
+        // A sanitizer of something else names no tool. A sanitizer and an
+        // authority are also asked about the tools of other servers. No
+        // connection is the person's own for those, so the shared key answers.
+        const unnamed = {
+          version: 1,
+          kind: "sanitizer",
+          artifact: { body: "" },
+        };
+        const judged = {
+          version: 1,
+          kind: "authority",
+          artifact: { tool: "mcp/other/own", arguments: {}, requirements: [] },
+        };
+        for (const about of [unnamed, result("other"), judged])
+          expect(await ask(about)).toMatchObject({
+            statusCode: 200,
+            own: undefined,
+            shared: "shared-key",
+          });
+      });
+
       test("a question about no call is for the shared key alone", async ({
         makeInternalMcpCatalog,
         makeTool,
@@ -1297,6 +1347,7 @@ describe("battery helper bridge", () => {
         battery: {
           sharedServesAll: boolean;
           namesNoTool: "nothing" | "audience" | "check";
+          cleansResults?: boolean;
         },
       ) => {
         // Its scripts run in the sandbox, so only a deployment with one takes
@@ -1314,6 +1365,7 @@ describe("battery helper bridge", () => {
         const packageHash = await uploadAcme(
           battery.sharedServesAll,
           battery.namesNoTool,
+          battery.cleansResults,
         );
         const lacks = async () =>
           (
@@ -1398,6 +1450,24 @@ describe("battery helper bridge", () => {
         const { attachTo } = await attaching(
           { makeInternalMcpCatalog, makeTool },
           { sharedServesAll: false, namesNoTool: "nothing" },
+        );
+        expect(await attachTo("acme_one")).toBeNull();
+        expect(await attachTo("acme_two")).toBeNull();
+      });
+
+      test("nothing, where a sanitizer of a result reads each person's key", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+      }) => {
+        // A sanitizer of a result is sent the name of the tool that returned
+        // it, which says whose connection to read.
+        const { attachTo } = await attaching(
+          { makeInternalMcpCatalog, makeTool },
+          {
+            sharedServesAll: false,
+            namesNoTool: "nothing",
+            cleansResults: true,
+          },
         );
         expect(await attachTo("acme_one")).toBeNull();
         expect(await attachTo("acme_two")).toBeNull();

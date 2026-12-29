@@ -9,6 +9,7 @@ import {
   TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_SKILLS_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_WORKLOAD_PLACEMENT_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
 import { updateAgentSettings } from "@/agents/organization-agent-settings";
@@ -22,11 +23,13 @@ import {
   updateMcpSettings,
   updateSecuritySettings,
   updateSkillsSettings,
+  updateWorkloadPlacement,
 } from "@/services/organization-settings";
 import {
   UpdateAgentSettingsSchema,
   UpdateConnectionSettingsSchema,
   UpdateDefaultEnvironmentSchema,
+  UpdateWorkloadPlacementSchema,
   UpdateIntegrationSettingsSchema,
   UpdateKnowledgeSettingsSchema,
   UpdateAuthSettingsSchema,
@@ -143,7 +146,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME,
     title: "Update Agent Settings",
-    description: `Change the agent settings: the default model with its provider key, or auto routing; the fast and smart models; the default agent; skill slash commands; and the Agent Runtime tiers. A tier still used by agents cannot be removed. ${PATCH_NOTE}`,
+    description: `Change the agent settings: the default model with its provider key, a model pool, or auto routing; the fast and smart models; the default agent; skill slash commands; and the Agent Runtime tiers. A tier still used by agents cannot be removed. ${PATCH_NOTE}`,
     schema: UpdateAgentSettingsSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);
@@ -188,6 +191,24 @@ const registry = defineArchestraTools([
       return callService("updating the default environment", async () =>
         settingsResult(
           await updateDefaultEnvironment({
+            organizationId: caller.organizationId,
+            body: args,
+          }),
+        ),
+      );
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_UPDATE_WORKLOAD_PLACEMENT_SHORT_NAME,
+    title: "Update Workload Placement",
+    description: `Change where the organization's pods run when nothing more specific says: the namespace and node pool for Agent Runtime pods, the node pool for privileged runs, and the node pool for self-hosted MCP servers. An Agent's own choice and its environment's come first. Changing the MCP server node pool restarts the MCP servers that follow it. Fields left out keep their value; null clears one. Requires the environment:update permission.`,
+    schema: UpdateWorkloadPlacementSchema,
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("updating workload placement", async () =>
+        settingsResult(
+          await updateWorkloadPlacement({
             organizationId: caller.organizationId,
             body: args,
           }),

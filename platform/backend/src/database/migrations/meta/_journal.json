@@ -5055,6 +5055,41 @@
       "when": 1798126448139,
       "tag": "0721_loud_karen_page",
       "breakpoints": true
+    },
+    {
+      "idx": 722,
+      "version": "7",
+      "when": 1798204739480,
+      "tag": "0722_confused_war_machine",
+      "breakpoints": true
+    },
+    {
+      "idx": 723,
+      "version": "7",
+      "when": 1798209633544,
+      "tag": "0723_material_skullbuster",
+      "breakpoints": true
+    },
+    {
+      "idx": 724,
+      "version": "7",
+      "when": 1798401929865,
+      "tag": "0724_needy_swordsman",
+      "breakpoints": true
+    },
+    {
+      "idx": 725,
+      "version": "7",
+      "when": 1798463064656,
+      "tag": "0725_needy_leech",
+      "breakpoints": true
+    },
+    {
+      "idx": 726,
+      "version": "7",
+      "when": 1798464859218,
+      "tag": "0726_glamorous_microchip",
+      "breakpoints": true
     }
   ]
 }

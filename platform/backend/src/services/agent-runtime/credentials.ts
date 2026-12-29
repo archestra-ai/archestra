@@ -5,6 +5,11 @@ import logger from "@/logging";
 import { AgentModel, SecretModel, UserCredentialModel } from "@/models";
 import { secretManager } from "@/secrets-manager";
 import {
+  type HostCredentialBinding,
+  hostCredentialBinding,
+} from "@/services/agent-runtime/credential-hosts";
+import {
+  assertSshPrivateKey,
   deleteRuntimeCredentialConnection,
   setRuntimeCredentialConnection,
 } from "@/services/agent-runtime/runtime-credentials";
@@ -31,6 +36,10 @@ import type { RenewableCredential } from "@/types/renewable-credential";
  */
 type AgentRuntimeCredentialResolution = {
   env: Record<string, string>;
+  /** The hosts each credential in `env` belongs to, where one is known. */
+  hostBindings: Record<string, HostCredentialBinding>;
+  /** The names in `env` that hold an SSH private key. */
+  sshKeys: string[];
   renewableCredentials: Record<string, RenewableCredential>;
   missing: MissingAgentRuntimeCredential[];
   misconfigured: MissingAgentRuntimeCredential[];
@@ -139,6 +148,7 @@ export async function resolveAgentRuntimeCredentials(params: {
       }
       return {
         env,
+        ...sidecarCredentialsOf(env, params.runtime.credentials, batch),
         renewableCredentials,
         missing,
         misconfigured,
@@ -217,6 +227,7 @@ export async function resolveAgentRuntimeCredentials(params: {
 
   return {
     env,
+    ...sidecarCredentialsOf(env, params.runtime.credentials, batch),
     renewableCredentials,
     missing,
     misconfigured,
@@ -727,6 +738,35 @@ export async function deleteAgentRuntimeCredential(params: {
 }
 
 // ===================== internals =====================
+
+/** How each resolved credential reaches the run, from its definition. */
+function sidecarCredentialsOf(
+  env: Record<string, string>,
+  declarations: ResolvedAgentRuntime["credentials"],
+  batch: CredentialResolutionBatch,
+): Pick<AgentRuntimeCredentialResolution, "hostBindings" | "sshKeys"> {
+  const credentialIds = new Map(
+    (declarations ?? []).map((declaration) => [
+      declaration.key,
+      declaration.credentialId,
+    ]),
+  );
+  const hostBindings: Record<string, HostCredentialBinding> = {};
+  const sshKeys: string[] = [];
+  for (const key of Object.keys(env)) {
+    const credentialId = credentialIds.get(key);
+    const definition = credentialId ? batch.definition(credentialId) : null;
+    if (definition?.kind === "ssh_key") {
+      // A saved value was checked when it was saved; one passed for this run
+      // was not.
+      assertSshPrivateKey(env[key]);
+      sshKeys.push(key);
+    }
+    const binding = hostCredentialBinding(definition);
+    if (binding) hostBindings[key] = binding;
+  }
+  return { hostBindings, sshKeys };
+}
 
 function splitDeclarations(
   declarations: AgentRuntimeCredentialDeclaration[] | null | undefined,

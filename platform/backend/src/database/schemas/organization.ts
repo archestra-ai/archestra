@@ -34,6 +34,7 @@ import type {
   TrustedImageRegistries,
 } from "@/types";
 import modelsTable from "./model";
+import modelPoolsTable from "./model-pool";
 
 const organizationsTable = pgTable("organization", {
   id: text("id").primaryKey(),
@@ -245,6 +246,17 @@ const organizationsTable = pgTable("organization", {
    * FK to auto_routers(id) ON DELETE SET NULL — enforced by migration only (same circular issue).
    */
   defaultAutoRouterId: uuid("default_auto_router_id"),
+
+  /**
+   * The model pool the organization default runs on. `defaultModelId` and
+   * `defaultLlmApiKeyId` then hold one of its members, for everything that
+   * needs a single model; calls on the default fail over across the pool.
+   * Never set together with `defaultAutoRouterId`.
+   */
+  defaultModelPoolId: uuid("default_model_pool_id").references(
+    () => modelPoolsTable.id,
+    { onDelete: "set null" },
+  ),
 
   /** Auto routers route sessions. Off: each runs on its normal tier. */
   autoRoutingEnabled: boolean("auto_routing_enabled").notNull().default(false),
@@ -532,6 +544,23 @@ const organizationsTable = pgTable("organization", {
    * for the default scope.
    */
   defaultEnvironmentNamespace: text("default_environment_namespace"),
+
+  /**
+   * Where Agent Runtime pods run when neither the agent nor its environment
+   * says: a namespace that keeps runs apart from MCP servers, a node pool
+   * (a node placement the deployment declares), and a node pool for
+   * privileged runs, which falls back to the first. NULL keeps the
+   * environment's namespace and the cluster's default scheduling.
+   */
+  agentRuntimeNamespace: text("agent_runtime_namespace"),
+  agentRuntimePlacement: text("agent_runtime_placement"),
+  agentRuntimePrivilegedPlacement: text("agent_runtime_privileged_placement"),
+
+  /**
+   * The node pool self-hosted MCP server pods run on when their environment
+   * names none. NULL keeps the platform pod's scheduling.
+   */
+  mcpServerPlacement: text("mcp_server_placement"),
 
   /**
    * Optional human-readable description of the implicit "default" environment,

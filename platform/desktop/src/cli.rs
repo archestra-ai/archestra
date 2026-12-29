@@ -535,12 +535,17 @@ Removes Archestra from this device:
 - Closes the tray icon.
 - Stops the MCP bridge.
 - Asks each Archestra that this device is linked to to unlink it.
+- Signs this device out of each Archestra and deletes the saved sign-ins.
+  An Archestra that cannot be reached keeps the sign-in until it ends.
 - Deletes ~/.archestra/mcp-bridge (the config file with the device key, and
   the log files), ~/.archestra/tray, the contexts (~/.archestra/contexts.json
-  and ~/.archestra/contexts), and the program in ~/.archestra/bin.
+  and ~/.archestra/contexts), what archestra keeps of the apps
+  (~/.archestra/connect), and the program in ~/.archestra/bin.
 - Takes the `archestra` command off your PATH.
 - Removes the entry that opens archestra:// links.
 
+Your own files in ~/.archestra stay: config.yaml, a privacy.md you changed,
+the history of the Nocturne proposals (nocturne) and the local app (local).
 MCP servers and other programs on this device are not touched. To link
 this device again, run the command of the Device tab of Personal Settings
 in Archestra.

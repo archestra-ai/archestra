@@ -462,6 +462,10 @@ function finishFor({ brief, covered, pending: open }: AgentTurn): AgentCall {
             ? "pending_stands"
             : "not_actionable",
           detail: "no grounded change",
+          // To keep it after "not_actionable", the agent says what that missed.
+          ...(pending.has(insight_id) && {
+            first_reason_missed: "the failure is still there",
+          }),
         })),
     },
   };

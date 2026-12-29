@@ -16,6 +16,7 @@ import type {
   PermissionSyncParams,
   PermissionSyncState,
   ResolveMappedEmail,
+  UpstreamListing,
 } from "@/types";
 
 /** Read restriction subjects for one Confluence content id. */
@@ -42,6 +43,7 @@ import { readOverlappingPages } from "../overlapping-pages";
 const DEFAULT_BATCH_SIZE = 50;
 /** Pages re-read at the start of each Server/DC page; see readOverlappingPages. */
 const SERVER_PAGE_OVERLAP = 10;
+const ID_PAGE_SIZE = 200;
 
 /**
  * Expansions for the permission pass's per-space CQL search: each page's own
@@ -262,6 +264,58 @@ export class ConfluenceConnector extends BaseConnector {
       );
       return null;
     }
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseConfluenceConfig(params.config);
+    if (!config) throw new Error("Invalid Confluence configuration");
+    const cql = buildCql(config, { type: "confluence" });
+    const client = createConfluenceClient(config, params.credentials, this.log);
+    const sourceIds: string[] = [];
+
+    if (config.isCloud) {
+      let cursor: string | undefined;
+      do {
+        await this.rateLimit();
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
+        const page: any = await client.content.searchContentByCQL({
+          cql,
+          cursor,
+          limit: ID_PAGE_SIZE,
+        });
+        sourceIds.push(
+          ...(page.results ?? []).map((item: { id: string }) => item.id),
+        );
+        const next = page._links?.next?.match(/cursor=([^&]+)/)?.[1];
+        cursor = next ? decodeURIComponent(next) : undefined;
+      } while (cursor);
+    } else {
+      for await (const { fresh } of readOverlappingPages({
+        overlap: SERVER_PAGE_OVERLAP,
+        keyOf: (item: { id: string }) => item.id,
+        fetchPage: async (start) => {
+          await this.rateLimit();
+          // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
+          const page: any = await client.sendRequest(
+            {
+              url: "/api/content/search",
+              method: "GET",
+              params: { cql, start, limit: ID_PAGE_SIZE },
+            },
+            // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
+            undefined as any,
+          );
+          const items = page.results ?? [];
+          return { items, hasMore: items.length > 0 && !!page._links?.next };
+        },
+      })) {
+        sourceIds.push(...fresh.map((item) => item.id));
+      }
+    }
+    yield { metadataFilter: {}, sourceIds };
   }
 
   async *sync(params: {

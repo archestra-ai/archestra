@@ -460,13 +460,14 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `key` | `string` | Yes |  |
 | `name` | `string` | Yes |  |
-| `kind` | `"secret" \| "github_app" \| "github_app_user" \| "gitlab_token"` | No |  |
+| `kind` | `"secret" \| "github_app" \| "github_app_user" \| "gitlab_token" \| "ssh_key"` | No |  |
 | `githubUrl` | `string \| null` | No |  |
 | `appId` | `string \| null` | No |  |
 | `installationId` | `string \| null` | No |  |
 | `githubClientId` | `string \| null` | No |  |
 | `githubAppCredentialKey` | `string \| null` | No |  |
 | `gitlabUrl` | `string \| null` | No |  |
+| `allowedHosts` | `string[]` | No |  |
 | `description` | `string` | No |  |
 | `icon` | `string \| null` | No |  |
 | `allowPersonal` | `boolean` | No |  |
@@ -494,6 +495,7 @@ Required RBAC permission: None
 | `key` | `string` | Yes |  |
 | `changes` | `object` | Yes |  |
 | `changes.name` | `string` | No |  |
+| `changes.allowedHosts` | `string[]` | No |  |
 | `changes.githubUrl` | `string \| null` | No |  |
 | `changes.gitlabUrl` | `string \| null` | No |  |
 | `changes.appId` | `string \| null` | No |  |

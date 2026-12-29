@@ -143,6 +143,20 @@ describe("classifyErrorForTracking", () => {
     expect(classifyErrorForTracking(error).report).toBe(false);
   });
 
+  test("drops a pool refusal for exhausted provider accounts, preserving its other 503s", () => {
+    const exhausted = new ApiError(
+      503,
+      "All compatible model pool members are cooling down",
+      ArchestraInternalErrorCode.ProviderInsufficientBalance,
+    );
+    expect(classifyErrorForTracking(exhausted).report).toBe(false);
+    expect(
+      classifyErrorForTracking(
+        new ApiError(503, "No healthy model pool members are available"),
+      ).report,
+    ).toBe(true);
+  });
+
   test("drops a generic error carrying a 4xx client status", () => {
     for (const statusCode of [400, 404, 429]) {
       expect(classifyErrorForTracking(statusError(statusCode)).report).toBe(

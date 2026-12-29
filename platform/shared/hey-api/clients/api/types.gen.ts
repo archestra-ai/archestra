@@ -18090,6 +18090,8 @@ export type GetAgentCatalogResponses = {
                     allowedDomains: Array<string>;
                     allowedCidrs: Array<string>;
                 } | null;
+                runtimeNamespace?: string | null;
+                runtimePlacement?: string | null;
                 runtime: {
                     image: string;
                     command: Array<string> | null;
@@ -18495,6 +18497,8 @@ export type GetAgentsResponses = {
                 allowedDomains: Array<string>;
                 allowedCidrs: Array<string>;
             } | null;
+            runtimeNamespace?: string | null;
+            runtimePlacement?: string | null;
             runtime: {
                 image: string;
                 command: Array<string> | null;
@@ -18667,6 +18671,14 @@ export type CreateAgentData = {
             allowedDomains?: Array<string>;
             allowedCidrs?: Array<string>;
         } | null;
+        /**
+         * Kubernetes namespace for this agent's Agent Runtime pods, one of the namespaces the deployment lists. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.
+         */
+        runtimeNamespace?: string | null;
+        /**
+         * Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.
+         */
+        runtimePlacement?: string | null;
         runtime?: {
             image: string;
             command: Array<string> | null;
@@ -18953,6 +18965,8 @@ export type CreateAgentResponses = {
             allowedDomains: Array<string>;
             allowedCidrs: Array<string>;
         } | null;
+        runtimeNamespace?: string | null;
+        runtimePlacement?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -20251,6 +20265,8 @@ export type GetDefaultMcpGatewayResponses = {
             allowedDomains: Array<string>;
             allowedCidrs: Array<string>;
         } | null;
+        runtimeNamespace?: string | null;
+        runtimePlacement?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -20575,6 +20591,8 @@ export type ImportAgentResponses = {
                 allowedDomains: Array<string>;
                 allowedCidrs: Array<string>;
             } | null;
+            runtimeNamespace?: string | null;
+            runtimePlacement?: string | null;
             runtime: {
                 image: string;
                 command: Array<string> | null;
@@ -20908,6 +20926,8 @@ export type GetAgentResponses = {
             allowedDomains: Array<string>;
             allowedCidrs: Array<string>;
         } | null;
+        runtimeNamespace?: string | null;
+        runtimePlacement?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -21062,6 +21082,14 @@ export type UpdateAgentData = {
             allowedDomains?: Array<string>;
             allowedCidrs?: Array<string>;
         } | null;
+        /**
+         * Kubernetes namespace for this agent's Agent Runtime pods, one of the namespaces the deployment lists. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.
+         */
+        runtimeNamespace?: string | null;
+        /**
+         * Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.
+         */
+        runtimePlacement?: string | null;
         runtime?: {
             image: string;
             command: Array<string> | null;
@@ -21254,6 +21282,8 @@ export type UpdateAgentResponses = {
             allowedDomains: Array<string>;
             allowedCidrs: Array<string>;
         } | null;
+        runtimeNamespace?: string | null;
+        runtimePlacement?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -21883,6 +21913,8 @@ export type GetAgentVersionResponses = {
                 allowedDomains: Array<string>;
                 allowedCidrs: Array<string>;
             } | null;
+            runtimeNamespace: string | null;
+            runtimePlacement: string | null;
             subagentLoadBalancing: {
                 enabled: boolean;
                 algorithm: 'round_robin' | 'weighted' | 'random';
@@ -22054,6 +22086,8 @@ export type RestoreAgentVersionResponses = {
             allowedDomains: Array<string>;
             allowedCidrs: Array<string>;
         } | null;
+        runtimeNamespace?: string | null;
+        runtimePlacement?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -22319,6 +22353,8 @@ export type CloneAgentResponses = {
             allowedDomains: Array<string>;
             allowedCidrs: Array<string>;
         } | null;
+        runtimeNamespace?: string | null;
+        runtimePlacement?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -24889,6 +24925,8 @@ export type RestoreAgentResponses = {
             allowedDomains: Array<string>;
             allowedCidrs: Array<string>;
         } | null;
+        runtimeNamespace?: string | null;
+        runtimePlacement?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -27344,6 +27382,7 @@ export type GetAgentRunsResponses = {
         attentionState: 'input_required' | 'auth_required' | null;
         virtualApiKeyId: string | null;
         gatewayTokenId: string | null;
+        oauthClientId: string | null;
         startedAt: string;
         endedAt: string | null;
         state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
@@ -27611,6 +27650,7 @@ export type GetMyAgentRunsResponses = {
             attentionState: 'input_required' | 'auth_required' | null;
             virtualApiKeyId: string | null;
             gatewayTokenId: string | null;
+            oauthClientId: string | null;
             startedAt: string;
             endedAt: string | null;
             state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
@@ -27847,6 +27887,7 @@ export type GetMyAgentRunResponses = {
         attentionState: 'input_required' | 'auth_required' | null;
         virtualApiKeyId: string | null;
         gatewayTokenId: string | null;
+        oauthClientId: string | null;
         startedAt: string;
         endedAt: string | null;
         state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
@@ -28012,6 +28053,7 @@ export type UpdateAgentRunResponses = {
         attentionState: 'input_required' | 'auth_required' | null;
         virtualApiKeyId: string | null;
         gatewayTokenId: string | null;
+        oauthClientId: string | null;
         startedAt: string;
         endedAt: string | null;
         state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
@@ -49368,6 +49410,7 @@ export type GetBootstrapResponses = {
             defaultModelId: string | null;
             defaultLlmApiKeyId: string | null;
             defaultAutoRouterId: string | null;
+            defaultModelPoolId: string | null;
             autoRoutingEnabled: boolean;
             defaultFastModelId: string | null;
             defaultSmartModelId: string | null;
@@ -49465,6 +49508,10 @@ export type GetBootstrapResponses = {
             } | null;
             defaultEnvironmentName: string | null;
             defaultEnvironmentNamespace: string | null;
+            agentRuntimeNamespace: string | null;
+            agentRuntimePlacement: string | null;
+            agentRuntimePrivilegedPlacement: string | null;
+            mcpServerPlacement: string | null;
             defaultEnvironmentDescription: string | null;
             defaultNetworkPolicy: {
                 egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -49557,6 +49604,11 @@ export type GetBootstrapResponses = {
                 mcpServerBaseImage: string;
                 orchestratorK8sNamespace: string;
                 environmentNamespaces: Array<string>;
+                workloadNamespaces: Array<string>;
+                nodePlacements: Array<{
+                    name: string;
+                    allowPrivileged: boolean;
+                }>;
                 isQuickstart: boolean;
                 ngrokDomain: string;
                 virtualKeyDefaultExpirationSeconds: number;
@@ -49956,6 +50008,8 @@ export type GetNewChatBootstrapResponses = {
                     allowedDomains: Array<string>;
                     allowedCidrs: Array<string>;
                 } | null;
+                runtimeNamespace?: string | null;
+                runtimePlacement?: string | null;
                 runtime: {
                     image: string;
                     command: Array<string> | null;
@@ -50596,6 +50650,8 @@ export type GetConversationBootstrapResponses = {
                         allowedDomains: Array<string>;
                         allowedCidrs: Array<string>;
                     } | null;
+                    runtimeNamespace?: string | null;
+                    runtimePlacement?: string | null;
                     runtime: {
                         image: string;
                         command: Array<string> | null;
@@ -61095,6 +61151,11 @@ export type GetConfigResponses = {
             mcpServerBaseImage: string;
             orchestratorK8sNamespace: string;
             environmentNamespaces: Array<string>;
+            workloadNamespaces: Array<string>;
+            nodePlacements: Array<{
+                name: string;
+                allowPrivileged: boolean;
+            }>;
             isQuickstart: boolean;
             ngrokDomain: string;
             virtualKeyDefaultExpirationSeconds: number;
@@ -65602,6 +65663,7 @@ export type ListEnvironmentsResponses = {
             name: string;
             description: string | null;
             namespace: string | null;
+            placement: string | null;
             networkPolicy: {
                 egressMode: 'off' | 'restricted' | 'unrestricted';
                 domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -65645,6 +65707,10 @@ export type CreateEnvironmentData = {
         name: string;
         description?: string | null;
         namespace?: string | null;
+        /**
+         * Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.
+         */
+        placement?: string | null;
         networkPolicy?: {
             egressMode?: 'off' | 'restricted' | 'unrestricted';
             domainPreset?: 'none' | 'common_dependencies' | 'package_managers';
@@ -65744,6 +65810,7 @@ export type CreateEnvironmentResponses = {
         name: string;
         description: string | null;
         namespace: string | null;
+        placement: string | null;
         networkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
             domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -65939,6 +66006,7 @@ export type GetEnvironmentResponses = {
         name: string;
         description: string | null;
         namespace: string | null;
+        placement: string | null;
         networkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
             domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -65975,6 +66043,10 @@ export type UpdateEnvironmentData = {
         name?: string;
         description?: string | null;
         namespace?: string | null;
+        /**
+         * Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.
+         */
+        placement?: string | null;
         networkPolicy?: {
             egressMode?: 'off' | 'restricted' | 'unrestricted';
             domainPreset?: 'none' | 'common_dependencies' | 'package_managers';
@@ -66076,6 +66148,7 @@ export type UpdateEnvironmentResponses = {
         name: string;
         description: string | null;
         namespace: string | null;
+        placement: string | null;
         networkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
             domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -72758,8 +72831,10 @@ export type GetGuardrailsDeploymentResponses = {
         }>;
         annotatorModelId: string | null;
         annotatorLlmApiKeyId: string | null;
+        annotatorModelPoolId: string | null;
         reviewSummaryModelId: string | null;
         reviewSummaryLlmApiKeyId: string | null;
+        reviewSummaryModelPoolId: string | null;
         featureEnabled: boolean;
         active: boolean;
     };
@@ -72778,8 +72853,10 @@ export type UpdateGuardrailsDeploymentData = {
         unapprovableBlockMode?: 'refuse' | 'allow';
         annotatorModelId?: string | null;
         annotatorLlmApiKeyId?: string | null;
+        annotatorModelPoolId?: string | null;
         reviewSummaryModelId?: string | null;
         reviewSummaryLlmApiKeyId?: string | null;
+        reviewSummaryModelPoolId?: string | null;
     };
     path?: never;
     query?: never;
@@ -72872,8 +72949,10 @@ export type UpdateGuardrailsDeploymentResponses = {
         }>;
         annotatorModelId: string | null;
         annotatorLlmApiKeyId: string | null;
+        annotatorModelPoolId: string | null;
         reviewSummaryModelId: string | null;
         reviewSummaryLlmApiKeyId: string | null;
+        reviewSummaryModelPoolId: string | null;
         featureEnabled: boolean;
         active: boolean;
         warnings: Array<string>;
@@ -74634,7 +74713,7 @@ export type GetLlmProxyLogsResponses = {
                 reason: string;
                 blockedToolCallCount: number;
             } | null;
-            type: 'openai:responses';
+            type: 'openai:responses' | 'xai:responses';
             model: string | null;
             baselineModel: string | null;
             durationMs: number | null;
@@ -75208,7 +75287,7 @@ export type GetLlmProxyLogsResponses = {
                 reason: string;
                 blockedToolCallCount: number;
             } | null;
-            type: 'cohere:embeddings';
+            type: 'cohere:embeddings' | 'voyage:embeddings';
             model: string | null;
             baselineModel: string | null;
             durationMs: number | null;
@@ -77328,6 +77407,128 @@ export type GetLlmProxyLogsResponses = {
                 blockedToolCallCount: number;
             } | null;
             type: 'xai:chatCompletions';
+            model: string | null;
+            baselineModel: string | null;
+            durationMs: number | null;
+            /**
+             * Input tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+             */
+            inputTokens: number | null;
+            /**
+             * True when the input token count was estimated locally rather than reported by the provider.
+             */
+            inputTokensEstimated: boolean;
+            /**
+             * Output tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+             */
+            outputTokens: number | null;
+            /**
+             * Tokens read from provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheReadTokens: number | null;
+            /**
+             * Tokens written to provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheWriteTokens: number | null;
+            /**
+             * Tokens written to a one-hour provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheWrite1hTokens: number | null;
+            baselineCost: string | null;
+            cost: string | null;
+            cacheCost: string | null;
+            cacheSavings: string | null;
+            createdAt: string;
+            chatErrors?: Array<{
+                id: string;
+                conversationId: string;
+                error: {
+                    code: 'rate_limit' | 'usage_limit_exceeded' | 'authentication' | 'permission_denied' | 'invalid_request' | 'provider_insufficient_balance' | 'not_found' | 'context_too_long' | 'request_too_large' | 'request_exceeds_rate_limit' | 'content_filtered' | 'server_error' | 'network_error' | 'empty_response' | 'incomplete_tool_call' | 'tool_call_output_truncated' | 'upstream_stalled' | 'incomplete_response' | 'provider_auth_required' | 'tools_unsupported' | 'aborted' | 'unknown';
+                    message: string;
+                    isRetryable: boolean;
+                    sessionId?: string;
+                    traceId?: string;
+                    spanId?: string;
+                    usageLimitExceeded?: boolean;
+                    usageLimitEntityType?: string;
+                    authAction?: {
+                        provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                        providerLabel: string;
+                    };
+                    subagent?: {
+                        name: string;
+                        model?: string;
+                    };
+                    originalError?: {
+                        provider?: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                        status?: number;
+                        message?: string;
+                        type?: string;
+                        raw?: unknown;
+                    };
+                };
+                createdAt: string;
+            }>;
+            connectorName?: string | null;
+            copilotCredentialSource?: {
+                kind: 'organization';
+                organization: string | null;
+                organizationName?: string | null;
+            } | {
+                kind: 'personal';
+            } | null;
+            virtualKey?: InteractionVirtualKey | null;
+            passthroughVirtualKey?: InteractionVirtualKey | null;
+            requestType?: 'main' | 'subagent';
+            externalAgentIdLabel?: string | null;
+        } | {
+            id: string;
+            profileId: string | null;
+            externalAgentId: string | null;
+            runId: string | null;
+            userId: string | null;
+            serviceAccountId: string | null;
+            virtualKeyId: string | null;
+            passthroughVirtualKeyId: string | null;
+            environmentId: string | null;
+            connectorId: string | null;
+            appId: string | null;
+            providerApiKeyId: string | null;
+            modelPoolId: string | null;
+            attempt: number | null;
+            attemptOutcome: string | null;
+            failureReason: string | null;
+            failed: boolean | null;
+            sessionId: string | null;
+            sessionSource: string | null;
+            source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'webhook-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation' | 'dreamer:miner' | 'dreamer:run' | 'dreamer:embed';
+            reasoningEffort: string | null;
+            authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
+            billingMode: 'metered' | 'subscription';
+            authenticatedAppId: string | null;
+            authenticatedAppName: string | null;
+            billingTeamId: string | null;
+            attributionLabels: {
+                [key: string]: string;
+            } | null;
+            request: XaiChatCompletionRequest | {
+                [key: string]: unknown;
+            };
+            processedRequest?: XaiChatCompletionRequest | {
+                [key: string]: unknown;
+            } | null;
+            response: OpenAiChatCompletionResponse | {
+                error: string;
+            } | LogArchived | LogContentNotStored | {
+                __encryptedChatSealed: string;
+            } | {
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
+            };
+            toolCallBlock?: {
+                reason: string;
+                blockedToolCallCount: number;
+            } | null;
+            type: 'archestra:chatCompletions';
             model: string | null;
             baselineModel: string | null;
             durationMs: number | null;
@@ -87587,7 +87788,7 @@ export type GetLlmProxyLogResponses = {
             reason: string;
             blockedToolCallCount: number;
         } | null;
-        type: 'openai:responses';
+        type: 'openai:responses' | 'xai:responses';
         model: string | null;
         baselineModel: string | null;
         durationMs: number | null;
@@ -88161,7 +88362,7 @@ export type GetLlmProxyLogResponses = {
             reason: string;
             blockedToolCallCount: number;
         } | null;
-        type: 'cohere:embeddings';
+        type: 'cohere:embeddings' | 'voyage:embeddings';
         model: string | null;
         baselineModel: string | null;
         durationMs: number | null;
@@ -90281,6 +90482,128 @@ export type GetLlmProxyLogResponses = {
             blockedToolCallCount: number;
         } | null;
         type: 'xai:chatCompletions';
+        model: string | null;
+        baselineModel: string | null;
+        durationMs: number | null;
+        /**
+         * Input tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+         */
+        inputTokens: number | null;
+        /**
+         * True when the input token count was estimated locally rather than reported by the provider.
+         */
+        inputTokensEstimated: boolean;
+        /**
+         * Output tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+         */
+        outputTokens: number | null;
+        /**
+         * Tokens read from provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheReadTokens: number | null;
+        /**
+         * Tokens written to provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheWriteTokens: number | null;
+        /**
+         * Tokens written to a one-hour provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheWrite1hTokens: number | null;
+        baselineCost: string | null;
+        cost: string | null;
+        cacheCost: string | null;
+        cacheSavings: string | null;
+        createdAt: string;
+        chatErrors?: Array<{
+            id: string;
+            conversationId: string;
+            error: {
+                code: 'rate_limit' | 'usage_limit_exceeded' | 'authentication' | 'permission_denied' | 'invalid_request' | 'provider_insufficient_balance' | 'not_found' | 'context_too_long' | 'request_too_large' | 'request_exceeds_rate_limit' | 'content_filtered' | 'server_error' | 'network_error' | 'empty_response' | 'incomplete_tool_call' | 'tool_call_output_truncated' | 'upstream_stalled' | 'incomplete_response' | 'provider_auth_required' | 'tools_unsupported' | 'aborted' | 'unknown';
+                message: string;
+                isRetryable: boolean;
+                sessionId?: string;
+                traceId?: string;
+                spanId?: string;
+                usageLimitExceeded?: boolean;
+                usageLimitEntityType?: string;
+                authAction?: {
+                    provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                    providerLabel: string;
+                };
+                subagent?: {
+                    name: string;
+                    model?: string;
+                };
+                originalError?: {
+                    provider?: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                    status?: number;
+                    message?: string;
+                    type?: string;
+                    raw?: unknown;
+                };
+            };
+            createdAt: string;
+        }>;
+        connectorName?: string | null;
+        copilotCredentialSource?: {
+            kind: 'organization';
+            organization: string | null;
+            organizationName?: string | null;
+        } | {
+            kind: 'personal';
+        } | null;
+        virtualKey?: InteractionVirtualKey | null;
+        passthroughVirtualKey?: InteractionVirtualKey | null;
+        requestType?: 'main' | 'subagent';
+        externalAgentIdLabel?: string | null;
+    } | {
+        id: string;
+        profileId: string | null;
+        externalAgentId: string | null;
+        runId: string | null;
+        userId: string | null;
+        serviceAccountId: string | null;
+        virtualKeyId: string | null;
+        passthroughVirtualKeyId: string | null;
+        environmentId: string | null;
+        connectorId: string | null;
+        appId: string | null;
+        providerApiKeyId: string | null;
+        modelPoolId: string | null;
+        attempt: number | null;
+        attemptOutcome: string | null;
+        failureReason: string | null;
+        failed: boolean | null;
+        sessionId: string | null;
+        sessionSource: string | null;
+        source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'webhook-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation' | 'dreamer:miner' | 'dreamer:run' | 'dreamer:embed';
+        reasoningEffort: string | null;
+        authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
+        billingMode: 'metered' | 'subscription';
+        authenticatedAppId: string | null;
+        authenticatedAppName: string | null;
+        billingTeamId: string | null;
+        attributionLabels: {
+            [key: string]: string;
+        } | null;
+        request: XaiChatCompletionRequest | {
+            [key: string]: unknown;
+        };
+        processedRequest?: XaiChatCompletionRequest | {
+            [key: string]: unknown;
+        } | null;
+        response: OpenAiChatCompletionResponse | {
+            error: string;
+        } | LogArchived | LogContentNotStored | {
+            __encryptedChatSealed: string;
+        } | {
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
+        };
+        toolCallBlock?: {
+            reason: string;
+            blockedToolCallCount: number;
+        } | null;
+        type: 'archestra:chatCompletions';
         model: string | null;
         baselineModel: string | null;
         durationMs: number | null;
@@ -138462,6 +138785,7 @@ export type GetOrganizationResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -138559,6 +138883,10 @@ export type GetOrganizationResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -138681,6 +139009,10 @@ export type GetOrganizationDefaultModelResponses = {
             displayName: string;
         } | null;
         defaultAutoRouterId: string | null;
+        defaultModelPool: {
+            id: string;
+            name: string;
+        } | null;
         autoRouters: Array<{
             id: string;
             name: string;
@@ -138957,6 +139289,7 @@ export type UpdateAppearanceSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -139054,6 +139387,10 @@ export type UpdateAppearanceSettingsResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -139224,6 +139561,7 @@ export type UpdateSecuritySettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -139321,6 +139659,10 @@ export type UpdateSecuritySettingsResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -139479,6 +139821,7 @@ export type UpdateMcpSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -139576,6 +139919,10 @@ export type UpdateMcpSettingsResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -139733,6 +140080,7 @@ export type UpdateSkillsSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -139830,6 +140178,10 @@ export type UpdateSkillsSettingsResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -140292,6 +140644,7 @@ export type UpdateAgentSettingsData = {
         defaultFastModelId?: string | null;
         defaultSmartModelId?: string | null;
         defaultAutoRouterId?: string | null;
+        defaultModelPoolId?: string | null;
     };
     path?: never;
     query?: never;
@@ -140411,6 +140764,7 @@ export type UpdateAgentSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -140508,6 +140862,10 @@ export type UpdateAgentSettingsResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -140689,6 +141047,7 @@ export type UpdateConnectionSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -140786,6 +141145,10 @@ export type UpdateConnectionSettingsResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -141007,6 +141370,7 @@ export type UpdateIntegrationSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -141104,6 +141468,10 @@ export type UpdateIntegrationSettingsResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -141271,6 +141639,7 @@ export type UpdateDefaultEnvironmentResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -141368,6 +141737,10 @@ export type UpdateDefaultEnvironmentResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -141401,6 +141774,283 @@ export type UpdateDefaultEnvironmentResponses = {
 };
 
 export type UpdateDefaultEnvironmentResponse = UpdateDefaultEnvironmentResponses[keyof UpdateDefaultEnvironmentResponses];
+
+export type UpdateWorkloadPlacementData = {
+    body: {
+        /**
+         * Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace.
+         */
+        agentRuntimeNamespace?: string | null;
+        /**
+         * Node pool for Agent Runtime pods whose Agent and environment name none. Null keeps the cluster's default scheduling.
+         */
+        agentRuntimePlacement?: string | null;
+        /**
+         * Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement.
+         */
+        agentRuntimePrivilegedPlacement?: string | null;
+        /**
+         * Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers.
+         */
+        mcpServerNamespace?: string | null;
+        /**
+         * Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling.
+         */
+        mcpServerPlacement?: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/organization/workload-placement';
+};
+
+export type UpdateWorkloadPlacementErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type UpdateWorkloadPlacementError = UpdateWorkloadPlacementErrors[keyof UpdateWorkloadPlacementErrors];
+
+export type UpdateWorkloadPlacementResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        name: string;
+        slug: string;
+        analyticsInstanceId: string;
+        logo: string | null;
+        logoDark: string | null;
+        createdAt: string;
+        metadata: string | null;
+        onboardingComplete: boolean;
+        onboardingSurveyCompletedAt: string | null;
+        firstRunSetupCompletedAt: string | null;
+        telemetryEnabled: boolean;
+        theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
+        onlineMcpCatalogEnabled: boolean;
+        defaultPersonalAgentAccessAllTools: boolean;
+        onlineSkillCatalogEnabled: boolean;
+        skillMarketplaceAnonymousAccess: boolean;
+        playwrightMcpEnabled: boolean;
+        allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
+        allowUnauthenticatedLlmProxyRequests: boolean;
+        keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
+        allowToolAutoAssignment: boolean;
+        embeddingModel: string | null;
+        embeddingDimensions: EmbeddingDimensions | null;
+        embeddingChatApiKeyId: string | null;
+        rerankerChatApiKeyId: string | null;
+        rerankerModel: string | null;
+        ocrChatApiKeyId: string | null;
+        ocrModel: string | null;
+        kbBm25K1: number | null;
+        kbBm25B: number | null;
+        kbContextualRetrievalMode: ContextualRetrievalMode | null;
+        defaultLlmModel: string | null;
+        defaultLlmProvider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+        defaultModelId: string | null;
+        defaultLlmApiKeyId: string | null;
+        defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
+        autoRoutingEnabled: boolean;
+        defaultFastModelId: string | null;
+        defaultSmartModelId: string | null;
+        defaultUserLimitValue: number | null;
+        defaultUserLimitModel: Array<string> | null;
+        defaultUserLimitCleanupInterval: '1h' | '12h' | '24h' | '1w' | '1m' | 'calendar_day' | 'calendar_week_sunday' | 'calendar_week_monday' | 'calendar_month';
+        defaultMemberRole: string | null;
+        departingMemberOwnerId: string | null;
+        defaultAgentId: string | null;
+        favicon: string | null;
+        appName: string | null;
+        ogDescription: string | null;
+        footerText: string | null;
+        chatLinks: Array<{
+            label: string;
+            url: string;
+        }> | null;
+        onboardingWizard: {
+            label: string;
+            pages: Array<{
+                image?: string | null;
+                content: string;
+            }>;
+        } | null;
+        chatPlaceholders: Array<string> | null;
+        animateChatPlaceholders: boolean;
+        iconLogo: string | null;
+        iconLogoDark: string | null;
+        chatErrorSupportMessage: string | null;
+        slimChatErrorUi: boolean;
+        requireTwoFactor: boolean;
+        sessionMaxAgeSeconds: number | null;
+        oauthAccessTokenLifetimeSeconds: number;
+        connectionPageHidden: boolean;
+        connectionDefaultMcpGatewayId: string | null;
+        connectionDefaultLlmProxyId: string | null;
+        connectionDefaultClientId: string | null;
+        connectionShownClientIds: Array<string> | null;
+        connectionClientOrder: Array<string> | null;
+        connectionShownProviders: Array<string> | null;
+        connectionBaseUrls: Array<{
+            url: string;
+            description: string;
+            isDefault: boolean;
+            visible: boolean;
+        }> | null;
+        connectionClientFutureProviders: {
+            [key: string]: boolean;
+        } | null;
+        connectionClientProviderKeys: {
+            [key: string]: Array<{
+                provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                providerApiKeyId: string;
+            }>;
+        } | null;
+        connectionSkillsEnabled: boolean;
+        connectionLlmProxyEnabled: boolean;
+        connectionPluginsEnabled: boolean;
+        connectionRuntimeHandoffEnabled: boolean;
+        connectionRuntimeHandoffInstructions: string | null;
+        modelProviderOverrides: {
+            [key: string]: {
+                hidden?: boolean;
+                displayName?: string | null;
+                plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
+                    personal?: {
+                        hidden?: boolean;
+                        displayName?: string | null;
+                    };
+                    enterprise?: {
+                        hidden?: boolean;
+                        displayName?: string | null;
+                    };
+                };
+            };
+        } | null;
+        messagingChannelOverrides: {
+            [key: string]: {
+                hidden?: boolean;
+            };
+        } | null;
+        knowledgeConnectorOverrides: {
+            [key: string]: {
+                hidden?: boolean;
+            };
+        } | null;
+        popularAgentOverrides: {
+            [key: string]: {
+                hidden?: boolean;
+                position?: number;
+            };
+        } | null;
+        defaultEnvironmentName: string | null;
+        defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
+        defaultEnvironmentDescription: string | null;
+        defaultNetworkPolicy: {
+            egressMode: 'off' | 'restricted' | 'unrestricted';
+            domainPreset: 'none' | 'common_dependencies' | 'package_managers';
+            allowedDomains: Array<string>;
+            allowedCidrs: Array<string>;
+        } | null;
+        mcpRuntimeTiers: {
+            tiers: Array<{
+                name: string;
+                cpuRequest: number;
+                cpuLimit: number | null;
+                memoryRequestMiB?: number | null;
+                memoryLimitMiB?: number | null;
+            }>;
+        } | null;
+        agentRuntimeTiers: {
+            [key: string]: unknown;
+        } | null;
+        defaultEnvironmentValidationRegex: string | null;
+        defaultEnvironmentTrustedImageRegistries: Array<string> | null;
+        skillToolsEnabled: boolean;
+        mcpIdleHibernationEnabled: boolean;
+        newAppsDisabledByDefault: boolean;
+        newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
+    };
+};
+
+export type UpdateWorkloadPlacementResponse = UpdateWorkloadPlacementResponses[keyof UpdateWorkloadPlacementResponses];
 
 export type UpdateAuthSettingsData = {
     body: {
@@ -141535,6 +142185,7 @@ export type UpdateAuthSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -141632,6 +142283,10 @@ export type UpdateAuthSettingsResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -141796,6 +142451,7 @@ export type UpdateKnowledgeSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -141893,6 +142549,10 @@ export type UpdateKnowledgeSettingsResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -142047,6 +142707,7 @@ export type DropEmbeddingConfigResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -142144,6 +142805,10 @@ export type DropEmbeddingConfigResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -142660,6 +143325,7 @@ export type CompleteOnboardingResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -142757,6 +143423,10 @@ export type CompleteOnboardingResponses = {
         } | null;
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
+        agentRuntimeNamespace: string | null;
+        agentRuntimePlacement: string | null;
+        agentRuntimePrivilegedPlacement: string | null;
+        mcpServerPlacement: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -148681,6 +149351,7 @@ export type GetProjectRunsResponses = {
         attentionState: 'input_required' | 'auth_required' | null;
         virtualApiKeyId: string | null;
         gatewayTokenId: string | null;
+        oauthClientId: string | null;
         startedAt: string;
         endedAt: string | null;
         state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
@@ -149453,9 +150124,10 @@ export type ListRuntimeCredentialsResponses = {
      */
     200: Array<{
         id: string;
-        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
+        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token' | 'ssh_key';
         githubUrl: string | null;
         gitlabUrl: string | null;
+        allowedHosts: Array<string>;
         appId: string | null;
         installationId: string | null;
         githubClientId: string | null;
@@ -149484,13 +150156,14 @@ export type CreateRuntimeCredentialData = {
     body: {
         key: string;
         name: string;
-        kind?: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
+        kind?: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token' | 'ssh_key';
         githubUrl?: string | null;
         appId?: string | null;
         installationId?: string | null;
         githubClientId?: string | null;
         githubAppCredentialKey?: string | null;
         gitlabUrl?: string | null;
+        allowedHosts?: Array<string>;
         description?: string;
         icon?: string | null;
         allowPersonal?: boolean;
@@ -149606,13 +150279,14 @@ export type CreateRuntimeCredentialResponses = {
         organizationId: string;
         key: string;
         name: string;
-        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
+        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token' | 'ssh_key';
         githubUrl: string | null;
         appId: string | null;
         installationId: string | null;
         githubClientId: string | null;
         githubAppCredentialKey: string | null;
         gitlabUrl: string | null;
+        allowedHosts: Array<string>;
         description: string;
         icon: string | null;
         allowPersonal: boolean;
@@ -149819,6 +150493,7 @@ export type DeleteRuntimeCredentialResponse = DeleteRuntimeCredentialResponses[k
 export type UpdateRuntimeCredentialData = {
     body: {
         name?: string;
+        allowedHosts?: Array<string>;
         githubUrl?: string | null;
         gitlabUrl?: string | null;
         appId?: string | null;
@@ -149918,13 +150593,14 @@ export type UpdateRuntimeCredentialResponses = {
         organizationId: string;
         key: string;
         name: string;
-        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
+        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token' | 'ssh_key';
         githubUrl: string | null;
         appId: string | null;
         installationId: string | null;
         githubClientId: string | null;
         githubAppCredentialKey: string | null;
         gitlabUrl: string | null;
+        allowedHosts: Array<string>;
         description: string;
         icon: string | null;
         allowPersonal: boolean;

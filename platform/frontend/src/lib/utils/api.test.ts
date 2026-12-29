@@ -212,14 +212,32 @@ describe("handleApiError exception reporting", () => {
     expect(toast.error).toHaveBeenCalledTimes(1);
   });
 
-  it("does not report a full database disk", async () => {
+  it("does not report the backend still starting, and says so", async () => {
+    // The placeholder server's answer while the API is not yet ready.
+    handleApiError({ status: "starting" });
+    await flush();
+
+    expect(captureException).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      "The server is starting. Try again in a moment.",
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    [
+      "a full database disk",
+      "Database storage is full. Ask an administrator to free or expand it.",
+      "database_storage_full",
+    ],
+    [
+      "a database out of connections, which the backend reports",
+      "Database connection limit reached. Ask an administrator to check database capacity.",
+      "database_connection_limit",
+    ],
+  ])("does not report %s", async (_, message, internal_code) => {
     handleApiError({
-      error: {
-        message:
-          "Database storage is full. Ask an administrator to free or expand it.",
-        type: "api_service_unavailable_error",
-        internal_code: "database_storage_full",
-      },
+      error: { message, type: "api_service_unavailable_error", internal_code },
     });
     await flush();
 

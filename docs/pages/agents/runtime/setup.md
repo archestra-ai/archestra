@@ -13,7 +13,8 @@ Each run is a pod with its own persistent volume, which Archestra creates throug
 
 1. **Connect the cluster.** When Archestra runs in it, set [`ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=true`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER); otherwise set [`ARCHESTRA_ORCHESTRATOR_KUBECONFIG`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_KUBECONFIG). The quickstart Docker image needs neither.
 2. **Storage:** a storage class with dynamic `ReadWriteOnce` provisioning, set in [`ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_CLASS`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_CLASS). Use `WaitForFirstConsumer` for zonal disks. Node-local storage loses files when a node goes.
-3. **Nodes:** Linux nodes that can run the runtime images, chosen with [`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR).
+3. **Nodes:** Linux nodes that can run the runtime images. To choose which, declare a [node pool](/docs/admin/environments#node-pools).
+4. **Kubernetes 1.29 or later.** Each run pod starts the sidecar that holds the run's credentials as a native sidecar container, which older versions don't run.
 4. **Egress:** runs reach the image registry, DNS, and Archestra's API, proxy, and gateway.
 5. **Check:** **Settings → Agents → Runtimes → Runtime backend** shows the cluster. Start a run on an agent with a dedicated runtime.
 
@@ -23,12 +24,12 @@ Each run is a pod with its own persistent volume, which Archestra creates throug
 | AKS | Azure Disk CSI, Pod Security, and Azure Policy. |
 | EKS with EC2 nodes | The EBS CSI driver and its IAM permissions. |
 | EKS Auto Mode | A storage class with `ebs.csi.eks.amazonaws.com`, and a compatible NodePool. |
-| EKS with Fargate | Fargate cannot mount EBS volumes. Add an EC2 node group with the EBS CSI driver, select it with the node selector, and keep runtime namespaces out of your Fargate profiles. |
+| EKS with Fargate | Fargate cannot mount EBS volumes. Add an EC2 node group with the EBS CSI driver, select it with a [node pool](/docs/admin/environments#node-pools), and keep runtime namespaces out of your Fargate profiles. |
 | Self-managed | An OCI runtime, a CSI driver, and a dynamic storage class. |
 
 ## Sandboxed Runtime
 
-A run executes code an agent wrote. In production, give it its own kernel with gVisor or Kata Containers, so an escape from the container does not reach the node. Set the runtime up in the cluster, then name its RuntimeClass in [`ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME):
+A run executes code an agent wrote. In production, give it its own kernel with gVisor or Kata Containers, so an escape from the container does not reach the node. Set the runtime up in the cluster, then name its RuntimeClass in a [node pool](/docs/admin/environments#node-pools):
 
 :::tabs
 @tab AWS
@@ -41,13 +42,20 @@ Add a [Pod Sandboxing](https://learn.microsoft.com/en-us/azure/aks/use-pod-sandb
 
 ```yaml
 archestra:
-  env:
-    ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME: gvisor
+  orchestrator:
+    kubernetes:
+      nodePlacements:
+        - name: sandboxed
+          nodeSelector:
+            archestra.io/pool: sandboxed
+          runtimeClassName: gvisor
 ```
+
+Then open **Settings → Environments → Kubernetes defaults** and choose the pool for agent runs.
 
 - New runs start on it. Check the `RUNTIME` column: `kubectl get pods -n <namespace> -l archestra.io/agent-workspace -o custom-columns=NAME:.metadata.name,RUNTIME:.spec.runtimeClassName`.
 - If the RuntimeClass does not exist, the platform logs an error and runs fail with a reason that names it.
-- With a node selector set, give the sandbox nodes that label too.
+- The pool's `nodeSelector` must match the nodes that serve the RuntimeClass.
 
 ## Spot Nodes and Node Loss
 
@@ -80,17 +88,18 @@ Spare pods make runs start faster. Set [`ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE`
 
 ## Privileged Containers
 
-Only Docker-in-Docker or nested Kubernetes needs privilege. Set [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED=true`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED), turn on elevated permissions on the agent, and put these runs on their own tainted node pool with [`ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR).
+Only Docker-in-Docker or nested Kubernetes needs privilege. Set [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED=true`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED), turn on elevated permissions on the agent, and put these runs on their own tainted [node pool](/docs/admin/environments#node-pools): declare one with `allowPrivileged: true`, then choose it for privileged runs under **Settings → Environments → Kubernetes defaults**.
 
 - With Kata, a privileged run stays in its VM. gVisor cannot run privileged containers, so the run uses the node's default runtime and shares its kernel. A RuntimeClass whose name contains `gvisor` or `runsc` counts as gVisor.
 - After resuming a run, restart Docker and its services.
+- A privileged run can reach the node, and through it the credentials the run's sidecar holds. Give privilege only to Agents you would trust with those credentials.
 
 <!-- SPDX-SnippetBegin -->
 <!-- SPDX-SnippetCopyrightText: 2026 Archestra Inc. -->
 <!-- SPDX-License-Identifier: LicenseRef-Archestra-Enterprise -->
 ## Runtime Image Cache
 
-Archestra prefetches maintained catalog images onto runtime nodes. Registry and tag settings follow [`ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY) and [`ARCHESTRA_AGENT_RUNTIME_IMAGE_TAG`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_IMAGE_TAG). Custom images download when a run starts.
+Archestra prefetches maintained catalog images onto the nodes of the organization's node pool for agent runs, or onto every node when it has none. Registry and tag settings follow [`ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY) and [`ARCHESTRA_AGENT_RUNTIME_IMAGE_TAG`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_IMAGE_TAG). Custom images download when a run starts.
 
 Prefetch uses the runtime namespace's default ServiceAccount image pull secrets. Each image consumes disk on every matching node; to prefetch only the catalog images your Agents run, set [`ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE) to `in-use`. Fresh nodes still need their first download; an unavailable image does not block other launches.
 

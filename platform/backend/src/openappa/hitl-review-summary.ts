@@ -219,6 +219,7 @@ type SummarySelection = {
   apiKey: string | undefined;
   baseUrl: string | null;
   chatApiKeyId?: string;
+  modelPoolId?: string;
 };
 
 /**
@@ -227,23 +228,29 @@ type SummarySelection = {
  * organization default, because a summary sends the call's arguments to the
  * model.
  *
- * The pair picked in Guardrails settings wins. Without one, the deprecated
+ * The pair (or pool) picked in Guardrails settings wins. Without one, the deprecated
  * ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER/_MODEL pair runs on its
  * ARCHESTRA_CHAT_<PROVIDER>_API_KEY (both removed in 1.6.0).
  */
 async function resolveSummarySelection(
   organizationId: string,
 ): Promise<SummarySelection | undefined> {
-  const { reviewSummaryModelId, reviewSummaryLlmApiKeyId } =
-    await GuardrailsDeploymentModel.get();
+  const {
+    reviewSummaryModelId,
+    reviewSummaryLlmApiKeyId,
+    reviewSummaryModelPoolId,
+  } = await GuardrailsDeploymentModel.get();
   if (reviewSummaryModelId && reviewSummaryLlmApiKeyId) {
     // The setting is deployment-wide; a key serves only its own organization.
     const key = await LlmProviderApiKeyModel.findById(reviewSummaryLlmApiKeyId);
     if (!key || key.organizationId !== organizationId) return undefined;
     // A personal credential resolves with no apiKey here, so it never runs.
+    // A pool fails over across its shared members only: the proxy gives a
+    // call with no user nobody's personal credential.
     const resolved = await resolveConfiguredAgentLlm({
       modelId: reviewSummaryModelId,
       llmApiKeyId: reviewSummaryLlmApiKeyId,
+      modelPoolId: reviewSummaryModelPoolId,
     });
     if (!resolved || isApiKeyRequired(resolved.provider, resolved.apiKey))
       return undefined;
@@ -280,6 +287,7 @@ async function generateSummary(params: {
     apiKey: selection.apiKey,
     baseUrl: selection.baseUrl,
     chatApiKeyId: selection.chatApiKeyId,
+    modelPoolId: selection.modelPoolId,
     agentId: agent.id,
     modelName: selection.modelName,
     source: "guardrail:hitl_summary",

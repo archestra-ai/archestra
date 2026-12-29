@@ -685,6 +685,7 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   update_agent_settings: organizationSettingsSpec,
   update_integration_settings: organizationSettingsSpec,
   update_default_environment: organizationSettingsSpec,
+  update_workload_placement: organizationSettingsSpec,
 
   // OAuth clients
   update_oauth_client: {

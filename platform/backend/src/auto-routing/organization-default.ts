@@ -1,4 +1,4 @@
-import { ModelModel, OrganizationModel } from "@/models";
+import { ModelModel, ModelPoolModel, OrganizationModel } from "@/models";
 import AutoRouterModel from "@/models/auto-router";
 import type { GatewayAgent, Model } from "@/types";
 import type {
@@ -37,8 +37,8 @@ export async function agentAutoRouterId(
 }
 
 /**
- * What "Organization default" currently runs on, named for any member, and
- * the auto routers offered as a model: auto routing is on and their tiers are
+ * What "Organization default" currently runs on, named for any member (its
+ * model, router or pool), and the auto routers offered as a model: auto routing is on and their tiers are
  * set. With auto routing off, chats and agents on a router run on its normal
  * tier.
  */
@@ -86,9 +86,18 @@ export async function describeOrganizationDefaultModel(
     (organization?.defaultModelId
       ? await ModelModel.findById(organization.defaultModelId)
       : null);
+  const defaultPool = organization?.defaultModelPoolId
+    ? await ModelPoolModel.findById({
+        organizationId,
+        id: organization.defaultModelPoolId,
+      })
+    : null;
   return {
     model: model ? toRef(model) : null,
     defaultAutoRouterId: defaultRouter?.id ?? null,
+    defaultModelPool: defaultPool
+      ? { id: defaultPool.id, name: defaultPool.name }
+      : null,
     autoRouters,
   };
 }

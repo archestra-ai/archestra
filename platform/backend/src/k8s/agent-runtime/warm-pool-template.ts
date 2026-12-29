@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { AGENT_RUNTIME_TIER_ENV } from "@/services/agent-runtime/runtime-contract";
+import { withoutEgressCredentialsSecret } from "./egress-sidecar";
 import {
   buildAgentRuntimeSandbox,
   type KubernetesAgentRunLaunchSpec,
@@ -33,10 +34,15 @@ export function warmPoolTemplate(spec: KubernetesAgentRunLaunchSpec) {
     ...(spec.tier ? [{ name: AGENT_RUNTIME_TIER_ENV, value: spec.tier }] : []),
   ];
   delete container.envFrom;
-  pod.volumes = [];
+  // A warm Pod belongs to no run yet: it mounts no run's Secrets. Its egress
+  // sidecar keeps its memory volume and gets a bundle at claim.
+  pod.volumes = pod.volumes?.filter(
+    (volume) => volume.name !== "renewable-credentials",
+  );
   container.volumeMounts = container.volumeMounts?.filter(
     (mount) => mount.name !== "renewable-credentials",
   );
+  withoutEgressCredentialsSecret(pod);
   container.readinessProbe = {
     exec: { command: ["tmux", "has-session", "-t", "agent"] },
     periodSeconds: 1,

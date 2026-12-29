@@ -631,6 +631,15 @@ async fn post_json<T: serde::de::DeserializeOwned>(
 mod tests {
     use super::*;
 
+    /// reqwest builds its clients from this provider: no code here installs
+    /// another one.
+    #[test]
+    fn tls_offers_the_post_quantum_key_exchange_first() {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let first = provider.kx_groups.first().map(|group| group.name());
+        assert_eq!(first, Some(rustls::NamedGroup::X25519MLKEM768));
+    }
+
     fn control_plane() -> ControlPlane {
         ControlPlane::new(
             reqwest::Client::new(),

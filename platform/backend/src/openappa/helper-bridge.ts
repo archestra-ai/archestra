@@ -544,8 +544,10 @@ class OpenAppaHelperBridge {
   /**
    * The MCP server whose connection a consult reads a person's key from. A
    * battery on one server always uses that one. On several, a consult about a
-   * tool call uses the server that carries the tool. A consult about no call,
-   * such as who is in an audience, names none of them: `any`.
+   * tool call, or about the result of one, uses the server that carries the
+   * tool. A consult about no call, such as who is in an audience, names none
+   * of them: `any`. So does a consult of a sanitizer, an authority or a context
+   * provider about a tool that none of them carries.
    */
   private async consultedServer(params: {
     install: {
@@ -570,8 +572,13 @@ class OpenAppaHelperBridge {
         .filter((tool) => parseFullToolName(tool.name).serverName === prefix)
         .map((tool) => tool.catalogId),
     );
-    return carrier && rivals.length === 0
-      ? { kind: "server", catalogId: carrier }
+    if (carrier && rivals.length === 0)
+      return { kind: "server", catalogId: carrier };
+    // A check is asked only about calls that a rule routes to it. Every other
+    // helper is also asked about the tools of other servers, and no connection
+    // to one of the battery's servers is the person's own for those.
+    return !carrier && consultKind(params.request) !== "annotation"
+      ? { kind: "any" }
       : { kind: "unknown" };
   }
 
@@ -692,11 +699,21 @@ function consultKind(request: string): string | undefined {
 function consultToolPrefix(request: string): string | null {
   const parsed = ConsultedCallSchema.safeParse(parseJsonObject(request));
   if (!parsed.success) return null;
-  return /^mcp\/([^/]+)\/./.exec(parsed.data.artifact.args.name)?.[1] ?? null;
+  const { artifact } = parsed.data;
+  const name = "args" in artifact ? artifact.args.name : artifact.tool;
+  return /^mcp\/([^/]+)\/./.exec(name)?.[1] ?? null;
 }
 
+/**
+ * Where a consult names the tool. A check of a call is sent the call. A
+ * sanitizer of a call or of its result, an authority and a context provider
+ * are sent the name of the tool beside what they judge.
+ */
 const ConsultedCallSchema = z.object({
-  artifact: z.object({ args: z.object({ name: z.string() }) }),
+  artifact: z.union([
+    z.object({ args: z.object({ name: z.string() }) }),
+    z.object({ tool: z.string() }),
+  ]),
 });
 
 function sectionForKind(kind: string | undefined): string | undefined {

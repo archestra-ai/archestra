@@ -8,7 +8,7 @@ FROM dhi.io/uv:0.12.3@sha256:6eb8ea7c3ff90b389a4d1e3c41ee66d8daa204fc6609df65b0e
 # Rebuild the existing CLI release with the fixed module until upstream ships it.
 # Docker's hardened Go image has no curl or gzip: BuildKit fetches and checks the
 # source, and apt adds gzip to unpack it.
-FROM dhi.io/golang:1.27.5-debian13-dev@sha256:ce2101c7fba0ea14acfb058fb71429d0116d1b9ea847c5cec7dacc356584685f AS gh-build
+FROM dhi.io/golang:1.27.5-debian13-dev@sha256:749cdb355631e632ae7b5eb1fb884a61351a6eec43528bfd742858c9cda1535d AS gh-build
 WORKDIR /src
 ADD --checksum=sha256:0eda9a553f1e191d7d63214dd1373f184a8f922b221387af510e63252c1d5419 \
     https://codeload.github.com/cli/cli/tar.gz/4f2cfe92e3499f8581bf39db77e0a1431fa7b55c \
@@ -28,12 +28,12 @@ RUN apt-get update \
  && /out/gh api --help >/dev/null \
  && /out/gh auth git-credential --help >/dev/null
 
-FROM dhi.io/node:24.24.0-1-debian13-dev@sha256:b9990c7e1497a64a023bd19e879fe7b7756b6677e96519187d391c528223d6e6 AS agent-base
+FROM dhi.io/node:24.24.0-1-debian13-dev@sha256:0eaf153025eaeeaecbc3ac39be719473478216764ec24a555b1853ce6e3bb12f AS agent-base
 ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-21
+ARG OS_PACKAGES_REFRESHED=2026-12-25
 # DHI's apt mirror can serve a stale archive after its signed index changes.
 # Request fresh packages while retaining apt's index and archive verification.
 # Every catalog image is pulled onto a node before its first run, so bytes
@@ -221,12 +221,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.351 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.352 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.351","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.352","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -249,7 +249,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.178.0 \
+RUN pnpm add --global @openai/codex@0.179.0 \
  && codex --version \
  && rm -rf /home/node/.cache/pnpm \
  && chown -R 1000:1000 /home/node
@@ -292,8 +292,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=1.0.6 \
- && hermes_commit=bfc3c81caa2837c53baa6930c3c9a458b1c0acc0 \
+    hermes_version=1.0.8 \
+ && hermes_commit=a6a705983d77be85fa50121eb5f7768f4f6c321d \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -333,7 +333,7 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  && rm /tmp/hermes-pnpm.tgz \
  && /opt/hermes-python/bin/python3 -c 'import sqlite3, sys; assert sys.version_info[:3] >= (3, 14, 11); assert sqlite3.sqlite_version_info >= (3, 51, 3), sqlite3.sqlite_version' \
  && cd /opt/hermes \
- # Upstream's source package uses 0.0.0; stamp the verified release into its metadata.
+ # Upstream's tag declares a placeholder or an older release; stamp the verified one into its metadata.
  && python3 /tmp/agent-image-patches/hermes-release-version.py /opt/hermes "${hermes_version}" \
  && UV_NO_CONFIG=1 UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy uv-hermes sync --quiet --frozen --no-default-groups --extra mcp \
       --python /opt/hermes-python/bin/python3 --compile-bytecode \
@@ -424,14 +424,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=263eaff14e002fbb7ed298a5bfd9fbe6995d50f692579c5ddd773efd5d395fad ;; \
-      arm64) grok_arch=arm64; checksum=656143ad817a6eee98a8d0aae5fd187826328a0af8f8382aa34c57cbfef6c02d ;; \
+      amd64) grok_arch=x64; checksum=decc6e1295d38e2b0a16d62aa95a1db2822d941c02745e9b7ffc904c71cd8549 ;; \
+      arm64) grok_arch=arm64; checksum=de68c3f5ea7ae079f10d686811a0f874f2c69a173858b60acfd00ab554305d01 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.115" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.115.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.118" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.118.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -459,8 +459,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.10.1)" kimi-code.tgz \
- && echo "f04eb3e9eb1f4274d86a22ae5ce32b723773f58877d87ecc00b1435387115ed1d1167f15237ffc5ac187c5de5ea4ed79492a7dc3e7eadd1c4956ca69490b98ba  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.10.2)" kimi-code.tgz \
+ && echo "396b494f974c3cd4a640217135086728f1313ae38343ea2759bd68f1655b10b2bcacd0a1fd1848a2dcabdc48854d5734eb9b1eba55009690a85eac6f890e8fa4  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \
@@ -484,13 +484,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=8d070e81820f9e52950b503e4316c24e72635cda9e83b2c5b988567c2c7d3c22da24bb9a0ae5407c89a6544ce523c16a540526e7a968e74ff8785ec306323ecf ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=e5e86e46bc3781842a0db6ad4d8cce2b29558e5c1a513edb1f15393567fe3c183a6724e5b1f6eeb055a051d73b83b639ac13688ab67b8a5a5a9624ee1c0503f3 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=d4b70314bcdf91c2118462b89f268f2da0128dbdbc4c7c2577e43564b2e28552f5a24d408d1934cbb051cef56f69e7d09ddd670d30326c0baaffafd71aac3c47 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=e649309e7116c339f3682e8173fef9f9af4ae8a417b366cf9a2df481ae1c762ca9f400229e5ba1ddec2740babb42ceb9535302f11a3c1d0139ebe2f00ccbe664 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.128)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.129)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

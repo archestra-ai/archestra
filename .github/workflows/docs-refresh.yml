@@ -327,7 +327,7 @@ jobs:
           echo "$targets"
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
       - name: Authenticate to read the bot token
-        uses: archestra-ai/.github/actions/google-auth@v1.50.0
+        uses: archestra-ai/.github/actions/google-auth@v1.52.0
         with:
           service_account: ${{ vars.DOCS_REFRESH_GCP_SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -374,7 +374,7 @@ jobs:
           echo "pulls=$pulls" >> "$GITHUB_OUTPUT"
       - name: Authenticate to read the bot token
         if: steps.select.outputs.pulls != '[]'
-        uses: archestra-ai/.github/actions/google-auth@v1.50.0
+        uses: archestra-ai/.github/actions/google-auth@v1.52.0
         with:
           service_account: ${{ vars.DOCS_REFRESH_GCP_SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

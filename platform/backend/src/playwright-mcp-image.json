@@ -1,8 +1,8 @@
 {
-  "mcpVersion": "0.0.87",
-  "image": "mcr.microsoft.com/playwright/mcp@sha256:34a09f5634672531a7955a6a9ae5a4934aa014ec7afc91606c91a8c060d30c14",
-  "nodeVersion": "26.15.0",
-  "playwrightVersion": "1.66.0-alpha-2026-12-10",
+  "mcpVersion": "0.0.88",
+  "image": "mcr.microsoft.com/playwright/mcp@sha256:e2b408bd18452f9fcdbdda0d00c8377c430aaa6525cdc647e06557e4ec240fd3",
+  "nodeVersion": "26.15.1",
+  "playwrightVersion": "1.67.0-alpha-2026-12-17",
   "architectures": [
     "amd64",
     "arm64"

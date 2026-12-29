@@ -39,6 +39,7 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { isPersonalSubscription } from "@/lib/llm-key-subscription";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useAvailableModelPools } from "@/lib/model-pools.query";
 
 /**
  * Whether tool calls are checked against the policy, and whether a call the
@@ -266,6 +267,12 @@ export function OpenAppaAnnotatorModelSetting() {
   const [pendingKeyId, setPendingKeyId] = useState<string | null>();
   const savedKeyId = deployment.data?.annotatorLlmApiKeyId ?? null;
   const keyId = pendingKeyId !== undefined ? pendingKeyId : savedKeyId;
+  // A pool stands in for the key and model: they hold one of its members.
+  const poolId =
+    pendingKeyId !== undefined
+      ? null
+      : (deployment.data?.annotatorModelPoolId ?? null);
+  const { data: pools = [] } = useAvailableModelPools();
   const modelId =
     pendingKeyId !== undefined ? "" : (deployment.data?.annotatorModelId ?? "");
   const {
@@ -338,8 +345,19 @@ export function OpenAppaAnnotatorModelSetting() {
               open={keySelectorOpen}
               onOpenChange={setKeySelectorOpen}
               onSelectKey={(value) => {
-                setPendingKeyId(value === savedKeyId ? undefined : value);
+                setPendingKeyId(
+                  value === savedKeyId && !poolId ? undefined : value,
+                );
                 setKeySelectorOpen(false);
+              }}
+              pools={pools}
+              selectedPoolId={poolId}
+              onSelectPool={(value) => {
+                setKeySelectorOpen(false);
+                update.mutate(
+                  { annotatorModelPoolId: value },
+                  { onSuccess: () => setPendingKeyId(undefined) },
+                );
               }}
               allowOrganizationDefault
               organizationDefaultSelected={!keyId}
@@ -354,7 +372,7 @@ export function OpenAppaAnnotatorModelSetting() {
               triggerClassName="w-full"
               popoverClassName="w-80"
             />
-            {keyId ? (
+            {keyId && !poolId ? (
               <LlmModelSearchableSelect
                 value={modelId}
                 onValueChange={(value) =>
@@ -399,6 +417,12 @@ export function OpenAppaReviewSummaryModelSetting() {
   const [pendingKeyId, setPendingKeyId] = useState<string | null>();
   const savedKeyId = deployment.data?.reviewSummaryLlmApiKeyId ?? null;
   const keyId = pendingKeyId !== undefined ? pendingKeyId : savedKeyId;
+  // A pool stands in for the key and model: they hold one of its members.
+  const poolId =
+    pendingKeyId !== undefined
+      ? null
+      : (deployment.data?.reviewSummaryModelPoolId ?? null);
+  const { data: pools = [] } = useAvailableModelPools();
   const modelId =
     pendingKeyId !== undefined
       ? ""
@@ -453,8 +477,8 @@ export function OpenAppaReviewSummaryModelSetting() {
             the raw payload. The exact call stays on the card.
           </span>
           <span className="mt-2 block">
-            Off unless you pick a key and a model. The call's arguments are sent
-            to this model.
+            Off unless you pick a key and a model, or a model pool. The call's
+            arguments are sent to this model.
           </span>
         </>
       }
@@ -468,8 +492,19 @@ export function OpenAppaReviewSummaryModelSetting() {
               open={keySelectorOpen}
               onOpenChange={setKeySelectorOpen}
               onSelectKey={(value) => {
-                setPendingKeyId(value === savedKeyId ? undefined : value);
+                setPendingKeyId(
+                  value === savedKeyId && !poolId ? undefined : value,
+                );
                 setKeySelectorOpen(false);
+              }}
+              pools={pools}
+              selectedPoolId={poolId}
+              onSelectPool={(value) => {
+                setKeySelectorOpen(false);
+                update.mutate(
+                  { reviewSummaryModelPoolId: value },
+                  { onSuccess: () => setPendingKeyId(undefined) },
+                );
               }}
               allOptionLabel="Off"
               allOptionSelected={!keyId}
@@ -487,7 +522,7 @@ export function OpenAppaReviewSummaryModelSetting() {
               triggerClassName="w-full"
               popoverClassName="w-80"
             />
-            {keyId ? (
+            {keyId && !poolId ? (
               <LlmModelSearchableSelect
                 value={modelId}
                 onValueChange={(value) =>

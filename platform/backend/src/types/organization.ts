@@ -436,13 +436,17 @@ export type OrganizationDefaultModelRef = z.infer<
 /**
  * What "Organization default" runs on, and the auto routers that can be
  * picked as a model. `model` is the default model, or the default router's
- * normal tier. `autoRouters` lists those that route: auto routing is on and
+ * normal tier, or the member of the default pool it is anchored on. `autoRouters` lists those that route: auto routing is on and
  * their tiers are set.
  */
 export const OrganizationDefaultModelSchema = z.object({
   model: OrganizationDefaultModelRefSchema.nullable(),
   /** The router chats and agents on the organization default run on, when it is one. */
   defaultAutoRouterId: z.string().uuid().nullable(),
+  /** The model pool the organization default runs on, when it is one. */
+  defaultModelPool: z
+    .object({ id: z.string().uuid(), name: z.string() })
+    .nullable(),
   autoRouters: z.array(
     z.object({
       id: z.string().uuid(),
@@ -576,6 +580,12 @@ export const UpdateAgentSettingsSchema = z.object({
    * The default model stays what built-in tasks and forked subagents run on.
    */
   defaultAutoRouterId: z.string().uuid().nullable().optional(),
+  /**
+   * Chats, agents and built-in agents on the organization default run on this
+   * model pool, failing over across its members. The default model and key
+   * are then set to one of its members; picking a key or model leaves it.
+   */
+  defaultModelPoolId: z.string().uuid().nullable().optional(),
 });
 
 export const UpdateKnowledgeSettingsSchema = z.object({
@@ -774,6 +784,47 @@ export const UpdateDefaultEnvironmentSchema = z.object({
 
 export type UpdateDefaultEnvironment = z.infer<
   typeof UpdateDefaultEnvironmentSchema
+>;
+
+/** The name of a node pool the deployment declares; checked against it on save. */
+const NodePoolNameSchema = z.string().trim().min(1).max(63);
+
+/**
+ * Where an organization's pods run when nothing more specific says: agent
+ * runs follow the Agent's own choice, then its environment's, then these;
+ * MCP servers follow their environment's node pool, then this one. Omitting
+ * a field leaves it unchanged; null clears it.
+ */
+export const UpdateWorkloadPlacementSchema = z.object({
+  agentRuntimeNamespace: KubernetesNamespaceSchema.nullable()
+    .optional()
+    .describe(
+      "Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace.",
+    ),
+  agentRuntimePlacement: NodePoolNameSchema.nullable()
+    .optional()
+    .describe(
+      "Node pool for Agent Runtime pods whose Agent and environment name none. Null keeps the cluster's default scheduling.",
+    ),
+  agentRuntimePrivilegedPlacement: NodePoolNameSchema.nullable()
+    .optional()
+    .describe(
+      "Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement.",
+    ),
+  mcpServerNamespace: KubernetesNamespaceSchema.nullable()
+    .optional()
+    .describe(
+      "Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers.",
+    ),
+  mcpServerPlacement: NodePoolNameSchema.nullable()
+    .optional()
+    .describe(
+      "Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling.",
+    ),
+});
+
+export type UpdateWorkloadPlacement = z.infer<
+  typeof UpdateWorkloadPlacementSchema
 >;
 
 export const CompleteOnboardingSchema = z.object({

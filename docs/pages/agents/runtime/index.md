@@ -73,7 +73,7 @@ If you change a custom image or the **Privileged mode** setting, which grants ac
 
 ## Models and Credentials
 
-Each run gets a temporary virtual key. Provider keys stay in Archestra.
+Each run gets a temporary virtual key. Provider keys stay in Archestra. The agent's environment holds only placeholders for the virtual key and the MCP Gateway token. A sidecar in the run's pod swaps in the real values on requests to the run's LLM Proxy and MCP Gateway, so a copied placeholder is useless. The sidecar does the same for GitHub and GitLab credentials and for any credential with [allowed hosts](/docs/admin/credentials#allowed-hosts), and signs in with [SSH keys](/docs/admin/credentials#ssh-keys) for the agent.
 
 - **Claude Code:** your Claude Pro or Max subscription, or an API key for Anthropic, Amazon Bedrock, or Anthropic on Vertex AI. A [custom image](/docs/agents/runtime/custom-images) that runs Claude Code can use the subscription too.
 - **Codex:** your ChatGPT subscription, or an OpenAI API key.
@@ -183,7 +183,7 @@ What to know:
 - **A coordinator agent:** add the agent as a [subagent](/docs/agents/subagents). The coordinator keeps answering while the run works. This also covers messaging channels: the result returns to the original thread.
 - **Messaging channels:** a message to the agent in [Slack](/docs/agents/triggers-and-channels/slack), [Microsoft Teams](/docs/agents/triggers-and-channels/ms-teams), or [Telegram](/docs/agents/triggers-and-channels/telegram) starts a run. The bot replies with a link to the run, then posts the result in the thread. A follow-up from the same person continues their run.
 - **Email:** an [email](/docs/agents/triggers-and-channels/email) to the agent starts a run. The result returns in the thread when replies are on.
-- **A2A:** A2A clients start runs and continue them with the same `contextId`. Client-credentials OAuth applications cannot use Agent Runtime, even when bound to a service account. Use a permitted service-account API key or a user credential instead. See [A2A](/docs/agents/triggers-and-channels/webhook-a2a#sdks).
+- **A2A:** A2A clients start runs and continue them with the same `contextId`. A client-credentials OAuth application needs the agent's permissions to [name it](/docs/mcp/authentication/applications#agent-runtime-access) first. See [A2A](/docs/agents/triggers-and-channels/webhook-a2a#sdks).
 - **Scripts and CI:** with a permitted service-account API key or user credential, a script starts a run with [`start_agent_run`](/docs/reference/archestra-mcp-server#start_agent_run) through an MCP Gateway and polls [`get_agent_run`](/docs/reference/archestra-mcp-server#get_agent_run). The run ends when the agent finishes. A failed run says whether to start again: see [Read Why a Run Failed](#read-why-a-run-failed). Continue the saved workspace with [`steer_agent_run`](/docs/reference/archestra-mcp-server#steer_agent_run).
 
 ### Read Why a Run Failed

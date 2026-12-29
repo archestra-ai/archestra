@@ -47,6 +47,7 @@ import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { isPersonalSubscription } from "@/lib/llm-key-subscription";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useAvailableModelPools } from "@/lib/model-pools.query";
 import {
   useDefaultModelRuntimeDependents,
   useIsGlobalAdmin,
@@ -255,6 +256,10 @@ function AgentSettingsForm({
   const blockingCount = (blocked?.agents.length ?? 0) + hiddenBlockingCount;
 
   const defaultModel = useOrganizationDefaultModel();
+  const { data: modelPools = [] } = useAvailableModelPools();
+  const modelPoolName =
+    modelPools.find((pool) => pool.id === draft.defaultModelPoolId)?.name ??
+    defaultModel.modelPool?.name;
   const autoRouter = defaultModel.autoRouters.find(
     (router) => router.id === draft.defaultAutoRouterId,
   );
@@ -326,14 +331,15 @@ function AgentSettingsForm({
     description: router.description,
     selected: router.id === draft.defaultAutoRouterId,
     onSelect: () => {
-      update({ defaultAutoRouterId: router.id });
+      update({ defaultAutoRouterId: router.id, defaultModelPoolId: null });
       setKeyOpen(false);
     },
   }));
   const hasDefault =
     !!draft.selectedApiKeyId ||
     !!draft.defaultModel ||
-    !!draft.defaultAutoRouterId;
+    !!draft.defaultAutoRouterId ||
+    !!draft.defaultModelPoolId;
 
   return (
     <>
@@ -363,9 +369,13 @@ function AgentSettingsForm({
                     // Back from Auto to the key it kept: the model stays.
                     update(
                       value === draft.selectedApiKeyId
-                        ? { defaultAutoRouterId: null }
+                        ? {
+                            defaultAutoRouterId: null,
+                            defaultModelPoolId: null,
+                          }
                         : {
                             defaultAutoRouterId: null,
+                            defaultModelPoolId: null,
                             selectedApiKeyId: value,
                             defaultModel: "",
                           },
@@ -373,10 +383,21 @@ function AgentSettingsForm({
                     setKeyOpen(false);
                   }}
                   autoRouters={autoRouters}
+                  pools={modelPools}
+                  selectedPoolId={draft.defaultModelPoolId}
+                  onSelectPool={(poolId) => {
+                    update({
+                      defaultModelPoolId: poolId,
+                      defaultAutoRouterId: null,
+                      selectedApiKeyId: "",
+                      defaultModel: "",
+                    });
+                    setKeyOpen(false);
+                  }}
                   emptyTriggerLabel="Choose a provider key"
                 />
               </Field>
-              {!draft.defaultAutoRouterId && (
+              {!draft.defaultAutoRouterId && !draft.defaultModelPoolId && (
                 <Field label="Model">
                   <LlmModelSearchableSelect
                     variant="kit"
@@ -400,6 +421,11 @@ function AgentSettingsForm({
                 </Field>
               )}
             </div>
+            {draft.defaultModelPoolId && (
+              <p className="text-sm text-muted-foreground">
+                {`New chats, agents and built-in agents on the default use ${modelPoolName ? `the ${modelPoolName} pool` : "this pool"}, failing over across its members.`}
+              </p>
+            )}
             {draft.defaultAutoRouterId && (
               <p className="text-sm text-muted-foreground">
                 {modelName
@@ -422,8 +448,8 @@ function AgentSettingsForm({
               />
             )}
             {!draft.defaultAutoRouterId &&
-              selectedKey &&
-              draft.defaultModel && (
+              ((selectedKey && draft.defaultModel) ||
+                draft.defaultModelPoolId) && (
                 <ModelTierPickers
                   variant="kit"
                   value={draft.tiers}
@@ -459,6 +485,7 @@ function AgentSettingsForm({
                       defaultModel: "",
                       tiers: { fast: null, smart: null },
                       defaultAutoRouterId: null,
+                      defaultModelPoolId: null,
                     })
                   }
                 >

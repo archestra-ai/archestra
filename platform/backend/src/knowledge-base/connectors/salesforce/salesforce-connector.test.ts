@@ -51,6 +51,31 @@ async function collectBatches(
 // ===== Tests =====
 
 describe("SalesforceConnector", () => {
+  // ----- listUpstream -----
+
+  test("listUpstream: one unreadable object keeps only its own documents", async () => {
+    mockQuery.mockImplementation(async (soql: string) => {
+      if (soql === "SELECT Id FROM Contact") throw new Error("INVALID_TYPE");
+      expect(soql).toBe("SELECT Id FROM Account");
+      return { done: false, nextRecordsUrl: "/next", records: [{ Id: "1" }] };
+    });
+    mockQueryMore.mockResolvedValue({ done: true, records: [{ Id: "2" }] });
+
+    const listings: unknown[] = [];
+    for await (const listing of new SalesforceConnector().listUpstream({
+      config: { ...AUTH_CONFIG, objects: ["Contact", "Account"] },
+      credentials: CREDS,
+    })) {
+      listings.push(listing);
+    }
+    expect(listings).toEqual([
+      {
+        metadataFilter: { objectName: "Account" },
+        sourceIds: ["salesforce:Account:1", "salesforce:Account:2"],
+      },
+    ]);
+  });
+
   // ----- validateConfig -----
 
   describe("validateConfig", () => {

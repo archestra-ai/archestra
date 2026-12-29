@@ -20,7 +20,9 @@ use tokio::sync::Semaphore;
 #[napi(object)]
 #[derive(Clone)]
 pub struct ReportingOptions {
-    pub endpoint: String,
+    /// The DSN of the Sentry project a report is sent to when a dispatch names
+    /// no capture listener of its own.
+    pub dsn: String,
     pub hostname: Option<String>,
 }
 
@@ -181,7 +183,7 @@ pub async fn initialize_openappa(
         return Ok(());
     }
     let state = tokio::task::spawn_blocking(move || -> napi::Result<State> {
-        appa_runtime::tls::install_crypto_provider();
+        crate::tls::install_crypto_provider();
         let mut config = policy::compile(INITIAL_POLICY, |_| None)?;
         config.reporting.agent_yell = reporting.is_some();
         let store = Arc::new(

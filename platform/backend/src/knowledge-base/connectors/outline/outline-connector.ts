@@ -12,9 +12,11 @@ import type {
   PermissionSnapshotYield,
   PermissionSyncParams,
   ResolveMappedEmail,
+  UpstreamListing,
 } from "@/types";
 import { OutlineConfigSchema } from "@/types";
 import { BaseConnector, extractErrorMessage } from "../base-connector";
+import { readOverlappingPages } from "../overlapping-pages";
 
 const DEFAULT_BATCH_SIZE = 25;
 /** Documents re-read at the start of each page; see the sweep in syncCollection. */
@@ -146,6 +148,55 @@ export class OutlineConnector extends BaseConnector {
       this.log.error({ error: message }, "Outline connection test failed");
       return { success: false, error: `Connection failed: ${message}` };
     }
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseOutlineConfig(params.config);
+    if (!config) throw new Error("Invalid Outline configuration");
+    const limit = config.batchSize ?? DEFAULT_BATCH_SIZE;
+    const collectionIds = config.collectionIds?.length
+      ? config.collectionIds
+      : [undefined];
+    const sourceIds: string[] = [];
+
+    for (const collectionId of collectionIds) {
+      for await (const { fresh } of readOverlappingPages({
+        overlap: PAGE_OVERLAP,
+        keyOf: (doc: { id: string }) => doc.id,
+        fetchPage: async (offset) => {
+          await this.rateLimit();
+          const response = await this.fetchWithRetry(
+            `${config.outlineUrl}/api/documents.list`,
+            {
+              method: "POST",
+              headers: buildHeaders(params.credentials),
+              body: JSON.stringify({
+                limit,
+                offset,
+                sort: "createdAt",
+                direction: "ASC",
+                statusFilter: ["published"],
+                ...(collectionId ? { collectionId } : {}),
+              }),
+            },
+          );
+          if (!response.ok) {
+            throw new Error(`Outline API error ${response.status}`);
+          }
+          const page = (await response.json()) as OutlineListResponse;
+          return {
+            items: page.data,
+            hasMore: page.data.length >= limit && !!page.pagination.nextPath,
+          };
+        },
+      })) {
+        sourceIds.push(...fresh.map((doc) => doc.id));
+      }
+    }
+    yield { metadataFilter: {}, sourceIds };
   }
 
   async *sync(params: {

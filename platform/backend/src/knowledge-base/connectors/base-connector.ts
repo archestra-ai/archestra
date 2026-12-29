@@ -12,6 +12,7 @@ import type {
   ConnectorSyncBatch,
   ConnectorType,
 } from "@/types";
+import { MetadataRules } from "./metadata-rules";
 
 export function truncateConnectorContent(params: {
   content: string;
@@ -321,6 +322,54 @@ export abstract class BaseConnector implements Connector {
           : {}),
       });
       return params.fallback;
+    }
+  }
+
+  /**
+   * Read the rules that label one source's files. Null when a rules file exists
+   * but cannot be used: indexing without it would strip every label, so the
+   * caller should leave that source's files at their last indexed copy, and not
+   * move an incremental cursor past the changes it did not read.
+   */
+  protected async loadMetadataRules<
+    T extends { path: string; size?: number },
+  >(params: {
+    /** Repository, drive or depot name shown to the user. */
+    source: string;
+    /** Resolve with undefined only when the source has no rules file. */
+    findFile: () => Promise<T | undefined>;
+    fetchText: (file: T) => Promise<string>;
+    reservedKeys: readonly string[];
+  }): Promise<MetadataRules | null> {
+    const { source, findFile, fetchText, reservedKeys } = params;
+    // A source that cannot even be listed fails the run like any other listing.
+    const file = await findFile();
+    if (!file) return MetadataRules.NONE;
+
+    try {
+      const tooLarge = `The file is larger than ${MetadataRules.MAX_BYTES / 1024} KB`;
+      if ((file.size ?? 0) > MetadataRules.MAX_BYTES) throw new Error(tooLarge);
+      await this.rateLimit();
+      const text = await fetchText(file);
+      if (Buffer.byteLength(text) > MetadataRules.MAX_BYTES) {
+        throw new Error(tooLarge);
+      }
+      return MetadataRules.parse(text, { reservedKeys });
+    } catch (error) {
+      const message = extractErrorMessage(error);
+      const itemId = `${source}/${file.path}`;
+      this.log.warn(
+        { connectorType: this.type, itemId, error: message },
+        "Could not load metadata rules; keeping the source's indexed files as they are",
+      );
+      this.itemFailures.push({
+        itemId,
+        resource: "metadata_rules",
+        error: message,
+        itemUnavailable: true,
+        notice: `Could not use ${itemId}. ${message}\nFiles in ${source} keep their last indexed content and labels until this is fixed.`,
+      });
+      return null;
     }
   }
 

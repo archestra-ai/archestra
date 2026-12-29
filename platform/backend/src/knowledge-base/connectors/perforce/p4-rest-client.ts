@@ -1,5 +1,10 @@
 import type pino from "pino";
 
+/** Whether a revision with this action leaves the depot path without content. */
+export function isDeletedAction(action: string): boolean {
+  return DELETED_ACTIONS.has(action);
+}
+
 /**
  * Minimal client for the P4 (Helix Core) REST API.
  *
@@ -79,12 +84,12 @@ export class P4RestClient {
   /**
    * Depot files matching the filespecs at their given revision specifiers,
    * via `GET /api/v0/file/revisions`. Deleted/purged/archived head revisions
-   * are filtered out (the REST API has no `p4 files -e` equivalent). Returns
-   * an empty array when nothing matches.
+   * are filtered out unless asked for (the REST API has no `p4 files -e`
+   * equivalent). Returns an empty array when nothing matches.
    */
   async files(
     filespecs: string[],
-    options?: { max?: number },
+    options?: { max?: number; includeDeleted?: boolean },
   ): Promise<P4DepotFile[]> {
     if (filespecs.length === 0) return [];
     const revisions = await this.listRevisions({
@@ -92,7 +97,10 @@ export class P4RestClient {
       max: options?.max,
     });
     return revisions
-      .filter((revision) => !DELETED_ACTIONS.has(revision.action))
+      .filter(
+        (revision) =>
+          options?.includeDeleted || !isDeletedAction(revision.action),
+      )
       .map(({ depotFile, rev, change, action, type }) => ({
         depotFile,
         rev,

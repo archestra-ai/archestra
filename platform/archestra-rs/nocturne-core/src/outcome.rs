@@ -320,8 +320,10 @@ pub fn decisions(
         Some(ScopeOutcome::Done { skipped }) => skipped.as_slice(),
         Some(ScopeOutcome::Failed { .. } | ScopeOutcome::Abstained { .. }) | None => &[],
     };
+    // One already hidden has nothing left to decide.
+    let open: Vec<&PendingProposal> = scope.pending.iter().filter(|p| p.is_open()).collect();
     // Only when each of its insights is done with: one that still needs the fix keeps it open.
-    let withdrawn = scope.pending.iter().filter_map(|p| {
+    let withdrawn = open.iter().filter_map(|p| {
         let left = p.insight_ids.iter().filter(|id| !proposed.contains(id));
         let whys: Option<Vec<&Skipped>> = left
             .map(|id| {
@@ -339,13 +341,10 @@ pub fn decisions(
             && (skipped.iter())
                 .any(|s| s.insight_id == *id && s.category == SkipReason::PendingStands)
     };
-    let standing = (scope
-        .pending
-        .iter()
-        .filter(|p| p.insight_ids.iter().any(stands)))
-    .map(|p| Decision::Stand {
-        proposal_id: p.proposal_id.clone(),
-    });
+    let standing =
+        (open.iter().filter(|p| p.insight_ids.iter().any(stands))).map(|p| Decision::Stand {
+            proposal_id: p.proposal_id.clone(),
+        });
     let changes = changes.into_iter().map(|c| Decision::Change(Box::new(c)));
     (changes.chain(why).chain(withdrawn).chain(standing)).collect()
 }
@@ -589,6 +588,7 @@ mod tests {
                 rationale_excerpt: String::new(),
                 text_excerpt: String::new(),
                 has_policy: false,
+                hidden_because: None,
             }],
             outcome: Some(ScopeOutcome::Done {
                 skipped: vec![Skipped {
@@ -612,6 +612,10 @@ mod tests {
             })
         };
         assert!(withdrawn(&told) && !stands(&told));
+        // One hidden before is not hidden again: its first reason stays.
+        let mut hidden = told.clone();
+        hidden.pending[0].hidden_because = Some("covered".into());
+        assert!(!withdrawn(&hidden));
         // Another of its insights still needs it, or nobody said that none does.
         for second in [Some(SkipReason::PendingStands), None] {
             let mut split = told.clone();

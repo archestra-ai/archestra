@@ -75,6 +75,8 @@ struct Inner {
     device_links: Vec<Value>,
     /// The deployment ended the grant: a refresh of it is refused.
     grant_ended: bool,
+    /// The tokens that a sign-out revoked.
+    revoked: Vec<String>,
     /// The connect manifest says that the deployment signs this computer
     /// in (`archestra login`). Else it has no manifest, as an Archestra
     /// from before `archestra connect`.
@@ -105,6 +107,7 @@ impl MockControlPlane {
             .route("/api/archestra-cli/{target}", get(download_program))
             .route("/api/archestra-cli/{target}/info", get(program_info))
             .route("/api/auth/oauth2/token", post(grant_token))
+            .route("/api/auth/oauth2/revoke", post(revoke_grant))
             .route("/api/desktop-devices/grant", post(link_device))
             .with_state(Arc::clone(&inner));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -366,6 +369,12 @@ impl MockControlPlane {
         inner.accepted_key = "no key is valid".to_owned();
     }
 
+    /// The refresh tokens that sign-outs revoked.
+    #[cfg(target_os = "linux")]
+    pub fn revoked(&self) -> Vec<String> {
+        self.lock().revoked.clone()
+    }
+
     async fn wait_for<T>(&self, what: &str, mut check: impl FnMut(&Inner) -> Option<T>) -> T {
         let deadline = tokio::time::Instant::now() + WAIT;
         loop {
@@ -591,6 +600,19 @@ async fn grant_token(State(inner): State<Shared>, body: String) -> Response {
         "scope": "connect mcp llm:proxy offline_access",
     }))
     .into_response()
+}
+
+/// The sign-out of the program: the grant ends with its `connect` token.
+async fn revoke_grant(State(inner): State<Shared>, body: String) -> StatusCode {
+    let token = body
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("token="))
+        .unwrap_or_default();
+    let mut inner = inner.lock().expect("the mock state");
+    inner.revoked.push(token.to_owned());
+    inner.grant_ended = true;
+    inner.accepted_key = "no key is valid".to_owned();
+    StatusCode::OK
 }
 
 /// The link of the device with the grant: with no key, the tunnel endpoints

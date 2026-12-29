@@ -1,6 +1,10 @@
 import { resolveInstallationCredential } from "@/integrations/github/app-auth";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
+import {
+  type HostCredentialBinding,
+  hostCredentialBinding,
+} from "@/services/agent-runtime/credential-hosts";
 import { CredentialAccess } from "@/services/credential-access";
 import { githubUserConnectionManager } from "@/services/github-user-connection";
 import {
@@ -33,6 +37,13 @@ export async function resolveCredential(params: {
     organizationId: params.organizationId,
     key: params.credentialId,
   });
+  // Runs and MCP servers, which keep it in their sidecar, resolve it through
+  // a batch; nothing else can.
+  if (definition?.kind === "ssh_key")
+    throw new ApiError(
+      400,
+      `${definition.name} is an SSH key, which only agents and MCP servers can use`,
+    );
   return resolveDefinedCredential(params, definition);
 }
 
@@ -63,6 +74,11 @@ export class CredentialResolutionBatch {
 
   has(credentialId: string): boolean {
     return this.definitions.has(credentialId);
+  }
+
+  /** The credential's definition, when it exists in this snapshot. */
+  definition(credentialId: string): RuntimeCredentialDefinition | null {
+    return this.definitions.get(credentialId) ?? null;
   }
 
   /** The credential's display name, falling back to its key. */
@@ -129,7 +145,14 @@ export async function resolveMcpCredentialValues(params: {
 
 export async function resolveMcpCredentials(
   params: Parameters<typeof resolveMcpCredentialValues>[0],
-): Promise<{ values: Record<string, string>; expiresAt: number | null }> {
+): Promise<{
+  values: Record<string, string>;
+  expiresAt: number | null;
+  /** Where each value in `values` may be sent, for those that say. */
+  hostBindings: Record<string, HostCredentialBinding>;
+  /** The names in `values` that hold an SSH private key. */
+  sshKeys: string[];
+}> {
   const batch = await CredentialResolutionBatch.create({
     organizationId: params.organizationId,
     credentialIds: params.environment.flatMap((binding) =>
@@ -137,6 +160,8 @@ export async function resolveMcpCredentials(
     ),
   });
   const values: Record<string, string> = {};
+  const hostBindings: Record<string, HostCredentialBinding> = {};
+  const sshKeys: string[] = [];
   let expiresAt: number | null = null;
   for (const binding of params.environment) {
     if (!binding.credentialId) continue;
@@ -170,8 +195,13 @@ export async function resolveMcpCredentials(
     const value = credential?.value;
     if (credential?.expiresAt)
       expiresAt = Math.min(expiresAt ?? Infinity, credential.expiresAt);
-    if (value) values[binding.key] = value;
-    else if (binding.required)
+    if (value) {
+      values[binding.key] = value;
+      const definition = batch.definition(binding.credentialId);
+      if (definition?.kind === "ssh_key") sshKeys.push(binding.key);
+      const hosts = hostCredentialBinding(definition);
+      if (hosts) hostBindings[binding.key] = hosts;
+    } else if (binding.required)
       throw new ApiError(
         400,
         describeMcpCredentialBlocker(
@@ -184,7 +214,7 @@ export async function resolveMcpCredentials(
         ),
       );
   }
-  return { values, expiresAt };
+  return { values, expiresAt, hostBindings, sshKeys };
 }
 
 /**

@@ -394,13 +394,14 @@ export async function executeA2AMessage(
     await assertCallerMayStartTurn({ agentId, userId });
   }
 
-  // An agent set to a pool runs on it; a fork runs on its parent's model.
-  const modelPoolId = params.selfFork ? null : agent.modelPoolId;
+  // An agent set to a pool, or following an organization default that is
+  // one, runs on it; a fork runs on its parent's model.
   const {
     modelId: resolvedModelId,
     selectedModel,
     selectedProvider: provider,
     chatApiKeyId: resolvedApiKeyId,
+    modelPoolId: resolvedModelPoolId,
   } = await resolveRunLlmSelection({
     agent,
     organizationId,
@@ -412,6 +413,7 @@ export async function executeA2AMessage(
   // organization default's). Without it, key lookup prefers the caller's
   // personal key and the run sends a key the selection never chose.
   const llmApiKeyId = resolvedApiKeyId ?? agent.llmApiKeyId;
+  const modelPoolId = resolvedModelPoolId ?? null;
   // A fork that asked for fast or smart runs on it, never auto routed; one on
   // normal follows its parent's routing.
   const autoRouterId =

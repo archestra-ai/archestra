@@ -20,7 +20,13 @@ Run any coding agent in [Agent Runtime](/docs/agents/runtime), not only the buil
 3. Set **Inference API** to the protocol your agent speaks: Anthropic Messages, OpenAI Responses, or OpenAI Chat Completions.
 4. Start a run.
 
-Your agent reaches models through the supplied LLM Proxy URL and virtual key, and tools and skills through the supplied MCP Gateway.
+Your agent reaches models through the supplied LLM Proxy URL and virtual key, and tools and skills through the supplied MCP Gateway. The key and the gateway token are placeholders that work only on those URLs, each alone in its header:
+
+- Virtual key: `Authorization`, `x-api-key` or `X-Archestra-Virtual-Key`.
+- Gateway token: `Authorization`.
+- Runtime binding: `X-Archestra-Runtime-Binding`.
+
+A placeholder in any other header is refused. Keep the `HTTPS_PROXY`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `NODE_EXTRA_CA_CERTS` values Archestra sets; credentials with [allowed hosts](/docs/admin/credentials#allowed-hosts) need them. Unless the run is privileged, the container has no `NET_RAW`, so `ping` and `traceroute` may not work.
 
 ## Offer a Shared Template
 

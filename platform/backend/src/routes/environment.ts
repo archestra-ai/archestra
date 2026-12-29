@@ -174,7 +174,7 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.UpdateEnvironment,
         description:
-          "Update an environment's name, description, namespace, network policy, and restricted flag. When the namespace or network policy changes and the runtime is enabled, all MCP servers assigned to this environment are reconciled.",
+          "Update an environment's name, description, namespace, node pool, network policy, and restricted flag. When the namespace, node pool or network policy changes and the runtime is enabled, all MCP servers assigned to this environment are reconciled.",
         tags: ["Organization"],
         params: z.object({ id: UuidIdSchema }),
         body: UpdateEnvironmentSchema,

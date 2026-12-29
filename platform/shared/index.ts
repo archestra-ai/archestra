@@ -20,6 +20,7 @@ export * from "./citation-quotes";
 export * from "./client-mark";
 export * from "./consts";
 export * from "./created-by";
+export * from "./credential-allowed-hosts";
 export * from "./desktop-mcp";
 export * from "./docs";
 export * from "./nocturne";

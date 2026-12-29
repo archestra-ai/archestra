@@ -15,6 +15,7 @@ import type {
   ResolveMappedEmail,
   SalesforceCheckpoint,
   SalesforceConfig,
+  UpstreamListing,
 } from "@/types";
 import { SalesforceConfigSchema } from "@/types";
 import {
@@ -339,6 +340,41 @@ export class SalesforceConnector extends BaseConnector {
       return total > 0 ? total : null;
     } catch {
       return null;
+    }
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseSalesforceConfig(params.config);
+    if (!config) throw new Error("Invalid Salesforce configuration");
+    const conn = await this.createConnection({
+      credentials: params.credentials,
+      config,
+    });
+    for (const { objectName } of buildObjectSyncSpecs({
+      config,
+      advancedConfig: parseAdvancedObjectConfig(
+        config.advancedObjectConfigJson,
+      ),
+    })) {
+      let records: { Id: string }[];
+      try {
+        // A plain query leaves out records in the recycle bin.
+        records = await this.queryAll(conn, `SELECT Id FROM ${objectName}`);
+      } catch (error) {
+        // As in sync: one unreadable object must not stop the others.
+        this.log.warn(
+          { objectName, error: extractErrorMessage(error) },
+          "Could not list Salesforce records; keeping the object's documents",
+        );
+        continue;
+      }
+      yield {
+        metadataFilter: { objectName },
+        sourceIds: records.map(({ Id }) => recordSourceId(objectName, Id)),
+      };
     }
   }
 
@@ -1709,6 +1745,10 @@ function buildSoqlQuery(params: {
   return `SELECT ${selected} FROM ${params.objectSpec.objectName}${whereClause} ORDER BY LastModifiedDate ASC, Id ASC LIMIT ${params.batchSize}`;
 }
 
+function recordSourceId(objectName: string, recordId: string): string {
+  return `salesforce:${objectName}:${recordId}`;
+}
+
 function salesforceRecordToDocument(params: {
   objectName: string;
   record: SfRecord;
@@ -1756,7 +1796,7 @@ function salesforceRecordToDocument(params: {
   const lastModified = params.record.LastModifiedDate;
 
   return {
-    id: `salesforce:${params.objectName}:${recordId}`,
+    id: recordSourceId(params.objectName, recordId),
     title,
     content: limited.content,
     contentTruncation: limited.truncation,

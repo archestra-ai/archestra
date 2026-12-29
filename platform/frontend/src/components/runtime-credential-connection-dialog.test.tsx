@@ -58,6 +58,49 @@ describe("RuntimeCredentialConnectionDialog", () => {
     expect(onConnected).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
   });
+  it("connects an SSH key from the file ssh-keygen wrote, not its .pub", async () => {
+    const user = userEvent.setup();
+    mocks.mutate.mockReset();
+    render(
+      <RuntimeCredentialConnectionDialog
+        definition={{
+          kind: "ssh_key",
+          githubClientId: null,
+          key: "deploy-key",
+          name: "Deploy key",
+          description: "",
+          icon: null,
+        }}
+        scope="organization"
+        onClose={vi.fn()}
+      />,
+    );
+
+    const keyInput = screen.getByLabelText("Private key");
+    await user.upload(
+      keyInput,
+      new File(["ssh-ed25519 AAAA me"], "id_ed25519.pub"),
+    );
+    expect(
+      await screen.findByText(/Choose the one without \.pub/),
+    ).toBeVisible();
+
+    const key =
+      "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----";
+    await user.upload(keyInput, new File([key], "id_ed25519"));
+    expect(await screen.findByText("id_ed25519")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(mocks.mutate).toHaveBeenCalledWith(
+      {
+        key: "deploy-key",
+        name: "Deploy key",
+        scope: "organization",
+        value: key,
+      },
+      expect.any(Object),
+    );
+  });
   it("connects a GitHub App from a dropped .pem file, never a pasted one", async () => {
     const user = userEvent.setup();
     mocks.mutate.mockReset();

@@ -164,7 +164,9 @@ async function startAgentRunSession(params: {
     : null;
   const organization = await OrganizationModel.getById(params.organizationId);
   const runtimeScope = backend.resolveRuntimeScope({
+    agentScope: params.runtime.runtimeNamespace,
     environmentScope: environment?.namespace,
+    organizationRuntimeScope: organization?.agentRuntimeNamespace,
     organizationScope: organization?.defaultEnvironmentNamespace,
   });
   const effectiveNetworkPolicy = await resolveEffectiveNetworkPolicy({
@@ -258,6 +260,8 @@ async function startAgentRunSession(params: {
     actor: params.actor,
     organizationId: params.organizationId,
     runtimeScope,
+    environment,
+    organization,
     effectiveNetworkPolicy,
     appName: organization?.appName ?? DEFAULT_APP_NAME,
     task,
@@ -314,6 +318,8 @@ async function startAgentRunSession(params: {
     actorKind: params.actor.kind,
     actorId: params.actor.id,
     actorUserId: params.actor.kind === "user" ? params.actor.id : null,
+    // Only an application's own token: a person's token keeps the run theirs.
+    oauthClientId: params.actor.oauthExecution?.clientId ?? null,
     title: placeholderTitle,
     projectId: params.projectId,
     workloadName: spec.frozenName,
@@ -527,6 +533,8 @@ export function resolveAgentRuntime(
     | "runtime"
     | "runtimeSecretId"
     | "networkPolicy"
+    | "runtimeNamespace"
+    | "runtimePlacement"
   >,
 ): ResolvedAgentRuntime | null {
   if (!agent.runtime) {
@@ -552,6 +560,8 @@ export function resolveAgentRuntime(
     environmentId: agent.environmentId,
     secretId: agent.runtimeSecretId,
     agentNetworkPolicy: agent.networkPolicy ?? null,
+    runtimeNamespace: agent.runtimeNamespace ?? null,
+    runtimePlacement: agent.runtimePlacement ?? null,
   };
 }
 

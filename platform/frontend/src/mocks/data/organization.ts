@@ -10,6 +10,7 @@ export function makeOrganization(
     name: "Test Org",
     slug: "test-org",
     defaultAutoRouterId: null,
+    defaultModelPoolId: null,
     autoRoutingEnabled: false,
     analyticsInstanceId: "00000000-0000-4000-8000-000000000001",
     logo: null,
@@ -105,6 +106,10 @@ export function makeOrganization(
     popularAgentOverrides: null,
     defaultEnvironmentName: null,
     defaultEnvironmentNamespace: null,
+    agentRuntimeNamespace: null,
+    agentRuntimePlacement: null,
+    agentRuntimePrivilegedPlacement: null,
+    mcpServerPlacement: null,
     defaultEnvironmentDescription: null,
     defaultNetworkPolicy: null,
     agentRuntimeTiers: null,
@@ -118,7 +123,12 @@ export const organizationSeed = makeOrganization();
 
 /** The seeded organization has no default model and no auto router that routes. */
 export const organizationDefaultModelSeed: archestraApiTypes.GetOrganizationDefaultModelResponses["200"] =
-  { model: null, defaultAutoRouterId: null, autoRouters: [] };
+  {
+    model: null,
+    defaultAutoRouterId: null,
+    defaultModelPool: null,
+    autoRouters: [],
+  };
 
 type AppearanceSettings =
   archestraApiTypes.GetAppearanceSettingsResponses["200"];

@@ -34,6 +34,8 @@ import { agentActivationSkillPolicyService } from "@/services/agent-activation-s
 import { deleteAgent } from "@/services/agent-deletion";
 import {
   AgentActivationSkillPolicyResponseSchema,
+  AgentRuntimeNamespaceSchema,
+  AgentRuntimePlacementSchema,
   AgentScopeSchema,
   ApiError,
   InsertAgentSchemaBase,
@@ -137,6 +139,8 @@ const AgentCreateToolArgsSchema = CreateBaseToolArgsSchema.extend({
     ),
   runtime: AgentRuntimeToolInputSchema.optional(),
   networkPolicy: AgentNetworkPolicyToolInputSchema.optional(),
+  runtimeNamespace: AgentRuntimeNamespaceSchema,
+  runtimePlacement: AgentRuntimePlacementSchema,
   llmApiKeyId: AgentModelToolInputSchemas.llmApiKeyId.optional(),
   modelId: AgentModelToolInputSchemas.modelId.optional(),
 }).strict();
@@ -257,6 +261,8 @@ const EditAgentToolArgsSchema = z
           .describe(
             `${AgentNetworkPolicyToolInputSchema.description} Replaces the whole policy. Pass null to inherit the environment's policy again.`,
           ),
+        runtimeNamespace: AgentRuntimeNamespaceSchema,
+        runtimePlacement: AgentRuntimePlacementSchema,
         llmApiKeyId: AgentModelToolInputSchemas.llmApiKeyId
           .nullable()
           .optional()

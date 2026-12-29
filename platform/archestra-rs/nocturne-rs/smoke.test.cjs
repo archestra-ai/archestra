@@ -339,6 +339,7 @@ assert.deepEqual(settlePending({ ...basis, pipeline: "older" }), {
       target: "AGENTS.md",
       rationale_excerpt: "two lines here",
       text_excerpt: "",
+      has_policy: false,
     },
   ],
 });

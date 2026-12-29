@@ -56,6 +56,15 @@ First, an admin must set an [embedding model](/docs/knowledge/settings#embedding
 5. Check the first sync run for indexed documents or errors.
 6. Add the connector to a [Knowledge Base](/docs/knowledge#connectors-bases-and-files), or pick it in an agent's **Tools & Knowledge**.
 
+## Deleted Items
+
+A document leaves the index after its item is deleted in the source, or can no longer be read by the connector.
+
+- Files in GitHub, GitLab, OneDrive, and SharePoint, SharePoint pages, Perforce files, M-Files documents, and Zendesk tickets: on the next sync.
+- Everything else: checked at most once a day, at the end of a sync.
+
+If the source cannot be listed in full, its documents stay until a later sync can.
+
 ## Auto-Sync Permissions
 
 Permission sync copies each source's own access rules. A person then finds only the documents they can open in that source. Each search uses the latest copy of the rules.
@@ -86,6 +95,45 @@ Archestra matches each source account to a person by email. An account with no m
 | --- | --- |
 | The account has a hidden or empty email | Assign it to a person by hand under **Users**. On Jira or Confluence Cloud, add an organization admin API key instead. See [Jira](/docs/knowledge/connectors/jira#organization-admin-api-key) or [Confluence](/docs/knowledge/connectors/confluence#organization-admin-api-key). |
 | A group has no members | Fix the group in the source. Assigning by hand cannot add members to a group. |
+
+## Label Files
+
+Tell agents what a file is for, such as a guide or a test fixture. Commit `.archestra/knowledge.yaml` next to the files it describes:
+
+```yaml
+rules:
+  - paths: ["**"]
+    metadata:
+      audiences: [users, operators]
+  - paths: ["charts/**/tests/**"]
+    metadata:
+      audiences: [operators]
+    notes:
+      - Test fixture; not a recommended default.
+frontMatter: [audiences, status]
+```
+
+| Field | What it does |
+| --- | --- |
+| `paths` | Globs from the folder that holds `.archestra`. `*` stays within a folder; `**` crosses folders. |
+| `metadata` | Any key, with text or a list of texts. When several rules match, the last one wins for each key. |
+| `notes` | Guidance for the agent. Notes from every matching rule are kept. |
+| `frontMatter` | Fields to copy from each Markdown file's front matter. They win over the rules. |
+
+Where the file goes depends on the source:
+
+| Source | Location |
+| --- | --- |
+| GitHub, GitLab | Root of the default branch |
+| Perforce | Each configured depot path |
+| Dropbox | Root of the account |
+| OneDrive | Root of each user's drive |
+| SharePoint | Root of each document library |
+
+Agents see the labels in search results, and can filter by them with `documentFilter`: `{"audiences": ["users"]}`. To search one folder, use `{"filePath": "docs/"}`.
+
+- Labels apply on the next sync. They never change who can read a file.
+- If the file is invalid, the sync run says what to fix. Files keep their last labels and content until then.
 
 ## Troubleshoot Sync
 

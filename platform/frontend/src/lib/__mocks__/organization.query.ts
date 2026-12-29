@@ -40,6 +40,7 @@ export const useSaveAgentRuntimeTiers = vi.fn();
 export const useUpdateConnectionSettings = vi.fn();
 export const useUpdateIntegrationSettings = vi.fn();
 export const useUpdateDefaultEnvironment = vi.fn();
+export const useUpdateWorkloadPlacement = vi.fn();
 export const useDefaultEnvironment = vi.fn();
 export const useUpdateAuthSettings = vi.fn();
 export const useUpdateKnowledgeSettings = vi.fn();

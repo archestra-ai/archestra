@@ -10,6 +10,7 @@ import {
   LlmProviderApiKeyModel,
   ModelModel,
   ModelPoolModel,
+  OrganizationModel,
 } from "@/models";
 import AutoRouterModel from "@/models/auto-router";
 import { ApiError, type ModelPool } from "@/types";
@@ -101,8 +102,107 @@ export async function resolveConversationModelPool(params: {
   });
 }
 
+/**
+ * A pool for platform calls made for nobody in particular, such as the
+ * Guardrails annotators and review summaries: anchored on its first shared
+ * member, because such a call may use nobody's personal connection. The proxy
+ * fails over across the members the caller may use.
+ */
+async function resolveSharedModelPool(params: {
+  organizationId: string;
+  modelPoolId: string;
+}): Promise<{ modelPoolId: string; chatApiKeyId: string; modelId: string }> {
+  return resolveModelPoolSelection({ ...params, userId: null }, true);
+}
+
+/**
+ * Applies a model pool picked for a platform setting in place: the pool's
+ * first shared member becomes the setting's model and key, so everything that
+ * needs one model keeps working, and calls on it name the pool. Picking a key
+ * or model leaves the pool.
+ */
+export async function applySharedModelPoolSelection<
+  P extends string,
+  M extends string,
+  K extends string,
+>(
+  update: Partial<Record<P | M | K, string | null>>,
+  fields: { pool: P; model: M; key: K },
+  organizationId: string,
+): Promise<void> {
+  const modelPoolId = update[fields.pool];
+  if (modelPoolId) {
+    const anchor = await resolveSharedModelPool({
+      organizationId,
+      modelPoolId,
+    }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.statusCode === 404)
+        throw new ApiError(
+          400,
+          "The selected model pool has no enabled member on a shared connection.",
+        );
+      throw error;
+    });
+    update[fields.model] = anchor.modelId;
+    update[fields.key] = anchor.chatApiKeyId;
+  } else if (
+    modelPoolId === undefined &&
+    (update[fields.model] !== undefined || update[fields.key] !== undefined)
+  ) {
+    update[fields.pool] = null;
+  }
+}
+
+/**
+ * The organization default's pool, anchored on a member this user may use.
+ * Null when the default is not a pool, or none of its members is on a key the
+ * user may use: the default then runs on its plain model and key. Agent
+ * Runtime agents never follow it: their CLI runs one model from its pod.
+ */
+export async function resolveOrganizationDefaultModelPool(params: {
+  organizationId: string;
+  userId: string;
+}): Promise<{
+  modelPoolId: string;
+  chatApiKeyId: string;
+  modelId: string;
+} | null> {
+  const organization = await OrganizationModel.getById(params.organizationId);
+  if (!organization?.defaultModelPoolId) return null;
+  try {
+    return await resolveChatModelPool({
+      ...params,
+      modelPoolId: organization.defaultModelPoolId,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode === 404) return null;
+    throw error;
+  }
+}
+
+/** The agent has no model, key, pool or router of its own, and no runtime. */
+export function followsOrganizationDefaultModel(agent: {
+  llmApiKeyId: string | null;
+  modelId: string | null;
+  modelPoolId?: string | null;
+  autoRouterId?: string | null;
+  runtime?: unknown;
+}): boolean {
+  return (
+    (agent.runtime === null || agent.runtime === undefined) &&
+    !agent.llmApiKeyId &&
+    !agent.modelId &&
+    !agent.modelPoolId &&
+    !agent.autoRouterId
+  );
+}
+
 async function resolveModelPoolSelection(
-  params: { organizationId: string; userId: string; modelPoolId: string },
+  params: {
+    organizationId: string;
+    userId: string | null;
+    modelPoolId: string;
+  },
   throughAgent: boolean,
 ): Promise<{ modelPoolId: string; chatApiKeyId: string; modelId: string }> {
   const pool = await ModelPoolModel.findById({
@@ -110,9 +210,11 @@ async function resolveModelPoolSelection(
     id: params.modelPoolId,
   });
   if (!pool) throw new ApiError(404, "Model pool not found");
-  const keyIds = throughAgent
-    ? await agentKeyIds(pool, params)
-    : await usableKeyIds(params);
+  const { userId } = params;
+  const keyIds =
+    throughAgent || userId === null
+      ? await agentKeyIds(pool, { ...params, userId })
+      : await usableKeyIds({ ...params, userId });
   const member = anchorMember(pool, keyIds);
   if (!member) throw new ApiError(404, "Model pool not found");
   await ModelModel.ensureModelExists(member.modelId, member.provider);
@@ -202,10 +304,13 @@ export async function applyAgentModelPool(
   }
 }
 
-/** Current metadata is sufficient to skip disconnected keys without reading secrets. */
+/**
+ * Current metadata is sufficient to skip disconnected keys without reading
+ * secrets. With no user, only shared keys.
+ */
 async function agentKeyIds(
   pool: ModelPool,
-  params: { organizationId: string; userId: string },
+  params: { organizationId: string; userId: string | null },
 ): Promise<Set<string>> {
   const keys = await LlmProviderApiKeyModel.findByIds(
     pool.members
@@ -225,7 +330,8 @@ async function agentKeyIds(
       .filter(
         (key) =>
           key.organizationId === params.organizationId &&
-          (key.userId === null || key.userId === params.userId) &&
+          (key.userId === null ||
+            (params.userId !== null && key.userId === params.userId)) &&
           !key.requiresReauthentication &&
           (key.secretId !== null || keylessProviders.has(key.provider)),
       )

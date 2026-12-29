@@ -11,6 +11,7 @@ import type {
   PermissionSnapshotYield,
   PermissionSyncParams,
   ReadIngestedDocuments,
+  UpstreamListing,
 } from "@/types";
 import { LinearConfigSchema } from "@/types";
 import { BaseConnector, extractErrorMessage } from "../base-connector";
@@ -160,6 +161,58 @@ const CYCLES_QUERY = `
     }
   }
 `;
+
+// ===== Id listings, for finding deleted items =====
+
+const ID_PAGE_SIZE = 250;
+
+const ISSUE_IDS_QUERY = `
+  query LinearIssueIds($first: Int!, $after: String, $filter: IssueFilter) {
+    items: issues(first: $first, after: $after, filter: $filter, includeArchived: true) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id trashed }
+    }
+  }
+`;
+
+const PROJECT_IDS_QUERY = `
+  query LinearProjectIds($first: Int!, $after: String, $filter: ProjectFilter) {
+    items: projects(first: $first, after: $after, filter: $filter, includeArchived: true) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id trashed }
+    }
+  }
+`;
+
+// Cycles have no trash: one a person removed is archived.
+const CYCLE_IDS_QUERY = `
+  query LinearCycleIds($first: Int!, $after: String, $filter: CycleFilter) {
+    items: cycles(first: $first, after: $after, filter: $filter, includeArchived: true) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id archivedAt autoArchivedAt }
+    }
+  }
+`;
+
+interface LinearIdsQueryData {
+  items: {
+    pageInfo: { hasNextPage: boolean; endCursor: string | null };
+    nodes: {
+      id: string;
+      trashed?: boolean | null;
+      archivedAt?: string | null;
+      autoArchivedAt?: string | null;
+    }[];
+  };
+}
+
+function projectSourceId(id: string): string {
+  return `linear-project-${id}`;
+}
+
+function cycleSourceId(id: string): string {
+  return `linear-cycle-${id}`;
+}
 
 // ===== Permission-sync queries =====
 
@@ -438,6 +491,68 @@ export class LinearConnector extends BaseConnector {
     void params.credentials;
     void params.checkpoint;
     return null;
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseLinearConfig(params.config);
+    if (!config) throw new Error("Invalid Linear configuration");
+    const client = createLinearClient(
+      params.credentials.apiToken,
+      config.linearApiUrl,
+    );
+    const kinds = [
+      {
+        kind: "issue",
+        query: ISSUE_IDS_QUERY,
+        filter: buildIssueFilterForSweep({ config }),
+        toSourceId: (id: string) => id,
+      },
+      ...(config.includeProjects === true
+        ? [
+            {
+              kind: "project",
+              query: PROJECT_IDS_QUERY,
+              filter: buildProjectFilterForSweep({ config }),
+              toSourceId: projectSourceId,
+            },
+          ]
+        : []),
+      ...(config.includeCycles === true
+        ? [
+            {
+              kind: "cycle",
+              query: CYCLE_IDS_QUERY,
+              filter: buildCycleFilterForSweep({ config }),
+              toSourceId: cycleSourceId,
+            },
+          ]
+        : []),
+    ];
+
+    for (const { kind, query, filter, toSourceId } of kinds) {
+      const sourceIds: string[] = [];
+      let after: string | null = null;
+      do {
+        await this.rateLimit();
+        const { items }: LinearIdsQueryData =
+          await linearRawRequest<LinearIdsQueryData>(client, query, {
+            first: ID_PAGE_SIZE,
+            after,
+            ...(filter ? { filter } : {}),
+          });
+        for (const node of items.nodes) {
+          // Linear archives finished work on its own, which is not a deletion.
+          const deleted =
+            node.trashed || (node.archivedAt && !node.autoArchivedAt);
+          if (!deleted) sourceIds.push(toSourceId(node.id));
+        }
+        after = items.pageInfo.hasNextPage ? items.pageInfo.endCursor : null;
+      } while (after);
+      yield { metadataFilter: { kind }, sourceIds };
+    }
   }
 
   async *sync(params: {
@@ -1727,7 +1842,7 @@ function projectNodeToDocument(project: LinearProjectNode): ConnectorDocument {
   }
 
   return {
-    id: `linear-project-${project.id}`,
+    id: projectSourceId(project.id),
     title: project.name ?? project.id,
     content: contentParts.join("\n"),
     sourceUrl: project.url,
@@ -1836,7 +1951,7 @@ function cycleNodeToDocument(cycle: LinearCycleNode): ConnectorDocument {
   ];
 
   return {
-    id: `linear-cycle-${cycle.id}`,
+    id: cycleSourceId(cycle.id),
     title: cycle.name ?? `Cycle ${cycle.number ?? cycle.id}`,
     content: lines.join("\n"),
     metadata: {

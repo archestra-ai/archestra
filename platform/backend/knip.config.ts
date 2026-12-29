@@ -65,6 +65,7 @@ const config: KnipConfig = {
     "unshare",
     "pwsh",
     "flock",
+    "ssh-keygen",
   ],
   // An export its own file names in a type (a schema behind a z.infer, a type
   // in a public signature) is not dead, as knip 5 judged it. Exports used in

@@ -36,7 +36,6 @@ test.skipIf(process.env.ARCHESTRA_TEST_SANDBOX_CONTEXT !== "orbstack")(
     config.agentRuntime.workspaceStorageSize = "1Gi";
     config.agentRuntime.workspaceStorageGiB = 1;
     config.agentRuntime.workspaceStorageClass = undefined;
-    config.agentRuntime.nodeSelector = {};
     config.orchestrator.kubernetes.namespace = namespace;
     config.orchestrator.kubernetes.kubeconfig = path.resolve(
       "../node_modules/.cache/orchestrator.kubeconfig",
@@ -104,6 +103,7 @@ test.skipIf(process.env.ARCHESTRA_TEST_SANDBOX_CONTEXT !== "orbstack")(
         frozenName: workloadName,
         tier: null,
         warmTiers: [],
+        egress: null,
         env: { ARCHESTRA_AGENT_RUNTIME_TASK_ID: task.id },
         command: [
           "/bin/sh",

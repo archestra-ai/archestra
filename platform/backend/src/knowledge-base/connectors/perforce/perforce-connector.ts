@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { isK8sConfigured } from "@/k8s/shared";
 import type {
   ConnectorCredentials,
@@ -18,6 +19,7 @@ import type {
 } from "@/types";
 import { PerforceConfigSchema } from "@/types";
 import { BaseConnector } from "../base-connector";
+import { MetadataRules } from "../metadata-rules";
 import { type P4WireAddress, p4ServerScope } from "./p4-endpoint";
 import {
   type P4GroupSpec,
@@ -28,6 +30,7 @@ import {
 } from "./p4-protections";
 import {
   isConnectionLevelError,
+  isDeletedAction,
   P4ApiError,
   type P4DepotFile,
   P4FileTooLargeError,
@@ -53,8 +56,9 @@ import { getP4ShimConnection } from "./p4-shim-service";
  *   checkpoint after every batch and resumes partial/time-boxed runs from it,
  *   so an interrupted sweep continues where it stopped instead of restarting.
  *
- * File deletions are not propagated on incremental syncs (the sync pipeline
- * has no delete channel); a force re-sync rebuilds the corpus from scratch.
+ * A file deleted since the last sweep is listed with its delete revision and
+ * its document is removed. Obliterated files leave no revision behind; a force
+ * re-sync rebuilds the corpus from scratch.
  *
  * `estimateTotalItems` deliberately stays at the inherited null: producing a
  * count would require the same `/v0/file/revisions` listing the sweep itself
@@ -135,6 +139,73 @@ export class PerforceConnector extends BaseConnector {
     };
     const client = this.createClient(parsed, params.credentials);
 
+    const rules = new Map<string, MetadataRules>();
+    for (const depotPath of parsed.depotPaths) {
+      const loaded = await this.loadMetadataRules({
+        source: depotPath,
+        findFile: async () =>
+          MetadataRules.findRulesFile(
+            (
+              await client.files(
+                MetadataRules.PATHS.map((path) => `${depotPath}/${path}`),
+              )
+            ).map((file) => ({
+              path: file.depotFile.slice(depotPath.length + 1),
+            })),
+          ),
+        fetchText: (file) => client.readFile(`${depotPath}/${file.path}`),
+        reservedKeys: RESERVED_METADATA_KEYS,
+      });
+      if (!loaded) {
+        // One changelist cursor covers every depot path, so it cannot move
+        // while any of them is unread.
+        yield {
+          documents: [],
+          failures: this.flushFailures(),
+          checkpoint,
+          hasMore: false,
+        };
+        return;
+      }
+      rules.set(depotPath, loaded);
+    }
+    const metadataRules = fingerprintsOf(rules);
+    const unchanged = isDeepStrictEqual(
+      metadataRules,
+      checkpoint.metadataRules,
+    );
+    for await (const batch of this.syncSweep({
+      config: parsed,
+      client,
+      checkpoint: unchanged ? checkpoint : { type: "perforce" },
+      syncedChangelist: checkpoint.lastChangelist,
+      rules,
+    })) {
+      yield {
+        ...batch,
+        checkpoint: {
+          ...batch.checkpoint,
+          ...(metadataRules ? { metadataRules } : {}),
+        } as PerforceCheckpoint,
+      };
+    }
+  }
+
+  private async *syncSweep(params: {
+    config: PerforceConfig;
+    client: P4RestClient;
+    checkpoint: PerforceCheckpoint;
+    /** Last changelist indexed, also when `checkpoint` starts over. */
+    syncedChangelist: number | undefined;
+    rules: Map<string, MetadataRules>;
+  }): AsyncGenerator<ConnectorSyncBatch> {
+    const {
+      config: parsed,
+      client,
+      checkpoint,
+      syncedChangelist,
+      rules,
+    } = params;
     const sweep = await this.resolveSweep(client, parsed, checkpoint);
     if (!sweep) {
       this.log.info(
@@ -162,6 +233,7 @@ export class PerforceConnector extends BaseConnector {
       client,
       config: parsed,
       checkpoint,
+      syncedChangelist,
       target,
       isResume,
     });
@@ -211,7 +283,9 @@ export class PerforceConnector extends BaseConnector {
         await this.rateLimit();
         const content = await this.fetchFileContent(client, file, target);
         if (content !== null) {
-          documents.push(depotFileToDocument(file, content, target, parsed));
+          documents.push(
+            depotFileToDocument(file, content, target, parsed, rules),
+          );
         }
       }
 
@@ -548,10 +622,12 @@ export class PerforceConnector extends BaseConnector {
     client: P4RestClient;
     config: PerforceConfig;
     checkpoint: PerforceCheckpoint;
+    syncedChangelist: number | undefined;
     target: number;
     isResume: boolean;
   }): Promise<P4DepotFile[]> {
-    const { client, config, checkpoint, target, isResume } = params;
+    const { client, config, checkpoint, syncedChangelist, target, isResume } =
+      params;
     const revisionRange =
       checkpoint.lastChangelist === undefined
         ? `@${target}`
@@ -570,9 +646,22 @@ export class PerforceConnector extends BaseConnector {
     const byDepotFile = new Map<string, P4DepotFile>();
     const skippedNonText = new Map<string, string>();
     for (const filespec of filespecs) {
-      for (const file of await client.files([filespec])) {
+      for (const file of await client.files([filespec], {
+        // A first sweep has nothing indexed to remove.
+        includeDeleted: syncedChangelist !== undefined,
+      })) {
         if (isExcluded(file.depotFile, config.excludePaths)) continue;
-        if (!isTextFileType(file.type)) {
+        const root = containerPathForDepotFile(
+          file.depotFile,
+          config.depotPaths,
+        );
+        if (
+          root &&
+          MetadataRules.isRulesFile(file.depotFile.slice(root.length + 1))
+        ) {
+          continue;
+        }
+        if (!isDeletedAction(file.action) && !isTextFileType(file.type)) {
           skippedNonText.set(file.depotFile, file.type);
           continue;
         }
@@ -582,6 +671,11 @@ export class PerforceConnector extends BaseConnector {
         }
       }
     }
+
+    const deletedFiles = [...byDepotFile.values()].filter((file) =>
+      isDeletedAction(file.action),
+    );
+    for (const { depotFile } of deletedFiles) byDepotFile.delete(depotFile);
 
     // Resumed continuations rebuild the same candidate list; only the fresh
     // sweep reports the skips so they are not double-counted. Deduped by
@@ -593,6 +687,18 @@ export class PerforceConnector extends BaseConnector {
           name: depotFile,
           reason: `unsupported Perforce filetype "${fileType}"`,
           category: "unsupported_type",
+        });
+      }
+      for (const { depotFile, change } of deletedFiles) {
+        // A full listing also returns every file deleted long ago.
+        if (syncedChangelist === undefined || change <= syncedChangelist) {
+          continue;
+        }
+        this.trackSkipped({
+          itemId: depotFile,
+          name: depotFile,
+          reason: "Deleted from the depot",
+          category: "removed_upstream",
         });
       }
     }
@@ -878,6 +984,27 @@ const BATCH_SIZE = 50;
 
 const DEFAULT_FILE_EXTENSIONS = [".md", ".yaml", ".yml"];
 
+/** Metadata keys this connector writes, which a rules file may not set. */
+const RESERVED_METADATA_KEYS = [
+  "filePath",
+  "depotPath",
+  "rev",
+  "changelist",
+  "perforceFileType",
+  "kind",
+  "depotRoot",
+];
+
+/** Undefined when no depot path has rules, as in checkpoints without any. */
+function fingerprintsOf(
+  rules: Map<string, MetadataRules>,
+): Record<string, string> | undefined {
+  const entries = [...rules].flatMap(([key, { fingerprint }]) =>
+    fingerprint ? [[key, fingerprint] as const] : [],
+  );
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
 function parsePerforceConfig(
   config: Record<string, unknown>,
 ): PerforceConfig | null {
@@ -928,6 +1055,7 @@ function depotFileToDocument(
   content: string,
   changelist: number,
   config: PerforceConfig,
+  rules: Map<string, MetadataRules>,
 ): ConnectorDocument {
   const segments = file.depotFile.split("/");
   const fileName = segments.pop() ?? file.depotFile;
@@ -935,6 +1063,7 @@ function depotFileToDocument(
     file.depotFile,
     config.depotPaths,
   );
+  const filePath = depotRoot && file.depotFile.slice(depotRoot.length + 1);
   return {
     // The depot path is stable across revisions, so re-syncs update the same
     // document instead of accumulating duplicates.
@@ -942,6 +1071,10 @@ function depotFileToDocument(
     title: `${fileName} (${segments.join("/")})`,
     content,
     metadata: {
+      ...(filePath
+        ? rules.get(depotRoot ?? "")?.resolve({ path: filePath, content })
+        : {}),
+      ...(filePath ? { filePath } : {}),
       depotPath: file.depotFile,
       rev: file.rev,
       changelist,

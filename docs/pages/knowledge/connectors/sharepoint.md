@@ -46,6 +46,8 @@ Where to find each value:
 - **Client Secret** — the secret **Value** from **Certificates & secrets** (not the secret ID).
 - **Site URL** — the exact SharePoint site web URL, not the display name.
 
+To tell agents what each file is for, [label files](/docs/knowledge/connectors#label-files) from the document library. Labels do not apply to site pages.
+
 ## SharePoint Auto-Sync Permissions
 
 Create one single-tenant application under **Microsoft Entra ID > App registrations**. Add a client secret under **Certificates & secrets**, then copy its **Value**. Under **API permissions**, add the application permissions below and select **Grant admin consent**:

@@ -26,6 +26,8 @@ pub(crate) struct Fake {
     revoked_grant: bool,
     /// The revoke route answers 503, and revokes nothing.
     revoke_down: bool,
+    /// A proxy before the revoke route answers 403.
+    revoke_forbidden: bool,
     /// The manifest says that the device takes the grant's tokens
     /// (`grantDevice`). Else the deployment has no manifest.
     grant_device: bool,
@@ -180,6 +182,9 @@ async fn token(State(fake): State<Shared>, body: String) -> (StatusCode, Json<Va
 async fn revoke(State(fake): State<Shared>, body: String) -> StatusCode {
     let fields = form(&body);
     let mut fake = fake.lock().unwrap();
+    if fake.revoke_forbidden {
+        return StatusCode::FORBIDDEN;
+    }
     if fake.revoke_down {
         return StatusCode::SERVICE_UNAVAILABLE;
     }
@@ -592,6 +597,128 @@ fn a_sign_out_revokes_the_refresh_token_and_forgets_the_grant() {
         run(remote.credential(&marker("setup"))),
         Err(RemoteError::SignedOut { .. })
     ));
+}
+
+/// Each end by its origin, in the words of `Debug`.
+fn ends(ended: &[EndedSignIn]) -> Vec<(&str, String)> {
+    ended
+        .iter()
+        .map(|ended| (ended.origin.as_str(), format!("{:?}", ended.end)))
+        .collect()
+}
+
+/// The deployment revokes the refresh token of the system store, and
+/// nothing of the sign-in stays: no file, no folder, no item.
+#[test]
+fn an_uninstall_ends_the_sign_in_in_the_deployment_the_file_and_the_store() {
+    let (home, remote, fake) = signed_in_home();
+    let origin = remote.base_url();
+    in_system_store(home.path(), origin);
+    assert!(secrets::read(&tokens_account(origin)).unwrap().is_some());
+    // The lock of a run that was killed, for a sign-in that is gone.
+    fs::create_dir(grants_dir(home.path()).join("0123456789abcdef.lock")).unwrap();
+
+    let ended = run(end_every_sign_in(home.path()));
+
+    assert_eq!(ends(&ended), [(origin, "SignedOut".to_owned())]);
+    assert_eq!(fake.lock().unwrap().revoked, ["cli_rt_1"]);
+    assert_eq!(secrets::read(origin).unwrap(), None);
+    assert_eq!(secrets::read(&tokens_account(origin)).unwrap(), None);
+    assert!(!grants_dir(home.path()).exists());
+    // A second uninstall, or one with no sign-in, has nothing to end.
+    assert!(run(end_every_sign_in(home.path())).is_empty());
+    assert!(!grants_dir(home.path()).exists());
+}
+
+/// One deployment that does not answer, or that fails the revoke, keeps
+/// neither its own sign-in on this computer nor the others.
+#[test]
+fn an_uninstall_ends_every_sign_in_also_where_a_deployment_does_not() {
+    let (home, first, first_fake) = signed_in_home();
+    let (second, second_fake) = serve();
+    let (down, down_fake) = serve();
+    for origin in [&second, &down] {
+        let remote = Remote::new(origin).unwrap().with_home(home.path());
+        run(redeem(home.path(), &remote, "device", false)).unwrap();
+    }
+    down_fake.lock().unwrap().revoke_down = true;
+    // Nothing listens there.
+    let unreachable = "http://127.0.0.1:9";
+    sign_in_for_tests(home.path(), unreachable, "ada@example.com");
+
+    let ended = run(end_every_sign_in(home.path()));
+
+    let mut expected = [
+        (first.base_url(), "SignedOut".to_owned()),
+        (second.as_str(), "SignedOut".to_owned()),
+        (down.as_str(), "ForgottenHere".to_owned()),
+        (unreachable, "ForgottenHere".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(ends(&ended), expected);
+    assert_eq!(first_fake.lock().unwrap().revoked.len(), 1);
+    assert_eq!(second_fake.lock().unwrap().revoked.len(), 1);
+    assert!(!grants_dir(home.path()).exists());
+}
+
+/// The person reads "signed out" only where the deployment said so: not
+/// after a refusal, and not where no refresh token was left to send.
+#[test]
+fn an_uninstall_claims_no_sign_out_that_the_deployment_did_not_confirm() {
+    let (home, refused, fake) = signed_in_home();
+    fake.lock().unwrap().revoke_forbidden = true;
+    let ended = run(end_every_sign_in(home.path()));
+    assert_eq!(
+        ends(&ended),
+        [(refused.base_url(), "ForgottenHere".to_owned())]
+    );
+
+    let (home, lost, fake) = signed_in_home();
+    in_system_store(home.path(), lost.base_url());
+    secrets::delete(lost.base_url()).unwrap();
+    let ended = run(end_every_sign_in(home.path()));
+    assert_eq!(
+        ends(&ended),
+        [(lost.base_url(), "ForgottenHere".to_owned())]
+    );
+    assert!(fake.lock().unwrap().revoked.is_empty());
+    assert!(!grants_dir(home.path()).exists());
+}
+
+/// The release cannot tell what a dev build's sign-in is for, and a dev
+/// build cannot read the release's: each uninstall ends its own only.
+#[test]
+fn an_uninstall_leaves_the_sign_in_of_the_other_kind_of_build() {
+    let (home, remote, fake) = signed_in_home();
+    let release_file = grant_path(home.path(), remote.base_url());
+    secrets::memory::be_a_dev_build_in_this_thread();
+    assert!(run(end_every_sign_in(home.path())).is_empty());
+    assert!(release_file.exists());
+
+    run(redeem(home.path(), &remote, "device", false)).unwrap();
+    assert_eq!(run(end_every_sign_in(home.path())).len(), 1);
+    assert!(!grant_path(home.path(), remote.base_url()).exists());
+    assert!(release_file.exists());
+    assert_eq!(fake.lock().unwrap().revoked.len(), 1);
+}
+
+/// A credential store that does not answer keeps its items: the uninstall
+/// goes on, says so, and leaves the file that names them.
+#[test]
+fn an_uninstall_says_when_the_store_keeps_the_sign_in() {
+    let (home, remote, _fake) = signed_in_home();
+    let origin = remote.base_url();
+    in_system_store(home.path(), origin);
+    secrets::memory::have_no_system_store_in_this_thread();
+
+    let ended = run(end_every_sign_in(home.path()));
+
+    assert!(
+        matches!(&ended[..], [EndedSignIn { end: SignInEnd::StaysHere(reason), .. }]
+            if reason.ends_with("did not answer: there is none")),
+        "{ended:?}"
+    );
+    assert!(holds_sign_in(home.path(), origin));
 }
 
 /// The MCP bridge and the session uploads sign this device in with the

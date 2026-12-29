@@ -329,6 +329,7 @@ function credential(
     kind: "github_app",
     githubUrl: "https://api.github.com",
     gitlabUrl: null,
+    allowedHosts: [],
     appId: "123",
     installationId: "456",
     githubClientId: "client",

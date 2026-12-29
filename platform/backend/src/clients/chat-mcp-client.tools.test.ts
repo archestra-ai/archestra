@@ -66,9 +66,18 @@ vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
   }),
 }));
 
-vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
-  StreamableHTTPClientTransport: vi.fn(),
-}));
+vi.mock(
+  "@modelcontextprotocol/sdk/client/streamableHttp.js",
+  async (importOriginal) => ({
+    // The real error class: the client tells a transient HTTP status by it.
+    StreamableHTTPError: (
+      await importOriginal<
+        typeof import("@modelcontextprotocol/sdk/client/streamableHttp.js")
+      >()
+    ).StreamableHTTPError,
+    StreamableHTTPClientTransport: vi.fn(),
+  }),
+);
 
 vi.mock("@/clients/mcp-client", () => ({
   default: {

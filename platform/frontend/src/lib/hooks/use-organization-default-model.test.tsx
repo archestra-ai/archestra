@@ -94,6 +94,7 @@ describe("useOrganizationDefaultModel", () => {
     summary = {
       model: TIERS.normal,
       defaultAutoRouterId: ROUTER.id,
+      defaultModelPool: null,
       autoRouters: [ROUTER, SUPPORT_ROUTER],
     };
     const { result } = renderDefaultModel();
@@ -106,6 +107,7 @@ describe("useOrganizationDefaultModel", () => {
     summary = {
       model: TIERS.normal,
       defaultAutoRouterId: SUPPORT_ROUTER.id,
+      defaultModelPool: null,
       autoRouters: [ROUTER, SUPPORT_ROUTER],
     };
     const { result } = renderDefaultModel();
@@ -117,6 +119,7 @@ describe("useOrganizationDefaultModel", () => {
     summary = {
       model: TIERS.normal,
       defaultAutoRouterId: ROUTER.id,
+      defaultModelPool: null,
       autoRouters: [],
     };
     const { result } = renderDefaultModel();
@@ -131,6 +134,7 @@ describe("useOrganizationDefaultModel", () => {
     summary = {
       model: TIERS.normal,
       defaultAutoRouterId: ROUTER.id,
+      defaultModelPool: null,
       autoRouters: [ROUTER],
     };
     const { result } = renderDefaultModel(false);
@@ -144,6 +148,7 @@ describe("useOrganizationDefaultModel", () => {
     summary = {
       model: TIERS.normal,
       defaultAutoRouterId: null,
+      defaultModelPool: null,
       autoRouters: [ROUTER, SUPPORT_ROUTER],
     };
     const { result } = renderDefaultModel();

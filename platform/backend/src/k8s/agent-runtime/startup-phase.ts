@@ -1,5 +1,6 @@
 import type { AgentRunAttachPhase } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
+import { AGENT_RUNTIME_EGRESS_CONTAINER_NAME } from "./egress-sidecar";
 import type { AgentSandbox } from "./manifests";
 
 /** One reportable step of an attach, before the terminal is live. */
@@ -159,6 +160,13 @@ function findContainerStartupProgress(
   // finished. Inspect the init container itself before that generic wait so
   // workspace setup (or its failure) is not presented as an image download.
   for (const status of pod.status?.initContainerStatuses ?? []) {
+    // The egress sidecar keeps running beside the agent by design.
+    if (
+      status.name === AGENT_RUNTIME_EGRESS_CONTAINER_NAME &&
+      status.state?.running &&
+      status.started
+    )
+      continue;
     if (status.state?.running) {
       return {
         phase: "pulling",

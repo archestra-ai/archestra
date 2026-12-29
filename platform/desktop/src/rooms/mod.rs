@@ -52,7 +52,7 @@ const DESCRIPTION_MAX: usize = 2000;
 const LATEST: u64 = 20;
 /// How long `rooms wait` waits for a reply, and how often it asks.
 const WAIT: Duration = Duration::from_secs(30 * 60);
-const WAIT_EVERY: Duration = Duration::from_secs(5);
+const WAIT_EVERY: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 5000 });
 /// How long the hook waits for one answer of Archestra, and for all of
 /// them: a prompt does not wait longer for its rooms.
 const HOOK: Duration = Duration::from_secs(3);
@@ -1421,6 +1421,8 @@ mod tests {
     #[derive(Default)]
     struct Mock {
         messages: Vec<Value>,
+        /// How often someone asked for new messages, not only for the head.
+        looks: usize,
     }
 
     type MockState = Arc<Mutex<Mock>>;
@@ -1458,9 +1460,10 @@ mod tests {
         let messages =
             |Shared(state): Shared<MockState>,
              Query(query): Query<std::collections::HashMap<String, String>>| async move {
-                let mock = state.lock().unwrap();
+                let mut mock = state.lock().unwrap();
                 let after: usize = query["after"].parse().unwrap();
                 let limit: usize = query["limit"].parse().unwrap();
+                mock.looks += usize::from(limit > 1);
                 let thread = query
                     .get("thread")
                     .map(|seq| json!(seq.parse::<u64>().unwrap()));
@@ -1665,9 +1668,18 @@ mod tests {
                 .unwrap();
             let waited = claude.wait(&mentions, Duration::from_millis(20)).await;
             assert_eq!(waited.unwrap(), ExitCode::FAILURE);
+            // The message comes after the wait looked once and found none.
+            let looks = mock.lock().unwrap().looks;
             let (waiting, posted) =
-                tokio::join!(claude.wait(&mentions, Duration::from_millis(400)), async {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                tokio::join!(claude.wait(&mentions, Duration::from_secs(20)), async {
+                    let looked = async {
+                        while mock.lock().unwrap().looks == looks {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                    };
+                    tokio::time::timeout(Duration::from_secs(20), looked)
+                        .await
+                        .expect("the wait looks for messages");
                     codex.post("design", &text, None, &[], None).await
                 });
             posted.unwrap();
@@ -1724,7 +1736,7 @@ mod tests {
             .post("design", &format!("@{renamed} wake up"), None, &[], None)
             .await
             .unwrap();
-        let woken = claude.watch(Duration::from_millis(20)).await.unwrap();
+        let woken = claude.watch(Duration::from_secs(20)).await.unwrap();
         assert!(woken.contains("wake up"), "{woken}");
         assert_eq!(claude.deliver(false).await.unwrap(), "");
 

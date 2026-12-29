@@ -1,6 +1,7 @@
 import type { Readable, Writable } from "node:stream";
 import type { AgentRunAttachPhase } from "@archestra/shared";
 import type WebSocket from "ws";
+import type { HostCredentialBinding } from "@/services/agent-runtime/credential-hosts";
 import type {
   AgentRunInput,
   AgentRunRecord,
@@ -27,6 +28,21 @@ import type { RuntimeSystemPromptParts } from "../runtime-tiers";
  * result into its own vocabulary: a Kubernetes Sandbox today, and potentially a
  * VM or managed sandbox later.
  */
+/**
+ * The sidecar that holds a run's Archestra credentials beside the agent, and
+ * the platform address it forwards to.
+ */
+export type AgentRunEgress = {
+  image: string;
+  /** Platform base URL, without a trailing slash. */
+  upstream: string;
+  /**
+   * The extra CA certificates the platform trusts (PEM), which the sidecar
+   * also trusts for the hosts it adds credentials for.
+   */
+  ca?: string;
+};
+
 export type AgentRunLaunchSpec = {
   /** Organization and Environment identity for compatible warm capacity. */
   poolScope?: string;
@@ -55,12 +71,30 @@ export type AgentRunLaunchSpec = {
   env: Record<string, string>;
   secretEnv: Record<string, string>;
   /**
+   * The credential sidecar. New runs always have one; null delivers the
+   * credentials in the agent's environment, for a workspace whose Pod was
+   * created before the sidecar existed.
+   */
+  egress: AgentRunEgress | null;
+  /**
    * The system prompt in `secretEnv` around its volume sentence, so a run
    * served by another tier's pool is told that tier's volume. Holds the
    * Agent's instructions: as private as `secretEnv`.
    */
   systemPromptParts?: RuntimeSystemPromptParts;
   renewableCredentials?: Record<string, RenewableCredential>;
+  /**
+   * The hosts each third-party credential in `secretEnv` belongs to. The
+   * egress sidecar holds these and adds them on HTTPS requests to those
+   * hosts; the agent's environment gets placeholders.
+   */
+  hostCredentials?: Record<string, HostCredentialBinding>;
+  /**
+   * The names in `secretEnv` that hold an SSH private key. The egress
+   * sidecar holds these too and is the agent's SSH agent; the agent's
+   * environment gets the public keys.
+   */
+  sshKeys?: string[];
   activeDeadlineSeconds: number | null;
   /** Durable workspace PVC, including nested Docker storage for privileged runtimes. */
   workspaceStorageSize?: string;
@@ -113,10 +147,7 @@ export interface AgentRuntimeBackendDriver {
    * Existing Environment/organization scopes are hints; an adapter may map
    * them to a namespace, VM pool, region, sandbox tier, or another target.
    */
-  resolveRuntimeScope(params: {
-    environmentScope?: string | null;
-    organizationScope?: string | null;
-  }): string;
+  resolveRuntimeScope(params: AgentRuntimeScopeHints): string;
 
   /** Throw an actionable error when the backend's infrastructure is missing. */
   assertReady(): Promise<void>;
@@ -313,3 +344,16 @@ export interface AgentRunAttachment {
   resourceName: string;
   socket: WebSocket;
 }
+
+/**
+ * What the Agent, its Environment and its organization say about where a run
+ * goes, most specific first. `organizationRuntimeScope` is the
+ * organization's choice for agent runs; `organizationScope` its default
+ * Environment's.
+ */
+export type AgentRuntimeScopeHints = {
+  agentScope?: string | null;
+  environmentScope?: string | null;
+  organizationRuntimeScope?: string | null;
+  organizationScope?: string | null;
+};

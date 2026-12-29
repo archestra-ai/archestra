@@ -69,7 +69,11 @@ export function BatteryCredentialsTool({
   useEffect(() => setSent(sessionStorage.getItem(sentKey)), [sentKey]);
   const all = credentials.data ?? [];
   const options = all.filter(
-    (entry) => entry.allowOrganization && entry.organizationConfigured,
+    (entry) =>
+      entry.allowOrganization &&
+      entry.organizationConfigured &&
+      // Only agents and MCP servers can use an SSH key.
+      entry.kind !== "ssh_key",
   );
   // A new token is an organization secret named for its variable, kept to
   // its creator as the Settings form would keep it, and made only once its

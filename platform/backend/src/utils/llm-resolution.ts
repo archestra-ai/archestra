@@ -42,8 +42,9 @@ interface ResolvedLlmSelection {
    */
   chatApiKeyId?: string;
   /**
-   * The model pool the call runs on, when it inherited a pool's member (see
-   * `InheritedLlmSelection.modelPoolId`). Forward it as createLLMModel's
+   * The model pool the call runs on, when the selection is a pool's member:
+   * the agent's own pool, the organization default's, or an inherited one
+   * (see `InheritedLlmSelection.modelPoolId`). Forward it as createLLMModel's
    * `modelPoolId` so the proxy fails over across the pool's members.
    */
   modelPoolId?: string;
@@ -64,6 +65,8 @@ export interface ConversationLlmSelection {
   selectedProvider: SupportedProvider;
   /** The selection is this auto router: its normal tier, routed per session by the proxy. */
   autoRouterId?: string;
+  /** The selection is a member of this model pool: calls fail over across the pool. */
+  modelPoolId?: string;
 }
 
 /**
@@ -427,6 +430,11 @@ export async function resolveBestAvailableLlm(params: {
 interface PinnedLlmSelection {
   llmApiKeyId: string | null;
   modelId: string | null;
+  /**
+   * The model pool the key and model are a member of. The selection then
+   * names it, so the proxy fails over across the pool's members.
+   */
+  modelPoolId?: string | null;
 }
 
 /**
@@ -528,6 +536,7 @@ export async function resolveConfiguredAgentLlm(
       // Only claim the row when its secret is actually being handed out; a
       // per-user/codex fall-through resolves a different user's key later.
       chatApiKeyId: apiKey !== undefined ? apiKeyRecord.id : undefined,
+      ...(agent.modelPoolId && { modelPoolId: agent.modelPoolId }),
     };
   }
 
@@ -543,6 +552,7 @@ export async function resolveConfiguredAgentLlm(
     apiKey: undefined,
     modelName: model.modelId,
     baseUrl: null,
+    ...(agent.modelPoolId && { modelPoolId: agent.modelPoolId }),
   };
 }
 
@@ -714,6 +724,10 @@ async function resolveDefaultLlmSelection(params: {
         modelName: model.modelId,
         baseUrl,
         chatApiKeyId,
+        // The default model is a member of the default pool, when it is one.
+        ...(organization.defaultModelPoolId && {
+          modelPoolId: organization.defaultModelPoolId,
+        }),
       };
     }
   }

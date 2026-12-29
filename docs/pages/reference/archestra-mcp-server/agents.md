@@ -441,6 +441,8 @@ Required RBAC permission: None
 | `networkPolicy.domainPreset` | `"none" \| "common_dependencies" \| "package_managers"` | No | Restricted mode only: a built-in domain allowlist to add (none, common_dependencies, package_managers). |
 | `networkPolicy.allowedDomains` | `string[]` | No | Restricted mode only: extra allowed domains, e.g. api.github.com or *.example.com. |
 | `networkPolicy.allowedCidrs` | `string[]` | No | Allowed IP ranges in CIDR notation, e.g. 10.0.0.0/8. |
+| `runtimeNamespace` | `string \| null` | No | Kubernetes namespace for this agent's Agent Runtime pods, one of the namespaces the deployment lists. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission. |
+| `runtimePlacement` | `string \| null` | No | Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission. |
 | `llmApiKeyId` | `string` | No | Provider API key the agent uses. Set together with modelId; an Agent Runtime agent may set it alone, and each person who runs it then picks the model. Use list_llm_models to find both. |
 | `modelId` | `string` | No | Model the agent uses: the model's id from list_llm_models, not its provider name. Set together with llmApiKeyId. |
 
@@ -633,6 +635,8 @@ Required RBAC permission: None
 | `networkPolicy.domainPreset` | `"none" \| "common_dependencies" \| "package_managers"` | No | Restricted mode only: a built-in domain allowlist to add (none, common_dependencies, package_managers). |
 | `networkPolicy.allowedDomains` | `string[]` | No | Restricted mode only: extra allowed domains, e.g. api.github.com or *.example.com. |
 | `networkPolicy.allowedCidrs` | `string[]` | No | Allowed IP ranges in CIDR notation, e.g. 10.0.0.0/8. |
+| `runtimeNamespace` | `string \| null` | No | Kubernetes namespace for this agent's Agent Runtime pods, one of the namespaces the deployment lists. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission. |
+| `runtimePlacement` | `string \| null` | No | Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission. |
 | `llmApiKeyId` | `string \| null` | No | Provider API key the agent uses. Set together with modelId; an Agent Runtime agent may set it alone, and each person who runs it then picks the model. Use list_llm_models to find both. Pass null for both to use the default model. |
 | `modelId` | `string \| null` | No | Model the agent uses: the model's id from list_llm_models, not its provider name. Set together with llmApiKeyId. Pass null for both to use the default model. |
 

@@ -4,7 +4,7 @@
 //! derives to a canonical identity (`<catalog>__<tool>` → `mcp/<catalog>/<tool>`), so a
 //! battery rule written canonically reaches an installed catalog through the
 //! `aliases.mcp` table the host composes into the document.
-use appa_engine::analysis::{PolicyAnalysis, RuleSource};
+use appa_engine::analysis::PolicyAnalysis;
 use appa_eventlog::LogStore;
 use appa_package::PackageName;
 use appa_runtime::{
@@ -392,7 +392,7 @@ pub(crate) fn compose_with_rosters(
     let composed: toml::Table = toml::from_str(&content).map_err(|error| error.to_string())?;
     crate::fragments::refuse_reserved_authorities(&composed)?;
     if serves_drive(batteries) {
-        check_workspace_policy(&composed, &config)?;
+        check_workspace_policy(&composed)?;
     }
     let credentials = config.credentials().clone();
     Runtime::check_hosted(config, None, crate::adapter::adapter())
@@ -606,7 +606,7 @@ fn is_label_rule(line: &str) -> bool {
         })
 }
 
-fn check_workspace_policy(document: &toml::Table, config: &Config) -> Result<(), String> {
+fn check_workspace_policy(document: &toml::Table) -> Result<(), String> {
     if document
         .get("policy")
         .and_then(|p| p.get("audience"))
@@ -615,21 +615,6 @@ fn check_workspace_policy(document: &toml::Table, config: &Config) -> Result<(),
         .is_some_and(|sources| !sources.is_empty())
     {
         return Err("Google Drive requires self to contain only the session principal. Remove the self sources under policy.audience.".into());
-    }
-    // The base blocks every Drive tool. Only its own target can replace that
-    // block with a read: an earlier rule could omit the account check or label.
-    let workspace = RuleSource::Included("google-workspace".into());
-    let analysis = Runtime::analyze_hosted(None, config.clone(), crate::adapter::adapter())
-        .map_err(|error| error.to_string())?;
-    if let Some(shadow) = analysis
-        .shadowing
-        .iter()
-        .find(|shadow| shadow.later.source == workspace && shadow.earlier.source != workspace)
-    {
-        return Err(format!(
-            "Remove the rule for {} that overrides Google Workspace, or block the tool outright.",
-            shadow.earlier.tool
-        ));
     }
     Ok(())
 }
@@ -1959,19 +1944,34 @@ permits = {{ audience_missing = ["public"] }}
             );
         }
 
-        // A caller's read receipt is useful only if release kept the private label.
-        let shadow = format!(
+        // A root rule replaces one of the battery's, as for every battery. Here it keeps the
+        // check and adds a tag that takes one tool away from the authority.
+        let tagged = root.replace(
+            "name = \"operator\"",
+            "name = \"operator\"\nexcept_tags = [\"never-approve\"]",
+        ) + "[[policy.tool]]\nname = \"mcp/drive/update_values\"\nannotator = \"google-workspace.spreadsheet-readers\"\ntags = [\"google-workspace\", \"never-approve\"]\n";
+        let tagged: toml::Table =
+            toml::from_str(&compose(&tagged, &batteries).unwrap().content).unwrap();
+        let first = policy_entries(&tagged, "tool")
+            .iter()
+            .find(|tool| {
+                tool["name"]
+                    .as_str()
+                    .is_some_and(|name| name.ends_with("/update_values"))
+            })
+            .unwrap();
+        assert!(
+            first["tags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tag| tag.as_str() == Some("never-approve")),
+            "the first matching rule decides, so the root's comes before the battery's"
+        );
+        let own = format!(
             "{root}[[policy.tool]]\nname = \"mcp/drive/read_file_content\"\ndelta = {{ trust = \"suspicious\" }}\n"
         );
-        assert!(
-            compose(
-                &format!("{shadow}requires = {{ audience = {{ contains = [\"self\"] }} }}"),
-                &batteries
-            )
-            .is_err_and(|error| error.contains("read_file_content"))
-        );
-        let stricter = format!("{shadow}requires = {{ attention = [\"blocked\"] }}");
-        compose(&stricter, &batteries).expect("an organization can still refuse a read outright");
+        compose(&own, &batteries).expect("a root rule need not keep the battery's check");
     }
 
     #[test]

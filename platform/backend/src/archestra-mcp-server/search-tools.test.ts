@@ -1658,6 +1658,71 @@ describe("search_tools", () => {
     });
   });
 
+  describe("non-ASCII keyword search", () => {
+    const finds = (query: string, description: string) =>
+      rank([{ toolName: "docs__tool", description }], query).length > 0;
+
+    test.each([
+      ["Cyrillic", "пробелов", "Поиск пробелов в документации"],
+      ["Greek, upper case", "ΕΓΓΡΆΦΩΝ", "Αναζήτηση εγγράφων"],
+      ["Arabic", "المستندات", "البحث عن المستندات المفقودة"],
+      ["Hebrew", "מסמכים", "חיפוש מסמכים חסרים"],
+      ["Hindi, with vowel signs", "दस्तावेज़", "लापता दस्तावेज़ खोजें"],
+      ["Korean", "문서를", "누락된 문서를 찾습니다"],
+      ["Chinese, inside a phrase", "文档", "查找缺失的文档"],
+      ["Japanese, inside a phrase", "レポート", "クライアントレポートを作成"],
+      ["Thai, inside a phrase", "เอกสาร", "ค้นหาเอกสารที่ขาดหายไป"],
+      ["a mixed-language query", "find документации", "Поиск в документации"],
+      ["Latin next to Korean", "api", "API문서 검색"],
+      ["Korean next to Latin", "문서", "API문서 검색"],
+      ["Cyrillic next to Greek", "альфа", "αальфа"],
+      ["a number next to Chinese", "2024", "2024年报告"],
+      ["a decomposed query", "pru\u0308fung", "Prüfung von Rechnungen"],
+      ["a decomposed description", "prüfung", "Pru\u0308fung von Rechnungen"],
+    ])("finds a word: %s", (_name, query, description) => {
+      expect(finds(query, description)).toBe(true);
+    });
+
+    test.each([
+      ["a fragment of an accented word", "für", "Gauge r values"],
+      ["the ASCII part of an accented word", "pr", "Prüfung von Rechnungen"],
+      ["an accented word sharing a fragment", "prüfung", "Zufung prüfen"],
+      ["one shared Chinese character", "文章", "上传文件"],
+      ["one shared Japanese particle", "猫の写真", "東京の天気"],
+      ["one shared Thai character", "กา", "ขาว ก"],
+    ])("does not match on %s", (_name, query, description) => {
+      expect(finds(query, description)).toBe(false);
+    });
+
+    test("matches composed and decomposed forms of a title as the same text", () => {
+      const candidates = [
+        { toolName: "a__tool", description: "Prüfung" },
+        { toolName: "b__tool", title: "Pru\u0308fung" },
+      ];
+      expect(rank(candidates, "Prüfung")).toEqual(["b__tool", "a__tool"]);
+      expect(unmatched(candidates, "Prüfung")).toEqual([]);
+    });
+
+    test("finds a tool by a non-ASCII word of its generated text", () => {
+      expect(
+        rank(
+          [{ toolName: "calendar__slots", generatedText: "Запись встречи" }],
+          "встречи",
+        ),
+      ).toEqual(["calendar__slots"]);
+    });
+
+    test("reports an absent non-ASCII term as unmatched, whole", () => {
+      const candidates = [
+        { toolName: "docs__tool", description: "Поиск в документации" },
+      ];
+      expect(unmatched(candidates, "поиск пробелов für")).toEqual([
+        "пробелов",
+        "für",
+      ]);
+    });
+  });
+
   describe("unmatched query terms (golden cases)", () => {
     test("reports every term when the whole query is absent from the corpus", () => {
       expect(

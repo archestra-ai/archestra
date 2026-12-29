@@ -35,15 +35,27 @@ export function parseSearchText(text: string): ParsedSearchText {
 }
 
 export function normalizeSearchText(value: string): string {
-  return value.trim().toLowerCase();
+  return value.trim().toLowerCase().normalize("NFC");
 }
 
 // splits identifiers into word subtokens: `github__search_repositories` ->
 // ["github", "search", "repositories"]. `_`/`-` are separators (unlike the
-// stored names) so snake/kebab-case tool names rank under their parts. Keeps
-// duplicates — BM25 term frequency depends on them. Expects normalized text.
+// stored names) so snake/kebab-case tool names rank under their parts. A change
+// of script also ends a word: `api문서` -> ["api", "문서"]. Keeps duplicates —
+// BM25 term frequency depends on them. Expects normalized text.
 export function tokenizeNormalizedText(value: string): string[] {
-  return value.split(/[^a-z0-9]+/).filter((token) => token.length > 0);
+  const tokens: string[] = [];
+  for (const match of value.replace(JOINERS, "").matchAll(WORD_RUN)) {
+    const [run] = match;
+    if (match.groups?.cjk) {
+      tokens.push(...characterPairs(run));
+    } else if (match.groups?.unspaced) {
+      tokens.push(...dictionaryWords(run));
+    } else {
+      tokens.push(run);
+    }
+  }
+  return tokens;
 }
 
 export function tokenizeSearchText(value: string): string[] {
@@ -51,3 +63,44 @@ export function tokenizeSearchText(value: string): string[] {
 }
 
 const MAX_SEARCH_TEXT_LENGTH = 2000;
+
+// ===== Internal helpers =====
+
+// Chinese and Japanese are indexed as overlapping character pairs, because
+// dictionary segmentation splits the same word differently from phrase to
+// phrase. A lone character yields nothing: sharing one is not a match.
+function characterPairs(run: string): string[] {
+  const characters = [...run];
+  return characters.slice(1).map((next, index) => characters[index] + next);
+}
+
+function dictionaryWords(run: string): string[] {
+  return Array.from(
+    wordSegmenter.segment(run),
+    ({ segment }) => segment,
+  ).filter((word) => word.length > 1);
+}
+
+const wordSegmenter = new Intl.Segmenter("und", { granularity: "word" });
+
+// Zero-width (non-)joiners shape letters inside a word; they do not end it.
+const JOINERS = /[\u200c\u200d]/g;
+
+// `scx` also covers letters several scripts share, such as the Japanese long
+// vowel mark. A letter keeps its combining marks.
+const lettersOf = (...scripts: string[]) =>
+  `[[${scripts.map((script) => `\\p{scx=${script}}`).join("")}]&&\\p{L}]\\p{M}*`;
+
+const WORD_RUN = new RegExp(
+  [
+    `(?:${lettersOf("Latin")}|\\p{Nd})+`,
+    `(?<cjk>(?:${lettersOf("Han", "Hiragana", "Katakana")})+)`,
+    `(?<unspaced>(?:${lettersOf("Thai", "Lao", "Khmer", "Myanmar")})+)`,
+    ...["Arabic", "Cyrillic", "Devanagari", "Greek", "Hangul", "Hebrew"].map(
+      (script) => `(?:${lettersOf(script)})+`,
+    ),
+    // every other script
+    "(?:[\\p{L}--\\p{scx=Latin}]\\p{M}*)+",
+  ].join("|"),
+  "gv",
+);

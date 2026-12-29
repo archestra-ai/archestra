@@ -23,6 +23,7 @@ import {
   AGENT_RUNTIME_TASK_LABEL,
   AGENT_RUNTIME_WORKSPACE_LABEL,
 } from "./naming";
+import { UNEXPECTED_EXIT_REASON } from "./workspace-exit";
 
 const SPEC: KubernetesAgentRunLaunchSpec = {
   taskId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
@@ -489,6 +490,24 @@ describe("the container bootstrap", () => {
     // has no tmux" never reads as "your agent failed".
     expect(script()).toContain("command -v tmux");
     expect(script()).toContain("exit 78");
+  });
+
+  it("says why PID 1 stopped when the workspace volume is not the cause", () => {
+    // A failed supervisor command used to end the Pod with "exit code 1" and
+    // nothing else. The trap names the status on stderr, and the container
+    // asks Kubernetes to report the end of its log when no message was written.
+    const lines = script().split("\n");
+    const probeRemoved = lines.findIndex((line) =>
+      line.includes(".workspace-probe 2>/dev/null || true"),
+    );
+    expect(lines[probeRemoved + 1]).toContain(UNEXPECTED_EXIT_REASON);
+    expect(lines[probeRemoved + 1]).toContain("(exit status $status)");
+    expect(lines[probeRemoved + 1]).toContain(">&2");
+    expect(lines[probeRemoved + 2].trim()).toBe("return");
+
+    const container =
+      buildAgentRuntimeSandbox(SPEC).spec?.podTemplate.spec?.containers[0];
+    expect(container?.terminationMessagePolicy).toBe("FallbackToLogsOnError");
   });
 
   it("traps PID 1's exit before its first write to the workspace volume", () => {

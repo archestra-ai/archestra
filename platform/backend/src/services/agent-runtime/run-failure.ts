@@ -47,6 +47,11 @@ const AGENT_RUN_FAILURE_CODES = {
   "turn.process_exited": { retriable: false },
   /** The turn exited non-zero without a failure envelope. */
   "turn.exit_status": { retriable: false },
+  /**
+   * The agent reached no model for the stall timeout, so the turn was stopped.
+   * Not replayed: the agent may already have done part of its work.
+   */
+  "turn.stalled": { retriable: false },
   /** The run reached its maximum LLM cost (`maxCostUsd`). */
   "budget.exceeded": { retriable: false },
   /**

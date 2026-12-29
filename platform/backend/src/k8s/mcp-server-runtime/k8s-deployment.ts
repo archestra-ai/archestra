@@ -693,7 +693,7 @@ export default class K8sDeployment implements McpWorkload {
   // SPDX-SnippetEnd
   private renewableBindingKnown?: boolean;
   private effectiveNetworkPolicy?: EffectiveNetworkPolicy | null;
-  private networkPolicyCapabilities?: K8sNetworkPolicyCapabilities | null;
+  readonly networkPolicyCapabilities?: K8sNetworkPolicyCapabilities | null;
   private runtimeOwnerReferences?: k8s.V1OwnerReference[];
 
   // Track assigned port for HTTP-based MCP servers

@@ -26,15 +26,11 @@ describe("createK8sExecSession", () => {
 
   test.each<[string, k8s.V1Status | undefined, unknown]>([
     ["no status", undefined, undefined],
-    [
-      "a clean exit",
-      { status: "Success" },
-      { failed: false, message: undefined },
-    ],
+    ["a clean exit", { status: "Success" }, { failed: false }],
     [
       "a failure with only a reason",
       { status: "Failure", reason: "NonZeroExitCode" },
-      { failed: true, message: "NonZeroExitCode" },
+      { failed: true, reason: "NonZeroExitCode" },
     ],
   ])("reports %s when the socket closes", (_case, status, expected) => {
     const socket = new FakeSocket();

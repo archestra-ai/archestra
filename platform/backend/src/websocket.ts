@@ -2576,7 +2576,9 @@ function describeExecFailure(
   }
 
   if (status?.failed) {
-    return status.message || "Session ended with a failure status.";
+    return (
+      status.message || status.reason || "Session ended with a failure status."
+    );
   }
 
   return undefined;

@@ -821,6 +821,34 @@ describe("McpServerRuntimeManager", () => {
       mockMakeApiClient.mockRestore();
     });
 
+    test("a relocation whose old workload cannot be looked up keeps its cached handle", async () => {
+      vi.spyOn(k8s.KubeConfig.prototype, "loadFromDefault").mockImplementation(
+        () => {},
+      );
+      vi.spyOn(k8s.KubeConfig.prototype, "makeApiClient").mockReturnValue(
+        {} as k8s.CoreV1Api,
+      );
+      const { McpServerRuntimeManager } = await import("./manager");
+      const manager = new McpServerRuntimeManager();
+      const { mcpServerIdToDeploymentMap: loaded } = mcpRuntimeInternals<{
+        mcpServerIdToDeploymentMap: Map<string, object>;
+      }>(manager);
+      loaded.set("moved-server", {});
+      vi.mocked(McpServerModel.findByCatalogId).mockResolvedValueOnce([
+        { id: "moved-server" },
+      ] as unknown as Awaited<
+        ReturnType<typeof McpServerModel.findByCatalogId>
+      >);
+      vi.spyOn(manager, "getOrLoadDeployment").mockResolvedValue(undefined);
+
+      await manager.tearDownOldNamespaceDeployments({
+        id: "moved-catalog",
+      } as Awaited<ReturnType<typeof InternalMcpCatalogModel.findById>>);
+
+      expect(loaded.has("moved-server")).toBe(true);
+      vi.restoreAllMocks();
+    });
+
     test("getOrLoadDeployment with namespaceOverride bypasses the cache and builds in the override namespace", async () => {
       const mockLoadFromDefault = vi
         .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")

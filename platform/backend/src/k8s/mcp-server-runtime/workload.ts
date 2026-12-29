@@ -99,8 +99,10 @@ export interface StdioTarget {
 /** How an interactive command inside a container ended. */
 export interface ExecStatus {
   failed: boolean;
-  /** The runtime's own reason, such as a shell missing from the image. */
+  /** The runtime's own words, such as a shell missing from the image. */
   message?: string;
+  /** A short code, shown when there is no message. */
+  reason?: string;
 }
 
 /** An interactive command running inside an MCP server's container. */

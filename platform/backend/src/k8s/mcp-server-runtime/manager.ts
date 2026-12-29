@@ -295,8 +295,9 @@ export class McpServerRuntimeManager {
 
     this.backend = new KubernetesRuntimeBackend({
       onWorkloadsChanged: () => this.scheduleWatchTriggeredRefresh(),
-      removeFromPlacement: (mcpServerId, placement) =>
-        this.removeFromPlacement(mcpServerId, placement),
+      removeFromPlacement: async (mcpServerId, placement) => {
+        await this.removeFromPlacement(mcpServerId, placement);
+      },
     });
     if (this.backend.load() === "failed") this.markBackendUnavailable();
   }
@@ -511,6 +512,7 @@ export class McpServerRuntimeManager {
             catalogItem,
             params.cache,
           ),
+          known: params.cache,
           effectiveNetworkPolicy: null,
         });
         await McpDeploymentLeaseModel.withLeaseWhenAvailable(
@@ -788,6 +790,7 @@ export class McpServerRuntimeManager {
           catalogItem,
           options?.networkPolicyResolutionCache,
         ),
+        known: options?.networkPolicyResolutionCache,
         userConfigValues,
         environmentValues: effectiveEnvironmentValues,
         credentialExpiresAt,
@@ -1103,7 +1106,9 @@ export class McpServerRuntimeManager {
     const installs = await McpServerModel.findByCatalogId(catalogSnapshot.id);
     await Promise.all(
       installs.map(async (mcpServer) => {
-        await this.removeFromPlacement(mcpServer.id, placement);
+        const removed = await this.removeFromPlacement(mcpServer.id, placement);
+        // A cached entry is the only handle left on the old workload.
+        if (!removed) return;
         // Drop any cached entry so the recreate path rebuilds against the new
         // namespace instead of returning this torn-down, old-namespace object.
         this.mcpServerIdToDeploymentMap.delete(mcpServer.id);
@@ -3177,15 +3182,18 @@ export class McpServerRuntimeManager {
   }
   // SPDX-SnippetEnd
 
-  /** Tears down a server's workload where it no longer belongs. */
+  /**
+   * Tears down a server's workload where it no longer belongs. False when the
+   * workload could not be looked up, so nothing was removed.
+   */
   private async removeFromPlacement(
     mcpServerId: string,
     placement: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const deployment = await this.getOrLoadDeployment(mcpServerId, {
       namespaceOverride: placement,
     });
-    if (!deployment) return;
+    if (!deployment) return false;
     await McpDeploymentLeaseModel.withLeaseWhenAvailable(
       {
         scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
@@ -3198,6 +3206,7 @@ export class McpServerRuntimeManager {
           uidPrecondition: true,
         }),
     );
+    return true;
   }
 
   // SPDX-SnippetBegin

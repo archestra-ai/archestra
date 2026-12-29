@@ -138,6 +138,8 @@ export type CreateWorkloadParams = InstallValues & {
   mcpServer: McpServer;
   catalogItem: CatalogItem;
   placement: string;
+  /** Workloads created with the same rows see the same platform capabilities. */
+  known?: PlacementRows;
   effectiveNetworkPolicy: EffectiveNetworkPolicy | null;
   credentialExpiresAt?: number | null;
   egress?: McpServerEgress | null;

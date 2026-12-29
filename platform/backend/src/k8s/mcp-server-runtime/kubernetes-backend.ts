@@ -75,6 +75,10 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
   // Per-namespace in-flight ensure of the egress default-deny baseline, so
   // concurrent deploys share one call; cleared on connect() to re-assert on re-init.
   private egressBaselineByNamespace: Map<string, Promise<void>> = new Map();
+  private capabilitiesByBatch = new WeakMap<
+    PlacementRows,
+    Promise<K8sNetworkPolicyCapabilities>
+  >();
   // Periodic sweep of Failed/Evicted MCP pods (DiskPressure eviction cascades
   // can leave hundreds of Failed pod corpses that nothing else cleans up).
   private failedPodReapTimer?: NodeJS.Timeout;
@@ -217,6 +221,7 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
 
   async createWorkload({
     placement,
+    known,
     ...params
   }: CreateWorkloadParams): Promise<K8sDeployment> {
     const clients = this.requireClients();
@@ -231,7 +236,7 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
       k8sLog: clients.log,
       k8sExec: clients.exec,
       namespace: placement,
-      networkPolicyCapabilities: await this.networkPolicyCapabilities(),
+      networkPolicyCapabilities: await this.networkPolicyCapabilities(known),
     });
   }
 
@@ -251,10 +256,7 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
     // Declarative prerequisites can span several API calls. Keep them out
     // of the DB row-lock transaction; ownership is rechecked between each
     // convergent phase, while destructive/final writes fence themselves.
-    await this.ensureEgressBaseline(
-      deployment.k8sNamespace,
-      await this.networkPolicyCapabilities(),
-    );
+    await this.ensureEgressBaseline(deployment);
     await lease.assertOwned();
 
     if (secretData && Object.keys(secretData).length > 0) {
@@ -288,10 +290,7 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
     deployment: K8sDeployment,
     lease: WorkloadLease,
   ): Promise<void> {
-    await this.ensureEgressBaseline(
-      deployment.k8sNamespace,
-      await this.networkPolicyCapabilities(),
-    );
+    await this.ensureEgressBaseline(deployment);
     await lease.assertOwned();
     await lease.runFencedMutation(() => deployment.applyK8sNetworkPolicy());
   }
@@ -826,8 +825,23 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
     }
   }
 
-  /** Cached per cluster by the capability reader. */
-  private async networkPolicyCapabilities(): Promise<K8sNetworkPolicyCapabilities> {
+  /**
+   * A server's policy and its namespace's default-deny baseline must be written
+   * in the same policy dialect, so one reading serves all workloads of a batch.
+   */
+  private async networkPolicyCapabilities(
+    batch: PlacementRows | undefined,
+  ): Promise<K8sNetworkPolicyCapabilities> {
+    if (!batch) return this.readNetworkPolicyCapabilities();
+    let reading = this.capabilitiesByBatch.get(batch);
+    if (!reading) {
+      reading = this.readNetworkPolicyCapabilities();
+      this.capabilitiesByBatch.set(batch, reading);
+    }
+    return reading;
+  }
+
+  private async readNetworkPolicyCapabilities(): Promise<K8sNetworkPolicyCapabilities> {
     // Where the chart's enforcement probe left its verdict. Threading it
     // through keeps the policies this runtime applies and the capabilities the
     // UI reports based on the same answer about the same cluster.
@@ -839,10 +853,12 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
     return capabilities.networkPolicy;
   }
 
-  private async ensureEgressBaseline(
-    namespace: string,
-    capabilities: K8sNetworkPolicyCapabilities,
-  ): Promise<void> {
+  private async ensureEgressBaseline(deployment: K8sDeployment): Promise<void> {
+    const namespace = deployment.k8sNamespace;
+    // The deployment's own reading: a fresh one could name another dialect.
+    const capabilities =
+      deployment.networkPolicyCapabilities ??
+      (await this.networkPolicyCapabilities(undefined));
     let ensured = this.egressBaselineByNamespace.get(namespace);
     if (!ensured) {
       const networkingApi = this.k8sNetworkingApi;

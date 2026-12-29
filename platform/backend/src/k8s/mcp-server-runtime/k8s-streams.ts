@@ -78,6 +78,7 @@ function toExecStatus(
   if (!status) return undefined;
   return {
     failed: status.status === "Failure",
-    message: status.message || status.reason,
+    message: status.message,
+    reason: status.reason,
   };
 }

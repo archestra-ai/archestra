@@ -622,9 +622,8 @@ export class DockerWorkload implements McpWorkload {
     const logs = await this.engine.client
       .readLogs(container.Id, EXIT_LOG_LINES)
       .catch(() => "");
-    return [cause, reason, logs.trim().slice(-EXIT_LOG_CHARACTERS)]
-      .filter(Boolean)
-      .join("\n");
+    const output = withoutRepeats(logs.trim()).slice(-EXIT_LOG_CHARACTERS);
+    return [cause, reason, output].filter(Boolean).join("\n");
   }
 
   private fail(error: unknown): void {
@@ -636,6 +635,20 @@ export class DockerWorkload implements McpWorkload {
 // =============================================================================
 // Internal helpers
 // =============================================================================
+
+/**
+ * The output once, when every start of a crashing server printed the same.
+ * Docker's start times are too rough to read the logs of one start only.
+ */
+function withoutRepeats(logs: string): string {
+  const lines = logs.split("\n");
+  for (let size = 1; size <= lines.length / 2; size++) {
+    if (lines.every((line, i) => i < size || line === lines[i - size])) {
+      return lines.slice(-size).join("\n");
+    }
+  }
+  return logs;
+}
 
 const DEFAULT_HTTP_PORT = 8080;
 /** Stands for the logins saved in the catalog item: Docker has no named ones. */

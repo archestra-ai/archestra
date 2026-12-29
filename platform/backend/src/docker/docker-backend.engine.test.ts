@@ -207,6 +207,8 @@ describe.skipIf(!dockerHost)("DockerRuntimeBackend on a real engine", () => {
       /exited with code 3[\s\S]*API_KEY is not set/,
     );
     expect(workload.statusSummary.state).toBe("failed");
+    // Once, although it crashed several times.
+    expect(workload.statusSummary.error?.split("API_KEY")).toHaveLength(2);
   }, 60_000);
 
   test("a command missing from the image is reported and leaves no container", async () => {

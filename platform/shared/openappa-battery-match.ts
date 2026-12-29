@@ -9,14 +9,6 @@ type BatteryMatchCatalog = {
 
 type BatteryMatch = { battery: string; evidence: BatteryMatchEvidence };
 
-/** Google's MCP servers whose tools the `google-workspace` battery checks. */
-const GOOGLE_WORKSPACE_MCP_URLS: ReadonlySet<string> = new Set([
-  "https://drivemcp.googleapis.com/mcp/v1",
-  "https://docsmcp.googleapis.com/mcp/v1",
-  "https://sheetsmcp.googleapis.com/mcp/v1",
-  "https://slidesmcp.googleapis.com/mcp/v1",
-]);
-
 /**
  * The batteries a catalog entry stands for, strongest evidence first: a known
  * server URL host or container image outweighs a name, and a name match only
@@ -26,13 +18,6 @@ export function matchBatteries(
   catalog: BatteryMatchCatalog,
   available: ReadonlySet<string>,
 ): BatteryMatch[] {
-  // Only Google's own endpoints implement these tool and account contracts.
-  if (
-    catalog.serverUrl &&
-    GOOGLE_WORKSPACE_MCP_URLS.has(catalog.serverUrl) &&
-    available.has("google-workspace")
-  )
-    return [{ battery: "google-workspace", evidence: "host" }];
   const host = urlHost(catalog.serverUrl);
   const image = imageRepository(catalog.localConfig?.dockerImage);
   const name = ` ${normalizeName(catalog.name)} `;
@@ -89,6 +74,18 @@ const BATTERY_MATCH_RULES: BatteryMatchRule[] = [
     hosts: ["api.githubcopilot.com", "github.com", "ghe.com"],
     images: ["ghcr.io/github/github-mcp-server", "mcp/github"],
     names: ["github"],
+  },
+  {
+    battery: "google-workspace",
+    // Other servers for Google files have other tools, so neither a name nor an image counts.
+    hosts: [
+      "drivemcp.googleapis.com",
+      "docsmcp.googleapis.com",
+      "sheetsmcp.googleapis.com",
+      "slidesmcp.googleapis.com",
+    ],
+    images: [],
+    names: [],
   },
   { battery: "grain", hosts: ["grain.com"], images: [], names: ["grain"] },
   {

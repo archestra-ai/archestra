@@ -14,13 +14,44 @@
 
 ### Action Rules and Limits
 
-- **Search and read:** allowed; read data stays within the file's sharing audience (search results stay private to the caller). Reads across Drive, Docs, Sheets, and Slides keep the session's trust level.
+- **Search and read:** allowed; read data stays within the file's sharing audience (search results stay private to the caller). A read of text that somebody outside the company can have written, or of the cells of any Google Sheet, makes the session `suspicious`, and each later change to a file then needs an approval.
 - **Create, copy, or edit:** allowed when everyone who can open the target file may see what the session has read. Google Drive MCP only creates and reads files; editing Docs, Sheets, or Slides content requires the corresponding MCP server.
-- **Share, comment, request access, or trash:** always blocked.
+- **Share, request access, or trash:** each call needs an approval, where the policy lets somebody give it. A reply to a comment is checked as a change to its file.
 - **Chat and channel restrictions:** Archestra allows Google Drive, Docs, Sheets, and Slides calls only in private chats. Calls are refused in shared chats, project chats, scheduled runs, and Slack, MS Teams, email, or webhook conversations.
 - **Existing files (`drive.file`):** Google's `drive.file` scope grants write access only to files the agent created, not files created by people.
-- **New files in company accounts:** if Google shares new files with the whole organization by default, agents cannot save private data to them. If your organization keeps new files private by default, ask the APPA Keeper to add `new files: private` to the `hint` of `google-workspace.drive-account`.
+- **New files in company accounts:** a new file counts as private to its owner, as Google makes it. If your Google Workspace administrator opens each new file to the whole company, see [Change What the Battery Decides](#change-what-the-battery-decides).
 - **External OAuth consent screen:** Google signs external test users out every 7 days until the app is published. The battery accepts a personal Google account whose address differs from the work address. With the service account key, a company account must be the user's own.
+
+### Change What the Battery Decides
+
+Your policy can replace any rule or annotator of the battery, as for every battery. A rule or annotator of yours replaces the battery's whole, so copy the fields that you keep. In the examples, `google_sheets` is the tool prefix of the MCP server.
+
+- **Block instead of asking:** list `google-workspace`, or the tag of one server (`google-drive`, `google-docs`, `google-sheets`, `google-slides`), in `except_tags` of the authority.
+- **Block one tool instead of asking:** copy the battery's rule for that tool, add a tag of your own, and list that tag in `except_tags`. Keep the rule's `annotator`, or the tool loses its Google check.
+- **Ask before each change to a file that people outside the company can open:** start sessions as internal. This applies to every tool in the policy, not only Google's.
+
+  ```toml
+  [policy.deployment]
+  starting_label = { audience = ["@google-workspace:full-members"] }
+  ```
+
+- **Tell a check about your company:** repeat its annotator with a `hint`. Each annotator sees only its own `hint`.
+
+  ```toml
+  [[policy.annotator]]
+  name = "google-workspace.spreadsheet-readers"
+  ranks = ["suspicious", "trusted"]
+  audiences = ["self", "@google-workspace:full-members", "@google-workspace:file/$spreadsheetId"]
+  marks = ["blocked"]
+  effects = ["google-workspace.changed"]
+  hint = "spreadsheets: trusted"
+  ```
+
+  | Line in the `hint` | When | Annotators that need it |
+  |---|---|---|
+  | `spreadsheets: trusted` | Your sheets hold no text from outside the company | `google-workspace.spreadsheet-readers` for the Sheets server, `google-workspace.file-readers` for Drive's |
+  | `new files: company` | Your administrator opens each new file to the whole company | `google-workspace.drive-readers` |
+  | `label <label ID>: blocked`, or `self`, `company`, `review` | Files with a sensitivity label need a stricter rule | All seven, or the label is ignored by the others |
 
 ### Troubleshooting
 

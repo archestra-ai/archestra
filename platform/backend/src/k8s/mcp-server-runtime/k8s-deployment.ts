@@ -1790,6 +1790,10 @@ export default class K8sDeployment implements McpWorkload {
       return;
     }
     await this.upsertSecret(this.getK8sSecretName(), secretData);
+    logger.info(
+      { mcpServerId: this.mcpServer.id, secretId: this.mcpServer.secretId },
+      "Created K8s Secret from secret manager",
+    );
   }
 
   /**

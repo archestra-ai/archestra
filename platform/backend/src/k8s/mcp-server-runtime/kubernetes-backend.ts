@@ -262,10 +262,6 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
 
     if (secretData && Object.keys(secretData).length > 0) {
       await deployment.createK8sSecret(secretData);
-      logger.info(
-        { deploymentName: deployment.k8sDeploymentName },
-        "Created K8s Secret from secret manager",
-      );
       await lease.assertOwned();
     }
 

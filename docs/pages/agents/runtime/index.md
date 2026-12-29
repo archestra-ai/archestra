@@ -208,6 +208,7 @@ A failed run carries a stable `failure.code`, so a script can retry or stop with
 | `turn.recording_failed` | Yes | The terminal recording stopped, so the turn stopped. |
 | `turn.process_exited` | No | The agent exited before it reported a result. |
 | `turn.exit_status` | No | The agent exited with an error and gave no reason. |
+| `turn.stalled` | No | The agent made no model request for the [stall timeout](/docs/admin/deployment/configuration#agent-runtime), so the turn stopped. The run keeps its files. |
 | `budget.exceeded` | No | The run spent its **Metered LLM budget**. |
 | `run.settings_changed` | No | The agent's image or host access changed. Start a new run. |
 | `run.resume_refused` | No | The saved workspace cannot take this turn. |

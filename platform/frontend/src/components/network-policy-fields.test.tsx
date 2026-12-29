@@ -1,6 +1,14 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { userEvent } from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useFeature } from "@/lib/config/config.query";
 import { NetworkPolicyFields } from "./network-policy-fields";
+
+vi.mock("@/lib/config/config.query");
+
+beforeEach(() => {
+  vi.mocked(useFeature).mockReturnValue(undefined);
+});
 
 type Props = Parameters<typeof NetworkPolicyFields>[0];
 
@@ -127,5 +135,40 @@ describe("network policy banners", () => {
     renderFields({ enforcementStatus: "verified-enforced", disabled: true });
 
     expect(egressSelect()).toBeDisabled();
+  });
+});
+
+describe("on Docker", () => {
+  beforeEach(() => {
+    vi.mocked(useFeature).mockImplementation(((feature: string) =>
+      feature === "orchestratorBackend" ? "docker" : undefined) as never);
+  });
+
+  it("offers open and closed egress only, without a word about a cluster", async () => {
+    const { container } = renderFields({
+      egressMode: "unrestricted",
+      enforcementStatus: "unknown",
+    });
+
+    expect(container).toHaveTextContent("private networks included");
+    expect(container).not.toHaveTextContent(/cluster|NetworkPolicy|CIDR/);
+    await userEvent.click(egressSelect());
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      expect.stringContaining("Block all"),
+      expect.stringContaining("Any address"),
+    ]);
+  });
+
+  it("shows a saved allowlist as one that cannot be chosen again", async () => {
+    renderFields({ egressMode: "restricted" });
+
+    expect(egressSelect()).toHaveTextContent("Allowlist");
+    await userEvent.click(egressSelect());
+    expect(screen.getByRole("option", { name: /Allowlist/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 });

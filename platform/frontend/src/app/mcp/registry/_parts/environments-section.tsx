@@ -22,8 +22,8 @@ import {
 import { useSelectedLabels } from "@/components/label-select";
 import { LabelTags } from "@/components/label-tags";
 import {
-  EGRESS_MODE_LABELS,
   NetworkPolicyFields,
+  useEgressModeLabel,
 } from "@/components/network-policy-fields";
 import { ReinstallConfirmBar } from "@/components/reinstall-confirm-bar";
 import { ResourceAccessSection } from "@/components/resource-access-section";
@@ -76,10 +76,12 @@ import {
   iacManagedLockReason,
   useIacManagedLabel,
 } from "@/lib/hooks/use-iac-managed-lock";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
+  useUpdateWorkloadPlacement,
   useUpdateDefaultEnvironment,
 } from "@/lib/organization.query";
 import { DeleteEnvironmentDialog } from "./delete-environment-dialog";
@@ -100,6 +102,7 @@ import {
 import { formatPolicySummary } from "./environment-policy-summary";
 import { EnvironmentResourceDefaultsDialog } from "./environment-resource-defaults-dialog";
 import { compileValidationRegex } from "./environment-validation-helpers";
+import { NeedsKubernetesNotice } from "./needs-kubernetes-notice";
 
 const ENVIRONMENTS_DOCS_URL = getDocsUrl(DocsPage.PlatformEnvironments);
 const BUILT_IN_POLICY_DOCS_URL = getDocsUrl(
@@ -240,6 +243,9 @@ export function EnvironmentsSection({
     ],
     [defaultAssignedCatalogCount, defaultEnvironment, environments],
   );
+  const { isDocker } = useOrchestrator();
+  const { data: organization } = useOrganization();
+  const updatePlacement = useUpdateWorkloadPlacement();
   const selectedLabels = useSelectedLabels();
   const labelsFilter = searchParams.get("labels") ?? "";
   const normalizedSearch = search.trim().toLowerCase();
@@ -353,11 +359,17 @@ export function EnvironmentsSection({
           </span>
         ),
       },
-      {
-        accessorKey: "namespace",
-        header: "Namespace",
-        cell: ({ row }) => <NamespaceCell namespace={row.original.namespace} />,
-      },
+      ...(isDocker
+        ? []
+        : [
+            {
+              accessorKey: "namespace",
+              header: "Namespace",
+              cell: ({ row }: { row: { original: EnvironmentTableRow } }) => (
+                <NamespaceCell namespace={row.original.namespace} />
+              ),
+            },
+          ]),
       {
         accessorKey: "networkPolicy",
         header: "Network Egress",
@@ -408,7 +420,7 @@ export function EnvironmentsSection({
         },
       },
     ],
-    [canEdit, canDelete, openEditor, iacManagedLabel],
+    [canEdit, canDelete, openEditor, iacManagedLabel, isDocker],
   );
 
   return (
@@ -417,13 +429,22 @@ export function EnvironmentsSection({
       "verified-not-enforced" ? (
         <NetworkRulesIgnoredBanner />
       ) : null}
+      {isDocker && organization?.mcpServerPlacement && (
+        <NeedsKubernetesNotice
+          setting={`Default node pool ${organization.mcpServerPlacement}`}
+          onRemove={() => updatePlacement.mutate({ mcpServerPlacement: null })}
+          disabled={!canEdit || updatePlacement.isPending}
+        />
+      )}
       <CollectionFilters>
         <FilterBar
           leading
           onClearFilters={hasActiveFilters ? clearFilters : undefined}
           search={
             <SearchInput
-              placeholder="Search by name or namespace"
+              placeholder={
+                isDocker ? "Search by name" : "Search by name or namespace"
+              }
               value={search}
               onSearchChange={setSearch}
               syncQueryParams={false}
@@ -600,6 +621,18 @@ export function NetworkPolicyCell({
 }: {
   policy: NetworkPolicy | null;
 }) {
+  const { isDocker } = useOrchestrator();
+  const egressModeLabel = useEgressModeLabel();
+  const defaultEnvironment = useDefaultEnvironment();
+  if (!policy && isDocker) {
+    return (
+      <span className="text-muted-foreground">
+        {egressModeLabel(
+          defaultEnvironment.networkPolicy?.egressMode ?? "unrestricted",
+        )}
+      </span>
+    );
+  }
   if (!policy) {
     return (
       <ExternalDocsLink
@@ -614,7 +647,7 @@ export function NetworkPolicyCell({
 
   return (
     <div className="flex flex-col">
-      <span className="text-sm">{formatEgressMode(policy.egressMode)}</span>
+      <span className="text-sm">{egressModeLabel(policy.egressMode)}</span>
       <span className="text-xs text-muted-foreground">
         {formatPolicySummary(policy)}
       </span>
@@ -661,6 +694,8 @@ function EnvironmentEditorDialog({
     "Default environment updated",
     "Failed to update default environment",
   );
+  const { isDocker } = useOrchestrator();
+  const localServersEnabled = useFeature("localMcpServers");
   const runtimeEnabled = useFeature("orchestratorK8sRuntime");
   const orchestratorNamespace = useFeature("orchestratorK8sNamespace");
   // Namespaces the platform has RBAC for (Helm rbac.environmentNamespaces).
@@ -751,6 +786,7 @@ function EnvironmentEditorDialog({
         syncNetworkPolicyDraft(
           resolveEditorDraftPolicy({
             mode,
+            isDocker,
             policy: environment?.networkPolicy ?? null,
             orgDefaultPolicy,
             policyLoaded: orgLoaded,
@@ -767,6 +803,7 @@ function EnvironmentEditorDialog({
     environment,
     defaultEnvironment,
     orgLoaded,
+    isDocker,
     syncNetworkPolicyDraft,
   ]);
 
@@ -857,7 +894,8 @@ function EnvironmentEditorDialog({
     })),
     ...(placementMissing ? [{ name: placement, note: "Not available" }] : []),
   ];
-  const showPlacement = mode !== "default" && placementOptions.length > 0;
+  const showPlacement =
+    mode !== "default" && !isDocker && placementOptions.length > 0;
   const placementValue = placement === "" ? null : placement;
 
   const willRestart =
@@ -880,6 +918,7 @@ function EnvironmentEditorDialog({
       trimmedDescription === "" ? null : trimmedDescription;
     const policyPatch = resolveNetworkPolicyUpdate({
       mode,
+      isDocker,
       egressDirty,
       originalPolicy: originalNetworkPolicy,
       orgLoaded,
@@ -1036,37 +1075,53 @@ function EnvironmentEditorDialog({
             disabled={isPending}
           />
         </div>
-        <div className="space-y-2">
-          <Label htmlFor="environment-namespace">Namespace</Label>
-          <Select
-            value={
-              trimmedNamespace === ""
-                ? NAMESPACE_DEFAULT_VALUE
-                : trimmedNamespace
-            }
-            onValueChange={(value) => {
-              setNamespace(value === NAMESPACE_DEFAULT_VALUE ? "" : value);
-              setShowConfirm(false);
-            }}
+        {isDocker && trimmedNamespace && (
+          <NeedsKubernetesNotice
+            setting={`Namespace ${trimmedNamespace}`}
+            onRemove={() => setNamespace("")}
             disabled={isPending}
-          >
-            <SelectTrigger id="environment-namespace" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NAMESPACE_DEFAULT_VALUE}>
-                {runtimeEnabled && orchestratorNamespace
-                  ? `Use default (${orchestratorNamespace})`
-                  : "Use default"}
-              </SelectItem>
-              {namespaceOptions.map((ns) => (
-                <SelectItem key={ns} value={ns}>
-                  {ns}
+          />
+        )}
+        {isDocker && placement && (
+          <NeedsKubernetesNotice
+            setting={`Node pool ${placement}`}
+            onRemove={() => setPlacement("")}
+            disabled={isPending}
+          />
+        )}
+        {!isDocker && (
+          <div className="space-y-2">
+            <Label htmlFor="environment-namespace">Namespace</Label>
+            <Select
+              value={
+                trimmedNamespace === ""
+                  ? NAMESPACE_DEFAULT_VALUE
+                  : trimmedNamespace
+              }
+              onValueChange={(value) => {
+                setNamespace(value === NAMESPACE_DEFAULT_VALUE ? "" : value);
+                setShowConfirm(false);
+              }}
+              disabled={isPending}
+            >
+              <SelectTrigger id="environment-namespace" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NAMESPACE_DEFAULT_VALUE}>
+                  {runtimeEnabled && orchestratorNamespace
+                    ? `Use default (${orchestratorNamespace})`
+                    : "Use default"}
                 </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+                {namespaceOptions.map((ns) => (
+                  <SelectItem key={ns} value={ns}>
+                    {ns}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         {showPlacement && (
           <div className="space-y-2">
             <Label htmlFor="environment-placement">Node pool</Label>
@@ -1146,7 +1201,7 @@ function EnvironmentEditorDialog({
                   </p>
                 )}
               </div>
-              {runtimeEnabled && (
+              {localServersEnabled && (
                 <div className="space-y-2">
                   <Label htmlFor="environment-trusted-registries">
                     Trusted image registries
@@ -1271,10 +1326,6 @@ function EnvironmentEditorDialog({
 }
 
 type EnvironmentDialogSection = "general" | "egress";
-
-function formatEgressMode(mode: EgressMode) {
-  return EGRESS_MODE_LABELS[mode];
-}
 
 // The sidebar warning links here. The probe that runs after each Helm install
 // and upgrade saw a pod under a deny-all policy still reach the cluster, so

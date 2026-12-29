@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { EnvironmentWithAssignedCount } from "@/lib/environment.query";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 
 type NetworkPolicy = NonNullable<EnvironmentWithAssignedCount["networkPolicy"]>;
 type EgressMode = NetworkPolicy["egressMode"];
@@ -55,6 +56,7 @@ export function NetworkPolicyFields({
   baselineLoaded: boolean;
   disabled: boolean;
 }) {
+  const { isDocker } = useOrchestrator();
   // A probe watched a deny-all policy fail to stop a packet: every rule below
   // would be accepted and never enforced, so the section is disabled rather
   // than offering controls that silently do nothing.
@@ -64,6 +66,42 @@ export function NetworkPolicyFields({
   // enforce; the notice is what stops "no warning" from reading as "verified".
   const enforcementUnverified =
     enforcementStatus === "unknown" || enforcementStatus === null;
+  if (isDocker) {
+    return (
+      <div className="space-y-2">
+        <Label htmlFor="network-policy-egress">Egress</Label>
+        <FieldDescription>
+          Choose whether MCP servers can reach nothing, or any address the
+          Docker host can, private networks included.
+        </FieldDescription>
+        <Select
+          value={egressMode}
+          onValueChange={(value) => setEgressMode(value as EgressMode)}
+          disabled={disabled}
+        >
+          <SelectTrigger id="network-policy-egress" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {DOCKER_EGRESS_MODES.map(({ value, label, description }) => (
+              <SelectItem key={value} value={value} description={description}>
+                {label}
+              </SelectItem>
+            ))}
+            {egressMode === "restricted" && (
+              <SelectItem
+                value="restricted"
+                description="Needs Kubernetes. Servers don't start until you choose another."
+                disabled
+              >
+                {EGRESS_MODE_LABELS.restricted}
+              </SelectItem>
+            )}
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
       {enforcementUnavailable ? (
@@ -291,6 +329,28 @@ export const EGRESS_MODE_LABELS: Record<EgressMode, string> = {
   restricted: "Allowlist",
   unrestricted: "Public internet",
 };
+
+/** Without Kubernetes nothing keeps private ranges blocked, so say "any". */
+export const DOCKER_EGRESS_MODES: {
+  value: EgressMode;
+  label: string;
+  description: string;
+}[] = [
+  { value: "off", label: "Block all", description: "No outbound traffic." },
+  {
+    value: "unrestricted",
+    label: "Any address",
+    description: "Everything the Docker host can reach, private networks too.",
+  },
+];
+
+export function useEgressModeLabel(): (mode: EgressMode) => string {
+  const { isDocker } = useOrchestrator();
+  return (mode) =>
+    (isDocker &&
+      DOCKER_EGRESS_MODES.find(({ value }) => value === mode)?.label) ||
+    EGRESS_MODE_LABELS[mode];
+}
 
 const EGRESS_MODE_DESCRIPTIONS: Record<EgressMode, string> = {
   off: "Block all outbound traffic.",

@@ -101,7 +101,7 @@ export function SecretFileDialog({
       title={mode === "add" ? "Add secret file" : "Edit secret file"}
       description={
         mode === "add"
-          ? "Mounted as a file at /secrets/<key> inside the server pod."
+          ? "Mounted as a file at /secrets/<key> inside the server's container."
           : undefined
       }
       footer={

@@ -51,6 +51,7 @@ import {
   type McpDeploymentFeedState,
   useRestoreMcpServerAlerts,
 } from "@/lib/mcp/mcp-server.query";
+import { useLocalMcpDisabledReason } from "@/lib/mcp/use-orchestrator";
 import { useRouter } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { useCanModifyCatalogItem } from "./catalog-edit-access";
@@ -510,7 +511,8 @@ const McpServerRowActions = memo(function McpServerRowActions({
   const installBlockers = useMcpInstallBlockers(item);
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
-  const isLocalMcpEnabled = useFeature("orchestratorK8sRuntime");
+  const isLocalMcpEnabled = useFeature("localMcpServers");
+  const localMcpDisabledReason = useLocalMcpDisabledReason();
   const allMcpServers = useRegistryPageServers();
   const { data: canManageInstalls } = useHasPermissions(
     { mcpRegistry: ["update"] },
@@ -748,7 +750,7 @@ const McpServerRowActions = memo(function McpServerRowActions({
         disabled: (isLocal && !isLocalMcpEnabled) || installBlockers.length > 0,
         disabledTooltip:
           isLocal && !isLocalMcpEnabled
-            ? LOCAL_MCP_DISABLED_TOOLTIP
+            ? localMcpDisabledReason
             : installBlockers.length > 0
               ? installBlockedSummary(installBlockers)
               : undefined,
@@ -910,11 +912,6 @@ function InstalledStatusCell({ label }: { label: string }) {
     </div>
   );
 }
-
-// Plain-text variant of LOCAL_MCP_DISABLED_MESSAGE (the shared const is JSX
-// with a docs link; tooltips on table action buttons only take strings).
-const LOCAL_MCP_DISABLED_TOOLTIP =
-  "Unable to connect to Kubernetes cluster. Ensure K8s is running and the orchestrator configuration is correct.";
 
 // Row actions shown as buttons before the rest fold into the "⋯" menu.
 const INLINE_ACTION_SLOTS = 3;

@@ -413,7 +413,11 @@ export function canReinstallInstall({
  * concrete next step. `whoActs` names the role that can take that step when
  * the viewer cannot.
  */
-export function describeMcpServerIssue(issue: McpServerIssue): {
+export function describeMcpServerIssue(
+  issue: McpServerIssue,
+  /** What one running server is called by the orchestrator. */
+  workload: "pod" | "container" = "pod",
+): {
   what: string;
   fix: string;
   whoActs: string;
@@ -428,9 +432,9 @@ export function describeMcpServerIssue(issue: McpServerIssue): {
     case "not-running":
       if (issue.noDeployment) {
         return {
-          what: "No pod is running for this server, although it installed successfully.",
-          fix: "Restart its pods to create the pod again.",
-          whoActs: "Someone who can edit this MCP server can restart its pods.",
+          what: `No ${workload} is running for this server, although it installed successfully.`,
+          fix: `Restart its ${workload}s to create the ${workload} again.`,
+          whoActs: `Someone who can edit this MCP server can restart its ${workload}s.`,
         };
       }
       return {

@@ -184532,6 +184532,16 @@
                         "features": {
                           "type": "object",
                           "properties": {
+                            "localMcpServers": {
+                              "type": "boolean"
+                            },
+                            "orchestratorBackend": {
+                              "type": "string",
+                              "enum": [
+                                "kubernetes",
+                                "docker"
+                              ]
+                            },
                             "orchestratorK8sRuntime": {
                               "type": "boolean"
                             },
@@ -184781,6 +184791,8 @@
                             }
                           },
                           "required": [
+                            "localMcpServers",
+                            "orchestratorBackend",
                             "orchestratorK8sRuntime",
                             "agentIdentitySpiffe",
                             "agentIdentityWorkloadGrant",
@@ -231485,6 +231497,16 @@
                     "features": {
                       "type": "object",
                       "properties": {
+                        "localMcpServers": {
+                          "type": "boolean"
+                        },
+                        "orchestratorBackend": {
+                          "type": "string",
+                          "enum": [
+                            "kubernetes",
+                            "docker"
+                          ]
+                        },
                         "orchestratorK8sRuntime": {
                           "type": "boolean"
                         },
@@ -231734,6 +231756,8 @@
                         }
                       },
                       "required": [
+                        "localMcpServers",
+                        "orchestratorBackend",
                         "orchestratorK8sRuntime",
                         "agentIdentitySpiffe",
                         "agentIdentityWorkloadGrant",

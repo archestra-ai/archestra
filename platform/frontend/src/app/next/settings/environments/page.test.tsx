@@ -144,7 +144,52 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useUpdateEnvironmentResourceDefaults>);
 });
 
+function onDocker() {
+  vi.mocked(useFeature).mockImplementation(((name: string) =>
+    name === "orchestratorBackend" ? "docker" : undefined) as never);
+}
+
 describe("Settings → Environments", () => {
+  test("on Docker, an environment without its own egress shows the organization's", () => {
+    onDocker();
+    vi.mocked(useDefaultEnvironment).mockReturnValue({
+      name: "Default",
+      namespace: null,
+      description: null,
+      networkPolicy: {
+        egressMode: "off",
+        domainPreset: "none",
+        allowedDomains: [],
+        allowedCidrs: [],
+      },
+      validationRegex: null,
+      trustedImageRegistries: null,
+    });
+    setEnvironments([environment({ networkPolicy: null })]);
+    render(<NextEnvironmentsPage />);
+
+    expect(screen.getAllByText("Block all")).toHaveLength(2);
+  });
+
+  test("on Docker, a default node pool left in the settings can be removed", async () => {
+    onDocker();
+    const mutate = vi.fn();
+    vi.mocked(useUpdateWorkloadPlacement).mockReturnValue({
+      mutate,
+      isPending: false,
+    } as unknown as ReturnType<typeof useUpdateWorkloadPlacement>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: { mcpServerPlacement: "gpu" },
+    } as unknown as ReturnType<typeof useOrganization>);
+    setEnvironments([]);
+    render(<NextEnvironmentsPage />);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove Default node pool gpu" }),
+    );
+    expect(mutate).toHaveBeenCalledWith({ mcpServerPlacement: null });
+  });
+
   test("lists Default first, then each environment with its namespace, node pool and egress", () => {
     setEnvironments([environment({ placement: "untrusted" })]);
     render(<NextEnvironmentsPage />);

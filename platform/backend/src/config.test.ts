@@ -33,6 +33,7 @@ import config, {
   getTrustedOrigins,
   isChatMaxOutputTokensConfigured,
   isCodeRuntimeEnabled,
+  parseOrchestratorBackend,
   k8sMemoryQuantityToBytes,
   parseActiveChatRunPollIntervalMs,
   parseActiveUsersRefreshIntervalMs,
@@ -2879,6 +2880,23 @@ describe("parseSampleRate", () => {
   });
 });
 
+describe("parseOrchestratorBackend", () => {
+  test.each([
+    [undefined, "kubernetes"],
+    ["", "kubernetes"],
+    ["kubernetes", "kubernetes"],
+    [" Docker ", "docker"],
+  ])("%j selects %s", (value, backend) => {
+    expect(parseOrchestratorBackend(value)).toBe(backend);
+  });
+
+  test("any other value stops startup", () => {
+    expect(() => parseOrchestratorBackend("podman")).toThrow(
+      'ARCHESTRA_ORCHESTRATOR_BACKEND must be "kubernetes" or "docker", got "podman"',
+    );
+  });
+});
+
 describe("isCodeRuntimeEnabled", () => {
   const base = {
     codeRuntimeEnabledEnv: undefined,
@@ -2893,6 +2911,17 @@ describe("isCodeRuntimeEnabled", () => {
         codeRuntimeEnabledEnv: "true",
         loadKubeconfigFromCurrentCluster: "true",
         orchestratorEnabledEnv: "false",
+      }),
+    ).toBe(false);
+  });
+
+  test("disabled with the Docker backend, even with the flag and k8s configured", () => {
+    expect(
+      isCodeRuntimeEnabled({
+        ...base,
+        codeRuntimeEnabledEnv: "true",
+        loadKubeconfigFromCurrentCluster: "true",
+        orchestratorBackend: "docker",
       }),
     ).toBe(false);
   });

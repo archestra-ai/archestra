@@ -16,6 +16,7 @@ import {
   type EnvironmentWithAssignedCount,
   useK8sCapabilities,
 } from "@/lib/environment.query";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 
 type NetworkPolicy = NonNullable<EnvironmentWithAssignedCount["networkPolicy"]>;
 
@@ -37,13 +38,14 @@ export function AgentNetworkPolicyField({
   label?: string;
   description?: string;
 }) {
+  const { isDocker } = useOrchestrator();
   const { data: canUpdateEnvironments } = useHasPermissions({
     environment: ["update"],
   });
   // The capabilities route needs the same permission; asking without it is a
   // 403 the user sees as an error toast.
   const { data: capabilities } = useK8sCapabilities(
-    canUpdateEnvironments === true,
+    canUpdateEnvironments === true && !isDocker,
   );
   // The textareas keep what was typed (blank lines, a half-typed entry); the
   // policy handed up is the parsed list.
@@ -73,6 +75,10 @@ export function AgentNetworkPolicyField({
     if (!value) return;
     emit({ ...value, ...patch });
   };
+
+  // It governs the Agent Runtime and code sandbox, which Docker does not have.
+  // A stored policy is kept: it blocks nothing and works again on Kubernetes.
+  if (isDocker) return null;
 
   return (
     <div className="space-y-4">

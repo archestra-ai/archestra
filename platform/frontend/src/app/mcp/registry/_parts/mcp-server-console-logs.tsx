@@ -13,11 +13,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDeploymentLogAutoScroll } from "@/components/deployment-console";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { cn } from "@/lib/utils/tailwind";
-import websocketService from "@/lib/websocket/websocket";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
+import { cn } from "@/lib/utils/tailwind";
+import websocketService from "@/lib/websocket/websocket";
 import { hasNoPodToStream } from "./logs-streaming-indicator";
 // SPDX-SnippetEnd
 import {
@@ -170,13 +171,14 @@ export function LogsStatus({
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   const noPod = hasNoPodToStream(status);
   // SPDX-SnippetEnd
+  const { workload } = useOrchestrator();
   return (
     <>
       <StatusItem>
         {noPod ? (
           <>
             <Pulse tone="off" />
-            <span>No pod</span>
+            <span>No {workload}</span>
           </>
         ) : status?.state === "failed" && logs.lineCount === 0 ? (
           <>
@@ -186,7 +188,7 @@ export function LogsStatus({
         ) : status?.state === "pending" && logs.lineCount === 0 ? (
           <>
             <Pulse tone="warn" />
-            <span className="text-amber-300">Waiting for pod</span>
+            <span className="text-amber-300">Waiting for {workload}</span>
           </>
         ) : logs.error ? (
           <>
@@ -241,6 +243,7 @@ export function LogsBody({
   status: McpDeploymentStatusEntry | undefined;
   noPod: boolean;
 }) {
+  const { isDocker, workload } = useOrchestrator();
   if (noPod) {
     const cs = connState(status);
     return (
@@ -255,8 +258,8 @@ export function LogsBody({
         }
         detail={
           cs === "hibernated" || cs === "waking"
-            ? "There's no pod to tail right now. Logs stream again once it's back up."
-            : "This connection has no pod yet, so there's nothing to tail. Logs appear once it's deployed."
+            ? `There's no ${workload} to tail right now. Logs stream again once it's back up.`
+            : `This connection has no ${workload} yet, so there's nothing to tail. Logs appear once it's deployed.`
         }
       />
     );
@@ -265,7 +268,7 @@ export function LogsBody({
     return (
       <ConsoleState
         tone="loading"
-        title={`Waiting for the pod${status.message ? ` · ${status.message}` : ""}`}
+        title={`Waiting for the ${workload}${status.message ? ` · ${status.message}` : ""}`}
         detail="The container hasn't started yet. Logs stream in as soon as it does."
       />
     );
@@ -294,11 +297,17 @@ export function LogsBody({
               <span className="mb-2 block rounded border border-red-400/20 bg-red-400/5 px-2.5 py-1.5 text-left font-mono text-[11px] text-red-300/90">
                 {status.error}
               </span>
-              No container logs could be read. Its events say why it keeps
-              restarting:{" "}
-              <code className="font-mono text-slate-300">
-                kubectl describe pod {status.podName ?? "<pod>"}
-              </code>
+              {isDocker ? (
+                "The container wrote no logs."
+              ) : (
+                <>
+                  No container logs could be read. Its events say why it keeps
+                  restarting:{" "}
+                  <code className="font-mono text-slate-300">
+                    kubectl describe pod {status.podName ?? "<pod>"}
+                  </code>
+                </>
+              )}
             </>
           }
         />
@@ -309,7 +318,7 @@ export function LogsBody({
         <ConsoleState
           tone="loading"
           title="Attaching to the log stream"
-          detail={`Tailing the last ${MCP_DEFAULT_LOG_LINES} lines from the pod.`}
+          detail={`Tailing the last ${MCP_DEFAULT_LOG_LINES} lines from the ${workload}.`}
         />
       );
     }

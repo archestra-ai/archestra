@@ -13,6 +13,7 @@ import {
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { useUpdateInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useMcpServers } from "@/lib/mcp/mcp-server.query";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { useOrganization } from "@/lib/organization.query";
 import { useCanModifyCatalogItem } from "./catalog-edit-access";
 import type { CatalogItem } from "./mcp-server-card";
@@ -41,6 +42,7 @@ const DEFAULT_HIBERNATION_MODE: HibernationMode = "inherit";
 export function IdleHibernationSection({ item }: { item: CatalogItem }) {
   const { data: organization } = useOrganization();
   const enterpriseCoreActive = useEnterpriseFeature("core");
+  const { isDocker } = useOrchestrator();
   const { canModify } = useCanModifyCatalogItem(item);
   const updateMutation = useUpdateInternalMcpCatalogItem();
   // Only this item's installs, narrowed on the server.
@@ -69,6 +71,7 @@ export function IdleHibernationSection({ item }: { item: CatalogItem }) {
     organization?.mcpIdleHibernationEnabled ?? false;
   if (
     item.serverType !== "local" ||
+    isDocker ||
     !enterpriseCoreActive ||
     !orgHibernationEnabled ||
     !canModify

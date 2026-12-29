@@ -10,8 +10,8 @@ const {
     kubernetes: { namespace, kubeconfig, loadKubeconfigFromCurrentCluster },
   },
 } = config;
-// Only an explicit `false` turns the orchestrator off.
-const orchestratorEnabled = config.orchestrator.enabled !== false;
+// Only an explicit `false` turns Kubernetes off.
+const kubernetesEnabled = config.orchestrator.kubernetesEnabled !== false;
 
 interface K8sClients {
   kubeConfig: k8s.KubeConfig;
@@ -110,17 +110,19 @@ export function validateKubeconfig(path?: string) {
 /**
  * Loads and initializes KubeConfig based on environment configuration.
  * Returns the loaded KubeConfig and resolved namespace.
- * Throws if loading fails, or if the orchestrator is turned off
- * (`ARCHESTRA_ORCHESTRATOR_ENABLED=false`): every Kubernetes client is built
- * from this, so throwing here keeps the process away from the cluster.
+ * Throws if loading fails, or if this process may not use Kubernetes
+ * (`ARCHESTRA_ORCHESTRATOR_ENABLED=false`, or the Docker backend): every
+ * Kubernetes client is built from this, so throwing here keeps the process away from the cluster.
  */
 export function loadKubeConfig(): {
   kubeConfig: k8s.KubeConfig;
   namespace: string;
 } {
-  if (!orchestratorEnabled) {
+  if (!kubernetesEnabled) {
     throw new Error(
-      "Kubernetes orchestrator is disabled (ARCHESTRA_ORCHESTRATOR_ENABLED=false)",
+      config.orchestrator.backend === "docker"
+        ? "Kubernetes is not used with ARCHESTRA_ORCHESTRATOR_BACKEND=docker"
+        : "Kubernetes orchestrator is disabled (ARCHESTRA_ORCHESTRATOR_ENABLED=false)",
     );
   }
 
@@ -186,12 +188,12 @@ export function createK8sClients(
 /**
  * Check if K8s runtime is enabled based on environment configuration.
  * Returns true when either KUBECONFIG or LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER is set,
- * unless the orchestrator is turned off (`ARCHESTRA_ORCHESTRATOR_ENABLED=false`).
+ * unless this process may not use Kubernetes.
  * @public — exported for testability
  */
 export function isK8sConfigured(): boolean {
   return (
-    orchestratorEnabled &&
+    kubernetesEnabled &&
     (loadKubeconfigFromCurrentCluster ||
       (!!kubeconfig && kubeconfig.trim().length > 0))
   );
@@ -207,7 +209,7 @@ export function isKubeconfigFilePending(): boolean {
   const kubernetes = config.orchestrator.kubernetes;
   const path = kubernetes.kubeconfig?.trim();
   return (
-    config.orchestrator.enabled !== false &&
+    config.orchestrator.kubernetesEnabled !== false &&
     !kubernetes.loadKubeconfigFromCurrentCluster &&
     !!path &&
     !fs.existsSync(path)

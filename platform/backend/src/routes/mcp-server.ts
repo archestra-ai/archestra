@@ -17,6 +17,7 @@ import mcpClient, {
   McpServerConnectionTimeoutError,
   McpServerNotReadyError,
 } from "@/clients/mcp-client";
+import { assertOrchestratorHibernates } from "@/docker/settings-check";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -2443,6 +2444,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(403, MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE);
       }
       // SPDX-SnippetEnd
+      if (hibernationMode === "enabled") assertOrchestratorHibernates();
 
       // Get the existing MCP server
       const mcpServer = await McpServerModel.findById(id);
@@ -2864,7 +2866,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (mcpServer.serverType !== "local") {
         throw new ApiError(
           400,
-          "This MCP server does not run in a Kubernetes deployment; there is nothing to reset.",
+          "This MCP server does not run on this platform; there is nothing to reset.",
         );
       }
 
@@ -2888,7 +2890,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (!McpServerRuntimeManager.isEnabled) {
         throw new ApiError(
           503,
-          "The Kubernetes runtime is not available on this instance; this MCP server cannot be reset.",
+          "The MCP server runtime is not available on this instance; this MCP server cannot be reset.",
         );
       }
       if (!(await McpServerRuntimeManager.hasResolvableDeployment(id))) {

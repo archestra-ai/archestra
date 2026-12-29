@@ -36,7 +36,7 @@ import logger from "@/logging";
  */
 export async function reportAbnormalPreviousTermination(): Promise<void> {
   // Orchestrator off means no Kubernetes credentials at all, this read included.
-  if (config.orchestrator.enabled === false) return;
+  if (config.orchestrator.kubernetesEnabled === false) return;
   try {
     const namespace = (
       await readFile(SERVICE_ACCOUNT_NAMESPACE_PATH, "utf8")

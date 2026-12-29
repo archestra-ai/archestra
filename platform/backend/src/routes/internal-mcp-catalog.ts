@@ -36,6 +36,7 @@ import config from "@/config";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { assertOrchestratorSupportsServer } from "@/docker/settings-check";
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
 // SPDX-SnippetEnd
 import {
@@ -1096,6 +1097,16 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
           grants: initialGrants,
           authorId: request.user.id,
         }),
+      });
+
+      await assertOrchestratorSupportsServer({
+        next: {
+          serverType: restBody.serverType,
+          localConfig: restBody.localConfig ?? null,
+          deploymentSpecYaml: restBody.deploymentSpecYaml ?? null,
+          environmentId: restBody.environmentId ?? null,
+          organizationId: request.organizationId,
+        },
       });
 
       // A copy drops the label (no code declared it); anything else may not

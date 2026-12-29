@@ -83,6 +83,7 @@ import { useUpdateInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
 import { useDeleteMcpServer, useMcpServers } from "@/lib/mcp/mcp-server.query";
 import { useCanReauthenticate } from "@/lib/mcp/use-can-reauthenticate";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { useRouter } from "@/lib/navigation";
 import { useTeamAccess } from "@/lib/teams/team-access";
 import { useMyTeams } from "@/lib/teams/team.query";
@@ -821,6 +822,7 @@ function ConnectionsTable({
   personal: ConnectionGroup | null;
   shared: ConnectionGroup | null;
 } & RowRenderProps) {
+  const { isDocker } = useOrchestrator();
   const [filter, setFilter] = useState<ConnectionFilter>("all");
   const [query, setQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
@@ -1087,7 +1089,9 @@ function ConnectionsTable({
                     </TableHead>
                   ) : null}
                   <ColumnHead>Owner</ColumnHead>
-                  {showPod ? <ColumnHead>Pod</ColumnHead> : null}
+                  {showPod ? (
+                    <ColumnHead>{isDocker ? "Container" : "Pod"}</ColumnHead>
+                  ) : null}
                   <ColumnHead className="pr-4 text-right md:pr-4">
                     Actions
                   </ColumnHead>
@@ -1490,6 +1494,7 @@ function PodCell({
   canonicalStateByPod: Map<string, string>;
   onOpenPodLogs?: (serverId: string) => void;
 }) {
+  const { isDocker } = useOrchestrator();
   const status = deploymentStatuses[server.id];
   if (!status) {
     return <span className="text-muted-foreground">—</span>;
@@ -1515,7 +1520,7 @@ function PodCell({
             /* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */
             effectiveState === "hibernated" || effectiveState === "waking"
               ? getDeploymentLabel(effectiveState)
-              : /* SPDX-SnippetEnd */ "Pod not reported yet"
+              : /* SPDX-SnippetEnd */ `${isDocker ? "Container" : "Pod"} not reported yet`
           }
         </span>
       </div>

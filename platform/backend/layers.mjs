@@ -286,7 +286,7 @@ const layerTable = [
   },
   {
     name: "runtime",
-    path: "^src/(k8s|sandbox-runtime|skills-sandbox)/",
+    path: "^src/(docker|k8s|sandbox-runtime|skills-sandbox)/",
     files: [
       // Runtime-neutral contracts, failure vocabulary, sizing and placement.
       "src/services/agent-runtime/backends/types.ts",

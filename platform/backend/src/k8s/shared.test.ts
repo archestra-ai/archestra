@@ -305,34 +305,41 @@ describe("shared K8s utilities", () => {
       expect(isK8sConfigured()).toBe(false);
     });
 
-    test("orchestrator turned off: reports unconfigured and never loads a kubeconfig", async () => {
-      vi.resetModules();
-      vi.doMock("@/config", async (importOriginal) => {
-        const actual = await importOriginal<typeof import("@/config")>();
-        return {
-          default: {
-            ...actual.default,
-            orchestrator: {
-              enabled: false,
-              kubernetes: {
-                namespace: "",
-                kubeconfig: "/path/to/kubeconfig",
-                loadKubeconfigFromCurrentCluster: true,
+    test.each([
+      { backend: "kubernetes", reason: /orchestrator is disabled/ },
+      { backend: "docker", reason: /ARCHESTRA_ORCHESTRATOR_BACKEND=docker/ },
+    ])(
+      "Kubernetes not allowed with the $backend backend: reports unconfigured and never loads a kubeconfig",
+      async ({ backend, reason }) => {
+        vi.resetModules();
+        vi.doMock("@/config", async (importOriginal) => {
+          const actual = await importOriginal<typeof import("@/config")>();
+          return {
+            default: {
+              ...actual.default,
+              orchestrator: {
+                backend,
+                kubernetesEnabled: false,
+                kubernetes: {
+                  namespace: "",
+                  kubeconfig: "/path/to/kubeconfig",
+                  loadKubeconfigFromCurrentCluster: true,
+                },
               },
             },
-          },
-        };
-      });
-      const { KubeConfig } = await import("@kubernetes/client-node");
-      const fromCluster = vi.spyOn(KubeConfig.prototype, "loadFromCluster");
-      const fromDefault = vi.spyOn(KubeConfig.prototype, "loadFromDefault");
-      const { isK8sConfigured, loadKubeConfig } = await import("./shared");
+          };
+        });
+        const { KubeConfig } = await import("@kubernetes/client-node");
+        const fromCluster = vi.spyOn(KubeConfig.prototype, "loadFromCluster");
+        const fromDefault = vi.spyOn(KubeConfig.prototype, "loadFromDefault");
+        const { isK8sConfigured, loadKubeConfig } = await import("./shared");
 
-      expect(isK8sConfigured()).toBe(false);
-      expect(() => loadKubeConfig()).toThrow(/orchestrator is disabled/);
-      expect(fromCluster).not.toHaveBeenCalled();
-      expect(fromDefault).not.toHaveBeenCalled();
-    });
+        expect(isK8sConfigured()).toBe(false);
+        expect(() => loadKubeConfig()).toThrow(reason);
+        expect(fromCluster).not.toHaveBeenCalled();
+        expect(fromDefault).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("getK8sNamespace", () => {

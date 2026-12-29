@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { NetworkPolicyFields } from "@/components/network-policy-fields";
 import { useFeature } from "@/lib/config/config.query";
@@ -307,6 +313,7 @@ describe("EnvironmentsSection filters", () => {
       if (feature === "environmentNamespaces") return [];
       if (feature === "nodePlacements") return [];
       if (feature === "orchestratorK8sRuntime") return true;
+      if (feature === "localMcpServers") return true;
       return false;
     });
 
@@ -342,6 +349,37 @@ describe("EnvironmentsSection filters", () => {
       screen.getByLabelText("Trusted image registries"),
     ).toBeInTheDocument();
   });
+
+  test("on Docker a new environment has no namespace, and inherits its egress until one is chosen", async () => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("create=1") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    vi.mocked(useFeature).mockImplementation(((feature: string) => {
+      if (feature === "orchestratorBackend") return "docker";
+      if (feature === "localMcpServers") return true;
+      return feature === "environmentNamespaces" || feature === "nodePlacements"
+        ? []
+        : false;
+    }) as never);
+    const create = vi.fn();
+    vi.mocked(useCreateEnvironment).mockReturnValue({
+      mutate: create,
+      isPending: false,
+    } as unknown as ReturnType<typeof useCreateEnvironment>);
+
+    render(<EnvironmentsSection canEdit canDelete />);
+
+    expect(screen.queryByText(/namespace/i)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/^Name/), {
+      target: { value: "Staging" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][0]).not.toHaveProperty("networkPolicy");
+  });
 });
 
 describe("environment editor links", () => {
@@ -371,6 +409,10 @@ describe("environment editor links", () => {
 });
 
 describe("NetworkPolicyFields", () => {
+  beforeEach(() => {
+    vi.mocked(useFeature).mockReset();
+  });
+
   test("guides Public internet CIDR exceptions at the point of configuration", () => {
     render(
       <NetworkPolicyFields

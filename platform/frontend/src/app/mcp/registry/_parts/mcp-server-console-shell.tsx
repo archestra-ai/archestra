@@ -17,6 +17,7 @@ import {
 } from "@/components/exec/exec-terminal.utils";
 import { Button } from "@/components/ui/button";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { cn } from "@/lib/utils/tailwind";
 import websocketService from "@/lib/websocket/websocket";
 import { ConsoleState, Pulse, StatusItem } from "./mcp-server-console-ui";
@@ -159,7 +160,7 @@ export function useShellSession(serverId: string | null, isActive: boolean) {
         armStartTimer({
           pending: "connecting",
           ms: 15000,
-          message: "The pod didn't accept the exec session within 15 seconds.",
+          message: "The server didn't accept the session within 15 seconds.",
         });
         const unsubs = [
           // A hibernated server is waking: the backend answers again once the
@@ -308,6 +309,7 @@ export function ShellStatus({
   shell: Shell;
   active: boolean;
 }) {
+  const { workload } = useOrchestrator();
   if (!active) {
     return (
       <StatusItem>
@@ -349,7 +351,7 @@ export function ShellStatus({
       {shell.status === "connected" && (
         <StatusItem hideBelow="sm">
           <span className="text-slate-500">
-            {shell.focusTerminal ? "input → pod" : "selecting text"}
+            {shell.focusTerminal ? `input → ${workload}` : "selecting text"}
           </span>
         </StatusItem>
       )}
@@ -358,6 +360,7 @@ export function ShellStatus({
 }
 
 export function ShellBody({ shell }: { shell: Shell }) {
+  const { workload } = useOrchestrator();
   const stop = (event: SyntheticEvent) => {
     if (!shell.focusTerminalRef.current) event.stopPropagation();
   };
@@ -371,7 +374,7 @@ export function ShellBody({ shell }: { shell: Shell }) {
       {shell.status === "connecting" && (
         <ConsoleState
           tone="loading"
-          title="Opening a shell in the pod"
+          title={`Opening a shell in the ${workload}`}
           detail="Attaching /bin/sh inside the mcp-server container."
         />
       )}

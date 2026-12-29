@@ -5,6 +5,7 @@ import {
   serviceAccountEmail,
 } from "@/auth/service-account-user-id";
 import { userHasPermission } from "@/auth/utils";
+import { assertOrchestratorSupportsServer } from "@/docker/settings-check";
 import {
   AgentModel,
   AppModel,
@@ -411,6 +412,7 @@ async function checkDestination(params: {
       const refusal = await catalogRefusal({
         catalog: entry.catalog,
         organizationId: params.organizationId,
+        currentEnvironmentId: params.id,
         environmentId: to,
         destination,
       });
@@ -428,6 +430,7 @@ async function checkDestination(params: {
 async function catalogRefusal(params: {
   catalog: CatalogRow;
   organizationId: string;
+  currentEnvironmentId: string;
   environmentId: string | null;
   destination: { name: string; egressMode: string };
 }): Promise<{ code: EnvironmentDependentBlockedCode; reason: string } | null> {
@@ -450,6 +453,15 @@ async function catalogRefusal(params: {
     };
   }
   try {
+    // Its own settings stay as they are. Only the destination's are new.
+    const movable = { ...catalog, localConfig: null, deploymentSpecYaml: null };
+    await assertOrchestratorSupportsServer({
+      next: { ...movable, environmentId },
+      previous: {
+        ...movable,
+        environmentId: params.currentEnvironmentId,
+      },
+    });
     await assertValuesMatchEnvironmentRegex({
       environmentId,
       organizationId,

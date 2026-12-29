@@ -115,6 +115,21 @@ export function resolveContainerEnvironment({
 }
 
 /**
+ * Points a localhost URL at the machine Archestra runs on, for a server in a
+ * container on that machine. Assumes Docker Desktop's name for the host.
+ */
+export function rewriteLocalhostUrl(value: string): string {
+  if (!URL.canParse(value)) return value;
+  const url = new URL(value);
+  const isHttp = url.protocol === "http:" || url.protocol === "https:";
+  if (!isHttp || !["localhost", "127.0.0.1", "::1"].includes(url.hostname)) {
+    return value;
+  }
+  url.hostname = "host.docker.internal";
+  return url.toString();
+}
+
+/**
  * Fills ${user_config.xxx} placeholders in the server's arguments. An empty
  * value leaves the placeholder, unlike in the environment.
  */

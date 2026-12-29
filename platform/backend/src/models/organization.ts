@@ -126,6 +126,19 @@ class OrganizationModel {
     return row?.blobProviderId ?? null;
   }
 
+  /** The same organization for as long as this database lives. */
+  static async getOldestId(): Promise<string | null> {
+    const [organization] = await db
+      .select({ id: schema.organizationsTable.id })
+      .from(schema.organizationsTable)
+      .orderBy(
+        asc(schema.organizationsTable.createdAt),
+        asc(schema.organizationsTable.id),
+      )
+      .limit(1);
+    return organization?.id ?? null;
+  }
+
   /**
    * Get the first organization in the database (fallback for various operations)
    */

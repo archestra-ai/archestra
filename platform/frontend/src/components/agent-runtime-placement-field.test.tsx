@@ -32,6 +32,7 @@ function setup(
 }
 
 function mockDeployment(deployment: {
+  orchestratorBackend?: string;
   nodePlacements: { name: string; allowPrivileged: boolean }[];
   workloadNamespaces: string[];
 }) {
@@ -66,6 +67,23 @@ describe("AgentRuntimePlacementField", () => {
       await screen.findByRole("option", { name: "Same as environment" }),
     );
     expect(onNamespaceChange).toHaveBeenCalledWith(null);
+  });
+
+  test("Docker runs no agents, so a stored choice is hidden and kept", () => {
+    mockDeployment({
+      orchestratorBackend: "docker",
+      nodePlacements: [{ name: "untrusted", allowPrivileged: false }],
+      workloadNamespaces: ["platform", "untrusted-runs"],
+    });
+
+    const { container } = setup({
+      namespace: "untrusted-runs",
+      placement: "untrusted",
+    });
+
+    expect(container).toBeEmptyDOMElement();
+    expect(onNamespaceChange).not.toHaveBeenCalled();
+    expect(onPlacementChange).not.toHaveBeenCalled();
   });
 
   test("warns above both selects when the deployment no longer has the saved node pool", () => {

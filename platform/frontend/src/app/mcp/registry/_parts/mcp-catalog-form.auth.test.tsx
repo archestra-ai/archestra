@@ -27,7 +27,7 @@ const server = setupServer(
   ),
   http.get("http://localhost:9000/api/config", () =>
     HttpResponse.json({
-      features: { orchestratorK8sRuntime: true },
+      features: { localMcpServers: true, orchestratorK8sRuntime: true },
       enterpriseFeatures: { core: true },
     }),
   ),

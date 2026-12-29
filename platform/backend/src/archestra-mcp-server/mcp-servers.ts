@@ -27,6 +27,7 @@ import {
   isMcpInstallationAdmin,
 } from "@/auth/mcp-catalog-permissions";
 import { userHasPermission } from "@/auth/utils";
+import { assertOrchestratorSupportsServer } from "@/docker/settings-check";
 import McpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
 import {
@@ -1339,6 +1340,15 @@ async function handleCreateMcpServer(
     // As on POST /api/internal_mcp_catalog: the environment's allowlist regex
     // governs the static values stored, and its egress policy the remote URL.
     try {
+      await assertOrchestratorSupportsServer({
+        next: {
+          serverType: validatedParams.serverType,
+          localConfig: validatedParams.localConfig ?? null,
+          deploymentSpecYaml: validatedParams.deploymentSpecYaml ?? null,
+          environmentId: targetEnvironmentId,
+          organizationId,
+        },
+      });
       await assertValuesMatchEnvironmentRegex({
         environmentId: targetEnvironmentId,
         organizationId,
@@ -1625,7 +1635,7 @@ async function handleDeployMcpServer(
       if (!McpServerRuntimeManager.isEnabled) {
         return successResult(
           [
-            "MCP server record created but K8s runtime is not available. The server cannot be deployed.",
+            "MCP server record created but the MCP server runtime is not available. The server cannot be deployed.",
             "",
             `Name: ${mcpServer.name}`,
             `ID: ${mcpServer.id}`,
@@ -1667,7 +1677,7 @@ async function handleDeployMcpServer(
       `Name: ${mcpServer.name}`,
       `ID: ${mcpServer.id}`,
       `Server Type: ${catalogItem.serverType}`,
-      `Status: ${catalogItem.serverType === "local" ? "pending (deploying to K8s)" : "ready"}`,
+      `Status: ${catalogItem.serverType === "local" ? "pending (deploying)" : "ready"}`,
     ];
 
     return structuredSuccessResult(
@@ -1790,12 +1800,12 @@ async function handleGetMcpServerLogs(
       return errorResult("MCP server not found or you don't have access.");
     }
     if (server.serverType !== "local") {
-      return successResult(
-        "Logs are only available for local (K8s) MCP servers.",
-      );
+      return successResult("Logs are only available for local MCP servers.");
     }
     if (!McpServerRuntimeManager.isEnabled) {
-      return errorResult("K8s runtime is not available. Cannot retrieve logs.");
+      return errorResult(
+        "The MCP server runtime is not available. Cannot retrieve logs.",
+      );
     }
 
     const lineCount = args.lines ?? 100;

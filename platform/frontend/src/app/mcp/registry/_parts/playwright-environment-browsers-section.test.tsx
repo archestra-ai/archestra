@@ -15,6 +15,7 @@ import {
 } from "vitest";
 
 vi.mock("@/lib/auth/auth.query");
+vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/organization.query");
 // The live status comes over the WebSocket feed; this is its answer.

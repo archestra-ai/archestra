@@ -42,6 +42,7 @@ import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useAnimatedDots } from "@/lib/hooks/use-animated-dots";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import websocketService from "@/lib/websocket/websocket";
 import {
   type DeploymentState,
@@ -145,6 +146,8 @@ function McpLogsContent({
   onReinstall,
   initialServerId = null,
 }: McpLogsContentProps) {
+  const { isDocker, workload } = useOrchestrator();
+  const podNoun = isDocker ? "Container" : "Pod";
   const [activeTab, setActiveTab] = useState<McpLogsTab>("logs");
   const [commandCopied, setCommandCopied] = useState(false);
   const [streamedLogs, setStreamedLogs] = useState("");
@@ -455,7 +458,7 @@ function McpLogsContent({
             value: "inspector",
             label: "Inspector",
             disabled: isDebugDisabled,
-            disabledReason: "Pod must be running to inspect tools",
+            disabledReason: `${podNoun} must be running to inspect tools`,
           },
           ...(canOpenShell
             ? [
@@ -463,8 +466,7 @@ function McpLogsContent({
                   value: "debug",
                   label: "Shell",
                   disabled: isDebugDisabled,
-                  disabledReason:
-                    "Pod must be running to start a shell session",
+                  disabledReason: `${podNoun} must be running to start a shell session`,
                 },
               ]
             : []),
@@ -473,7 +475,7 @@ function McpLogsContent({
         <TabsContent value="logs" className={contentTabClassName}>
           <div className="flex flex-col gap-4 flex-1 min-h-0">
             <DeploymentLogPanel
-              title="Pod Logs"
+              title={`${podNoun} Logs`}
               detail={currentDeploymentStatus?.podName}
               scrollAreaRef={scrollAreaRef}
               showScrollToBottom={showScrollToBottom}
@@ -520,7 +522,7 @@ function McpLogsContent({
                     </div>
                     <div className="text-slate-400">
                       No container logs available. Use the manual command below
-                      to inspect the pod.
+                      to inspect the {workload}.
                     </div>
                   </div>
                 ) : undefined
@@ -532,7 +534,7 @@ function McpLogsContent({
                 noPodToStream ? (
                   <div className="flex items-center gap-1.5 text-slate-500 text-xs font-mono">
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-slate-600" />
-                    <span>No pod</span>
+                    <span>No {workload}</span>
                   </div>
                 ) : // SPDX-SnippetEnd
                 isStreaming && !streamError ? (

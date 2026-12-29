@@ -94,6 +94,10 @@ export const ConfigResponseSchema = z.strictObject({
     communicate: z.boolean(),
   }),
   features: z.strictObject({
+    /** Local MCP servers can run here, whichever orchestrator runs them. */
+    localMcpServers: z.boolean(),
+    orchestratorBackend: z.enum(["kubernetes", "docker"]),
+    /** Kubernetes is connected, so what only it can do is available too. */
     orchestratorK8sRuntime: z.boolean(),
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -248,7 +252,11 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
       communicate: tier.communicate,
     },
     features: {
-      orchestratorK8sRuntime: McpServerRuntimeManager.isEnabled,
+      localMcpServers: McpServerRuntimeManager.isEnabled,
+      orchestratorBackend: config.orchestrator.backend,
+      orchestratorK8sRuntime:
+        config.orchestrator.kubernetesEnabled &&
+        McpServerRuntimeManager.isEnabled,
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

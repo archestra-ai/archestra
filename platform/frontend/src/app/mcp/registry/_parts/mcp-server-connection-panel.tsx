@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { CreatedByCell } from "@/components/created-by-cell";
 import { Button } from "@/components/ui/button";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { cn } from "@/lib/utils/tailwind";
 import type { McpServerCardVariant } from "./mcp-server-card";
 import { mcpServerTypeLabel } from "./mcp-server-type";
@@ -67,7 +68,8 @@ export type McpServerSpec = {
  * panel that stacks underneath when there is no room. Each fact shows once.
  */
 export function McpServerConnectionPanel({ spec }: { spec: McpServerSpec }) {
-  const target = targetOf(spec);
+  const { workload } = useOrchestrator();
+  const target = targetOf(spec, workload);
   const facts = factsOf(spec, target);
   const headingId = useId();
 
@@ -165,7 +167,7 @@ type Target = {
   statesTransport: boolean;
 };
 
-function targetOf(spec: McpServerSpec): Target {
+function targetOf(spec: McpServerSpec, workload: string): Target {
   if (spec.serverUrl) {
     const match = spec.serverUrl.match(/^([a-z]+:\/\/)(.*)$/i);
     return {
@@ -265,7 +267,7 @@ function targetOf(spec: McpServerSpec): Target {
     label: "Runtime",
     icon: <SquareTerminal />,
     primary: spec.transport
-      ? `${spec.transport} · runs in a managed pod`
+      ? `${spec.transport} · runs in a managed ${workload}`
       : spec.hosting,
     statesHosting: true,
     statesTransport: true,

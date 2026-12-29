@@ -649,21 +649,6 @@ export class WebSocketService {
       abortController,
     });
 
-    // Get the appropriate kubectl command based on pod status
-    const command = await McpServerRuntimeManager.getAppropriateCommand(
-      serverId,
-      lines,
-    );
-    // Send an initial message to confirm subscription and provide the command
-    this.sendToClient(ws, {
-      type: "mcp_logs",
-      payload: {
-        serverId,
-        logs: "",
-        command,
-      },
-    });
-
     // Set up stream data handler
     stream.on("data", (chunk: Buffer) => {
       if (ws.readyState === WS.OPEN) {
@@ -703,6 +688,22 @@ export class WebSocketService {
     });
 
     try {
+      // Get the appropriate kubectl command based on pod status
+      const command = await McpServerRuntimeManager.getAppropriateCommand(
+        serverId,
+        lines,
+      );
+      // The client may have left, or moved on to another server, meanwhile.
+      if (abortController.signal.aborted) return;
+      // Send an initial message to confirm subscription and provide the command
+      this.sendToClient(ws, {
+        type: "mcp_logs",
+        payload: {
+          serverId,
+          logs: "",
+          command,
+        },
+      });
       // Start streaming logs
       await McpServerRuntimeManager.streamMcpServerLogs(
         serverId,
@@ -711,6 +712,7 @@ export class WebSocketService {
         abortController.signal,
       );
     } catch (error) {
+      if (abortController.signal.aborted) return;
       logger.error({ error, serverId }, "Failed to start MCP logs stream");
       this.sendToClient(ws, {
         type: "mcp_logs_error",
@@ -1644,7 +1646,10 @@ export class WebSocketService {
         if (ws.readyState === WS.OPEN) {
           this.sendToClient(ws, {
             type: "mcp_exec_error",
-            payload: { serverId, error: "K8s connection error" },
+            payload: {
+              serverId,
+              error: "Lost the connection to the server's shell",
+            },
           });
         }
         this.unsubscribeMcpExec(ws);
@@ -1656,7 +1661,7 @@ export class WebSocketService {
       if (opening.signal.aborted) return;
       logger.error({ error, serverId }, "Failed to start exec session");
 
-      let errorMsg = "Failed to exec into pod";
+      let errorMsg = "Failed to open a shell";
       if (error instanceof Error) {
         errorMsg = error.message;
       } else if (

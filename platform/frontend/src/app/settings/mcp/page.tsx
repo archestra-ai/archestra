@@ -30,6 +30,7 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 // SPDX-SnippetEnd
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import {
   useOrganization,
   useUpdateMcpSettings,
@@ -48,6 +49,7 @@ const MCP_SETTINGS_PERMISSIONS: Permissions = {
 export default function McpSettingsPage() {
   const { data: canEditTiers } = useHasPermissions(MCP_SETTINGS_PERMISSIONS);
   const { data: organization, isPending } = useOrganization();
+  const { isDocker } = useOrchestrator();
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -147,7 +149,7 @@ export default function McpSettingsPage() {
       {/* SPDX-SnippetBegin */}
       {/* SPDX-SnippetCopyrightText: 2026 Archestra Inc. */}
       {/* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
-      <SmallTeamTierBanner featureName="Idle hibernation" />
+      {!isDocker && <SmallTeamTierBanner featureName="Idle hibernation" />}
       {/* SPDX-SnippetEnd */}
       <SettingsSectionStack>
         <SettingsBlock
@@ -211,19 +213,21 @@ export default function McpSettingsPage() {
         {/* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
         {/* Only this block is enterprise — the catalog setting above stays
             available to every deployment. */}
-        <DisabledEnterpriseSection disabled={!enterpriseCoreActive}>
-          <SettingsBlock
-            title="Idle hibernation"
-            description="Hibernates self-hosted MCP servers that go unused, scaling them to zero until the next tool call."
-            control={
-              <ToggleControl
-                value={hibernationEnabled}
-                onChange={setHibernationEnabled}
-                isSaving={updateMcpSettingsMutation.isPending}
-              />
-            }
-          />
-        </DisabledEnterpriseSection>
+        {!isDocker && (
+          <DisabledEnterpriseSection disabled={!enterpriseCoreActive}>
+            <SettingsBlock
+              title="Idle hibernation"
+              description="Hibernates self-hosted MCP servers that go unused, scaling them to zero until the next tool call."
+              control={
+                <ToggleControl
+                  value={hibernationEnabled}
+                  onChange={setHibernationEnabled}
+                  isSaving={updateMcpSettingsMutation.isPending}
+                />
+              }
+            />
+          </DisabledEnterpriseSection>
+        )}
         {/* SPDX-SnippetEnd */}
         <McpRuntimeTiersBlock canEdit={canEditTiers === true} />
         <SettingsSaveBar

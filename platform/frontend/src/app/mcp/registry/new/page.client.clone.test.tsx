@@ -157,7 +157,7 @@ describe("NewMcpCatalogItemPage clone flow", () => {
     } as unknown as ReturnType<typeof useOrganization>);
     vi.mocked(useFeature).mockImplementation((feature: string) => {
       if (feature === "mcpServerBaseImage") return "";
-      if (feature === "orchestratorK8sRuntime") return true;
+      if (feature === "localMcpServers") return true;
       return undefined;
     });
     vi.mocked(useEnterpriseFeature).mockReturnValue(false);

@@ -66,6 +66,7 @@ import { resolveMcpServerResources } from "@/utils/mcp-server-resources";
 import {
   interpolateArguments,
   resolveContainerEnvironment,
+  rewriteLocalhostUrl,
 } from "./container-environment";
 import {
   applyDeploymentObservation,
@@ -1789,6 +1790,10 @@ export default class K8sDeployment implements McpWorkload {
       return;
     }
     await this.upsertSecret(this.getK8sSecretName(), secretData);
+    logger.info(
+      { mcpServerId: this.mcpServer.id, secretId: this.mcpServer.secretId },
+      "Created K8s Secret from secret manager",
+    );
   }
 
   /**
@@ -2975,42 +2980,6 @@ export default class K8sDeployment implements McpWorkload {
   }
 
   /**
-   * Rewrite localhost URLs to host.docker.internal for Docker Desktop Kubernetes.
-   * This allows deployment pods to access services running on the host machine.
-   *
-   * Note: This assumes Docker Desktop. Other local K8s environments may need different
-   * hostnames (e.g., host.minikube.internal for Minikube, or host-gateway for kind).
-   */
-  private rewriteLocalhostUrl(value: string): string {
-    try {
-      const url = new URL(value);
-      const isHttp = url.protocol === "http:" || url.protocol === "https:";
-      if (!isHttp) {
-        return value;
-      }
-      if (
-        url.hostname === "localhost" ||
-        url.hostname === "127.0.0.1" ||
-        url.hostname === "::1"
-      ) {
-        url.hostname = "host.docker.internal";
-        logger.info(
-          {
-            mcpServerId: this.mcpServer.id,
-            originalUrl: value,
-            rewrittenUrl: url.toString(),
-          },
-          "Rewrote localhost URL to host.docker.internal for K8s pod",
-        );
-        return url.toString();
-      }
-    } catch {
-      // Not a valid URL, return as-is
-    }
-    return value;
-  }
-
-  /**
    * Create environment variables for the container
    *
    * This method processes environment variables from the local config and ensures
@@ -3054,7 +3023,7 @@ export default class K8sDeployment implements McpWorkload {
       return {
         name: variable.name,
         value: rewriteLocalhost
-          ? this.rewriteLocalhostUrl(variable.value)
+          ? rewriteLocalhostUrl(variable.value)
           : variable.value,
       };
     });
@@ -6293,7 +6262,7 @@ export default class K8sDeployment implements McpWorkload {
     };
   }
 
-  private static formatAge(createdAt: Date): string {
+  static formatAge(createdAt: Date): string {
     const diffMs = Date.now() - createdAt.getTime();
     const seconds = Math.floor(diffMs / 1000);
     if (seconds < 60) return `${seconds}s`;

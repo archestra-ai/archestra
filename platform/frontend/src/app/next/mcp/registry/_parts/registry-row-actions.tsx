@@ -66,6 +66,7 @@ import {
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
 import { useRestoreMcpServerAlerts } from "@/lib/mcp/mcp-server.query";
+import { useLocalMcpDisabledReason } from "@/lib/mcp/use-orchestrator";
 import { toNextRegistryHref } from "./registry-links";
 import type { ReinstallHandler } from "./use-registry-reinstall";
 
@@ -120,7 +121,8 @@ export function RegistryRowActions({
   const installBlockers = useMcpInstallBlockers(item);
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
-  const isLocalMcpEnabled = useFeature("orchestratorK8sRuntime");
+  const isLocalMcpEnabled = useFeature("localMcpServers");
+  const localMcpDisabledReason = useLocalMcpDisabledReason();
   const { data: canManageInstalls } = useHasPermissions(
     { mcpRegistry: ["update"] },
     "*",
@@ -323,7 +325,7 @@ export function RegistryRowActions({
         label: "Install",
         reason:
           isLocal && !isLocalMcpEnabled
-            ? LOCAL_MCP_DISABLED_REASON
+            ? localMcpDisabledReason
             : installBlockers.length > 0
               ? installBlockedSummary(installBlockers)
               : createRefusal,
@@ -526,6 +528,3 @@ function useMissing(
   if (allowed !== false) return undefined;
   return formatMissingPermissions(missingPermissions ?? permissions);
 }
-
-const LOCAL_MCP_DISABLED_REASON =
-  "Unable to connect to Kubernetes cluster. Ensure K8s is running and the orchestrator configuration is correct.";

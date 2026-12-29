@@ -84,6 +84,7 @@ import {
 } from "@/lib/mcp/mcp-server.query";
 import { useMcpDeploymentPermission } from "@/lib/mcp/use-mcp-deployment-permission";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
@@ -345,6 +346,7 @@ export function CatalogItemDetails({
   const { data: userCanCreateCatalogItem } = useHasPermissions({
     mcpRegistry: ["create"],
   });
+  const { isDocker, workload } = useOrchestrator();
   const { data: userCanViewDeploymentYaml } = useMcpDeploymentPermission(
     item.id,
   );
@@ -438,7 +440,7 @@ export function CatalogItemDetails({
       (variant === "local" || !panel.localOnly) &&
       (panel.id !== "inspector" || canUseRegistryEntry) &&
       !(isPlaywright && panel.id === "yaml") &&
-      (panel.id !== "yaml" || userCanViewDeploymentYaml) &&
+      (panel.id !== "yaml" || (userCanViewDeploymentYaml && !isDocker)) &&
       // A shell runs commands inside the server's container in the cluster;
       // the backend refuses it to a member as well.
       (panel.id !== "shell" || !isMemberView),
@@ -1047,7 +1049,7 @@ export function CatalogItemDetails({
                         refreshImageMutation.isPending && "animate-spin",
                       )}
                     />
-                    Restart pods with a fresh image
+                    Restart {workload}s with a fresh image
                   </DropdownMenuItem>
                 )}
                 {userCanCreateCatalogItem && !isPlaywright && (
@@ -1222,6 +1224,7 @@ function useMcpServerSpec({
 function useIdleHibernationFact(item: CatalogItem): OverviewFact[] {
   const { data: organization } = useOrganization();
   const enterpriseCoreActive = useEnterpriseFeature("core");
+  const { isDocker } = useOrchestrator();
   // Only this item's installs, without agents: the fact reads their modes.
   const { data: servers = [] } = useMcpServers({
     includeAssignedAgents: false,
@@ -1230,6 +1233,7 @@ function useIdleHibernationFact(item: CatalogItem): OverviewFact[] {
 
   if (
     item.serverType !== "local" ||
+    isDocker ||
     !enterpriseCoreActive ||
     !organization?.mcpIdleHibernationEnabled
   ) {

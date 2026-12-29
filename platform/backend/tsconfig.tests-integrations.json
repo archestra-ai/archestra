@@ -1,11 +1,12 @@
 {
-  // Tests of Kubernetes, clients, OpenAPPA, and proxy helpers.
+  // Tests of Kubernetes, Docker, clients, OpenAPPA, and proxy helpers.
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "tsBuildInfoFile": "./.tsbuild/tests-integrations.tsbuildinfo"
   },
   "include": [
     "src/ambient/*.d.ts",
+    "src/docker/**/*.test.ts",
     "src/k8s/**/*.test.ts",
     "src/clients/**/*.test.ts",
     "src/openappa/**/*.test.ts",

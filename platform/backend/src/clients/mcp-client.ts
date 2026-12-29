@@ -3510,7 +3510,11 @@ class McpClient {
             await McpHttpSessionModel.findRecordByConnectionKey(connectionKey);
           if (stored) {
             sessionId = stored.sessionId;
-            endpointUrl = stored.sessionEndpointUrl || endpointUrl;
+            // A container keeps its address, and the stored one may have been
+            // given to another server since.
+            if (!config.orchestrator.dockerEnabled) {
+              endpointUrl = stored.sessionEndpointUrl || endpointUrl;
+            }
             sessionEndpointPodName = stored.sessionEndpointPodName;
             logger.debug(
               {

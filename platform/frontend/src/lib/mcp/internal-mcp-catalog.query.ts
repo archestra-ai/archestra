@@ -11,6 +11,7 @@ import {
   catalogItemQueryOptions,
   mcpRegistryQueryKey,
 } from "@/lib/mcp/mcp-registry.query";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { externalMcpSkillsQueryKey } from "@/lib/skills/skill.query";
 import { throwOnApiError } from "@/lib/utils/api";
 
@@ -305,16 +306,18 @@ export function useReinstallInternalMcpCatalogItem() {
 }
 
 export function useRefreshInternalMcpCatalogImage() {
+  const { workload } = useOrchestrator();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
-      const response = await refreshInternalMcpCatalogImage({
+      const { data, error } = await refreshInternalMcpCatalogImage({
         path: { id },
       });
-      return response.data;
+      throwOnApiError(error, { toastOnError: false });
+      return data;
     },
     onMutate: () => {
-      toast.info("Starting pod restart");
+      toast.info(`Starting ${workload} restart`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
@@ -324,7 +327,9 @@ export function useRefreshInternalMcpCatalogImage() {
     },
     onError: (error) => {
       console.error("Pod restart error:", error);
-      toast.error("Failed to start pod restart");
+      toast.error(`Failed to start ${workload} restart`, {
+        description: error.message,
+      });
     },
   });
 }
@@ -481,8 +486,12 @@ export function useResetDeploymentYaml() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (catalogId: string) => {
-      const response = await resetDeploymentYaml({ path: { id: catalogId } });
-      return response.data;
+      const { data, error } = await resetDeploymentYaml({
+        path: { id: catalogId },
+      });
+      // onError below shows the toast.
+      throwOnApiError(error, { toastOnError: false });
+      return data;
     },
     onSuccess: (_data, catalogId) => {
       // Invalidate the main catalog query to refresh the form data

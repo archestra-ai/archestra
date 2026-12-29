@@ -46,6 +46,7 @@ import type {
   McpRuntimeBackend,
   McpRuntimeBackendHost,
   PlacementRows,
+  StartedWorkload,
   WorkloadInstance,
   WorkloadLease,
   WorkloadTermination,
@@ -252,7 +253,7 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
       catalogItem,
       lease,
     }: Parameters<McpRuntimeBackend["startWorkload"]>[1],
-  ): Promise<void> {
+  ): Promise<StartedWorkload> {
     // Declarative prerequisites can span several API calls. Keep them out
     // of the DB row-lock transaction; ownership is rechecked between each
     // convergent phase, while destructive/final writes fence themselves.
@@ -261,10 +262,6 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
 
     if (secretData && Object.keys(secretData).length > 0) {
       await deployment.createK8sSecret(secretData);
-      logger.info(
-        { deploymentName: deployment.k8sDeploymentName },
-        "Created K8s Secret from secret manager",
-      );
       await lease.assertOwned();
     }
 
@@ -284,6 +281,7 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
         runFencedMutation: lease.runFencedMutation,
       },
     );
+    return {};
   }
 
   async applyNetworkPolicy(
@@ -761,7 +759,7 @@ export class KubernetesRuntimeBackend implements McpRuntimeBackend {
       this.namespace = clients.namespace;
       return true;
     } catch (error) {
-      if (config.orchestrator.enabled !== false) {
+      if (config.orchestrator.kubernetesEnabled !== false) {
         logger.error({ err: error }, "Failed to load Kubernetes config");
       } else {
         logger.info(

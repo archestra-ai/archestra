@@ -45,10 +45,11 @@ import {
 } from "@/components/ui/popover";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { cn } from "@/lib/utils/tailwind";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
+import { cn } from "@/lib/utils/tailwind";
 import { hasNoPodToStream } from "./logs-streaming-indicator";
 // SPDX-SnippetEnd
 import type { McpLogsInstall } from "./mcp-logs-dialog";
@@ -380,6 +381,7 @@ function InstanceSwitcher({
   setServerId: (id: string) => void;
   myEmail: string | null;
 }) {
+  const { workload } = useOrchestrator();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const commandRef = useRef<HTMLDivElement>(null);
@@ -500,7 +502,7 @@ function InstanceSwitcher({
                   onValueChange={setQuery}
                   placeholder={
                     hasPods
-                      ? "Search name, owner, team or pod"
+                      ? `Search name, owner, team or ${workload}`
                       : "Search name, owner or team"
                   }
                   className="text-xs"
@@ -783,6 +785,7 @@ function PodNotRunningState({
   status: McpDeploymentStatusEntry | undefined;
   purpose: "inspector" | "shell";
 }) {
+  const { isDocker, workload } = useOrchestrator();
   const what =
     purpose === "inspector"
       ? "The Inspector talks to the live server"
@@ -800,8 +803,8 @@ function PodNotRunningState({
                 {status.error}
               </span>
             )}
-            {what}, so it's unavailable until the pod is healthy. The Logs tab
-            shows why it's restarting.
+            {what}, so it's unavailable until the {workload} is healthy. The
+            Logs tab shows why it's restarting.
           </>
         }
       />
@@ -814,9 +817,9 @@ function PodNotRunningState({
         title={
           cs === "waking"
             ? "Waking from idle"
-            : `Pod is starting${status?.message ? ` · ${status.message}` : ""}`
+            : `${isDocker ? "Container" : "Pod"} is starting${status?.message ? ` · ${status.message}` : ""}`
         }
-        detail={`${what}. This opens on its own once the pod is running.`}
+        detail={`${what}. This opens on its own once the ${workload} is running.`}
       />
     );
   }
@@ -833,7 +836,7 @@ function PodNotRunningState({
     <ConsoleState
       tone="info"
       title="Not deployed"
-      detail={`This connection has no pod yet. ${what}, so it's available once it's deployed.`}
+      detail={`This connection has no ${workload} yet. ${what}, so it's available once it's deployed.`}
     />
   );
 }

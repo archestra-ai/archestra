@@ -1,4 +1,5 @@
 import { assertNotManaged } from "@/auth/iac-managed-lock";
+import { assertOrchestratorSupportsEnvironment } from "@/docker/settings-check";
 import { assertNodePlacementDeclared } from "@/k8s/environment-node-placement";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import {
@@ -6,6 +7,7 @@ import {
   EnvironmentModel,
   InternalMcpCatalogModel,
   McpServerModel,
+  OrganizationModel,
 } from "@/models";
 import { port } from "@/models/ports";
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
@@ -69,6 +71,13 @@ export async function createEnvironmentForUser(params: {
   userId: string;
   data: CreateEnvironment;
 }): Promise<Environment> {
+  assertOrchestratorSupportsEnvironment({
+    next: {
+      namespace: params.data.namespace,
+      nodePool: params.data.placement,
+      networkPolicy: params.data.networkPolicy,
+    },
+  });
   assertNodePlacementDeclared(params.data.placement);
   if (params.data.namespace != null) {
     await assertNamespaceExists(params.data.namespace);
@@ -138,15 +147,31 @@ export async function updateEnvironmentAndReconcile(params: {
   const networkPolicyChanging = data.networkPolicy !== undefined;
   const placementChanging = data.placement !== undefined;
 
-  if (namespaceChanging && data.namespace != null) {
-    await assertNamespaceExists(data.namespace);
-  }
-
   // Capture old namespace before the update.
   const currentEnv =
     namespaceChanging || networkPolicyChanging || placementChanging
       ? await EnvironmentModel.findByIdForOrganization(id, organizationId)
       : null;
+
+  // Without a policy of its own it follows the organization's.
+  const inheritedPolicy = networkPolicyChanging
+    ? (await OrganizationModel.getById(organizationId))?.defaultNetworkPolicy
+    : undefined;
+  assertOrchestratorSupportsEnvironment({
+    next: {
+      namespace: data.namespace,
+      nodePool: data.placement,
+      networkPolicy: data.networkPolicy ?? inheritedPolicy,
+    },
+    previous: {
+      namespace: currentEnv?.namespace,
+      nodePool: currentEnv?.placement,
+      networkPolicy: currentEnv?.networkPolicy ?? inheritedPolicy,
+    },
+  });
+  if (namespaceChanging && data.namespace != null) {
+    await assertNamespaceExists(data.namespace);
+  }
 
   const namespaceActuallyChanging =
     namespaceChanging &&

@@ -1,6 +1,3 @@
-import { DocsPage, getDocsUrl } from "@archestra/shared";
-import { ExternalDocsLink } from "@/components/external-docs-link";
-
 export const DEFAULT_TABLE_LIMIT = 10;
 export const DEFAULT_SORT_BY = "createdAt" as const;
 // Agents and MCP gateways surface actual recent activity by default.
@@ -56,20 +53,6 @@ export const SHORTCUT_SIDEBAR = {
   key: "b",
   label: "B",
 } as const;
-
-export const LOCAL_MCP_DISABLED_MESSAGE = (
-  <>
-    Unable to connect to Kubernetes cluster. Ensure K8s is running and the
-    orchestrator configuration is correct. Try restarting the backend.{" "}
-    <ExternalDocsLink
-      href={getDocsUrl(DocsPage.PlatformOrchestrator)}
-      className="text-primary hover:underline"
-      showIcon={false}
-    >
-      Learn more
-    </ExternalDocsLink>
-  </>
-);
 
 export const LOGS_LAYOUT_CONFIG = {
   title: "Logs",

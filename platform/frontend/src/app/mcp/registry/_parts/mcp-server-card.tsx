@@ -55,7 +55,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { LOCAL_MCP_DISABLED_MESSAGE } from "@/consts";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useFeature } from "@/lib/config/config.query";
@@ -88,6 +87,7 @@ import {
 } from "./desktop-mcp-install-status";
 import { CatalogEditNoAccess } from "./edit-catalog-dialog";
 import { InstallationProgress } from "./installation-progress";
+import { LocalMcpDisabledMessage } from "./local-mcp-disabled-message";
 import { McpCapabilityBadges } from "./mcp-capability-badges";
 import {
   InstallBlockedTooltip,
@@ -191,7 +191,7 @@ export function McpServerCard({
 
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
-  const isLocalMcpEnabled = useFeature("orchestratorK8sRuntime");
+  const isLocalMcpEnabled = useFeature("localMcpServers");
   const installBlockers = useMcpInstallBlockers(item);
 
   // A named, explicit environment is useful placement information. The
@@ -879,7 +879,9 @@ export function McpServerCard({
         </TooltipTrigger>
         {!isLocalMcpEnabled && (
           <TooltipContent side="bottom">
-            <p>{LOCAL_MCP_DISABLED_MESSAGE}</p>
+            <p>
+              <LocalMcpDisabledMessage />
+            </p>
           </TooltipContent>
         )}
       </Tooltip>

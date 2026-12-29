@@ -59,6 +59,9 @@ class SreAgentService {
    * install with the current image and service account.
    */
   async seed(): Promise<void> {
+    // The agent reads a Kubernetes cluster. What an earlier run on Kubernetes
+    // seeded stays as it is.
+    if (config.orchestrator.backend === "docker") return;
     try {
       if (!config.sreAgent.enabled) {
         await this.teardown();
@@ -85,7 +88,7 @@ class SreAgentService {
    * Anything missing is retried on the next start.
    */
   async finalize(): Promise<void> {
-    if (!config.sreAgent.enabled) return;
+    if (!config.sreAgent.enabled || config.orchestrator.dockerEnabled) return;
     const catalog = await SreRuntimeModel.findCatalog(SRE_CATALOG_ID);
     if (!catalog || catalog.deletedAt || !catalog.organizationId) return;
     const [server] = await McpServerModel.findByCatalogId(SRE_CATALOG_ID);

@@ -95,3 +95,26 @@ for (const [failing, warning] of [
     assert.equal(status, 0);
   });
 }
+
+test("refuses the quickstart with the Docker backend before it does anything", () => {
+  // The whole script runs, with nothing but the tools of the check on its PATH.
+  const directory = mkdtempSync(path.join(tmpdir(), "docker-entrypoint-"));
+  for (const tool of ["kind", "docker", "id", "mkdir", "rm"]) {
+    writeFileSync(path.join(directory, tool), `#!/bin/sh\necho "${tool}" >> "$CALLS"\nexit 1\n`, { mode: 0o755 });
+  }
+  const calls = path.join(directory, "calls");
+  for (const backend of ["docker", " Docker "]) {
+    const { status, stdout } = spawnSync("sh", ["-c", entrypoint], {
+      encoding: "utf8",
+      env: {
+        PATH: `${directory}:/usr/bin:/bin`,
+        CALLS: calls,
+        ARCHESTRA_QUICKSTART: "true",
+        ARCHESTRA_ORCHESTRATOR_BACKEND: backend,
+      },
+    });
+    assert.equal(status, 1);
+    assert.match(stdout, /ARCHESTRA_QUICKSTART=true.*ARCHESTRA_ORCHESTRATOR_BACKEND=docker/);
+  }
+  assert.equal(existsSync(calls), false);
+});

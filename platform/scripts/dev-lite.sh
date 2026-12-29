@@ -5,7 +5,8 @@
 # kind, Helm or Tilt. A lite Agent Runtime image runs this for previews,
 # manual QA, unit tests and the Playwright lite projects. Work that needs
 # Kubernetes (MCP server installs, nested Agent Runtime, the code runtime)
-# still needs the Tilt stack (scripts/dev-stack.sh, or a full image).
+# still needs the Tilt stack (scripts/dev-stack.sh, or a full image); MCP
+# servers alone also run on Docker, with ARCHESTRA_ORCHESTRATOR_BACKEND=docker.
 #
 # Usage (from platform/):
 #   scripts/dev-lite.sh up [--e2e] [--keycloak] [--mock-data]
@@ -110,6 +111,10 @@
 #   ARCHESTRA_DEV_LITE_KUBECONFIG
 #       kubeconfig for the MCP orchestrator (default: none, orchestrator
 #       disabled); kept for later reloads of this stack, never written to .env
+#   ARCHESTRA_ORCHESTRATOR_BACKEND=docker [.env], DOCKER_HOST [.env]
+#       run MCP servers as containers of this Docker engine (default
+#       unix:///var/run/docker.sock), without Kubernetes; the engine is kept
+#       for later reloads and resumes of this stack until `down`
 #   ARCHESTRA_DEV_LITE_PUBLIC_FRONTEND_URL, ARCHESTRA_DEV_LITE_PUBLIC_API_URL
 #       browser-facing origins when the stack is reached through a tunnel
 #   ARCHESTRA_DEV_LITE_BANNER
@@ -378,6 +383,27 @@ lite_kubeconfig() {
   elif [ -f "$STATE_DIR/kubeconfig-path" ]; then
     cat "$STATE_DIR/kubeconfig-path"
   fi
+}
+
+# The Docker engine this stack runs MCP servers on, or nothing when it does
+# not use Docker. Kept like the kubeconfig, so a reload or a resume from
+# another shell never moves to another engine, where its containers are not.
+lite_docker_host() {
+  local kept="" backend
+  if [ -f "$STATE_DIR/docker-host" ]; then kept="$(cat "$STATE_DIR/docker-host")"; fi
+  if [ "${STACK_AS_KEPT:-0}" = 1 ]; then
+    printf '%s' "$kept"
+    return
+  fi
+  backend="$(effective_value ARCHESTRA_ORCHESTRATOR_BACKEND | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" || backend=kubernetes
+  case "$backend" in
+    docker) ;;
+    "") printf '%s' "$kept"; return ;;
+    *) return ;;
+  esac
+  local given
+  given="$(effective_value DOCKER_HOST)"
+  printf '%s' "${given:-${kept:-unix:///var/run/docker.sock}}"
 }
 
 set_env_kv() {
@@ -765,8 +791,10 @@ start_backend() {
   # backend gets every setting of the orchestrator in its start command, so
   # neither .env nor the environment of the tmux server can say another
   # thing; e2e reads the same decision.
-  local kubeconfig switch kubernetes=off
+  # The same holds for Docker, which takes the place of Kubernetes.
+  local kubeconfig switch kubernetes=off docker_host
   kubeconfig="$(lite_kubeconfig)"
+  docker_host="$(lite_docker_host)"
   # The off switch of the checkout always holds. A start again of the stack
   # as it ran (a resume, a restore) reads it from .env alone: the
   # environment of whoever resumes it is not the stack's. A switch that
@@ -781,11 +809,14 @@ start_backend() {
     log "ARCHESTRA_ORCHESTRATOR_ENABLED in $ENV_FILE cannot be read: Kubernetes stays off"
     switch=false
   fi
-  if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ] && [ "$switch" != false ]; then
+  if on_shared_machine || [ "$switch" = false ]; then docker_host=""; fi
+  if [ -n "$docker_host" ]; then
+    frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_BACKEND=docker DOCKER_HOST=$(printf '%q' "$docker_host")"
+  elif ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ] && [ "$switch" != false ]; then
     kubernetes=on
-    frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$kubeconfig") ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=false"
+    frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_BACKEND=kubernetes ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$kubeconfig") ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=false"
   else
-    frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
+    frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false ARCHESTRA_ORCHESTRATOR_BACKEND=kubernetes"
   fi
   if [ "$(frontend_mode)" = lazy ]; then
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND=$(printf '%q' "bash $(printf '%q' "$SCRIPT_DIR/dev-lite.sh") frontend start")"
@@ -812,6 +843,11 @@ start_backend() {
   # Kept once the backend started with them: a start that failed leaves
   # the settings of the backend before, for a restore.
   printf '%s\n' "$internal" > "$STATE_DIR/internal-api-url"
+  if [ -n "$docker_host" ]; then
+    printf '%s\n' "$docker_host" > "$STATE_DIR/docker-host"
+  else
+    rm -f "$STATE_DIR/docker-host"
+  fi
   if [ "$kubernetes" = on ]; then
     # The path only, in a file of its own name: a kubeconfig the developer
     # keeps in the state folder is never written over.
@@ -1512,6 +1548,7 @@ cmd_down() {
   tmx kill-server 2>/dev/null || true
   # The kubeconfig kept for reloads too: the next `up` starts from none.
   rm -f "$KEYCLOAK_REQUESTED_FILE" "$PAUSED_FILE" "$IDLE_FILE" "$SERVERS_FILE" "$STATE_DIR/kubeconfig-path" \
+    "$STATE_DIR/docker-host" \
     "$STATE_DIR/internal-api-url"
   # Never an external database's server: PGDATA is this stack's own.
   if [ -s "$PGDATA/PG_VERSION" ] && pg_ctl -D "$PGDATA" status >/dev/null 2>&1; then

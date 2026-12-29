@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export ARCHESTRA_DEV_LITE_STATE_DIR
 # Settings the developer exported must not decide the checks.
 unset ARCHESTRA_DEV_LITE_KUBECONFIG ARCHESTRA_INTERNAL_API_BASE_URL ARCHESTRA_ORCHESTRATOR_KUBECONFIG \
-  ARCHESTRA_ORCHESTRATOR_ENABLED ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL
+  ARCHESTRA_ORCHESTRATOR_ENABLED ARCHESTRA_ORCHESTRATOR_BACKEND DOCKER_HOST ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL
 ARCHESTRA_DEV_LITE_STATE_DIR="$(mktemp -d)"
 trap 'rm -rf "$ARCHESTRA_DEV_LITE_STATE_DIR"' EXIT
 # The checkout's own .env gives a stack its ports and database (the dev VM
@@ -310,6 +310,16 @@ check "a resume keeps the kubeconfig of the stack, not a relative one of its cal
 resume_switched_off() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-switch"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); ARCHESTRA_ORCHESTRATOR_ENABLED=false STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_ENABLED=[a-z]*"; cat "$STATE_DIR/kubeconfig-path"); }
 check "a resume keeps Kubernetes on whatever its caller's environment says" grep -qx "ARCHESTRA_ORCHESTRATOR_ENABLED=true" <<<"$(resume_switched_off)"
 check "and keeps the kubeconfig" grep -qx "$given_kubeconfig" <<<"$(resume_switched_off)"
+# --- MCP servers on Docker instead of Kubernetes ---------------------------
+docker_start() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/docker-$1"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; shift; "$@"; backend_start lazy | grep -oE "(ARCHESTRA_ORCHESTRATOR_[A-Z_]*|DOCKER_HOST)=[^ ]*" | sort | tr '\n' ' '; cat "$BACKEND_KUBERNETES_FILE"); }
+out="$(docker_start given export ARCHESTRA_ORCHESTRATOR_BACKEND=docker DOCKER_HOST=unix:///mine.sock ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig")"
+check "on Docker the backend gets the engine and no kubeconfig" grep -qx "ARCHESTRA_ORCHESTRATOR_BACKEND=docker ARCHESTRA_ORCHESTRATOR_ENABLED=true DOCKER_HOST=unix:///mine.sock off" <<<"$out"
+check "a reload without the variables keeps the engine" grep -q "BACKEND=docker .*DOCKER_HOST=unix:///mine.sock" <<<"$(docker_start given true)"
+check "a resume keeps it whatever its caller's environment says" grep -q "BACKEND=docker .*DOCKER_HOST=unix:///mine.sock" <<<"$(docker_start given export STACK_AS_KEPT=1 DOCKER_HOST=unix:///other.sock ARCHESTRA_ORCHESTRATOR_BACKEND=kubernetes)"
+check "choosing Kubernetes again leaves Docker" grep -q "BACKEND=kubernetes" <<<"$(docker_start given export ARCHESTRA_ORCHESTRATOR_BACKEND=kubernetes)"
+check "and forgets the engine" grep -q "BACKEND=kubernetes" <<<"$(docker_start given true)"
+check "the usual socket is the default" grep -q "DOCKER_HOST=unix:///var/run/docker.sock" <<<"$(docker_start default eval 'unset DOCKER_HOST; export ARCHESTRA_ORCHESTRATOR_BACKEND=docker')"
+check "an orchestrator turned off by hand stays off on Docker too" grep -q "ENABLED=false" <<<"$(docker_start off export ARCHESTRA_ORCHESTRATOR_BACKEND=docker ARCHESTRA_ORCHESTRATOR_ENABLED=false)"
 resume_off_in_checkout() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-checkout-off"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; ENV_FILE="$STATE_DIR/checkout.env"; : > "$ENV_FILE"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); printf 'ARCHESTRA_ORCHESTRATOR_ENABLED=false\n' > "$ENV_FILE"; STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_ENABLED=[a-z]*"); }
 check "but the off switch of the checkout's .env holds on a resume" grep -qx "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(resume_off_in_checkout)"
 failed_start_keeps() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-failed"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); (start_session() { return 1; }; export ARCHESTRA_DEV_LITE_KUBECONFIG=; ARCHESTRA_INTERNAL_API_BASE_URL=http://elsewhere:1 start_backend >/dev/null 2>&1) || true; cat "$STATE_DIR/kubeconfig-path"; cat "$STATE_DIR/internal-api-url"); }

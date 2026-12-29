@@ -15,6 +15,18 @@ set -e
 # - stops the embedded KinD cluster on shutdown but keeps it, so the next start
 #   resumes it in seconds instead of creating a new one
 
+# The quickstart is a Kubernetes cluster, so these two settings ask for
+# different things. Said before anything is written.
+if [ "$ARCHESTRA_QUICKSTART" = "true" ]; then
+    case "$(printf '%s' "$ARCHESTRA_ORCHESTRATOR_BACKEND" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+        docker)
+            echo "ERROR: ARCHESTRA_QUICKSTART=true starts a Kubernetes cluster, and ARCHESTRA_ORCHESTRATOR_BACKEND=docker runs MCP servers without one."
+            echo "Remove one of the two settings."
+            exit 1
+            ;;
+    esac
+fi
+
 # The image starts as root; a Kubernetes securityContext or `docker run --user`
 # can start it as another user (the image's archestra user is UID 10001).
 RUN_AS_ROOT=false

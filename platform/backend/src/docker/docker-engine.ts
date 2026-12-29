@@ -48,16 +48,33 @@ export class DockerEngine {
     );
   }
 
-  /** The network of every server that may reach the outside. */
-  async openNetwork(): Promise<DockerNetwork> {
+  /**
+   * The network of an environment's servers that may reach the outside. Docker
+   * keeps networks apart, so they do not reach another environment's servers.
+   */
+  async openNetwork(environmentId: string | null): Promise<DockerNetwork> {
     const { installId } = await this.connect();
+    const environment = environmentLabel(environmentId);
     return this.ensureNetwork({
-      Name: `archestra-mcp-${shortInstallId(installId)}`,
+      Name: `archestra-mcp-${shortInstallId(installId)}-env-${environment}`,
       Labels: {
         [DOCKER_LABELS.install]: installId,
         [DOCKER_LABELS.egress]: "open",
+        [DOCKER_LABELS.environment]: environment,
       },
     });
+  }
+
+  /** Removes an environment's network, unless something still uses it. */
+  async removeOpenNetwork(networkId: string): Promise<void> {
+    const { selfId } = await this.connect();
+    const network = await this.client.inspectNetwork(networkId);
+    const members = Object.keys(network?.Containers ?? {});
+    if (members.some((member) => member !== selfId)) return;
+    for (const member of members) {
+      await this.client.disconnectNetwork(networkId, member);
+    }
+    await this.client.removeNetwork(networkId);
   }
 
   /**
@@ -262,6 +279,18 @@ export class DockerEngine {
   }
 }
 
+export const DEFAULT_ENVIRONMENT = "default";
+
+export function isOpenNetworkOf(
+  network: DockerNetwork,
+  environmentId: string | null,
+): boolean {
+  return (
+    network.Labels?.[DOCKER_LABELS.environment] ===
+    environmentLabel(environmentId)
+  );
+}
+
 export function isClosedNetwork(network: DockerNetwork): boolean {
   return (
     network.Internal && network.Options?.[GATEWAY_MODE_OPTION] === "isolated"
@@ -278,6 +307,11 @@ type EngineConnection = {
   selfId: string | undefined;
   installId: string;
 };
+
+/** Servers without an environment are in Default, which has no id. */
+function environmentLabel(environmentId: string | null): string {
+  return environmentId ?? DEFAULT_ENVIRONMENT;
+}
 
 const MINIMUM_API_VERSION = "1.44";
 /** Docker 28. */

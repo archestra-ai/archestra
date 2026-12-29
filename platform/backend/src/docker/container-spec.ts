@@ -17,6 +17,8 @@ export const DOCKER_LABELS = {
   serverName: "io.archestra.server-name",
   /** "open" or "closed". */
   egress: "io.archestra.egress",
+  /** On a network of servers that may reach the outside: whose servers. */
+  environment: "io.archestra.environment",
   /** The port an HTTP server listens on inside the container. */
   httpPort: "io.archestra.http-port",
   /** The host port it is published on when Archestra runs outside Docker. */

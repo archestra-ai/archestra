@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
+import { eq } from "drizzle-orm";
+import db, { schema } from "@/database";
+import { EnvironmentModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { InternalMcpCatalog, McpServer, NetworkPolicy } from "@/types";
 import { DOCKER_LABELS } from "./container-spec";
@@ -26,6 +29,7 @@ describe.skipIf(!dockerHost)("DockerRuntimeBackend on a real engine", () => {
   let install: (params: {
     script: string;
     http?: boolean;
+    environmentId?: string;
     environment?: NonNullable<InternalMcpCatalog["localConfig"]>["environment"];
   }) => Promise<{ mcpServer: McpServer; catalogItem: InternalMcpCatalog }>;
 
@@ -36,9 +40,10 @@ describe.skipIf(!dockerHost)("DockerRuntimeBackend on a real engine", () => {
       backend = new DockerRuntimeBackend({ onWorkloadsChanged: () => {} });
       backend.load();
       client = new DockerClient(resolveDockerEndpoint(process.env));
-      install = async ({ script, http, environment }) => {
+      install = async ({ script, http, environmentId, environment }) => {
         const catalogItem = (await makeInternalMcpCatalog({
           organizationId,
+          environmentId,
           serverType: "local",
           localConfig: {
             dockerImage: IMAGE,
@@ -184,6 +189,71 @@ describe.skipIf(!dockerHost)("DockerRuntimeBackend on a real engine", () => {
     expect(await networksOf(server.mcpServer.id)).toEqual([]);
   }, 60_000);
 
+  // These listen without being HTTP servers to Archestra, so nothing publishes
+  // their port, as when Archestra runs in a container. Docker lets other
+  // networks in on a published port, even one published on loopback.
+  test("servers reach others in their environment, not in another one", async () => {
+    const [staging, production] = await makeEnvironments();
+    const caller = await start(
+      await install({ script: FETCH_ON_REQUEST, environmentId: staging }),
+    );
+    const listenIn = async (environmentId?: string) =>
+      start(await install({ script: HTTP_HELLO, environmentId }));
+    const neighbour = await listenIn(staging);
+    const others = [await listenIn(production), await listenIn()];
+    for (const workload of [caller, neighbour, ...others]) {
+      await workload.waitForDeploymentReady(20, 500);
+    }
+
+    expect(await ask(caller, await addressOf(neighbour))).toBe("reached");
+    for (const other of others) {
+      expect(await ask(caller, await addressOf(other))).toBe("blocked");
+    }
+  }, 60_000);
+
+  test("a server that moved to another environment starts on that one's network", async () => {
+    const [staging, production] = await makeEnvironments();
+    const server = await install({ script: ECHO, environmentId: staging });
+    const before = await backend.readInstance(await start(server));
+
+    const moved = await start({
+      ...server,
+      catalogItem: { ...server.catalogItem, environmentId: production },
+    });
+
+    expect((await backend.readInstance(moved))?.id).not.toBe(before?.id);
+    expect(await networkNamesOf(moved)).toEqual([
+      expect.stringContaining(production),
+    ]);
+  }, 60_000);
+
+  test("cleanup removes the network of a deleted environment once no server is on it", async () => {
+    const [deleted, kept] = await makeEnvironments();
+    const server = await install({ script: ECHO, environmentId: deleted });
+    const workload = await start(server);
+    await start(await install({ script: ECHO, environmentId: kept }));
+    await db
+      .update(schema.internalMcpCatalogTable)
+      .set({ environmentId: null })
+      .where(eq(schema.internalMcpCatalogTable.id, server.catalogItem.id));
+    await db
+      .delete(schema.environmentsTable)
+      .where(eq(schema.environmentsTable.id, deleted));
+    const sweep = async () => {
+      backend.startMaintenance();
+      await sleep(2_000);
+      backend.stopMaintenance();
+    };
+
+    await sweep();
+    expect(await networksIn(deleted)).toHaveLength(1);
+
+    await workload.stopDeployment();
+    await sweep();
+    expect(await networksIn(deleted)).toEqual([]);
+    expect(await networksIn(kept)).toHaveLength(1);
+  }, 60_000);
+
   test("a server let out again gives its own network back", async () => {
     const server = await install({ script: ECHO });
     await start(server, { egressMode: "off" });
@@ -314,6 +384,33 @@ describe.skipIf(!dockerHost)("DockerRuntimeBackend on a real engine", () => {
       await client.removeContainer(foreign.Id);
     }
   }, 60_000);
+
+  async function makeEnvironments(): Promise<[string, string]> {
+    const [first, second] = await Promise.all(
+      ["staging", "production"].map((name) =>
+        EnvironmentModel.create({ organizationId, name }),
+      ),
+    );
+    return [first.id, second.id];
+  }
+
+  /** By address, which does not depend on Docker resolving the name. */
+  async function addressOf(workload: { containerName: string }) {
+    const container = await client.inspectContainer(workload.containerName);
+    const [network] = Object.values(container?.NetworkSettings.Networks ?? {});
+    return `http://${network.IPAddress}:3000/`;
+  }
+
+  async function networkNamesOf(workload: { containerName: string }) {
+    const container = await client.inspectContainer(workload.containerName);
+    return Object.keys(container?.NetworkSettings.Networks ?? {});
+  }
+
+  function networksIn(environmentId: string) {
+    return client.listNetworks([
+      `${DOCKER_LABELS.environment}=${environmentId}`,
+    ]);
+  }
 
   function networksOf(workloadId: string) {
     return client.listNetworks([`${DOCKER_LABELS.workload}=${workloadId}`]);

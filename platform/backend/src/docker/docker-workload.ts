@@ -37,7 +37,11 @@ import {
   STOP_GRACE_SECONDS,
 } from "./container-spec";
 import type { DockerContainer, DockerNetwork } from "./docker-client";
-import { type DockerEngine, isClosedNetwork } from "./docker-engine";
+import {
+  type DockerEngine,
+  isClosedNetwork,
+  isOpenNetworkOf,
+} from "./docker-engine";
 import {
   createDockerExecSession,
   createDockerStdioTarget,
@@ -386,6 +390,10 @@ export class DockerWorkload implements McpWorkload {
     return this.networkPolicy?.policy?.egressMode === "off" ? "closed" : "open";
   }
 
+  private get environmentId(): string | null {
+    return this.catalogItem?.environmentId ?? null;
+  }
+
   private get image(): string {
     return imageOf(this.catalogItem);
   }
@@ -435,7 +443,9 @@ export class DockerWorkload implements McpWorkload {
     }
     const network = await this.findOwnNetwork(container);
     if (!network) return false;
-    if (this.egress === "open") return true;
+    if (this.egress === "open") {
+      return isOpenNetworkOf(network, this.environmentId);
+    }
     const { Networks } = container.NetworkSettings;
     return Object.keys(Networks).length === 1 && isClosedNetwork(network);
   }
@@ -490,7 +500,7 @@ export class DockerWorkload implements McpWorkload {
     const network =
       egress === "closed"
         ? await engine.closedNetwork(id)
-        : await engine.openNetwork();
+        : await engine.openNetwork(this.environmentId);
     const { servesHttp } = this;
     const loopbackPort =
       servesHttp && !selfId ? await engine.loopbackPort(id) : undefined;

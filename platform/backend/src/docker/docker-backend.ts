@@ -19,13 +19,14 @@ import type {
 import type { McpWorkload } from "@/k8s/mcp-server-runtime/workload";
 import logger from "@/logging";
 import {
+  EnvironmentModel,
   InternalMcpCatalogModel,
   McpDeploymentLeaseModel,
   McpServerModel,
   OrganizationModel,
 } from "@/models";
 import { DOCKER_LABELS } from "./container-spec";
-import { DockerEngine } from "./docker-engine";
+import { DEFAULT_ENVIRONMENT, DockerEngine } from "./docker-engine";
 import { DockerWorkload, imageOf } from "./docker-workload";
 import { ImageStore, registryLogins } from "./image-store";
 
@@ -228,11 +229,9 @@ export class DockerRuntimeBackend implements McpRuntimeBackend {
     const engine = this.requireEngine();
     const { client } = engine;
     const labels = await engine.ownLabels();
+    const networks = await client.listNetworks(labels);
     const ids = new Set(
-      [
-        ...(await client.listContainers(labels)),
-        ...(await client.listNetworks(labels)),
-      ]
+      [...(await client.listContainers(labels)), ...networks]
         .map(({ Labels }) => Labels?.[DOCKER_LABELS.workload])
         .filter((id): id is string => Boolean(id)),
     );
@@ -242,6 +241,18 @@ export class DockerRuntimeBackend implements McpRuntimeBackend {
         logger.warn(
           { err: error, workloadId: id },
           "Failed to remove what an uninstalled MCP server left in Docker",
+        );
+      });
+    }
+    for (const { Id, Labels } of networks) {
+      const environment = Labels?.[DOCKER_LABELS.environment];
+      if (!environment || environment === DEFAULT_ENVIRONMENT) continue;
+      // A server that is still there keeps it until it is started anew.
+      if (await EnvironmentModel.findById(environment)) continue;
+      await engine.removeOpenNetwork(Id).catch((error) => {
+        logger.warn(
+          { err: error, environmentId: environment },
+          "Failed to remove the Docker network of a deleted environment",
         );
       });
     }

@@ -5,7 +5,26 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, test, vi } from "vitest";
 import type WebSocket from "ws";
-import { K8sAttachTransport } from "./k8s-attach-transport";
+import { createK8sStdioTarget } from "@/k8s/mcp-server-runtime/k8s-streams";
+import { ContainerStdioTransport } from "./container-stdio-transport";
+
+/** The transport as a Kubernetes MCP server gets it. */
+class K8sAttachTransport extends ContainerStdioTransport {
+  constructor({
+    startTimeoutMs,
+    maxMessageBytes,
+    ...pod
+  }: Parameters<typeof createK8sStdioTarget>[0] & {
+    startTimeoutMs: number;
+    maxMessageBytes: number;
+  }) {
+    super({
+      target: createK8sStdioTarget(pod),
+      startTimeoutMs,
+      maxMessageBytes,
+    });
+  }
+}
 
 describe("K8sAttachTransport", () => {
   test("close() during a pending attach closes the late websocket and keeps the transport closed", async () => {

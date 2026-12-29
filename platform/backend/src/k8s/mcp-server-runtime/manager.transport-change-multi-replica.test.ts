@@ -19,6 +19,7 @@ import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
+import { mcpRuntimeInternals } from "@/test/mcp-runtime-internals";
 import { McpServerRuntimeManager } from "./manager";
 import type { K8sRuntimeStatus } from "./schemas";
 
@@ -121,7 +122,7 @@ function makeReplica(cluster: FakeK8sCluster): McpServerRuntimeManager {
   } as unknown as k8s.CustomObjectsApi;
 
   const manager = new McpServerRuntimeManager();
-  const internals = manager as unknown as ManagerInternals;
+  const internals = mcpRuntimeInternals<ManagerInternals>(manager);
   internals.k8sApi = coreApi;
   internals.k8sAppsApi = {
     readNamespacedDeployment: vi.fn(async () => cluster.readDeployment()),

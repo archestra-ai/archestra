@@ -199,8 +199,8 @@ import {
 } from "@/utils/network-errors";
 import { previewToolResultContent } from "@/utils/tool-result-preview";
 import { ConnectionLimiter } from "./connection-limiter";
+import { ContainerStdioTransport } from "./container-stdio-transport";
 import { DesktopTunnelTransport } from "./desktop-tunnel-transport";
-import { K8sAttachTransport } from "./k8s-attach-transport";
 import {
   McpElicitationDeferred,
   type McpElicitationHandler,
@@ -3686,29 +3686,19 @@ class McpClient {
         );
       }
 
-      // Stdio transport - use K8s attach!
       // Use getOrLoadDeployment to handle multi-replica scenarios where the deployment
       // may have been created by a different replica
-      const k8sDeployment =
+      const workload =
         await McpServerRuntimeManager.getOrLoadDeployment(targetMcpServerId);
-      if (!k8sDeployment) {
+      const target = await workload?.getStdioTarget();
+      if (!target) {
         throw new McpServerNotReadyError(
           "MCP server is not running yet. Start or restart it, then try inspecting it again.",
         );
       }
 
-      const podName = await k8sDeployment.getRunningPodName();
-      if (!podName) {
-        throw new McpServerNotReadyError(
-          "MCP server is not running yet. Start or restart it, then try inspecting it again.",
-        );
-      }
-
-      return new K8sAttachTransport({
-        k8sAttach: k8sDeployment.k8sAttachClient,
-        namespace: k8sDeployment.k8sNamespace,
-        podName: podName,
-        containerName: "mcp-server",
+      return new ContainerStdioTransport({
+        target,
         startTimeoutMs: config.mcpGateway.toolCallTimeoutMs,
         maxMessageBytes: config.mcpGateway.stdioMaxMessageBytes,
       });

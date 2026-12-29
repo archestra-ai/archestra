@@ -7,6 +7,7 @@ import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import { OrganizationModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { mcpRuntimeInternals } from "@/test/mcp-runtime-internals";
 import type { McpServer } from "@/types";
 import K8sDeployment from "./k8s-deployment";
 import { McpServerRuntimeManager } from "./manager";
@@ -102,7 +103,7 @@ describe("McpServerRuntimeManager.isDeploymentDormant", () => {
     ).mockReturnValue(true);
 
     manager = new McpServerRuntimeManager();
-    internals = manager as unknown as ManagerInternals;
+    internals = mcpRuntimeInternals<ManagerInternals>(manager);
     internals.status = "running";
     live = new FakeDeployment();
   });

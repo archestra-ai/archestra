@@ -7822,6 +7822,34 @@ describe("K8sDeployment pod lookup fallbacks", () => {
     });
   });
 
+  test("stdio attaches to whichever pod is running at the time", async () => {
+    const deployment = createK8sDeploymentInstance();
+    const running = (name: string) => ({
+      items: [{ metadata: { name }, status: { phase: "Running" } }],
+    });
+    const attach = vi.fn().mockResolvedValue({});
+    Object.assign(deployment as unknown as Record<string, unknown>, {
+      k8sApi: {
+        listNamespacedPod: vi
+          .fn()
+          .mockResolvedValueOnce(running("pod-1"))
+          .mockResolvedValueOnce(running("pod-2"))
+          .mockResolvedValue({ items: [] }),
+      },
+      k8sAttach: { attach },
+    });
+    const io = { stdin: new PassThrough(), stdout: new PassThrough() };
+
+    await (await deployment.getStdioTarget())?.open(io);
+    await (await deployment.getStdioTarget())?.open(io);
+
+    expect(attach.mock.calls.map((call) => call[1])).toEqual([
+      "pod-1",
+      "pod-2",
+    ]);
+    await expect(deployment.getStdioTarget()).resolves.toBeUndefined();
+  });
+
   test("findAnyPodForDeployment fallback lists only app=mcp-server pods", async () => {
     const deployment = createK8sDeploymentInstance();
     const deploymentName = (deployment as unknown as { deploymentName: string })

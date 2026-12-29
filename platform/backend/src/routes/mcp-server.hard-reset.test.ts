@@ -16,6 +16,7 @@ import K8sDeployment from "@/k8s/mcp-server-runtime/k8s-deployment";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import { InternalMcpCatalogModel, McpServerModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { mcpRuntimeInternals } from "@/test/mcp-runtime-internals";
 import type { AuditEventName, User } from "@/types";
 import websocketService from "@/websocket";
 
@@ -320,7 +321,9 @@ function useFakeCluster(cluster: FakeCluster, deploymentDelay?: Promise<void>) {
     }),
   } as unknown as k8s.CustomObjectsApi;
 
-  const internals = McpServerRuntimeManager as unknown as ManagerInternals;
+  const internals = mcpRuntimeInternals<ManagerInternals>(
+    McpServerRuntimeManager,
+  );
   internals.k8sApi = coreApi;
   internals.k8sAppsApi = appsApi;
   internals.k8sAuthApi = {} as k8s.AuthorizationV1Api;
@@ -1123,8 +1126,8 @@ describe("POST /api/mcp_server/:id/hard-reset", () => {
     ).toBe("teardown-complete");
 
     updateSpy.mockRestore();
-    await (
-      McpServerRuntimeManager as unknown as ManagerInternals
+    await mcpRuntimeInternals<ManagerInternals>(
+      McpServerRuntimeManager,
     ).reconcileInterruptedHardResets();
 
     const recovered = await readInstall(mcpServer.id);
@@ -1156,8 +1159,8 @@ describe("POST /api/mcp_server/:id/hard-reset", () => {
       "mcp-server-id": mcpServer.id,
     });
 
-    await (
-      McpServerRuntimeManager as unknown as ManagerInternals
+    await mcpRuntimeInternals<ManagerInternals>(
+      McpServerRuntimeManager,
     ).reconcileInterruptedHardResets();
 
     const untouched = await readInstall(mcpServer.id);
@@ -1528,7 +1531,8 @@ describe("POST /api/mcp_server/:id/hard-reset", () => {
       .update(schema.mcpServersTable)
       .set({ localInstallationError: "the original failure" })
       .where(eq(schema.mcpServersTable.id, mcpServer.id));
-    (McpServerRuntimeManager as unknown as ManagerInternals).status = "error";
+    mcpRuntimeInternals<ManagerInternals>(McpServerRuntimeManager).status =
+      "error";
 
     const res = await app.inject({
       method: "POST",

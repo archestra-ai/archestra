@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { Readable, Writable } from "node:stream";
-import type { Attach } from "@kubernetes/client-node";
 import {
   deserializeMessage,
   serializeMessage,
@@ -12,15 +11,15 @@ import {
   type ProgressToken,
   type RequestId,
 } from "@modelcontextprotocol/sdk/types.js";
-import type WebSocket from "ws";
+import type {
+  StdioStream,
+  StdioTarget,
+} from "@/k8s/mcp-server-runtime/workload";
 import logger from "@/logging";
 
-interface K8sAttachTransportParams {
-  k8sAttach: Attach;
-  namespace: string;
-  podName: string;
-  containerName: string;
-  /** Bound on the k8s attach handshake; a pod that never answers fails start(). */
+interface ContainerStdioTransportParams {
+  target: StdioTarget;
+  /** Bound on the attach handshake; a target that never answers fails start(). */
   startTimeoutMs: number;
   /**
    * Largest stdout line (one JSON-RPC message) accepted from the server, in
@@ -30,11 +29,11 @@ interface K8sAttachTransportParams {
 }
 
 /**
- * MCP Transport that uses Kubernetes attach to communicate with pods via stdio
- * This allows us to use the MCP SDK Client with stdio-based MCP servers running in K8s
+ * MCP Transport over the stdin and stdout of a running container, for
+ * stdio-based MCP servers.
  *
- * Every conversation and every replica opens its own attach to the same pod,
- * and the container runtime copies the pod's stdout to all of them. Each SDK
+ * Every conversation and every replica opens its own attach to the same server,
+ * and the container runtime copies its stdout to all of them. Each SDK
  * client numbers its requests from 0, so a bare id would let one attach accept
  * another's reply. The transport therefore gives each instance its own
  * request-id space: outgoing request ids (and the progress tokens and
@@ -43,8 +42,8 @@ interface K8sAttachTransportParams {
  * original id. Server-to-client requests and other server notifications are
  * not ours to attribute and still reach every attach.
  */
-export class K8sAttachTransport implements Transport {
-  private ws?: WebSocket;
+export class ContainerStdioTransport implements Transport {
+  private stream?: StdioStream;
   private stdinStream?: Readable;
   private lineReader: StdoutLineReader;
   private isStarted = false;
@@ -54,7 +53,7 @@ export class K8sAttachTransport implements Transport {
   private shutDown = false;
   private readonly idPrefix = `archestra-${randomUUID()}-`;
   private nextWireId = 0;
-  // Our in-flight requests, by the id the pod sees.
+  // Our in-flight requests, by the id the server sees.
   private pending = new Map<
     string,
     { id: RequestId; progressToken?: { wire: string; original: ProgressToken } }
@@ -66,7 +65,7 @@ export class K8sAttachTransport implements Transport {
   onerror?: (error: Error) => void;
   onmessage?: (message: JSONRPCMessage) => void;
 
-  constructor(private params: K8sAttachTransportParams) {
+  constructor(private params: ContainerStdioTransportParams) {
     this.lineReader = new StdoutLineReader(params.maxMessageBytes);
   }
 
@@ -80,16 +79,16 @@ export class K8sAttachTransport implements Transport {
       throw new Error("Transport closed before attach completed");
     }
 
-    const { k8sAttach, namespace, podName, containerName } = this.params;
+    const { target } = this.params;
 
     return new Promise((resolve, reject) => {
-      // Without a bound, an attach the API server never answers parks start()
+      // Without a bound, an attach the runtime never answers parks start()
       // forever, and every call queued behind this connection with it.
       const startTimer = setTimeout(() => {
         this.closed = true;
         reject(
           new Error(
-            `Timed out after ${this.params.startTimeoutMs}ms attaching to MCP server pod ${podName}`,
+            `Timed out after ${this.params.startTimeoutMs}ms attaching to MCP server ${target.name}`,
           ),
         );
       }, this.params.startTimeoutMs);
@@ -129,8 +128,7 @@ export class K8sAttachTransport implements Transport {
               logger.debug(
                 {
                   err: error,
-                  podName: this.params.podName,
-                  containerName: this.params.containerName,
+                  target: target.name,
                 },
                 "Failed to parse message from MCP server stdout - skipping invalid line",
               );
@@ -145,68 +143,58 @@ export class K8sAttachTransport implements Transport {
       // once: the SDK then fails pending requests instead of waiting out their
       // timeouts.
       stdoutStream.on("error", (error) => {
-        logger.error({ err: error }, "K8sAttachTransport stdout error");
+        logger.error({ err: error }, "ContainerStdioTransport stdout error");
         this.onerror?.(error);
         void this.close();
       });
 
-      // The Kubernetes client ends stdout when the attach stream closes. No
-      // reply can arrive after that.
+      // The runtime ends stdout when the attach stream closes. No reply can
+      // arrive after that.
       stdoutStream.on("finish", () => {
         if (this.shutDown) return;
         logger.warn(
-          { podName, containerName },
-          "K8sAttachTransport stdout ended",
+          { target: target.name },
+          "ContainerStdioTransport stdout ended",
         );
         void this.close();
       });
 
       this.stdinStream.on("error", (error) => {
-        logger.error({ err: error }, "K8sAttachTransport stdin error");
+        logger.error({ err: error }, "ContainerStdioTransport stdin error");
         this.onerror?.(error);
       });
 
-      // Attach to pod with persistent connection
-      k8sAttach
-        .attach(
-          namespace,
-          podName,
-          containerName,
-          stdoutStream,
-          null, // stderr - not needed for JSON-RPC
-          this.stdinStream,
-          false /* tty */,
-        )
-        .then((ws) => {
+      target
+        .open({ stdin: this.stdinStream, stdout: stdoutStream })
+        .then((stream) => {
           clearTimeout(startTimer);
           // close() or the start timeout may have run while attach was in
-          // flight — the just-arrived websocket has no owner then, so shut it
+          // flight — the just-arrived stream has no owner then, so shut it
           // down instead of adopting it, and fail the start: callers must not
           // treat a canceled transport as successfully started.
           if (this.closed) {
-            ws.close();
+            stream.close();
             reject(new Error("Transport closed before attach completed"));
             return;
           }
 
-          this.ws = ws;
+          this.stream = stream;
           this.isStarted = true;
 
-          // Handle WebSocket close
-          ws.on("close", () => {
+          stream.on("close", () => {
             logger.debug(
-              { podName, containerName },
-              "K8sAttachTransport WebSocket closed",
+              { target: target.name },
+              "ContainerStdioTransport stream closed",
             );
             void this.close();
           });
 
-          // Handle WebSocket errors. An errored attach delivers nothing more,
-          // so close the transport to fail pending requests at once.
-          ws.on("error", (error: Error) => {
+          // An errored attach delivers nothing more, so close the transport to
+          // fail pending requests at once.
+          stream.on("error", (error: Error) => {
             logger.error(
-              { err: error, podName, containerName },
-              "K8sAttachTransport WebSocket error",
+              { err: error, target: target.name },
+              "ContainerStdioTransport stream error",
             );
             this.onerror?.(error);
             void this.close();
@@ -217,8 +205,8 @@ export class K8sAttachTransport implements Transport {
         .catch((error) => {
           clearTimeout(startTimer);
           logger.error(
-            { err: error, podName, containerName },
-            "Failed to attach to pod",
+            { err: error, target: target.name },
+            "Failed to attach to the MCP server",
           );
           reject(error);
         });
@@ -236,14 +224,14 @@ export class K8sAttachTransport implements Transport {
 
   async close(): Promise<void> {
     this.closed = true;
-    // Our own ws.close() below fires the websocket's close event, which calls
+    // Our own stream.close() below fires the stream's close event, which calls
     // close() again.
     if (this.shutDown) return;
     this.shutDown = true;
 
-    if (this.ws) {
-      this.ws.close();
-      this.ws = undefined;
+    if (this.stream) {
+      this.stream.close();
+      this.stream = undefined;
     }
 
     if (this.stdinStream) {
@@ -265,19 +253,19 @@ export class K8sAttachTransport implements Transport {
    * caller waiting out its timeout.
    */
   private failOversizedReply(wireId: string | number | undefined): void {
-    const { podName, containerName, maxMessageBytes } = this.params;
+    const { target, maxMessageBytes } = this.params;
     // Every attach sees the line; only the one that sent the request answers.
     const request =
       typeof wireId === "string" ? this.releaseRequest(wireId) : undefined;
     if (!request) {
       logger.debug(
-        { podName, containerName },
+        { target: target.name },
         "Discarded an oversized MCP server stdout line that is not a reply to this connection",
       );
       return;
     }
     logger.warn(
-      { podName, containerName, id: request.id, maxBytes: maxMessageBytes },
+      { target: target.name, id: request.id, maxBytes: maxMessageBytes },
       "Dropped an MCP server stdout message over the size limit",
     );
     this.answerWithError(
@@ -305,9 +293,9 @@ export class K8sAttachTransport implements Transport {
     const request =
       typeof wireId === "string" ? this.releaseRequest(wireId) : undefined;
     if (!request) return false;
-    const { podName, containerName } = this.params;
+    const { target } = this.params;
     logger.warn(
-      { podName, containerName, id: request.id },
+      { target: target.name, id: request.id },
       "MCP server sent a reply that is not valid JSON-RPC",
     );
     this.answerWithError(
@@ -369,7 +357,7 @@ export class K8sAttachTransport implements Transport {
    * request this instance did not send.
    */
   private claimIncoming(message: JSONRPCMessage): JSONRPCMessage | undefined {
-    const { podName, containerName } = this.params;
+    const { target } = this.params;
     if (!("method" in message)) {
       const request =
         typeof message.id === "string"
@@ -379,7 +367,7 @@ export class K8sAttachTransport implements Transport {
         // A reply to another attach's request, or an error with a null id
         // that cannot be attributed to anyone.
         logger.debug(
-          { podName, containerName },
+          { target: target.name },
           "Dropped an MCP server reply that is not for this connection",
         );
         return undefined;
@@ -392,7 +380,7 @@ export class K8sAttachTransport implements Transport {
         typeof token === "string" ? this.progressTokens.get(token) : undefined;
       if (original === undefined) {
         logger.debug(
-          { podName, containerName },
+          { target: target.name },
           "Dropped an MCP server progress notification that is not for this connection",
         );
         return undefined;

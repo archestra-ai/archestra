@@ -64,6 +64,10 @@ import type {
 } from "@/types";
 import { resolveMcpServerResources } from "@/utils/mcp-server-resources";
 import {
+  interpolateArguments,
+  resolveContainerEnvironment,
+} from "./container-environment";
+import {
   applyDeploymentObservation,
   deriveOrdinaryDeploymentState,
   type OrdinaryDeploymentFacts,
@@ -81,11 +85,7 @@ import {
 } from "./hibernation-state-machine.ee";
 import { getMcpImagePullPolicy } from "./image-pull-policy";
 // SPDX-SnippetEnd
-import {
-  assertInstallValuesSecure,
-  assertUserConfigValuesSecure,
-  normalizeInstallEnvKey,
-} from "./install-value-security";
+import { createK8sExecSession, createK8sStdioTarget } from "./k8s-streams";
 import {
   customYamlToDeployment,
   findDockerImagePlaceholderContainer,
@@ -113,6 +113,12 @@ import {
 } from "./platform-credential-guard";
 import { resolveRuntimeOwnerReferences } from "./runtime-owner";
 import type { K8sDeploymentStatusSummary } from "./schemas";
+import type {
+  ExecSession,
+  McpWorkload,
+  RunningMcpImage,
+  StdioTarget,
+} from "./workload";
 
 const {
   orchestrator: { mcpServerBaseImage },
@@ -300,19 +306,6 @@ export type HibernateResult =
     };
 
 // SPDX-SnippetEnd
-/**
- * The image a deployment's pods are serving right now, as Kubernetes reports
- * it: the reference from the pod spec, the digest the node resolved it to,
- * and the pull settings the pods carry.
- */
-export type RunningMcpImage = {
-  image: string;
-  /** `sha256:…` the container runtime resolved the reference to. */
-  digest: string;
-  pullPolicy: string | undefined;
-  pullSecretNames: string[];
-};
-
 type LifecycleMutationOptions = {
   assertOwned?: () => Promise<void>;
   runFencedMutation?: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -647,7 +640,7 @@ export type McpServerEgress = {
 /**
  * K8sDeployment manages a single MCP server running as a Kubernetes Deployment.
  */
-export default class K8sDeployment {
+export default class K8sDeployment implements McpWorkload {
   private static readonly MAX_K8S_LABEL_LENGTH = 63;
   private static readonly HTTP_SERVICE_SUFFIX = "-service";
   private mcpServer: McpServer;
@@ -700,7 +693,7 @@ export default class K8sDeployment {
   // SPDX-SnippetEnd
   private renewableBindingKnown?: boolean;
   private effectiveNetworkPolicy?: EffectiveNetworkPolicy | null;
-  private networkPolicyCapabilities?: K8sNetworkPolicyCapabilities | null;
+  readonly networkPolicyCapabilities?: K8sNetworkPolicyCapabilities | null;
   private runtimeOwnerReferences?: k8s.V1OwnerReference[];
 
   // Track assigned port for HTTP-based MCP servers
@@ -2546,22 +2539,9 @@ export default class K8sDeployment {
                 command: [localConfig.command],
               }
             : {}),
-          args: (localConfig.arguments || []).map((arg) => {
-            // Interpolate ${user_config.xxx} placeholders with actual values
-            // Use environmentValues first (for internal catalog), fallback to userConfigValues (for external catalog)
-            if (this.environmentValues || this.userConfigValues) {
-              return arg.replace(
-                /\$\{user_config\.([^}]+)\}/g,
-                (match, configKey) => {
-                  return (
-                    this.environmentValues?.[configKey] ||
-                    this.userConfigValues?.[configKey] ||
-                    match
-                  );
-                },
-              );
-            }
-            return arg;
+          args: interpolateArguments(localConfig.arguments || [], {
+            environmentValues: this.environmentValues,
+            userConfigValues: this.userConfigValues,
           }),
           // For stdio-based MCP servers, we use stdin/stdout
           // For HTTP-based MCP servers, expose port instead
@@ -2920,21 +2900,9 @@ export default class K8sDeployment {
       }
 
       if (localConfig.arguments && localConfig.arguments.length > 0) {
-        // Process arguments with placeholder replacement
-        const processedArgs = localConfig.arguments.map((arg) => {
-          if (this.environmentValues || this.userConfigValues) {
-            return arg.replace(
-              /\$\{user_config\.([^}]+)\}/g,
-              (match, configKey) => {
-                return (
-                  this.environmentValues?.[configKey] ||
-                  this.userConfigValues?.[configKey] ||
-                  match
-                );
-              },
-            );
-          }
-          return arg;
+        const processedArgs = interpolateArguments(localConfig.arguments, {
+          environmentValues: this.environmentValues,
+          userConfigValues: this.userConfigValues,
         });
 
         if (!container.args || container.args.length === 0) {
@@ -3064,171 +3032,33 @@ export default class K8sDeployment {
    * rewritten to host.docker.internal to allow pods to access services on the host.
    */
   createContainerEnvFromConfig(): ContainerEnvResult {
-    const env: k8s.V1EnvVar[] = [];
-    const envMap = new Map<string, string>();
-    const secretEnvVars = new Set<string>();
-    const mountedSecretKeys = new Set<string>();
-
-    // Process all environment variables from catalog
-    if (this.catalogItem?.localConfig?.environment) {
-      for (const envDef of this.catalogItem.localConfig.environment) {
-        if (envDef.promptOnInstallation) {
-          const installValue = this.environmentValues?.[envDef.key];
-          if (installValue !== undefined) {
-            assertInstallValuesSecure({ [envDef.key]: String(installValue) });
-          }
-        }
-
-        // Track secret-type env vars
-        if (envDef.type === "secret") {
-          secretEnvVars.add(envDef.key);
-          // Track mounted secrets (only applicable to secret type)
-          if (envDef.mounted) {
-            mountedSecretKeys.add(envDef.key);
-          }
-        }
-
-        // Add env var value to envMap based on prompting behavior
-        // Note: Values may be booleans/numbers at runtime despite type annotations, so we convert to string
-        let value: string | undefined;
-        if (envDef.promptOnInstallation || envDef.credentialId) {
-          // Value supplied via the install request (install-time input) —
-          // read from environmentValues.
-          const rawValue = this.environmentValues?.[envDef.key];
-          value = rawValue != null ? String(rawValue) : undefined;
-        } else {
-          // Static value from catalog - get from envDef.value
-          value = envDef.value != null ? String(envDef.value) : undefined;
-
-          // Interpolate ${user_config.xxx} placeholders with actual values
-          // Use environmentValues first (for internal catalog), fallback to userConfigValues (for external catalog)
-          if (value && (this.environmentValues || this.userConfigValues)) {
-            value = value.replace(
-              /\$\{user_config\.([^}]+)\}/g,
-              (match, configKey) => {
-                const configValue =
-                  this.environmentValues?.[configKey] ??
-                  this.userConfigValues?.[configKey];
-                return configValue != null ? String(configValue) : match;
-              },
-            );
-          }
-        }
-        // Add to envMap if value exists, OR if it's a secret-type (needs secretKeyRef even without value)
-        // Secret-type vars will reference K8s Secret via secretKeyRef, plain_text vars use value directly
-        if (value || envDef.type === "secret") {
-          envMap.set(envDef.key, value || "");
-        }
-      }
-    } else if (this.environmentValues) {
-      // Fallback: If no catalog item but environmentValues provided,
-      // process them directly (backward compatibility for tests and direct usage)
-      Object.entries(this.environmentValues).forEach(([key, value]) => {
-        envMap.set(key, value != null ? String(value) : "");
-      });
-    }
-
-    // Add user config values as environment variables
-    if (this.userConfigValues) {
-      const seenUserEnvKeys = new Set<string>();
-      Object.entries(this.userConfigValues).forEach(([key, value]) => {
-        const envKey = normalizeInstallEnvKey(key);
-        if (this.catalogItem) {
-          const fieldConfig = this.catalogItem.userConfig?.[key];
-          if (
-            !fieldConfig ||
-            (fieldConfig.headerName &&
-              fieldConfig.promptOnInstallation === false)
-          ) {
-            throw new Error(`${key} is not declared for installation`);
-          }
-        }
-        assertUserConfigValuesSecure({
-          [key]: value != null ? String(value) : "",
-        });
-        if (this.catalogItem) {
-          const conflictsWithAdminValue =
-            this.catalogItem.localConfig?.environment?.some(
-              (envDef) =>
-                (!envDef.promptOnInstallation || envDef.credentialId) &&
-                normalizeInstallEnvKey(envDef.key) === envKey,
-            );
-          if (conflictsWithAdminValue) {
-            throw new Error(
-              `${key} conflicts with an admin-fixed environment variable`,
-            );
-          }
-          if (seenUserEnvKeys.has(envKey)) {
-            throw new Error(
-              `${key} conflicts with another user config key after normalization`,
-            );
-          }
-        }
-        seenUserEnvKeys.add(envKey);
-        envMap.set(envKey, value != null ? String(value) : "");
-      });
-    }
-
-    // Track mounted secrets for volume mounting
-    const mountedSecrets: Array<{ key: string }> = [];
-
-    // Convert map to k8s env vars, using conditional logic for secrets
-    envMap.forEach((value, key) => {
-      // If this is a mounted secret, skip env var injection - will be volume mounted
-      if (mountedSecretKeys.has(key)) {
-        if (value && value.trim() !== "") {
-          mountedSecrets.push({ key });
-        }
-        return;
-      }
-
-      // If this env var is marked as "secret" type, use valueFrom.secretKeyRef
-      if (secretEnvVars.has(key)) {
-        // Skip secret-type env vars with empty values (no K8s Secret will be created)
-        if (!value || value.trim() === "") {
-          return;
-        }
-        const k8sSecretName = this.getK8sSecretName();
-        env.push({
-          name: key,
-          valueFrom: {
-            secretKeyRef: {
-              name: k8sSecretName,
-              key: key,
-            },
-          },
-        });
-      } else {
-        // For plain text env vars, use value directly
-        let processedValue = String(value);
-
-        // Strip surrounding quotes (both single and double)
-        // Users may enter values like: API_KEY='my value' or API_KEY="my value"
-        // We want to extract the actual value without the quotes
-        // Only strip if the value has length > 1 to avoid stripping single quote chars
-        if (
-          processedValue.length > 1 &&
-          ((processedValue.startsWith("'") && processedValue.endsWith("'")) ||
-            (processedValue.startsWith('"') && processedValue.endsWith('"')))
-        ) {
-          processedValue = processedValue.slice(1, -1);
-        }
-
-        // Rewrite localhost URLs to host.docker.internal for Docker Desktop K8s
-        // Only when backend is running on host machine (connecting to K8s from outside)
-        // When backend runs inside cluster, pods shouldn't access host services
-        if (!config.orchestrator.kubernetes.loadKubeconfigFromCurrentCluster) {
-          processedValue = this.rewriteLocalhostUrl(processedValue);
-        }
-
-        env.push({
-          name: key,
-          value: processedValue,
-        });
-      }
+    const { variables, secretFiles } = resolveContainerEnvironment({
+      catalogItem: this.catalogItem,
+      environmentValues: this.environmentValues,
+      userConfigValues: this.userConfigValues,
     });
-
-    return { envVars: env, mountedSecrets };
+    // Rewrite localhost URLs to host.docker.internal for Docker Desktop K8s
+    // Only when backend is running on host machine (connecting to K8s from outside)
+    // When backend runs inside cluster, pods shouldn't access host services
+    const rewriteLocalhost =
+      !config.orchestrator.kubernetes.loadKubeconfigFromCurrentCluster;
+    const envVars = variables.map((variable): k8s.V1EnvVar => {
+      if (variable.kind === "secret") {
+        return {
+          name: variable.name,
+          valueFrom: {
+            secretKeyRef: { name: this.getK8sSecretName(), key: variable.name },
+          },
+        };
+      }
+      return {
+        name: variable.name,
+        value: rewriteLocalhost
+          ? this.rewriteLocalhostUrl(variable.value)
+          : variable.value,
+      };
+    });
+    return { envVars, mountedSecrets: secretFiles };
   }
 
   /**
@@ -6481,13 +6311,6 @@ export default class K8sDeployment {
   }
 
   /**
-   * Get the Kubernetes Attach API client
-   */
-  get k8sAttachClient(): Attach {
-    return this.k8sAttach;
-  }
-
-  /**
    * Get the Kubernetes namespace
    */
   get k8sNamespace(): string {
@@ -6518,12 +6341,18 @@ export default class K8sDeployment {
   }
 
   /**
-   * Get the name of the currently running pod for this deployment.
-   * Useful for attaching to the pod or streaming logs.
+   * The currently running pod, for a client that speaks MCP over its stdin and
+   * stdout.
    */
-  async getRunningPodName(): Promise<string | undefined> {
-    const pod = await this.findPodForDeployment();
-    return pod?.metadata?.name;
+  async getStdioTarget(): Promise<StdioTarget | undefined> {
+    const podName = (await this.findPodForDeployment())?.metadata?.name;
+    if (!podName) return undefined;
+    return createK8sStdioTarget({
+      k8sAttach: this.k8sAttach,
+      namespace: this.namespace,
+      podName,
+      containerName: "mcp-server",
+    });
   }
 
   /**
@@ -6564,42 +6393,36 @@ export default class K8sDeployment {
 
   /**
    * Exec into the container, spawning an interactive shell.
-   * Returns the K8s WebSocket for the caller to bridge to a browser WebSocket.
    */
   async execIntoContainer(
     stdin: import("node:stream").Readable,
     stdout: import("node:stream").Writable,
     stderr: import("node:stream").Writable,
-    options: {
-      command?: string[];
-      /**
-       * Invoked with the K8s exec status when the session ends. A `Failure`
-       * status carries the real reason (e.g. `/bin/sh` not found on a
-       * distroless image), which is otherwise dropped on the floor.
-       */
-      onStatus?: (status: k8s.V1Status) => void;
-    } = {},
-  ) {
-    const { command = ["/bin/sh"], onStatus } = options;
+  ): Promise<ExecSession> {
     const pod = await this.findPodForDeployment();
     if (!pod?.metadata?.name) {
       throw new Error("No running pod found for this deployment");
     }
 
     const podName = pod.metadata.name;
+    // A `Failure` status carries the real reason a session ended (e.g.
+    // `/bin/sh` not found on a distroless image). It arrives before the close.
+    let status: k8s.V1Status | undefined;
     const k8sWs = await this.k8sExec.exec(
       this.namespace,
       podName,
       "mcp-server",
-      command,
+      ["/bin/sh"],
       stdout,
       stderr,
       stdin,
       true, // tty
-      onStatus,
+      (ended) => {
+        status = ended;
+      },
     );
 
-    return { k8sWs, podName };
+    return createK8sExecSession({ k8sWs, podName, getStatus: () => status });
   }
 }
 

@@ -1,5 +1,32 @@
 import type * as k8s from "@kubernetes/client-node";
-import type { ExecSession, ExecStatus } from "./workload";
+import type { ExecSession, ExecStatus, StdioTarget } from "./workload";
+
+/** Attaches to one pod for MCP over stdio. */
+export function createK8sStdioTarget({
+  k8sAttach,
+  namespace,
+  podName,
+  containerName,
+}: {
+  k8sAttach: k8s.Attach;
+  namespace: string;
+  podName: string;
+  containerName: string;
+}): StdioTarget {
+  return {
+    name: `pod ${podName}`,
+    open: ({ stdin, stdout }) =>
+      k8sAttach.attach(
+        namespace,
+        podName,
+        containerName,
+        stdout,
+        null, // stderr - not needed for JSON-RPC
+        stdin,
+        false /* tty */,
+      ),
+  };
+}
 
 /** Wraps a Kubernetes exec websocket. */
 export function createK8sExecSession({

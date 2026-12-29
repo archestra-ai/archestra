@@ -97,7 +97,6 @@ import K8sDeployment, {
   fetchPlatformCredentials,
   fetchPlatformPodNodeSelector,
   fetchPlatformPodTolerations,
-  type RunningMcpImage,
   type McpServerEgress,
 } from "./k8s-deployment";
 import { constructManagedNetworkPolicyName } from "./network-policy";
@@ -118,7 +117,7 @@ import {
   McpServerWakePendingError,
 } from "./wake-errors.ee";
 // SPDX-SnippetEnd
-import type { ExecSession } from "./workload";
+import type { ExecSession, RunningMcpImage } from "./workload";
 
 type CatalogItem = Awaited<ReturnType<typeof InternalMcpCatalogModel.findById>>;
 type EnvironmentRow = Awaited<ReturnType<typeof EnvironmentModel.findById>>;

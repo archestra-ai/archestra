@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type * as k8s from "@kubernetes/client-node";
 import { describe, expect, test } from "vitest";
-import { createK8sExecSession } from "./k8s-exec-session";
+import { createK8sExecSession } from "./k8s-streams";
 
 describe("createK8sExecSession", () => {
   test("sends a resize on SPDY channel 4 while the socket is open", () => {

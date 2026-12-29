@@ -4118,10 +4118,9 @@ describe("McpClient", () => {
 
         // Mock K8sDeployment instance
         const mockK8sDeployment = {
-          k8sAttachClient: {} as import("@kubernetes/client-node").Attach,
-          k8sNamespace: "default",
-          deploymentName: "mcp-test-deployment",
-          getRunningPodName: vi.fn().mockResolvedValue("mcp-test-pod-actual"),
+          getStdioTarget: vi
+            .fn()
+            .mockResolvedValue({ name: "pod mcp-test-pod-actual" }),
         };
         mockGetOrLoadDeployment.mockResolvedValue(mockK8sDeployment);
 
@@ -4146,7 +4145,7 @@ describe("McpClient", () => {
         expect(mockUsesStreamableHttp).toHaveBeenCalledWith(localMcpServerId);
         expect(mockGetHttpEndpointUrl).not.toHaveBeenCalled();
         expect(mockGetOrLoadDeployment).toHaveBeenCalledWith(localMcpServerId);
-        expect(mockK8sDeployment.getRunningPodName).toHaveBeenCalled();
+        expect(mockK8sDeployment.getStdioTarget).toHaveBeenCalled();
 
         // Verify MCP SDK client was used
         expect(mockCallTool).toHaveBeenCalledWith(
@@ -4197,10 +4196,9 @@ describe("McpClient", () => {
           mockUsesStreamableHttp.mockResolvedValue(false);
 
           const mockK8sDeployment = {
-            k8sAttachClient: {} as import("@kubernetes/client-node").Attach,
-            k8sNamespace: "default",
-            deploymentName: "mcp-test-deployment",
-            getRunningPodName: vi.fn().mockResolvedValue("mcp-test-pod-actual"),
+            getStdioTarget: vi
+              .fn()
+              .mockResolvedValue({ name: "pod mcp-test-pod-actual" }),
           };
           mockGetOrLoadDeployment.mockResolvedValue(mockK8sDeployment);
 

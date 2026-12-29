@@ -506,7 +506,7 @@
     "src/k8s/mcp-server-runtime/install-value-security.ts",
     "src/k8s/mcp-server-runtime/index.ts",
     "src/k8s/mcp-server-runtime/k8s-deployment.ts",
-    "src/k8s/mcp-server-runtime/k8s-exec-session.ts",
+    "src/k8s/mcp-server-runtime/k8s-streams.ts",
     "src/k8s/mcp-server-runtime/k8s-yaml-generator.ts",
     "src/k8s/mcp-server-runtime/manager.ts",
     "src/k8s/mcp-server-runtime/network-policy.ts",

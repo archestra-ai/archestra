@@ -85,7 +85,7 @@ import {
 } from "./hibernation-state-machine.ee";
 import { getMcpImagePullPolicy } from "./image-pull-policy";
 // SPDX-SnippetEnd
-import { createK8sExecSession } from "./k8s-exec-session";
+import { createK8sExecSession, createK8sStdioTarget } from "./k8s-streams";
 import {
   customYamlToDeployment,
   findDockerImagePlaceholderContainer,
@@ -113,7 +113,12 @@ import {
 } from "./platform-credential-guard";
 import { resolveRuntimeOwnerReferences } from "./runtime-owner";
 import type { K8sDeploymentStatusSummary } from "./schemas";
-import type { ExecSession } from "./workload";
+import type {
+  ExecSession,
+  McpWorkload,
+  RunningMcpImage,
+  StdioTarget,
+} from "./workload";
 
 const {
   orchestrator: { mcpServerBaseImage },
@@ -301,19 +306,6 @@ export type HibernateResult =
     };
 
 // SPDX-SnippetEnd
-/**
- * The image a deployment's pods are serving right now, as Kubernetes reports
- * it: the reference from the pod spec, the digest the node resolved it to,
- * and the pull settings the pods carry.
- */
-export type RunningMcpImage = {
-  image: string;
-  /** `sha256:…` the container runtime resolved the reference to. */
-  digest: string;
-  pullPolicy: string | undefined;
-  pullSecretNames: string[];
-};
-
 type LifecycleMutationOptions = {
   assertOwned?: () => Promise<void>;
   runFencedMutation?: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -648,7 +640,7 @@ export type McpServerEgress = {
 /**
  * K8sDeployment manages a single MCP server running as a Kubernetes Deployment.
  */
-export default class K8sDeployment {
+export default class K8sDeployment implements McpWorkload {
   private static readonly MAX_K8S_LABEL_LENGTH = 63;
   private static readonly HTTP_SERVICE_SUFFIX = "-service";
   private mcpServer: McpServer;
@@ -6319,13 +6311,6 @@ export default class K8sDeployment {
   }
 
   /**
-   * Get the Kubernetes Attach API client
-   */
-  get k8sAttachClient(): Attach {
-    return this.k8sAttach;
-  }
-
-  /**
    * Get the Kubernetes namespace
    */
   get k8sNamespace(): string {
@@ -6356,12 +6341,18 @@ export default class K8sDeployment {
   }
 
   /**
-   * Get the name of the currently running pod for this deployment.
-   * Useful for attaching to the pod or streaming logs.
+   * The currently running pod, for a client that speaks MCP over its stdin and
+   * stdout.
    */
-  async getRunningPodName(): Promise<string | undefined> {
-    const pod = await this.findPodForDeployment();
-    return pod?.metadata?.name;
+  async getStdioTarget(): Promise<StdioTarget | undefined> {
+    const podName = (await this.findPodForDeployment())?.metadata?.name;
+    if (!podName) return undefined;
+    return createK8sStdioTarget({
+      k8sAttach: this.k8sAttach,
+      namespace: this.namespace,
+      podName,
+      containerName: "mcp-server",
+    });
   }
 
   /**

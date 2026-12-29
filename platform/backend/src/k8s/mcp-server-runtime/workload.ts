@@ -1,4 +1,79 @@
 import type { Readable, Writable } from "node:stream";
+import type { ClusterLeaseGuard } from "@/models";
+import type { K8sDeploymentStatusSummary } from "./schemas";
+
+/**
+ * One local MCP server as the runtime runs it: a Kubernetes Deployment today.
+ * Installs of a shared catalog item each hold their own object for the same
+ * physical workload.
+ */
+export interface McpWorkload {
+  readonly statusSummary: K8sDeploymentStatusSummary;
+  /** Shown to users next to the logs. */
+  readonly containerName: string;
+  /** Another process recreated the workload, so this object is out of date. */
+  readonly wasReplacedByAnotherProcess: boolean;
+
+  /** The next start pulls the image even when a copy is present. */
+  requestFreshImagePull(): void;
+  stopDeployment(options?: StopWorkloadOptions): Promise<void>;
+  /** Removes the workload and everything created for it. */
+  removeDeployment(options?: {
+    runFencedMutation?: ClusterLeaseGuard["runFencedMutation"];
+    uidPrecondition?: boolean;
+  }): Promise<void>;
+  waitForDeploymentReady(
+    maxAttempts?: number,
+    intervalMs?: number,
+  ): Promise<void>;
+  /** Updates `statusSummary` from the runtime. */
+  refreshState(): Promise<void>;
+
+  usesStreamableHttp(): Promise<boolean>;
+  /** Finds the address of a server another process started. */
+  resolveHttpEndpoint(): Promise<void>;
+  getHttpEndpointUrl(): string | undefined;
+  /** Undefined while nothing is running to attach to. */
+  getStdioTarget(): Promise<StdioTarget | undefined>;
+
+  hasRunningPod(): Promise<boolean>;
+  getRecentLogs(lines: number): Promise<string>;
+  streamLogs(
+    responseStream: NodeJS.WritableStream,
+    lines: number,
+    abortSignal?: AbortSignal,
+  ): Promise<void>;
+  /** Runs an interactive shell in the container. */
+  execIntoContainer(
+    stdin: Readable,
+    stdout: Writable,
+    stderr: Writable,
+  ): Promise<ExecSession>;
+  readRunningImage(): Promise<RunningMcpImage | null>;
+  /** Registry auth documents of the named pull secrets. */
+  readImagePullSecretConfigs(names: readonly string[]): Promise<string[]>;
+}
+
+export interface StopWorkloadOptions {
+  /** Stop only the instance seen now, never one created meanwhile. */
+  uidPrecondition?: boolean;
+  /** Return only once the old process is gone. */
+  awaitDeletion?: boolean;
+  assertOwned?: ClusterLeaseGuard["assertOwned"];
+  runFencedMutation?: ClusterLeaseGuard["runFencedMutation"];
+}
+
+/**
+ * The image a workload is serving right now, as its runtime reports it: the
+ * configured reference, the digest it resolved to, and the pull settings.
+ */
+export type RunningMcpImage = {
+  image: string;
+  /** `sha256:…` the container runtime resolved the reference to. */
+  digest: string;
+  pullPolicy: string | undefined;
+  pullSecretNames: string[];
+};
 
 /** A live attach to a container's stdin and stdout. */
 export interface StdioStream {

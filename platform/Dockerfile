@@ -11,7 +11,7 @@ ARG DAGGER_COMMIT=631cdb609aaddc0037c2ba713e7642cadf645ff4
 ARG KUBECTL_VERSION=v1.35.0
 ARG KUBECTL_COMMIT=66452049f3d692768c39c797b21b793dce80314e
 # Docker's hardened Go image; its -dev variant ships git, so the builders add no packages.
-FROM dhi.io/golang:1.27.5-alpine3.23-dev@sha256:e01e5cd7cc00a180e4ffe5db4be0c3c4b5a537e255ed6d4964e27951dd823786 AS go-builder-base
+FROM dhi.io/golang:1.27.5-alpine3.23-dev@sha256:2396e90d127d0870ffb10ba68fc822369c75998f859b951f647d0ca245d44d4f AS go-builder-base
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" != "amd64" ] && [ "$TARGETARCH" != "arm64" ]; then \
         echo "ERROR: Unsupported architecture: $TARGETARCH. KinD is only available for amd64 and arm64."; \
@@ -181,7 +181,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # on every boot (KinD recreates its node each run and its containerd cannot see
 # the host Docker image cache). tagged to match the engine ref the rendered
 # manifest uses, so imagePullPolicy: IfNotPresent finds it locally.
-FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:201852f59538a3eb2379227807499f74f03b28476292ef269f39ed8a29e23708 AS dagger-engine-image
+FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:1d019043f67854b2ac882fe0a35ed4d4c78fe0649bdb3f48558f4af8848c618a AS dagger-engine-image
 ARG TARGETARCH
 ARG DAGGER_VERSION
 RUN apk add --no-cache skopeo
@@ -204,7 +204,7 @@ RUN mkdir -p /var/tmp && for attempt in 1 2 3; do \
 # framework-neutral IL (net472 assemblies zipped into a .mfappx), so the
 # stage always runs on the build platform — never under target-arch
 # emulation — and the same bytes land in every target arch.
-FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:bff69c02a9c4fa23668396e92c1f67c9dfb7cd05f248f735302d225643a3905f AS vaf-add-on-builder
+FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:6a729221e3c4ffff60f067a440bcf1b057dd088ff6592053a19f6ff15a4eab16 AS vaf-add-on-builder
 WORKDIR /src
 COPY backend/src/knowledge-base/connectors/mfiles/vaf-add-on/ ./
 # The csproj's packaging target writes exactly one versioned
@@ -238,7 +238,7 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # The script uses paths relative to / so that
 # .github/scripts/test_archestra_cli_image_stage.py can run it in a directory
 # of its own.
-FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:201852f59538a3eb2379227807499f74f03b28476292ef269f39ed8a29e23708 AS archestra-cli-release
+FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:1d019043f67854b2ac882fe0a35ed4d4c78fe0649bdb3f48558f4af8848c618a AS archestra-cli-release
 WORKDIR /
 COPY archestra-cli/release.lock.json ./release.lock.json
 RUN <<'ARCHESTRA_CLI_RELEASE'
@@ -303,7 +303,7 @@ rm "$sums"
 printf '{ "version": "%s" }\n' "$version" > manifest.json
 ARCHESTRA_CLI_RELEASE
 
-FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:201852f59538a3eb2379227807499f74f03b28476292ef269f39ed8a29e23708 AS base
+FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:1d019043f67854b2ac882fe0a35ed4d4c78fe0649bdb3f48558f4af8848c618a AS base
 
 # Enable pnpm
 ENV PNPM_HOME="/pnpm"
@@ -546,7 +546,7 @@ RUN node /tmp/prune-backend-deploy.mjs /prod/backend
 # node and its libraries. The Kubernetes image is built on it (unified-slim).
 # Keep its digest on the same Node release as the -dev pin below.
 FROM dhi.io/node:24.24.0-alpine3.23@sha256:cb35792a9233793da0ba7e5b471b75ec352baaa2c1c8ff7d3a4b68f16192d123 AS runtime-base-distroless
-FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:201852f59538a3eb2379227807499f74f03b28476292ef269f39ed8a29e23708 AS runtime
+FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:1d019043f67854b2ac882fe0a35ed4d4c78fe0649bdb3f48558f4af8848c618a AS runtime
 WORKDIR /app
 # The hardened image runs as UID 1000 by default. This stage installs packages,
 # and the full image starts as root (see the archestra user below).

@@ -1579,11 +1579,11 @@ version = 2
 
         // An annotator of the root replaces the battery's, with its hint, and no other one.
         let hinted = composed(&format!(
-            "[[policy.annotator]]\nname = \"{sheets}\"\nranks = [\"trusted\"]\naudiences = [\"self\"]\nmarks = [\"blocked\"]\nhint = \"spreadsheets: trusted\"\n"
+            "[[policy.annotator]]\nname = \"{sheets}\"\nranks = [\"trusted\"]\naudiences = [\"self\"]\nmarks = [\"blocked\"]\nhint = \"Sheets of the finance team.\"\n"
         ));
         let own = annotator(&hinted, sheets);
         assert_eq!(own.len(), 1);
-        assert_eq!(own[0]["hint"].as_str(), Some("spreadsheets: trusted"));
+        assert_eq!(own[0]["hint"].as_str(), Some("Sheets of the finance team."));
         assert_eq!(annotator(&hinted, accounts), annotator(&shipped, accounts));
 
         // A rule of the root comes before the battery's, so it decides.

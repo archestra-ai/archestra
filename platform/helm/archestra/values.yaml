@@ -887,7 +887,7 @@ archestra:
       namespace: ""
 
       # Deprecated, removed in 1.7.0. Where agent runs go is now chosen in the
-      # app (Settings > Environments > Where pods run) from
+      # app (Settings > Environments > Kubernetes defaults) from
       # rbac.environmentNamespaces below. The value set here is copied into
       # that setting at the first start on 1.6 and ignored afterwards; move
       # the namespace to rbac.environmentNamespaces, then clear this.
@@ -903,7 +903,7 @@ archestra:
       # Named node placements ("node pools" in the app). An administrator
       # chooses among them for one Agent's runs, for an Environment's runs and
       # MCP servers, and as the organization's defaults (Settings >
-      # Environments > Where pods run). Pods nothing chose a pool for are
+      # Environments > Kubernetes defaults). Pods nothing chose a pool for are
       # scheduled like any other pod (MCP servers: with the platform pod's
       # nodeSelector and tolerations). Each entry:
       #   name:             shown in the environment editor; unique

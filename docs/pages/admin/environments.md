@@ -35,9 +35,9 @@ Tools and knowledge in Default do not automatically become available to producti
 
 Choose a landing environment to stop new resources accumulating in Default.
 
-1. Add at least one named environment, then open the cog beside **Add environment**.
-2. In **Where new resources land**, choose an environment separately for MCP servers, apps, agents, gateways, and knowledge connectors.
-3. Save, then check the environment on the next resource you create.
+1. Add at least one named environment in **Settings → Environments**.
+2. Under **Default environments**, choose an environment separately for MCP servers, apps, agents, gateways, and knowledge connectors. Each choice saves as you make it.
+3. Check the environment on the next resource you create.
 
 An explicit selection on the create form wins, including Default. If the creator cannot deploy into the landing environment, creation falls back to Default. Changing this setting never moves existing resources.
 
@@ -82,7 +82,7 @@ Give pods nodes of their own, for example to keep agents that read public issues
 | --- | --- |
 | An agent, under **Environment → Where runs start** | That agent's [Agent Runtime](/docs/agents/runtime) runs. Takes a namespace, a node pool, or both. |
 | An environment, under **Node pool** | Runs and self-hosted MCP servers in that environment. Its MCP servers restart. |
-| **Settings → Environments → Where pods run** | Everything that chose nothing: a namespace and node pool for agent runs, a node pool for privileged runs, and a node pool for MCP servers. |
+| **Settings → Environments → Kubernetes defaults** | Everything that chose nothing: a namespace and node pool for agent runs, a node pool for privileged runs, and a node pool for MCP servers. |
 
 An agent that runs elsewhere stays in its environment: it keeps that environment's tools, knowledge, and network egress. So an agent that reads untrusted input can use production tools from nodes of its own. Setting it takes [`environment:update`](/docs/reference/permissions#environment:update).
 

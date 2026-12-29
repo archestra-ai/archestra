@@ -51,7 +51,7 @@ archestra:
           runtimeClassName: gvisor
 ```
 
-Then open **Settings → Environments → Where pods run** and choose the pool for agent runs.
+Then open **Settings → Environments → Kubernetes defaults** and choose the pool for agent runs.
 
 - New runs start on it. Check the `RUNTIME` column: `kubectl get pods -n <namespace> -l archestra.io/agent-workspace -o custom-columns=NAME:.metadata.name,RUNTIME:.spec.runtimeClassName`.
 - If the RuntimeClass does not exist, the platform logs an error and runs fail with a reason that names it.
@@ -88,7 +88,7 @@ Spare pods make runs start faster. Set [`ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE`
 
 ## Privileged Containers
 
-Only Docker-in-Docker or nested Kubernetes needs privilege. Set [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED=true`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED), turn on elevated permissions on the agent, and put these runs on their own tainted [node pool](/docs/admin/environments#node-pools): declare one with `allowPrivileged: true`, then choose it for privileged runs under **Settings → Environments → Where pods run**.
+Only Docker-in-Docker or nested Kubernetes needs privilege. Set [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED=true`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED), turn on elevated permissions on the agent, and put these runs on their own tainted [node pool](/docs/admin/environments#node-pools): declare one with `allowPrivileged: true`, then choose it for privileged runs under **Settings → Environments → Kubernetes defaults**.
 
 - With Kata, a privileged run stays in its VM. gVisor cannot run privileged containers, so the run uses the node's default runtime and shares its kernel. A RuntimeClass whose name contains `gvisor` or `runsc` counts as gVisor.
 - After resuming a run, restart Docker and its services.

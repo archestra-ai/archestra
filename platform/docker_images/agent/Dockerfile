@@ -42,7 +42,7 @@ RUN apt-get update \
  && /out/gh api --help >/dev/null \
  && /out/gh auth git-credential --help >/dev/null
 
-FROM dhi.io/node:24.24.0-1-debian13-dev@sha256:0706c1a0f58ac8c187878904b10df0f2df06b066a997e97759da7130c334212e AS agent-base
+FROM dhi.io/node:24.24.0-1-debian13-dev@sha256:07203d54787e01e9c90a5a3bcc03223abfce61c777745ffa85aeb3b493988083 AS agent-base
 ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the

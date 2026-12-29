@@ -104,8 +104,8 @@ dependencies = [
 
 [[package]]
 name = "appa"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "appa-adapter-amp",
  "appa-adapter-claude-code",
@@ -161,8 +161,8 @@ dependencies = [
 
 [[package]]
 name = "appa-adapter-amp"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "appa-runtime-api",
  "serde_json",
@@ -172,8 +172,8 @@ dependencies = [
 
 [[package]]
 name = "appa-adapter-claude-code"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "appa-runtime-api",
  "serde",
@@ -183,24 +183,24 @@ dependencies = [
 
 [[package]]
 name = "appa-adapter-kagent"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "appa-runtime-api",
 ]
 
 [[package]]
 name = "appa-adapter-opencode"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "appa-runtime-api",
 ]
 
 [[package]]
 name = "appa-builtin"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "serde",
  "serde_json",
@@ -209,8 +209,8 @@ dependencies = [
 
 [[package]]
 name = "appa-engine"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "appa-runtime-api",
  "imbl",
@@ -223,18 +223,18 @@ dependencies = [
 
 [[package]]
 name = "appa-eventlog"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "appa-engine",
  "appa-runtime-api",
+ "aws-lc-rs",
  "base64 0.23.1",
  "flate2",
  "native-tls",
  "percent-encoding",
  "postgres",
  "postgres-native-tls",
- "ring",
  "rusqlite",
  "rustix",
  "serde",
@@ -247,8 +247,8 @@ dependencies = [
 
 [[package]]
 name = "appa-file-tracker"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "serde",
  "serde_json",
@@ -258,8 +258,8 @@ dependencies = [
 
 [[package]]
 name = "appa-package"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "appa-runtime-api",
  "libc",
@@ -272,8 +272,8 @@ dependencies = [
 
 [[package]]
 name = "appa-policy"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "appa-engine",
  "appa-runtime-api",
@@ -286,8 +286,8 @@ dependencies = [
 
 [[package]]
 name = "appa-runtime-api"
-version = "0.52.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=402680bec8ed385c0524e4528f2940a84e091767#402680bec8ed385c0524e4528f2940a84e091767"
+version = "0.54.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52#4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52"
 dependencies = [
  "serde",
  "serde_json",
@@ -361,6 +361,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b281d307588d634de920874890732659e2e7672f72b5e10e81badc1a8a83621e"
 dependencies = [
  "aws-lc-sys",
+ "untrusted 0.7.1",
  "zeroize",
 ]
 
@@ -1699,9 +1700,9 @@ dependencies = [
 
 [[package]]
 name = "imbl"
-version = "7.0.2"
+version = "7.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46bad832b9b463ed9398b8506488cc2e3b897a9d44f13af115f382aac71f4fec"
+checksum = "0f57620c9602ad7ade7ff5ab28d93b44d1de60fa7950e5f361ddeb2993af109e"
 dependencies = [
  "archery",
  "equivalent",
@@ -3050,7 +3051,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.2.17",
  "libc",
- "untrusted",
+ "untrusted 0.9.0",
  "windows-sys 0.52.0",
 ]
 
@@ -3228,7 +3229,7 @@ dependencies = [
  "aws-lc-rs",
  "ring",
  "rustls-pki-types",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -4156,6 +4157,12 @@ checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
 name = "untrusted"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
+
+[[package]]
+name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
@@ -4426,7 +4433,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

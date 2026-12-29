@@ -70,7 +70,7 @@ docker buildx build --target unified-slim .
 ```
 
 Cargo fetches the full pinned repository, including the runtime's plugin fingerprint
-inputs. Its checked-in `receiver/appa-yell/salt.txt` is a public protocol constant
+inputs. Its checked-in `appa-runtime/src/yell/salt.txt` is a public protocol constant
 already compiled into every OpenAPPA runtime, not a deployment credential.
 The production `pnpm deploy` includes `index.cjs`, declarations, the native
 binary, and the shared napi loader. Native builds are excluded from Turbo's
@@ -320,14 +320,17 @@ Archestra stores reports locally. External forwarding requires
 `ARCHESTRA_ANALYTICS`, and defaults off in every environment. Upgrades must
 explicitly opt in to continue forwarding. Encrypted-chat reports always stay local.
 The `archestra__yell` tool is available to protected sessions; its hook is
-checked as `yell` against the active policy. The receiver destination is set
+checked as `yell` against the active policy. The report destination is set
 by the host, never by tool arguments. The report identifies Archestra and the configured frontend hostname. The host passes the authenticated actor
 to OpenAPPA, which verifies the previously released call belongs to that actor.
 
-Reports use upstream classification, size limits, gzip, signing, and HTTPS
-transport. The receiver has create-only access to a private GCS bucket and
-notifies report maintainers. The public signature is not authentication; incoming reports
-remain untrusted. Raw prompts, tool arguments, outputs, and session identifiers
+Reports use upstream classification, size limits and gzip. The runtime sends
+each report to a short-lived loopback listener in the backend as one Sentry
+event with the gzipped report attached. The backend stores the attachment and,
+when forwarding is on, sends the same bytes over HTTPS to the OpenAPPA team's
+Sentry project, which notifies report maintainers. The project's DSN is public
+and is not authentication; incoming reports remain untrusted. The event names
+no user and no machine, and asks Sentry not to store the sender's IP address. Raw prompts, tool arguments, outputs, and session identifiers
 are omitted from diagnostics. Policy names and the free-text message are sent;
 messages must not contain secrets or task content. The deployment reporting flag is
 separate from policy editing and cannot be changed through policy TOML.

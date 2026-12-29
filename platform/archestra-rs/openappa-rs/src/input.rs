@@ -91,14 +91,16 @@ pub(crate) struct YellReceiver {
 }
 
 impl YellReceiver {
-    pub(crate) fn endpoint(&self) -> napi::Result<String> {
+    /// The host's capture listener as a DSN: the capability token is the key the
+    /// reporter sends in its header, and the project number is a fixed placeholder.
+    pub(crate) fn dsn(&self) -> napi::Result<String> {
         if self.port == 0
             || self.token.len() != 64
             || !self.token.bytes().all(|b| b.is_ascii_hexdigit())
         {
             return Err(invalid_input("invalid host yell receiver"));
         }
-        Ok(format!("http://127.0.0.1:{}/{}", self.port, self.token))
+        Ok(format!("http://{}@127.0.0.1:{}/1", self.token, self.port))
     }
 }
 

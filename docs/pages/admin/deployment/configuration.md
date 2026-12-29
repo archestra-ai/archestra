@@ -873,9 +873,9 @@ Archestra creates pods for self-hosted MCP servers, [Agent Runtime](/docs/agents
 - **`ARCHESTRA_ORCHESTRATOR_BACKEND`** - What runs self-hosted MCP servers.
   - Default: `kubernetes`
   - Values: `kubernetes`, `docker`. Any other value stops the platform at startup.
-  - `docker` runs each server as a container of the Docker engine that `DOCKER_HOST` points at (`unix:///var/run/docker.sock` by default; `ssh://` is not supported). Archestra must run on the engine's own host, and never contacts Kubernetes. Access to the Docker socket is effectively root on the host. See [Run on Docker without Kubernetes](/docs/mcp/servers/self-hosted#run-on-docker-without-kubernetes) for what is missing.
+  - `docker` runs each server as a container of the Docker engine that `DOCKER_HOST` points at (`unix:///var/run/docker.sock` by default). `tcp://` works too, with `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` for TLS; `ssh://` does not. Archestra must run on the engine's own host, without `--network host` if it is in a container, and never contacts Kubernetes. Access to the Docker API, over the socket or TCP, is effectively root on the host. See [Run on Docker without Kubernetes](/docs/mcp/servers/self-hosted#run-on-docker-without-kubernetes) for what is missing.
 
-- **`ARCHESTRA_ORCHESTRATOR_ENABLED`** - Set to `false` to turn the orchestrator off. Archestra then loads no Kubernetes credentials, including the in-cluster service account, and creates, changes or deletes nothing in the cluster or in Docker.
+- **`ARCHESTRA_ORCHESTRATOR_ENABLED`** - Set to `false` to turn the orchestrator off. Archestra then loads no Kubernetes credentials, including the in-cluster service account, and the orchestrator creates, changes or deletes nothing in the cluster or in Docker.
   - Default: `true`. The Helm chart sets it from `archestra.orchestrator.enabled`.
   - Use it for an install that shares its database with another install that runs the MCP servers. Self-hosted MCP servers, Agent Runtime and the code sandbox it provisions are unavailable on that install.
 

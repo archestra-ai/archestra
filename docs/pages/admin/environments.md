@@ -128,7 +128,7 @@ Your cluster must [enforce network policies](/docs/admin/deployment/networking#e
 
 <span id="egress-on-docker"></span>
 
-> **On Docker** there are two choices: **Block all** and **Any address**. Any address is the default, and it includes your internal network and the cloud metadata service. Archestra gives a server with **Block all** a closed network of its own, where it can reach only Archestra. This needs Docker 28 or newer. See [Run on Docker without Kubernetes](/docs/mcp/servers/self-hosted#run-on-docker-without-kubernetes).
+> **On Docker** there are two choices: **Block all** and **Any address**. Any address applies when no policy is set, and it includes your internal network and the cloud metadata service. A **Public internet** policy saved earlier works as **Any address**, so review your policies before you switch. A server under an **Allowlist** does not start. Archestra gives a server with **Block all** a closed network of its own, where it can reach only Archestra. This needs Docker 28 or newer, and for an HTTP server, Archestra itself in a container. See [Run on Docker without Kubernetes](/docs/mcp/servers/self-hosted#run-on-docker-without-kubernetes).
 
 ### Built-in Default Policy
 
